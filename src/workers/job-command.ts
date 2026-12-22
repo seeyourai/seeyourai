@@ -25,11 +25,11 @@ export interface JobToolServer { command: string; args: string[] }
  * (which the job writes). It starts in `runDir`, which the job cannot write; a run from source (`bun x.ts`) is also told
  * to ignore `.env` and to use `emptyConfig` (the null device) as its config.
  */
-export function toolServerCommand(o: { runDir: string; argv: readonly string[]; bridgeDir: string; emptyConfig?: string }): JobToolServer {
+export function toolServerCommand(o: { runDir: string; argv: readonly string[]; bridgeDir: string; emptyConfig?: string; /** The job may ask for the repo's check (check-phase.ts). */ check?: boolean }): JobToolServer {
   const argv = o.emptyConfig && o.argv[1]?.endsWith('.ts')
     ? [o.argv[0]!, '--no-env-file', `--config=${o.emptyConfig}`, ...o.argv.slice(1)]
     : [...o.argv]
-  return { command: '/bin/sh', args: ['-c', 'cd "$1" && shift && exec "$@"', 'sh', o.runDir, ...argv, '--dir', o.bridgeDir] }
+  return { command: '/bin/sh', args: ['-c', 'cd "$1" && shift && exec "$@"', 'sh', o.runDir, ...argv, '--dir', o.bridgeDir, ...(o.check ? ['--check'] : [])] }
 }
 /** The name its tools carry (`mcp__job__ask`). */
 export const JOB_TOOLS_SERVER_NAME = 'job'

@@ -87,13 +87,15 @@ export async function hasUsableBrowser(o: BrowserCheck): Promise<boolean> {
 }
 
 /** The browser paragraph a job gets in its instructions; undefined when the job has no browser. */
-export function browserJobNote(o: { browser: JobBrowser | null | undefined; trusted: boolean; platform: string }): string | undefined {
+export function browserJobNote(o: { browser: JobBrowser | null | undefined; trusted: boolean; platform: string; /** The repo's check command, when the job may run it (check-phase.ts). */ check?: string }): string | undefined {
   const browser = o.browser
   if (!browser) return undefined
   const canBind = o.trusted && o.platform === 'linux'
   return `Use ${JSON.stringify(browser.executable)} as the headless browser executable (Playwright's executablePath).` +
     (canBind
       ? ' Bind test servers to 127.0.0.1.'
+      : o.check
+      ? ` To run a local server and look at it in a real browser, call the mcp__job__check tool: it runs the repo's check (${JSON.stringify(o.check.slice(0, 200))}) on a copy of your working folder, with ports of its own, and gives you its output and its files in .seeyourai-check/. Change what that command runs to test what you built. Your own commands cannot listen on a port (it fails with EPERM, which Bun reports as EADDRINUSE); in them, launch the browser with its debugging pipe, not a port.`
       : ' This job cannot start a local server (no port binding here; trying fails with EPERM, which Bun reports as EADDRINUSE), so never start a dev or preview server; launch the browser with its debugging pipe, not a port.' +
         ' To look at a UI build, build it to static files, then in Playwright intercept a made-up origin: page.route(\'http://preview.invalid/**\', route => route.fulfill({ path: <the file under the build folder for that URL path, index.html for /> })), then page.goto(\'http://preview.invalid/\') and take a screenshot.') +
     (o.trusted && browser.mediaChrome ? ` For media commands, SEEYOURAI_MEDIA_CHROME can be set to ${JSON.stringify(browser.mediaChrome)}.` : '')

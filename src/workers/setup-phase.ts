@@ -28,7 +28,8 @@ import { niceArgv } from './job-priority.ts'
 import { absolutePath } from './job-command.ts'
 import { startEgressProxy, type Dial } from './egress-proxy.ts'
 import { JOB_TAG_ENV, trackJob } from './job-sweep.ts'
-import { killSandboxedWriters, userProcessCount } from './sandbox-survivors.ts'
+import { killSandboxedWriters } from './sandbox-survivors.ts'
+import { limitedCommand, lineSplitter } from './step-limits.ts'
 import { sandboxedGit, untrustedConfig, untrustedGitDir } from './job-bundle.ts'
 
 /** What the computer that queued a repo job says about its setup. `hosts` is its allowed-hosts list (what setup may ask for). */
@@ -118,7 +119,7 @@ export function planSetup(o: { grant?: SetupGrant; jobJson: JobJsonRead; allowHo
   if (o.jobJson.kind === 'bad') return { kind: 'fail', reason: `setup refused: ${o.jobJson.error}` }
   const parsed = o.jobJson.kind === 'text' ? parseJobSetup(o.jobJson.text) : null
   if (parsed && !parsed.ok) return { kind: 'fail', reason: `setup refused: ${parsed.error}` }
-  const file = parsed?.ok ? parsed.setup : null
+  const file = parsed?.ok ? parsed.setup : undefined
   const run = g.run ?? file?.run
   if (!run) return { kind: 'none' }
   const timeoutSec = Math.min(MAX_SETUP_TIMEOUT_S, file?.timeoutSec ?? DEFAULT_SETUP_TIMEOUT_S)
@@ -144,21 +145,6 @@ export const MAX_SETUP_LOG_BYTES = 2 * 1024 * 1024
 export const MAX_SETUP_EVENT_LINES = 300
 /** Lines kept for the result of a failed setup. */
 export const SETUP_TAIL_LINES = 40
-
-/** More processes setup may start beyond what the user already has. */
-export const SETUP_MAX_PROCS = 512
-
-/** The system's per-user process cap (kern.maxprocperuid on macOS), or null when it cannot be read. */
-async function perUserProcCap(): Promise<number | null> {
-  try {
-    const p = Bun.spawn(['/usr/sbin/sysctl', '-n', 'kern.maxprocperuid'], { stdout: 'pipe', stderr: 'ignore' })
-    const out = (await new Response(p.stdout).text()).trim()
-    await p.exited
-    return /^\d+$/.test(out) ? Number(out) : null
-  } catch { return null }
-}
-/** Sets the process and CPU limits (never above the hard limits already in place), then runs the command: `$1` procs, `$2` CPU seconds, `$3` the command. */
-const SETUP_LIMITS = 'n=$1; h=$(ulimit -H -u); if [ "$h" != unlimited ] && [ "$n" -gt "$h" ]; then n=$h; fi; ulimit -u "$n" || exit 125; t=$2; h=$(ulimit -H -t); if [ "$h" != unlimited ] && [ "$t" -gt "$h" ]; then t=$h; fi; ulimit -t "$t" || exit 125; exec /bin/sh -c "$3"'
 
 export type SetupOutcome =
   | { ok: true; seconds: number; /** When it began (wall clock): the agent's own sweep counts from here. */ startedAt: number }
@@ -269,17 +255,10 @@ export async function runSetupStep(o: {
     const env = setupEnv({ path: o.path, home, tmp, ...(proxy ? { proxyUrl: proxy.url } : {}) })
     // Writes: the checkout, but never its .git (a filter or hook planted there would run outside any sandbox later).
     const gitDir = join(o.jobDir, '.git')
-    // Limits the command cannot raise: how many processes this user may have (what it has now plus SETUP_MAX_PROCS: no fork
-    // storm) and CPU seconds per process (the time limit).
-    // Never more than three quarters of the system's per-user cap, so other agents can still start processes; and when
-    // the count cannot be read, no setup (never a guessed limit).
-    const procs = await userProcessCount()
-    if (procs === null) return await fail('setup not run: could not count this user\'s processes to set its process limit')
-    const cap = await perUserProcCap()
-    const procLimit = Math.min(procs + SETUP_MAX_PROCS, cap === null ? Infinity : Math.floor(cap * 0.75))
-    if (procLimit <= procs) return await fail(`setup not run: this user already has ${procs} processes, too close to the system's limit of ${cap}`)
-    const limited = ['/bin/sh', '-c', SETUP_LIMITS, 'sh', String(procLimit), String(o.timeoutSec), o.run]
-    const cmd = await sandboxedCommand(limited, { cwd: o.jobDir, readDeny: o.readDeny, writeDirs: [o.jobDir], writeDeny: [gitDir], env, execAny: true, ...(proxy ? { loopbackPort: proxy.port } : {}) })
+    // Limits the command cannot raise: processes, and CPU seconds per process (the time limit).
+    const limited = await limitedCommand(o.run, o.timeoutSec)
+    if (!limited.ok) return await fail(`setup not run: ${limited.error}`)
+    const cmd = await sandboxedCommand(limited.argv, { cwd: o.jobDir, readDeny: o.readDeny, writeDirs: [o.jobDir], writeDeny: [gitDir], env, execAny: true, ...(proxy ? { loopbackPort: proxy.port } : {}) })
     // No sandbox, no setup: never a looser run.
     if (!cmd.ok) return await fail(`setup not run: ${cmd.error}`)
     if (o.signal?.aborted) return await fail('setup stopped: the job is no longer wanted', { stopped: true })
@@ -302,20 +281,8 @@ export async function runSetupStep(o: {
     const onAbort = () => kill('stopped')
     o.signal?.addEventListener('abort', onAbort)
 
-    const split = () => {
-      let part = ''
-      return {
-        push: (chunk: string) => {
-          part += chunk
-          if (part.length > 64 * 1024) { line(part); part = '' }
-          let nl: number
-          while ((nl = part.indexOf('\n')) >= 0) { line(part.slice(0, nl)); part = part.slice(nl + 1) }
-        },
-        end: () => { if (part) line(part); part = '' },
-      }
-    }
-    const out = split()
-    const errs = split()
+    const out = lineSplitter(line)
+    const errs = lineSplitter(line)
     child.stdout!.setEncoding('utf8').on('data', (c: string) => out.push(c))
     child.stderr!.setEncoding('utf8').on('data', (c: string) => errs.push(c))
     const closed = new Promise<void>(r => { child.on('close', () => r()); child.on('error', () => r()) })

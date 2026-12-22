@@ -62,9 +62,9 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
   // A job's tool server, on stdio, as the job's Claude Code starts it (workers/job-command.ts).
   if (sub === 'job-tools') {
     const dir = args[1] === '--dir' ? args[2] : undefined
-    if (!dir) die('usage: seeyourai internal job-tools --dir <folder>')
+    if (!dir) die('usage: seeyourai internal job-tools --dir <folder> [--check]')
     const { runJobTools } = await import('../workers/app.ts')
-    await runJobTools(dir)
+    await runJobTools(dir, { check: args[3] === '--check' })
     return
   }
 

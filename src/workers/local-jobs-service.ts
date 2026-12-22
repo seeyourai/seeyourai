@@ -9,6 +9,8 @@ import type { RunDeps } from './worker-types.ts'
 import { runJob } from './worker-run-job.ts'
 import type { JobLink } from './worker-types.ts'
 import { unlockForRemoval } from '../link/agent-package.ts'
+import { sweepChecks } from './check-cleanup.ts'
+import { CHECKS_ROOT_NAME } from './check-phase.ts'
 import { execFile } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { lstat, readdir, readFile, realpath, rm } from 'node:fs/promises'
@@ -214,6 +216,8 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
         const r = await removeJobDir(o.home, id, botDirs, tmps)
         if (!r.removed && r.why !== 'not there') log(`left the temp folder of ${id} in place: ${r.why}`)
       }
+      // The copies of checks that were running (check-phase.ts), with what of them still runs.
+      await sweepChecks(join(root, CHECKS_ROOT_NAME), log)
       // And the read-only agent packages beside them.
       const pk = join(root, '.package')
       for (const id of await readdir(pk).catch(() => [] as string[])) {

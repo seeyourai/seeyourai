@@ -8,6 +8,7 @@
 //
 //   macOS : sandbox-exec with a generated profile (deny file-write*, deny network*, deny process-exec* but git, deny-read of the list)
 //           A job's setup step (setup-phase.ts) uses the same profile with any program allowed to run and one loopback port open: its proxy.
+//           A repo's check (check-phase.ts) uses setup's profile with no proxy, a few ports of its own (`ports`) and what a headless browser needs (`browser`).
 //   Linux : bwrap --unshare-all --die-with-parent (new pid, net, ipc, uts namespaces), the whole disk read-only, the deny-read list
 //           hidden behind empty folders, writes only into the folders named.
 
@@ -32,6 +33,20 @@ export interface SandboxSpec {
   loopbackPort?: number
   /** Places inside `writeDirs` it may read but never write (a setup step and the checkout's `.git`). */
   writeDeny?: string[]
+  /** Places inside `readDeny` it may read all the same, never write (a check's browser, in the closed home). */
+  readAllow?: string[]
+  /**
+   * Ports it may listen on and connect to, on this computer. macOS cannot hold a listener to loopback (it takes `localhost` for
+   * every address of this computer), so whoever uses this must watch what listens (check-ports.ts). macOS only.
+   */
+  ports?: number[]
+  /**
+   * Folders of `writeDirs` whose paths the caller uses again after the command (a check's): it may not move or remove them, and it may
+   * mount nothing and hard-link no file from outside `writeDirs` (a link would be a way to write the file itself). macOS only.
+   */
+  pinned?: string[]
+  /** With `execAny`: also what a headless Chromium needs to talk to its own processes (BROWSER_RULES). */
+  browser?: boolean
 }
 
 export type SandboxKind = 'seatbelt' | 'bwrap'
@@ -100,12 +115,35 @@ export const SETUP_MACH_ALLOW = [
   'com.apple.SystemConfiguration.configd',
 ]
 
+/**
+ * What a headless Chromium needs beyond that: the one name its own processes meet under (base/apple/mach_port_rendezvous: the bundle
+ * id, which is this one for a Chromium without a bundle, and the browser's pid), the font service, the two device clients
+ * every window-less process opens, and reading the system's notification page. Nothing that starts or drives another program.
+ */
+export const BROWSER_RULES = [
+  '(allow mach-lookup (global-name "com.apple.fonts") (global-name-regex #"^org\\.chromium\\.Chromium\\.MachPortRendezvousServer\\.[0-9]+$"))',
+  '(allow mach-register (global-name-regex #"^org\\.chromium\\.Chromium\\.MachPortRendezvousServer\\.[0-9]+$"))',
+  '(allow iokit-open (iokit-user-client-class "IOSurfaceRootUserClient") (iokit-user-client-class "RootDomainUserClient"))',
+  '(allow ipc-posix-shm-read* (ipc-posix-name "apple.shm.notification_center"))',
+]
+
+const isPort = (p: unknown): p is number => Number.isInteger(p) && (p as number) > 0 && (p as number) < 65536
+
+/** The rules for `ports`: listen on them and connect to them, TCP, and nothing else. */
+function portRules(ports: readonly number[]): string[] {
+  const good = ports.filter(isPort)
+  if (!good.length) return []
+  const each = (side: 'local' | 'remote') => good.map(p => `(${side} tcp "localhost:${p}")`).join(' ')
+  return [`(allow network-bind ${each('local')})`, `(allow network-inbound ${each('local')})`, `(allow network-outbound ${each('remote')})`]
+}
+
 /** The macOS profile. Later rules win: the deny-read list first, then the places that must stay readable and writable. */
 export function seatbeltProfile(spec: SandboxSpec, exec: ExecAllow): string {
   return [
     '(version 1)', '(allow default)',
     '(deny file-write*)', '(deny network*)',
     ...(Number.isInteger(spec.loopbackPort) && spec.loopbackPort! > 0 && spec.loopbackPort! < 65536 ? [`(allow network-outbound (remote ip "localhost:${spec.loopbackPort}"))`] : []),
+    ...portRules(spec.ports ?? []),
     // A step that may run anything (setup) gets no keychain: the login keychain's folder is closed by the deny-read list, and the
     // services that hand out keychain items are closed here.
     // A step that may run anything (setup) gets no way to have something else act for it: no system services but the few above,
@@ -116,14 +154,21 @@ export function seatbeltProfile(spec: SandboxSpec, exec: ExecAllow): string {
       '(deny user-preference-read user-preference-write)', '(deny lsopen)', '(deny appleevent-send)', '(deny job-creation)',
       '(deny process-info* (target others))', '(deny signal (target others))',
       '(deny iokit-open)', '(deny mach-register)', '(deny ipc-posix-shm*)', '(deny ipc-sysv*)',
+      ...(spec.browser ? BROWSER_RULES : []),
     ] : []),
     ...(spec.execAny ? [] : ['(deny process-exec*)', `(allow process-exec ${[...exec.literals.map(d => `(literal ${q(d)})`), ...exec.subpaths.map(d => `(subpath ${q(d)})`)].join(' ')})`]),
     ...spec.readDeny.map(p => `(deny file-read* (subpath ${q(p)}))`),
+    ...(spec.readAllow ?? []).map(p => `(allow file-read* (subpath ${q(p)}))`),
     // A folder the list hides can hold the job's own folder (the worker's home holds its jobs): git must still be able to see
     // that the folders above its own exist (mkdir, realpath), or it fails. Only the folder itself, never its contents or names.
-    ...ancestorsOf(spec.writeDirs).map(p => `(allow file-read-metadata (literal ${q(p)}))`),
+    ...ancestorsOf([...spec.writeDirs, ...(spec.readAllow ?? [])]).map(p => `(allow file-read-metadata (literal ${q(p)}))`),
     `(allow file-read* file-write* ${spec.writeDirs.map(p => `(subpath ${q(p)})`).join(' ')})`,
     ...(spec.writeDeny ?? []).map(p => `(deny file-write* (subpath ${q(p)}))`),
+    ...(spec.pinned?.length ? [
+      `(deny file-write-unlink ${spec.pinned.map(p => `(literal ${q(p)})`).join(' ')})`,
+      '(deny file-mount file-mount-update file-unmount)',
+      `(deny file-link (require-not (require-any ${spec.writeDirs.map(p => `(subpath ${q(p)})`).join(' ')})))`,
+    ] : []),
     // Writes under /dev: the null and zero devices, its own standard streams and new pseudo-terminals only; never another
     // program's terminal (a bot's tmux pane, the owner's shell), which a step that may run anything may not even open.
     '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper") (literal "/dev/ptmx") (subpath "/dev/fd"))',
@@ -157,7 +202,7 @@ export async function sandboxedCommand(cmd: string[], spec: SandboxSpec): Promis
   // bwrap cuts the whole network (--unshare-all): a loopback port on the host is out of its reach, so a step that needs one is refused, never run looser.
   // A step that may run anything is not run in bwrap yet: the user's D-Bus and other Unix sockets (systemd-run, docker) stay
   // reachable through the shared /run and /tmp, which would be a way out. Refused, never run looser.
-  if ((spec.execAny || spec.loopbackPort) && !setupRunsOn(process.platform)) return { ok: false, error: SETUP_REFUSAL }
+  if ((spec.execAny || spec.loopbackPort || spec.ports?.length) && !setupRunsOn(process.platform)) return { ok: false, error: SETUP_REFUSAL }
   return { ok: true, argv: ['bwrap', ...bwrapArgs(spec), ...cmd], env: { PATH: process.env.PATH } }
 }
 

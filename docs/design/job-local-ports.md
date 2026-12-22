@@ -1,6 +1,22 @@
 # Local ports for jobs: letting a UI build look at its own work
 
-Status: design. Nothing here is built. Security-sensitive: a change that follows it needs a second review.
+Status: on macOS a third way was built instead of the sidecar in (b): **a repo's check**, one command the worker runs with its own
+servers and its own browser, in a sandbox of its own ([WORKERS.md](../WORKERS.md), "A repo's check"; `src/workers/check-phase.ts`).
+The rest is design. Security-sensitive: a change that follows it needs a second review.
+
+## What was measured, and what was built (macOS 26)
+
+- Rules for a port (`local tcp "localhost:P"` to bind and accept, `remote tcp "localhost:P"` to connect) work: inside the pool both
+  work; another port, port 0, this computer's other services (over 127.0.0.1, ::1 and its LAN address) and public addresses are
+  refused with `EPERM`. A rule takes `localhost` or `*` as host, and one port, never a range.
+- **The rule does not hold a listener to loopback.** `0.0.0.0` and the LAN address bind too, and a second computer reached such a
+  listener over the LAN and the tailnet. Narrowing inbound to `(remote ip "localhost:*")` makes the bind itself fail. So rule 3
+  below ("nothing listens beyond loopback") cannot be had from the sandbox, and "loopback only: yes (to prove)" in the table is
+  disproved. What was built watches the listeners and ends the check at the first wide one: a watch, not a wall.
+- wrangler with a Durable Object, a front server and two Chromium pages over a WebSocket ran in such a sandbox, once requests for
+  port 0 were turned into ports of the pool (`src/workers/check-shim.ts`).
+- Why a check and not the sidecar: the browser is in the same sandbox as the servers, so the job's own sandbox and proxy stay as
+  they are, and the check needs no way in from the job.
 
 ## The problem
 
