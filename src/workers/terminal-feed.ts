@@ -88,6 +88,17 @@ export function maskTerminal(raw: string, o: { head: number; tail?: number; secr
   return { text, tail: end, left: Math.max(1, s.length - o.head - tail) }
 }
 
+/**
+ * `maskTerminal` for a text that is not cut here: its size was checked before, or whoever shows it cuts it after. One with no
+ * secret stays exactly as it is, hidden characters too: the owner is warned of those in a proposal (held changes).
+ */
+export const maskWhole = (text: string): string => {
+  const masked = maskTerminal(text, { head: Infinity }).text
+  // The text as it came is looked at too: what a terminal would not show (overwritten after a \r, inside a link's code) is still in it.
+  const none = masked === plainTerminalText(text) && maskPrivateKeys(maskSecrets(text)) === text
+  return none ? text : masked
+}
+
 /** Lines added and removed by an edit: from the patch Claude Code reports, else from the two texts with their common start and end left out. */
 export function editCounts(input: Record<string, unknown>, result: unknown): { add: number; del: number } {
   const r = result && typeof result === 'object' ? (result as Record<string, unknown>) : {}

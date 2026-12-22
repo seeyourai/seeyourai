@@ -33,7 +33,7 @@ import { computerTrustedFor, jobTrustedComputer, onOutsideInput } from './truste
 import { answerHoldsSecret, asksForSecret, SECRET_NOT_SENT, SecretTextError } from './secret-ask.ts'
 import { cloneMail, cloneMailRefusal, endsWithQuestion, MAIL_ONLY_CLONES, openQuestions, parseToolCall, proposalMail, questionMail, settledBy, TOOL_LIMITS, UNANSWERED_NOTE, type ToolResult } from './job-tools.ts'
 import { maskSecrets, secretKinds } from '../lib/core/mask-secrets.ts'
-import { maskTerminal } from './terminal-feed.ts'
+import { maskTerminal, maskWhole } from './terminal-feed.ts'
 import { carriedVerdict, strictestCarried } from './job-verdict.ts'
 import { brainHead, CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, saveChange, teachExpired } from '../brain/brain-changes.ts'
 import { dropChange, quarantineChange } from '../brain/quarantine.ts'
@@ -630,7 +630,7 @@ export function createJobService(o: JobServiceOpts): JobService {
   }
 
   // Masked whole, then cut: these lines are stored and shown.
-  const oneLine = (s: string, max = 600) => { const t = maskSecrets(s).replace(/\s+/g, ' ').trim(); return t.length > max ? `${t.slice(0, max)}…` : t }
+  const oneLine = (s: string, max = 600) => { const t = maskWhole(s).replace(/\s+/g, ' ').trim(); return t.length > max ? `${t.slice(0, max)}…` : t }
 
   /** An answer by mail to the job's plus-address becomes the answer to its oldest open question. Inside serial. */
   const pullMail = async (job: Job): Promise<Job> => {
@@ -881,11 +881,12 @@ export function createJobService(o: JobServiceOpts): JobService {
     let job = job0
     const id = job.id
     const pack = job.pack!
-    await writeLandInputs(o.home, id, packBundlePath(o.home, id), call.title, call.text)
+    const title = maskWhole(call.title)
+    await writeLandInputs(o.home, id, packBundlePath(o.home, id), title, maskWhole(call.text))
     const attempt = (job.land?.attempt ?? 0) + 1
     const before = [job.land?.commit, job.land?.tip].filter(x => x !== undefined)
-    job = { ...job, land: { state: 'running', commit: pack.commit, title: call.title, attempt, file: file.sha256, pid: process.pid, pidStart: startOf(process.pid), at: now() } }
-    job = await addEvent(job, { type: 'note', text: `Landing commit ${pack.commit.slice(0, 12)}, reviewed SHIP: "${oneLine(call.title, 200)}" (try ${attempt} of ${LAND_LIMITS.perJob}, landing file ${file.sha256.slice(0, 12)}).` })
+    job = { ...job, land: { state: 'running', commit: pack.commit, title, attempt, file: file.sha256, pid: process.pid, pidStart: startOf(process.pid), at: now() } }
+    job = await addEvent(job, { type: 'note', text: `Landing commit ${pack.commit.slice(0, 12)}, reviewed SHIP: "${oneLine(title, 200)}" (try ${attempt} of ${LAND_LIMITS.perJob}, landing file ${file.sha256.slice(0, 12)}).` })
     await save(job)
     await toCard(job)
     // Outside the chain: it may take many minutes. It goes on when the job ends, and stops when the job is cancelled.
@@ -1109,7 +1110,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (call.tool === 'ask') {
         const alarm = asksForSecret(call.question)
         const qid = `q${(job.questions?.length ?? 0) + 1}`
-        const q = { id: qid, text: maskSecrets(call.question), askedAt: now(), ...(alarm ? { alarm: true as const } : {}) }
+        const q = { id: qid, text: maskWhole(call.question), askedAt: now(), ...(alarm ? { alarm: true as const } : {}) }
         job = { ...job, questions: [...(job.questions ?? []), q] }
         const text = alarm
           ? `ALARM: job ${job.id} asked for something that looks like a secret (a password, token, key or login). It was NOT sent to the agent and is not answered by itself; only the owner can answer it. Question ${qid}: ${oneLine(call.question, 300)}`
@@ -1133,16 +1134,17 @@ export function createJobService(o: JobServiceOpts): JobService {
         if (waiting.filter(r => r.state !== 'quarantined').length >= CHANGE_LIMITS.queued) return refuse(`the agent already has ${CHANGE_LIMITS.queued} changes waiting: it must accept or decline some first`, 429)
         if (waiting.filter(r => r.source === (job.instance ? `instance:${job.instance}` : `job:${job.id}`)).length >= CHANGE_LIMITS.perJob) return refuse(`this job already has ${CHANGE_LIMITS.perJob} changes waiting: wait for the agent to decide them`, 429)
         const change = newChangeId()
+        const content = maskWhole(call.content)
         // The record first, then the mail that names it: a mail never points at nothing. A mail that fails takes the record back.
         // Its source and worker come from this job's record, never from what the job wrote.
-        const made = makeChange({ id: change, agent: job.agent, kind: call.kind, name: call.name, op: call.op, content: call.content, job, now: now() })
+        const made = makeChange({ id: change, agent: job.agent, kind: call.kind, name: call.name, op: call.op, content, job, now: now() })
         if (made.trust === 'untrusted') {
           // Outside input: kept in the agent's quarantine folder, never queued for accept, never loaded.
           if (all.filter(r => r.state === 'quarantined').length >= CHANGE_LIMITS.quarantined) return refuse(`the agent already has ${CHANGE_LIMITS.quarantined} held changes from outside input: the owner must keep or drop some first`, 429)
           const q = await quarantineChange(made, { home: o.home })
           if (!q.ok) return refuse(q.error, q.status)
         } else await saveChange(o.home, made)
-        try { await o.mail.send({ agent: job.agent, jobId: job.id, ...proposalMail(job, { ...call, change }, made.trust === 'untrusted') }) }
+        try { await o.mail.send({ agent: job.agent, jobId: job.id, ...proposalMail(job, { ...call, content, change }, made.trust === 'untrusted') }) }
         catch (e) {
           if (made.trust === 'untrusted') await dropChange({ ...made, state: 'quarantined' }, { home: o.home, now: now() }).catch(() => {})
           await deleteChange(o.home, job.agent, change); return refuse(`the proposal could not be mailed: ${e instanceof Error ? e.message : String(e)}`, 502) }
@@ -1156,7 +1158,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (call.tool === 'note' || call.tool === 'link') {
         if (call.tool === 'note' && secretKinds(call.text).length) return refuse('the note looks like it holds a secret; it was not written to the card', 422)
         if (call.tool === 'link' && maskSecrets(call.url) !== call.url) return refuse('the link looks like it holds a secret; it was not written to the card', 422)
-        job = await addEvent(job, call.tool === 'note' ? { type: 'note', text: maskSecrets(call.text), ...(call.choices?.length ? { choices: call.choices.map(c => maskSecrets(c)) } : {}) } : { type: 'link', url: call.url, ...(call.label ? { label: maskSecrets(call.label) } : {}) })
+        job = await addEvent(job, call.tool === 'note' ? { type: 'note', text: maskWhole(call.text), ...(call.choices?.length ? { choices: call.choices.map(c => maskWhole(c)) } : {}) } : { type: 'link', url: call.url, ...(call.label ? { label: maskWhole(call.label) } : {}) })
         await save(job)
         wake()
         await toCard(job)
