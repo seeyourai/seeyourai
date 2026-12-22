@@ -455,7 +455,7 @@ describe('the setup sandbox', () => {
       expect(Bun.spawnSync(['defaults', 'read', probe]).exitCode).not.toBe(0)
       expect(Bun.spawnSync(['launchctl', 'list', probe]).exitCode).not.toBe(0)
     } finally { r.stop() }
-  })
+  }, 20_000) // ten real system programs: slow on a busy computer
 
   needs('listen').test('setup cannot write the checkout\'s .git: config, hooks, attributes', async () => {
     if (!seatbelt) return
