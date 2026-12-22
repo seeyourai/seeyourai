@@ -201,6 +201,12 @@ describe('the same for the queue, Run now and job run --card', () => {
 })
 
 describe('a label gives a job no more than its agent could start', () => {
+  test('a queued card run here on the computer\'s trust stays tied to it, so it cannot move here once the trust is gone', async () => {
+    const t = await setup(['repo:example-org/demo-app'], { trusted: true })
+    expect((await t.queue()).ok).toBe(true)
+    expect((await t.jobs.list())[0]).toMatchObject({ worker: LOCAL_WORKER, localOk: 'trusted' })
+  })
+
   test('its job counts as the agent\'s own, not the owner\'s words: what it proposes waits for the owner', async () => {
     const q = await setup(['repo:example-org/demo-app'], { trusted: true })
     expect(await q.queue()).toMatchObject({ ok: true, job: { outside: 'agent' } })

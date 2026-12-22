@@ -16,7 +16,7 @@ import { assets, compiledBinary, launcherOf } from '../lib/core/assets.ts'
 import { join } from 'node:path'
 import { daemonUnit, createDaemonTick, everyMinute, spawnTick, type DaemonTick, createBackgroundWatch, isInstalledCopy, type BackgroundWatch } from '../service/index.ts'
 import { CRON_WAITS, daemonServiceInstalled, installDaemonService, retireTickJob } from '../service/app.ts'
-import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, createLocalJobRunner, createWorkerAutoUpdater, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, loadApprovals, type LocalJobRunner, moveOnRepoRefusal, notePeerPort, OFFICIAL_RELEASE_SOURCE, probeCert, probedEndpoint, RESERVED_WORKER_NAMES, workerAutoUpdateOn, workerEndpoint, workerOfAddress, workerStewardSocket, type WorkerServiceOpts } from '../workers/app.ts'
+import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, createLocalJobRunner, createWorkerAutoUpdater, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, loadApprovals, type LocalJobRunner, moveOnRepoRefusal, moveWaitingJobs, notePeerPort, OFFICIAL_RELEASE_SOURCE, probeCert, probedEndpoint, RESERVED_WORKER_NAMES, workerAutoUpdateOn, workerEndpoint, workerOfAddress, workerStewardSocket, type WorkerServiceOpts } from '../workers/app.ts'
 import { isWorkerPath, workersAt } from '../workers/index.ts'
 import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { botsDirOf } from '../lib/core/declared.ts'
@@ -320,10 +320,17 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   })
   // The Steward's proposals that restart an agent use the same restart as the Restart button; its trash is emptied daily.
   setAgentRestarter(restartAgentDefault({ seeyouraiHome: switchHome, harnessDir: opts.harnessDir ?? assets().root(), givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession }, switchHome))
+  // A job the router placed that still waits goes to a computer with room (workers/job-queue-move.ts). One look at a time.
+  let moveWaiting: (() => Promise<unknown>) | undefined
+  let moving = false
   const jobTimer = setInterval(() => {
     void sweepTrashDaily(switchHome).catch(e => console.error('daemon: trash sweep failed:', e))
     void switchWatch?.tick().catch(e => console.error('daemon: harness switch check failed:', e))
     void jobs.sweepAll().catch(e => console.error('daemon: jobs: sweep failed:', e))
+    if (moveWaiting && !moving) {
+      moving = true
+      void moveWaiting().catch(e => console.error('daemon: jobs: moving waiting jobs failed:', e)).finally(() => { moving = false })
+    }
     void workerCommands.sweep().catch(e => console.error('daemon: worker management: sweep failed:', e))
     void workQueue?.tick()
   }, opts.jobSweepMs ?? 15_000)
@@ -415,6 +422,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     moveElsewhere: async (id, jobKey, body) => (await moveOnRepoRefusal({ botsDir: opts.botsDir ?? botsDirOf(opts.seeyouraiHome!), seeyouraiHome: opts.seeyouraiHome!, jobs, identify: identifyNode, workerCommands, hidden: c => remote.computers.hiddenAs(c) }, id, LOCAL_WORKER, jobKey, body)).moved,
   }) : undefined))
   localRunnerRef = localRunner
+  const readJobSetup = opts.readAiSetup ?? localAiSetupReader({ home: homeOf(opts) })
+  moveWaiting = () => moveWaitingJobs({ ...(opts.botsDir ? { botsDir: opts.botsDir } : {}), ...(opts.seeyouraiHome ? { seeyouraiHome: opts.seeyouraiHome } : {}), jobs, identify: identifyNode, workerCommands, readAiSetup: readJobSetup, ...(localRunner ? { localJobs: localRunner } : {}), hidden: c => remote.computers.hiddenAs(c), ...(opts.workerClock ? { now: opts.workerClock } : {}) })
   workQueue = opts.workQueue ?? localWorkQueue({ botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify: identifyNode, workerCommands, ...(localRunner ? { localRunner } : {}) })
   // Background running (the every-minute job): checked each minute below, repaired if it stopped, shown on Home.
   const backgroundHome = homeOf(opts)

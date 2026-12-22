@@ -41,10 +41,11 @@ import { commandErrorWords } from './worker-command-words.ts'
 import { jobUsageReport } from './job-usage.ts'
 import { isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, publicWorkerCommand } from './worker-commands.ts'
 import type { CloneCaller } from './job-caller.ts'
-import { LOCAL_WORKER, MAX_LOCAL_AT_ONCE, MAX_SHARE_PCT, MIN_SHARE_PCT } from './local-jobs.ts'
+import { LOCAL_WORKER, MAX_LOCAL_AT_ONCE, MAX_SHARE_PCT, MIN_SHARE_PCT, saveLocalJobs } from './local-jobs.ts'
+import type { LocalJobsStatus } from './local-jobs-service.ts'
 import { localShareWords } from '../lib/core/local-worker.ts'
 import {
-  capacityWords, cancelInvite, countLegacyWorkers, loadWorkers, MAX_WORKER_SLOTS, revokeWorker, setWorkerCapacity, WORKER_NAME_RE, workerCapacity, workerSlots,
+  capacityWords, cancelInvite, countLegacyWorkers, loadWorkers, MAX_WORKER_SLOTS, revokeWorker, setWorkerAutoRoute, setWorkerCapacity, WORKER_NAME_RE, workerCapacity, workerSlots,
 } from './worker-tokens.ts'
 import { fetchJobBundle, jobBundlePath } from './job-bundle.ts'
 import { jobOutputPath, servedType, shownKind } from './job-outputs.ts'
@@ -91,6 +92,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
         slots: workerSlots(w),
         capacity: workerCapacity(w),
         capacityText: capacityWords(workerCapacity(w)),
+        autoRoute: w.autoRoute !== false,
         busy: open.filter(j => j.worker === w.name && !j.instance && !j.clone && (j.status === 'claimed' || j.status === 'running')).length,
         connected: cached.connected,
         lastSeen: cached.lastSeen,
@@ -164,6 +166,21 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     if (!kept) return no(`no worker called '${name}'`, 404)
     ;(o.log ?? ((l: string) => console.error(l)))(`daemon: WORKER CAPACITY for '${name}' set by the owner: ${capacityWords(kept)}`)
     return Response.json({ slots: kept.cap, capacity: kept, text: capacityWords(kept) }, nostore)
+  }
+  const ar = /^\/api\/workers\/([^/]+)\/auto-route$/.exec(p)
+  if (ar) {
+    // May jobs nobody placed go to this computer (a worker, or this-computer)? The owner's session only; a job that names it still goes there.
+    if (req.method !== 'POST') return no('POST only', 405)
+    const owner = requireOwnerSession(ctx)
+    if (owner) return owner
+    const name = decodeURIComponent(ar[1]!)
+    if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
+    const on = (await body(req))?.enabled
+    if (typeof on !== 'boolean') return no('send {enabled: true | false}', 400)
+    if (name === LOCAL_WORKER) await saveLocalJobs(homeOf(o), { autoRoute: on })
+    else if (!(await setWorkerAutoRoute(aDir, name, on))) return no(`no worker called '${name}'`, 404)
+    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: AUTOMATIC ROUTING to '${name}' turned ${on ? 'on' : 'off'} by the owner`)
+    return Response.json({ worker: name, autoRoute: on }, nostore)
   }
   const ci = /^\/api\/workers\/([^/]+)\/cancel-invite$/.exec(p)
   if (ci) {
@@ -342,7 +359,8 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
 
   if (p === '/api/local-jobs') {
     if (!o.localJobs) return no('jobs on this computer are not available here', 404)
-    if (req.method === 'GET') return Response.json({ isOwner: isOwnerSession(ctx), worker: LOCAL_WORKER, trusted: await computerTrustedFor(homeOf(o), LOCAL_WORKER), ...(await o.localJobs.status()) }, nostore)
+    const view = (st: LocalJobsStatus) => ({ ...st, autoRoute: st.autoRoute !== false })
+    if (req.method === 'GET') return Response.json({ isOwner: isOwnerSession(ctx), worker: LOCAL_WORKER, trusted: await computerTrustedFor(homeOf(o), LOCAL_WORKER), ...view(await o.localJobs.status()) }, nostore)
     if (req.method !== 'POST') return no('GET or POST', 405)
     // Letting jobs run on this computer is the owner's own hand, never a bot's or a limited device's.
     const owner = await requireOwnerTerminal(req, ctx, o)
@@ -355,7 +373,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     }
     const st = await o.localJobs.configure({ ...(b.enabled !== undefined ? { enabled: b.enabled } : {}), ...(b.memoryPct !== undefined ? { memoryPct: b.memoryPct as number } : {}), ...(b.cpuPct !== undefined ? { cpuPct: b.cpuPct as number } : {}), ...(b.maxAtOnce !== undefined ? { maxAtOnce: b.maxAtOnce as number } : {}) })
     ;(o.log ?? ((l: string) => console.error(l)))(`daemon: LOCAL JOBS ${st.enabled ? `ON (${localShareWords(st)})` : 'OFF'} set by the owner from ${ctx.peerIp ?? 'this computer'}`)
-    return Response.json({ isOwner: true, worker: LOCAL_WORKER, trusted: await computerTrustedFor(homeOf(o), LOCAL_WORKER), ...st }, nostore)
+    return Response.json({ isOwner: true, worker: LOCAL_WORKER, trusted: await computerTrustedFor(homeOf(o), LOCAL_WORKER), ...view(st) }, nostore)
   }
   if (p === '/api/worker-service') {
     if (req.method !== 'GET') return no('GET only', 405)

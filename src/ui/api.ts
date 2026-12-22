@@ -1961,7 +1961,7 @@ export const api = {
   /** Run now on a card: the owner's hand. Moves the card to In Progress and queues its job; where it runs is the card's label or this computer. */
   /** Where a job would run, and why (workers/placement.ts): nothing is made. */
   jobPlacement: (bot: string, card: string, asked: { tier?: string; model?: string }) =>
-    postJSON<{ ok: true; computer: string; local?: boolean; label?: boolean; harness?: string; model?: string | null; tier?: string | null; reason: string } | { ok: false; why: string }>('/api/jobs/placement', { bot, card, ...asked }),
+    postJSON<{ ok: true; computer: string; local?: boolean; label?: boolean; harness?: string; model?: string | null; tier?: string | null; reason: string; autoSkipped?: string[] } | { ok: false; why: string }>('/api/jobs/placement', { bot, card, ...asked }),
   /** Which tool is out of credit on which computer, from the meters already read (GET /api/jobs/credit). */
   jobCredit: () => getJSON<{ tools: { computer: string; local: boolean; harness: string; reason: string }[] }>('/api/jobs/credit'),
   runNow: (bot: string, card: string, shown?: { shownBuild?: JobTerms['builds']; maxBudgetUsd?: number; maxTurns?: number; tier?: string; model?: string; on?: string; runner?: 'claude-code' | 'agent-sdk' }) => postJSON<{ job: Job }>('/api/jobs/run-now', { bot, card, ...shown }),
@@ -1994,6 +1994,8 @@ export const api = {
   setWorkerAutoUpdate: (enabled: boolean) => postJSON<{ enabled: boolean }>('/api/workers/auto-update', { enabled }),
   /** How many jobs a worker runs at once (1 to 10). Changing it is the owner's. */
   setWorkerCapacity: (name: string, patch: Partial<WorkerCapacitySetting>) => postJSON<{ slots: number; capacity: WorkerCapacitySetting; text: string }>(`/api/workers/${encodeURIComponent(name)}/slots`, patch),
+  /** May jobs nobody placed go to this computer (a worker, or `this-computer`)? Changing it is the owner's. */
+  setAutoRoute: (name: string, enabled: boolean) => postJSON<{ worker: string; autoRoute: boolean }>(`/api/workers/${encodeURIComponent(name)}/auto-route`, { enabled }),
   workerRestart: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/restart`, {}),
   /** Take a worker paused by a failed self-check out of its pause; it checks again. */
   workerResume: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/resume`, {}),
@@ -2080,6 +2082,8 @@ export interface LocalJobsState {
   cpuPct: number
   /** At most this many jobs at once (1-16; 16 when not set). */
   maxAtOnce: number
+  /** Do jobs nobody placed run here (absent from an older computer)? */
+  autoRoute?: boolean
   /** How many more could start now; null when the machine could not be read (then one at a time). */
   room: number | null
   /** Why a waiting job has not started, when that is so. */
@@ -2139,6 +2143,8 @@ export interface WorkerInstance {
   /** How it takes jobs: Auto by memory, CPU and free disk up to a cap, or a fixed number (absent from an older computer). */
   capacity?: WorkerCapacitySetting
   capacityText?: string
+  /** Do jobs nobody placed go there (absent from an older computer)? */
+  autoRoute?: boolean
   connected: boolean
   lastSeen: number | null
   info: WorkerInstanceInfo | null

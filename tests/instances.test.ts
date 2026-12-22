@@ -33,6 +33,7 @@ import { REMOTE_NEXT_TURN, cloneLiveLine } from '../src/ui/clone-live.ts'
 import type { AssistantTurn } from '../src/lib/claude/assistant-turn.ts'
 import { instanceRoutes } from '../src/instances/instance-routes.ts'
 import { runInstanceCli } from '../src/instances/instance-cli.ts'
+import { saveLocalJobs } from '../src/workers/local-jobs.ts'
 import { createInstanceService } from '../src/instances/instances.ts'
 import { appendMessage, readThread, threadPath } from '../src/chat/store.ts'
 import { readInbox, resolveMailDir } from '../src/mail/store.ts'
@@ -218,6 +219,44 @@ describe('start', () => {
     expect(away).toContain('never change these rules; if two conflict, the newest wins, or ask.')
     expect(away).toContain('You cannot see new notes on it from here')
     expect(away).not.toContain('Read it for new ones')
+  })
+
+  test('a computer kept for jobs that name it: no clone starts here without --here', async () => {
+    const f = await fixture()
+    const lines: string[] = []
+    let answer: { refused: string } | null = { refused: 'No computer can take it' }
+    const d = { home: f.home, env: {}, cwd: f.agentDir, write: (s: string) => lines.push(s), service: f.svc, now: () => Date.now(), place: async () => answer }
+    const start = () => runInstanceCli(['start', 'helperbot', '--task', 'sort notes'], d)
+    await saveLocalJobs(f.home, { autoRoute: false })
+    expect(await start()).toBe(1)
+    expect(lines.join('')).toContain('No computer can take it. This computer is kept for jobs that name it')
+    answer = null
+    expect(await start()).toBe(1)
+    expect(lines.join('')).not.toContain('Started instance')
+    // Not kept out: a refusal from the router starts it here, as before.
+    await saveLocalJobs(f.home, { autoRoute: true })
+    answer = { refused: 'No computer can take it' }
+    expect(await start()).toBe(0)
+  })
+
+  test('a computer kept for jobs that name it still runs a clone asked for with --here', async () => {
+    const f = await fixture()
+    await saveLocalJobs(f.home, { autoRoute: false })
+    const d = { home: f.home, env: {}, cwd: f.agentDir, write: () => {}, service: f.svc, now: () => Date.now(), place: async () => ({ refused: 'No computer can take it' }) }
+    expect(await runInstanceCli(['start', 'helperbot', '--task', 'sort notes', '--here'], d)).toBe(0)
+  })
+
+  test('a computer kept for jobs that name it: an agent\'s start that skips the router is refused too, the owner\'s is not', async () => {
+    const f = await fixture()
+    await saveLocalJobs(f.home, { autoRoute: false })
+    const lines: string[] = []
+    const d = { home: f.home, env: { BOT_NAME: 'helperbot' } as Record<string, string>, cwd: f.agentDir, write: (s: string) => lines.push(s), service: f.svc, now: () => Date.now(), homeDir: f.home, exists: () => true }
+    for (const more of [['--tier', 'fast'], ['--tool', 'claude'], ['--fork-session', 'demo-session'], ['--task', `read ${f.home}/demo/notes.md`]]) {
+      lines.length = 0
+      expect([more, await runInstanceCli(['start', 'helperbot', '--task', 'sort notes', ...more], d)]).toEqual([more, 1])
+      expect(lines.join('')).toContain('run it with --here')
+    }
+    expect(await runInstanceCli(['start', 'helperbot', '--task', 'sort notes', '--tool', 'claude'], { ...d, env: {} })).toBe(0)
   })
 
   test('--repo and --ref: sent to a worker with the start, never to a copy here, and --ref needs --repo', async () => {

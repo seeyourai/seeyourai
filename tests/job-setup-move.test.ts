@@ -18,7 +18,7 @@ afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, for
 const owner = { access: 'full', via: 'session', signIn: true, scope: 'owner' } as const
 const refusal = { status: 'failed', reason: `setup not run: ${SETUP_REFUSAL}`, result: 'The agent did not start.', exitCode: null }
 
-async function setup(o: { platforms: Record<string, string>; localPlatform?: string }) {
+async function setup(o: { platforms: Record<string, string>; localPlatform?: string; by?: object }) {
   const home = await realpath(await mkdtemp(join(tmpdir(), 'syai-setupmove-')))
   temps.push(home)
   const aDir = authDir(home)
@@ -38,7 +38,7 @@ async function setup(o: { platforms: Record<string, string>; localPlatform?: str
   const feats = { package: true, packageV2: true, tools: true, sdk: true, instance: true, steer: true, web: true }
   /** Start a job (on: named or not), let `worker` claim it, and have it end with the setup refusal. */
   const run = async (start: object, worker: string, body: object = refusal) => {
-    const made = await call('POST', '/api/jobs', { prompt: 'x', repo: 'https://example.com/demo.git', ...start }, owner)
+    const made = await call('POST', '/api/jobs', { prompt: 'x', repo: 'https://example.com/demo.git', ...start }, o.by ?? owner)
     const id = (made.body.job as { id: string }).id
     const got = await jobs.claimNext(worker, 0, 1, feats)
     expect(got?.job.id).toBe(id)
@@ -78,6 +78,17 @@ describe('a setup refusal moves a placed job, once', () => {
     expect(fin.body.status).toBe('failed')
     const j = await t.jobs.get(id)
     expect([j?.status, j?.worker]).toEqual(['failed', 'demo-mac'])
+  })
+
+  test('to this computer only if whoever started it could have run it here', async () => {
+    const platforms = { 'demo-linux': 'linux' }
+    const mine = await setup({ platforms, localPlatform: 'darwin' })
+    const moved = await mine.run({}, 'demo-linux')
+    expect((await mine.jobs.get(moved.id))?.worker).toBe('this-computer')
+    const theirs = await setup({ platforms, localPlatform: 'darwin', by: { access: 'full', via: 'loopback' } })
+    const { id, fin } = await theirs.run({}, 'demo-linux')
+    expect(fin.body.status).toBe('failed')
+    expect((await theirs.jobs.get(id))?.worker).toBe('demo-linux')
   })
 
   test('named with --on: not moved, it fails as before', async () => {

@@ -37,7 +37,7 @@ import { dropChange, quarantineChange } from '../brain/quarantine.ts'
 import { inQuietHours, LAND_UNKNOWN, noticeKind, noticeText, summaryText } from './job-notice.ts'
 import type { BuiltPackage } from '../link/agent-package.ts'
 import { jobManifestOf } from './package-manifest.ts'
-import { claim, dialsOf, finish, finishLate, isFinal, movable, moveJob, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type Step } from './job-store.ts'
+import { claim, dialsOf, finish, finishLate, isFinal, movable, moveJob, requeueJob, waitingMovable, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type LocalOk, type Step } from './job-store.ts'
 import { checkLandingFile, endLandProcess, LAND_LIMITS, landDir, landingFor, landRefusal, landRunnerAlive, landText, runLanding, writeLandInputs, type LandResult, type StartOf } from './job-landing.ts'
 import { processStart } from '../service/index.ts'
 import { noteRepoAccess, repoRefused } from './repo-access.ts'
@@ -108,6 +108,8 @@ export interface JobService {
     model?: string
     tier?: string
     placed?: string
+    /** Whoever started it could have run it on this computer (job-start.ts localOkFor). */
+    localOk?: LocalOk
     asked?: string[]
     startedBy?: string
     startedByOwner?: boolean
@@ -190,6 +192,12 @@ export interface JobService {
    * Only with the job's own key. Returns the moved job, or the reason it was not moved (the caller then ends it as the worker said).
    */
   move(id: string, worker: string, jobKey: string | null, to: { computer: string; placed: string }, note: string): Promise<Step>
+  /**
+   * A job that waits on `from`, never taken by any worker, goes to `to.computer`'s queue (workers/job-queue-move.ts chose it). One step
+   * inside the chain claimNext uses: everything is asked again there, `still` last (why not, or null; it must not call this service).
+   * `to.cap`: the most jobs that computer runs at once (absent for this computer, whose own runner says).
+   */
+  moveWaiting(id: string, from: string, to: { computer: string; cap?: number; placed: string }, note: string, still: (job: Job) => Promise<string | null>): Promise<Step>
   /** The worker could not read the job's repo (workers/repo-access.ts): remembered, once the job's key is checked. */
   repoUnreadable(id: string, worker: string, jobKey: string | null): Promise<boolean>
   /** A job's tool call (workers/job-tools.ts): only with the job's own key, only about that job. */
@@ -1423,6 +1431,26 @@ export function createJobService(o: JobServiceOpts): JobService {
       await save(moved)
       await terminals.reset(id).catch(() => {})
       log(`job ${id}: moved from ${worker} to ${to.computer}: ${note}`)
+      wake()
+      return { ok: true, job: moved }
+    }),
+    moveWaiting: (id, from, to, note, still) => serial(async () => {
+      const no = (error: string): Step => ({ ok: false, error, status: 409 })
+      const job = await read(id)
+      if (!job) return { ok: false, error: 'no such job', status: 404 }
+      const why = waitingMovable(job, from)
+      if (why) return no(why)
+      if (to.computer === from) return no('it is there already')
+      if (!(await enrolledNow()).has(to.computer)) return no(`${to.computer} takes no jobs now`)
+      const there = (await all()).filter(j => j.worker === to.computer && !isFinal(j.status) && !j.clone && !j.instance)
+      if (there.some(j => j.status === 'queued') || (to.cap !== undefined && there.length >= to.cap)) return no(`${to.computer} has no free slot any more`)
+      // This computer's own jobs read no inbox: a message kept for its start would be lost.
+      if (to.computer === LOCAL_WORKER && (await readInbox(id)).length) return no('a message waits for it, and jobs on this computer read none')
+      const changed = await still(job)
+      if (changed) return no(changed)
+      const moved = requeueJob(await addEvent(job, { type: 'progress', text: note }), to.computer, to.placed, now())
+      await save(moved)
+      log(`job ${id}: moved from ${from} to ${to.computer} while it waited: ${note}`)
       wake()
       return { ok: true, job: moved }
     }),

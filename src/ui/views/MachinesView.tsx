@@ -37,6 +37,7 @@ import { OldBuildsRow } from '../components/OldBuildsRow.tsx'
 import { AllowedHostsSection } from '../components/AllowedHostsSection.tsx'
 import { TrustedReposSection } from '../components/TrustedReposSection.tsx'
 import { TrustedComputerSwitch } from '../components/TrustedComputerSwitch.tsx'
+import { AutoRouteSwitch } from '../components/AutoRouteSwitch.tsx'
 import { QuietWatchSwitch } from '../components/QuietWatchSwitch.tsx'
 import { atOnceOf, autoWords, shareOf } from '../local-jobs-words.ts'
 import { Input } from '@/components/ui/input'
@@ -411,6 +412,7 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
             </Button>
           </div>
         )}
+        <AutoRouteSwitch name={worker.name} label={worker.name} on={worker.autoRoute} isOwner={isOwner} onChanged={onChanged} />
         <TrustedComputerSwitch name={worker.name} label={worker.name} isOwner={isOwner} />
         {!isOwner && <div className="tiny faint mt-3" data-testid="worker-update-why">{workerUpdateHiddenReason(isOwner)}</div>}
         {waitWords?.startsWith('Waiting') && (
@@ -586,6 +588,7 @@ export function LocalJobsPanel() {
             </div>
           )}
           {error && <div role="status" className="tiny mt-2 text-err">{error}</div>}
+          {st.enabled && <AutoRouteSwitch name={st.worker} label="this computer" on={st.autoRoute} isOwner={st.isOwner} onChanged={poll.reload} />}
           <TrustedComputerSwitch name={st.worker} label="this computer" isOwner={st.isOwner} onChanged={poll.reload} />
           <div className="mt-3"><RunsList filter={{ worker: st.worker }} hide="computer" title="Runs here" testid="local-runs" /></div>
         </CardContent>

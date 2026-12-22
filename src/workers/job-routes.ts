@@ -32,6 +32,7 @@
 //   programs and a limited device must not grant trust):
 //   POST /api/workers/invite {name} → {link, command, expiresAt}
 //   POST /api/workers/<name>/slots {slots}                  how many jobs a worker runs at once (owner only, 1-10)
+//   POST /api/workers/<name>/auto-route {enabled}            may jobs nobody placed go there; <name> may be this-computer (owner only)
 //   POST /api/workers/<name>/cancel-invite                 POST /api/workers/<name>/revoke
 //   POST /api/workers/<name>/approve {nodeId}              a computer on another person's Tailscale account may join as <name> (workers/worker-approvals.ts)
 //   POST /api/workers/<name>/decline {nodeId}              ...or may not: its request and the invite go

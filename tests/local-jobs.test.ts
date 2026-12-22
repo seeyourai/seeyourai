@@ -125,6 +125,12 @@ async function setup(ollama?: RunDeps['ollama']) {
 }
 
 describe('the setting', () => {
+  test('two settings saved at once both stay', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'syai-localjobs-twice-'))
+    await Promise.all([saveLocalJobs(home, { autoRoute: false }), saveLocalJobs(home, { memoryPct: 50 })])
+    expect(await loadLocalJobs(home)).toMatchObject({ autoRoute: false, memoryPct: 50 })
+  })
+
   test('off by default; Auto at 80/80; saved, clamped; unreadable files mean off; an old count is ignored', async () => {
     const home = await temp('cfg')
     expect(await loadLocalJobs(home)).toEqual({ enabled: false, enabledByOwner: false, memoryPct: 80, cpuPct: 80, maxAtOnce: 16 })

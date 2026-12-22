@@ -15,7 +15,7 @@ import { authDir } from '../src/access/auth-store.ts'
 import { changeBoard, loadBoard } from '../src/board/store.ts'
 import {
   packageView, buildAgentPackage, composeSystemPrompt, WORKER_FILE, JOB_TOOL_NAMES, isSkillFile, redactMcpConfig, sanitizeSkillMd, SkillRefused, describePackage,
-  linkedSlugs, neutraliseImports, PACKAGE_LIMITS, PackageError, packageWords, parseMemoryList, sha256, unlockForRemoval, unpackPackage, type BuiltPackage,
+  jobHeader, linkedSlugs, neutraliseImports, PACKAGE_LIMITS, PackageError, packageWords, parseMemoryList, sha256, unlockForRemoval, unpackPackage, type BuiltPackage,
   type PackageAgent,
 } from '../src/link/agent-package.ts'
 import { GENERATED_HEADER } from '../src/lib/core/agent-files.ts'
@@ -157,6 +157,13 @@ describe('what goes in', () => {
 
 describe('where the job runs, and the whole index', () => {
   const textOf = (b: BuiltPackage, p: string) => readTarGz(b.gz, { maxCompressed: 1 << 20, maxBytes: 1 << 21, maxFiles: 400 }).find(f => f.path === p)!.data.toString('utf8')
+
+  test('a job that may move to another computer is told no computer to run on', () => {
+    const h = jobHeader('helperbot', { worker: 'demo-linux', primary: 'demo-host', now: NOW, mayMove: true })
+    expect(h).toContain('running a one-off job for helperbot, which is on demo-host. Your files')
+    expect(h).not.toContain('demo-linux')
+    expect(jobHeader('helperbot', { worker: 'this-computer', now: NOW, mayMove: true })).toContain('running a one-off job for helperbot. Your files')
+  })
 
   test('the instructions open with a header naming the worker, the agent and the primary', async () => {
     const { agent } = await makeAgent()
