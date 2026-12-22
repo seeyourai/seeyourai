@@ -6,6 +6,7 @@
 // ends at once; a claimed or running one is told on its next heartbeat reply and ends when the
 // worker reports back (or is lost). The files and the waiting are in job-files.ts.
 
+import { JOB_NEEDS, type JobNeed } from './needs.ts'
 import { breakTotal, costParts } from '../plan/cost.ts'
 import { billingOfRunner, cleanTokens } from './job-runner.ts'
 import type { WorkKind } from '../lib/bot/work-kind.ts'
@@ -111,9 +112,8 @@ export interface JobNotice {
 export const JOB_HARNESSES = ['claude', 'antigravity', 'grok', 'codex', 'ollama'] as const
 export type JobHarness = (typeof JOB_HARNESSES)[number]
 
-/** What a job may say it needs of the computer it runs on (`job run --needs`). */
-export const JOB_NEEDS = ['browser'] as const
-export type JobNeed = (typeof JOB_NEEDS)[number]
+export { JOB_NEEDS }
+export type { JobNeed }
 
 export interface Job {
   id: string
@@ -420,6 +420,7 @@ export function claim(job: Job, worker: string, jobKeyHash: string, now: number)
 export function movable(job: Job, worker: string): string | null {
   if (job.worker !== worker) return 'not your job'
   if (job.status !== 'claimed' && job.status !== 'running') return `the job is ${job.status}`
+  if (job.cancelRequested) return 'it was cancelled'
   if (job.moved) return 'it was moved once already'
   if (job.instance || job.clone) return 'an instance or a clone is not moved'
   if (!job.placed || job.asked?.some(a => a.startsWith('host'))) return 'a computer was named for it'

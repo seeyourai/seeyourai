@@ -210,7 +210,7 @@ describe('placement with needs browser', () => {
     expect(needsOf(undefined)).toEqual({ ok: true, needs: [] })
     expect(needsOf('browser')).toEqual({ ok: true, needs: ['browser'] })
     expect(needsOf(['browser', 'Browser'])).toEqual({ ok: true, needs: ['browser'] })
-    expect(needsOf('gpu').ok).toBe(false)
+    expect(needsOf('fax').ok).toBe(false)
     expect(needsOf(3).ok).toBe(false)
   })
 
@@ -223,7 +223,7 @@ describe('placement with needs browser', () => {
     expect([named.status, named.body.reason]).toEqual([409, 'no-placement'])
     expect(String(named.body.error)).toContain('demo-linux does not report a usable browser')
     expect((await t.post('/api/jobs', { on: 'demo-mac', prompt: 'x', needs: 'browser' }, agent)).status).toBe(201)
-    expect((await t.post('/api/jobs', { prompt: 'x', needs: 'gpu' }, agent)).status).toBe(400)
+    expect((await t.post('/api/jobs', { prompt: 'x', needs: 'fax' }, agent)).status).toBe(400)
 
     const none = await routes({ browsers: { 'demo-mac': false } })
     const r = await none.post('/api/jobs', { prompt: 'x', needs: 'browser' }, agent)

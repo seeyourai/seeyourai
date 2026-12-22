@@ -25,7 +25,8 @@ import { trustedForSetup } from './setup-phase.ts'
 import { normalizeJobHarness, repoHarnessRefusal, REPO_HARNESSES, validateJobModel } from './job-command.ts'
 import { parseTier, readAutoMode, resolveTier } from './model-tiers.ts'
 import { placedWords } from './run-record.ts'
-import { HARNESS_NAMES, missingNeed, NEED_FIX, NEED_WORDS, placedNote, type Placement } from './placement.ts'
+import { HARNESS_NAMES, placedNote, type Placement } from './placement.ts'
+import { missingNeeds, NEED_FIX, NEED_WORDS } from './needs.ts'
 import { newJobId, type JobService } from './job-files.ts'
 import { DEFAULT_TIMEOUT_S, JOB_BILLINGS, JOB_HARNESSES, type Job, type JobBilling, type HelperOf, type JobHarness, type JobNeed } from './job-store.ts'
 import { validateRepoRef, validateRepoUrl } from './repo.ts'
@@ -296,8 +297,8 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
   // A computer named outright must still have what the job needs (the placement only ever picks one that has it).
   if (needs.length && !placed) {
     const c = (await placementCandidates(o)).find(x => x.computer === worker)
-    const lack = missingNeed(c ?? {}, needs)
-    if (lack) return no(`${worker === LOCAL_WORKER ? 'this computer' : worker} does not report ${NEED_WORDS[lack]}, and the job needs one, so it was not started: ${NEED_FIX[lack]}, or leave out --on and a computer that has one is picked`, 409, { reason: 'no-placement' })
+    const lack = missingNeeds(c ?? {}, needs)
+    if (lack.length) return no(`${worker === LOCAL_WORKER ? 'this computer' : worker} does not report ${lack.map(n => NEED_WORDS[n]).join(' or ')}, and the job needs it, so it was not started: ${lack.map(n => NEED_FIX[n]).join('; ')}, or leave out --on and a computer that has it is picked`, 409, { reason: 'no-placement' })
   }
   // A job on this computer is a shell here, with the owner's own git credentials: the owner's hand
   // only. A bot on loopback, a no-terminal or limited device are refused (the network alone, sign-in off, is not a session and is refused here too);

@@ -34,6 +34,7 @@ import { jobManifestOf } from './package-manifest.ts'
 import { claim, dialsOf, finish, finishLate, isFinal, movable, moveJob, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type Step } from './job-store.ts'
 import { checkLandingFile, endLandProcess, LAND_LIMITS, landDir, landingFor, landRefusal, landRunnerAlive, landText, runLanding, writeLandInputs, type LandResult, type StartOf } from './job-landing.ts'
 import { processStart } from '../service/index.ts'
+import { noteRepoAccess, repoRefused } from './repo-access.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { digest, randomToken, timingSafeEqual } from '../lib/core/secrets.ts'
 
@@ -174,6 +175,8 @@ export interface JobService {
    * Only with the job's own key. Returns the moved job, or the reason it was not moved (the caller then ends it as the worker said).
    */
   move(id: string, worker: string, jobKey: string | null, to: { computer: string; placed: string }, note: string): Promise<Step>
+  /** The worker could not read the job's repo (workers/repo-access.ts): remembered, once the job's key is checked. */
+  repoUnreadable(id: string, worker: string, jobKey: string | null): Promise<boolean>
   /** A job's tool call (workers/job-tools.ts): only with the job's own key, only about that job. */
   tool(id: string, worker: string, jobKey: string | null, call: unknown): Promise<ToolResult>
   /** The agent or owner answers a question (the oldest open one when none is named). */
@@ -268,6 +271,9 @@ export function createJobService(o: JobServiceOpts): JobService {
   // One change at a time.
   const waiting = new Set<string>()
   let chain: Promise<unknown> = Promise.resolve()
+  /** Best effort: a memory that cannot be written never changes how a job ends. */
+  const noteRepo = (job: Job, readable: boolean): Promise<void> =>
+    noteRepoAccess(o.home, job.worker, job.repo!, readable, now()).catch(e => log(`job ${job.id}: repo access not remembered: ${e instanceof Error ? e.message : String(e)}`))
   const serial = <T>(fn: () => Promise<T>): Promise<T> => {
     const run = chain.then(fn)
     chain = run.catch(() => {})
@@ -1292,8 +1298,15 @@ export function createJobService(o: JobServiceOpts): JobService {
       const step = finish(job, worker, body, now())
       if (!step.ok) { log(`job ${id}: the worker's end report REFUSED: ${step.error}`); return step }
       await save(step.job)
+      if (step.job.repo && (step.job.status === 'done' || repoRefused(body))) await noteRepo(step.job, step.job.status === 'done')
       wake()
       return { ok: true, job: await planNotice(await toCard(step.job)) }
+    }),
+    repoUnreadable: (id, worker, jobKey) => serial(async () => {
+      const job = await read(id)
+      if (!job?.repo || job.worker !== worker || !(await keyOk(job, jobKey))) return false
+      await noteRepo(job, false)
+      return true
     }),
     move: (id, worker, jobKey, to, note) => serial(async () => {
       const job = await read(id)
@@ -1305,7 +1318,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       const moved = moveJob(noted, to.computer, to.placed, now())
       await save(moved)
       await terminals.reset(id).catch(() => {})
-      log(`job ${id}: moved from ${worker} to ${to.computer} (its setup step cannot run there)`)
+      log(`job ${id}: moved from ${worker} to ${to.computer}: ${note}`)
       wake()
       return { ok: true, job: moved }
     }),
