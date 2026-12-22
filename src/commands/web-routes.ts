@@ -2,7 +2,7 @@
 // check when no daemon gate stands in front, device approval, then each area's
 // routes in turn (the *-routes.ts files). The daemon serves it (daemon.ts).
 
-import { planLeft } from '../plan/index.ts'
+import { findHarnessBin } from '../harness/index.ts'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { assets } from '../lib/core/assets.ts'
@@ -20,8 +20,8 @@ import { type RosterOpts, botRefs, resolveBotRef, shortcutTarget } from '../agen
 import type { RemotePeer, RemoteServices, RemoteServicesOpts } from '../computers/index.ts'
 import { botNames, dashboardSpeech, speechRoutes, voiceRoutes, type SpeechDeps, type SpeechSetup } from '../voice/app.ts'
 import { createVoiceService, type VoiceService } from '../voice/index.ts'
-import { aiSetupRoutes } from '../ai-setup/app.ts'
-import { localAiSetupReader } from '../ai-setup/index.ts'
+import { aiSetupRoutes, claudeAccountRoutes } from '../ai-setup/app.ts'
+import { chosenWeekUsed, localAiSetupReader } from '../ai-setup/index.ts'
 import type { AiSetup } from '../ai-setup/view.ts'
 import { computerInsightsRoutes } from '../insights/app.ts'
 import { createInsightsCache, measureUsage, type InsightsCache } from '../insights/index.ts'
@@ -63,7 +63,7 @@ import { releaseNotesRoutes, type ReleaseNotesDeps } from './release-notes-route
 import { queueRoutes } from './queue-routes.ts'
 import { createWorkQueue, type WorkQueue } from './work-queue.ts'
 import {
-  copyHooks, createJobService, createWorkerCommandService, createWorkerStewards, jobNotifier, type JobRouteOpts, jobRoutes, loadLocalJobs, type LocalJobRunner, startQueuedJob, type WorkerCommandService,
+  claudeAccountUsers, copyHooks, createJobService, createWorkerCommandService, createWorkerStewards, jobNotifier, type JobRouteOpts, jobRoutes, loadLocalJobs, type LocalJobRunner, startQueuedJob, type WorkerCommandService,
   type WorkerEndpoint, type WorkerServiceControl, type WorkerStewards, withWorkerStewards, workerStewardChat,
 } from '../workers/app.ts'
 import { createJobMail, type JobService, readOwnerLimits } from '../workers/index.ts'
@@ -211,6 +211,9 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   const speech = opts.speechSetup ?? dashboardSpeech(voice, opts.speech)
   const remote = opts.remote ?? createRemoteServices(opts)
   const readAiSetup = opts.readAiSetup ?? localAiSetupReader({ home: homeOf(opts) })
+  // An always-on agent runs on this computer's first Claude account: what its page checks before a switch is about that one.
+  const readFirstSetup = opts.readAiSetup ?? localAiSetupReader({ home: homeOf(opts), claude: 'first' })
+  const accountRoutes = claudeAccountRoutes({ home: homeOf(opts), users: () => claudeAccountUsers(homeOf(opts)) })
   const insights = localComputerInsights(opts)
   const roster = botNames(opts)
   const feed = opts.chatFeed ?? localChatFeed(opts)
@@ -348,6 +351,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     // Then each area in turn. Each answers only its own paths and passes on the rest.
     return (
       (await aiSetupRoutes(req, url, ctx, { read: readAiSetup, computers: remote.computers, fetch: opts.remoteFetch })) ??
+      (await accountRoutes(req, url, ctx, {})) ??
       (await computerInsightsRoutes(req, url, ctx, { cache: insights, home: homeOf(opts), computers: remote.computers, fetch: opts.remoteFetch })) ??
       (await insightRoutes(req, url, ctx, { ...opts, remote, withStewards: bots => withWorkerStewards(bots, ctx, stewards) })) ??
       (await historyRoutes(req, url, ctx, opts)) ??
@@ -367,7 +371,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await notifyRoutes(req, url, ctx, { feed, settings: { home: homeOf(opts), bots: async () => (await botRefs(knownBots(opts))).map(r => r.name) } })) ??
       (await pushRoutes(req, url, ctx, { push, handleOf: r => accessIn(aDir).sessionHandleOf(r) })) ??
       (await botAdminRoutes(req, url, ctx, {
-        seeyouraiHome: homeOf(opts), harnessDir, givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession, deps: { readAiSetup, ...opts.botAdmin }, onSignedIn: opts.onSignedIn,
+        seeyouraiHome: homeOf(opts), harnessDir, givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession, deps: { readAiSetup: readFirstSetup, ...opts.botAdmin }, onSignedIn: opts.onSignedIn,
       })) ??
       (await avatarRoutes(req, url, ctx, { ...opts, remote })) ??
       (await aboutRoutes(req, url, ctx, opts)) ??
@@ -434,7 +438,8 @@ export function localWorkQueue(o: { botsDir?: string; seeyouraiHome?: string; jo
     botDir: async bot => (await resolveBotRef(bot, knownBots(o)))?.dir ?? null,
     decl,
     start: (bot, card, grant) => startQueuedJob(route, bot, card, grant),
-    plan: async () => { const r = await planLeft.claude({ ttlMs: 300_000, home }); return r.ok ? r.sevenDay.pct : null },
+    // The account its jobs here run on, asked each time: the owner may choose another one in the middle of a run.
+    plan: () => chosenWeekUsed({ home, env: process.env, claude: () => findHarnessBin('claude', process.env.PATH), now: Date.now }),
     notify: (bot, text) => notifier.tell(bot, text),
     ownerLimits: () => readOwnerLimits(home),
     access: run => (run.access ? queueAccessRefusal(o.seeyouraiHome, run.access) : Promise.resolve('no record of what the start had')),

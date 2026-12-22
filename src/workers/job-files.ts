@@ -180,7 +180,7 @@ export interface JobService {
    * The worker's end. A job ended only by a lost connection (`job.lost`) takes it once more, late, from the same enrollment with the
    * same key within LATE_DELIVERY_MS (`enrollment`: the caller's token hash; without it nothing late is taken). So do putBundle and putFile.
    */
-  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; resultCut?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown }, enrollment?: string): Promise<Step>
+  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; resultCut?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; claudeAccount?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown }, enrollment?: string): Promise<Step>
   /**
    * The worker refused the job's setup step and the router found it another computer: the job is queued there, once (job-store.ts movable).
    * Only with the job's own key. Returns the moved job, or the reason it was not moved (the caller then ends it as the worker said).

@@ -17,6 +17,8 @@ export function commandErrorWords(error: string | undefined, worker: string): st
     case 'downgrade_refused': return `${worker} refused: that release is older than the one it runs`
     case 'foreign_release_source': return `${worker} refused: it updates only from the official releases, and this computer got its version elsewhere`
     case 'command_cancelled': return `withdrawn before ${worker} took it`
+    case 'claude_account_unknown': return `${worker} does not have that Claude account any more, or its folder is missing`
+    case 'claude_account_signed_out': return `that Claude account is not signed in on ${worker}: sign it in there first`
     case 'command_failed': return `the command failed on ${worker}`
     default: return error ?? `the command failed on ${worker}`
   }
@@ -25,5 +27,5 @@ export function commandErrorWords(error: string | undefined, worker: string): st
 /** What the Update / Restart button says while the owner waits: the worker is not there yet, or it is working on it. */
 export function commandWaitWords(kind: string, status: string, connected: boolean | undefined, worker: string): string {
   if (status === 'queued' && connected === false) return `Waiting for ${worker} to connect…`
-  return kind === 'update' ? 'Updating…' : kind === 'restart' ? 'Restarting…' : kind === 'resume' ? 'Resuming…' : kind === 'inspect' ? 'Inspecting…' : 'Working…'
+  return kind === 'update' ? 'Updating…' : kind === 'restart' ? 'Restarting…' : kind === 'resume' ? 'Resuming…' : kind === 'inspect' ? 'Inspecting…' : kind === 'claude-account' ? 'Switching…' : 'Working…'
 }

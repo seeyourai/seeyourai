@@ -1,5 +1,5 @@
 import { maskAccount } from './accounts.ts'
-import { AI_TOOLS, type AiSetup } from './types.ts'
+import { AI_TOOLS, type AiSetup, type ClaudeAccountView } from './types.ts'
 
 /**
  * The same setup as anyone below an Owner session sees it, and as it leaves this computer for a
@@ -86,4 +86,20 @@ export function parseAiSetup(value: unknown): AiSetup | null {
   const tools = s.tools.map(parseTool)
   if (tools.some(t => t === null) || new Set(tools.map(t => t!.id)).size !== AI_TOOLS.length) return null
   return { computer: s.computer, readAt: s.readAt, tools } as unknown as AiSetup
+}
+
+/** Another computer's report of its Claude accounts, or null when it is not one. Only the known fields are kept. */
+export function parseClaudeAccounts(value: unknown): ClaudeAccountView[] | null {
+  const raw = list(value, 16)
+  if (!raw?.length) return null
+  const out: ClaudeAccountView[] = []
+  for (const v of raw) {
+    const a = obj(v)
+    if (!a || !text(a.id, 1, 32) || !/^[a-z0-9-]+$/.test(a.id) || !text(a.name, 1, 24) || typeof a.first !== 'boolean' || typeof a.primary !== 'boolean') return null
+    if ((a.signedIn !== null && typeof a.signedIn !== 'boolean') || !textOrNull(a.plan)) return null
+    const windows = a.usage === null ? null : list(a.usage, 32)?.map(parseWindow)
+    if (windows === undefined || windows?.some(w => w === null)) return null
+    out.push({ id: a.id, name: a.name, first: a.first, primary: a.primary, signedIn: a.signedIn, plan: a.plan, usage: windows as ClaudeAccountView['usage'] })
+  }
+  return new Set(out.map(a => a.id)).size === out.length && out.filter(a => a.primary).length === 1 ? out : null
 }

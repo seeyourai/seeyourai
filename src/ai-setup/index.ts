@@ -4,9 +4,10 @@
 //   parseAiSetup(json)                             another computer's answer, or null when it is not one
 //   await readAuth({ botDir, botCmd })             how one agent pays: a plan, an API key, a provider
 //   authOutageTold(ctx)                            its sign-in failed, and its owner knows
+//   primaryAccount(home), claudeEnvFor(a, env)     the Claude account new work here uses, and the environment that runs on it
 //   await listModels('http://localhost:11434')     what an Ollama has installed
 //
-// Other doors: ./view.ts (words for the dashboard page, and how to sign in; pure), ./validate.ts (only parseAiSetup and withoutAccounts, for
+// Other doors: ./view.ts (words for the dashboard page, and how to sign in; pure), ./validate.ts (only the checks of another computer's report, for
 // code that must stay light) and ./app.ts (signing in, getting a local model and
 // the routes, for the program that puts the pieces together). What a program can do once it runs is the harness piece.
 
@@ -14,8 +15,11 @@ export { maskAccount } from './accounts.ts'
 export { type AuthState, authWatchEnabled, statusFromTurn } from './answering.ts'
 export { authOutageTold, readAuthState } from './auth-state.ts'
 export { readAuth } from './auth-read.ts'
+export { sessionPlanLeft } from './claude-account-meter.ts'
+export { type AccountStatusOpts, chooseClaudeAccount, chosenWeekUsed, claudeAccountDetails, claudeAccountOnPlan, claudeAccountViews } from './claude-account-status.ts'
+export { checkAccountFolder, type ClaudeAccount, ClaudeAccountError, claudeAccounts, claudeAccountsRoot, claudeEnvFor, primaryAccount } from './claude-accounts.ts'
 export { CREDIT_READING_MAX_AGE_MS, lowCreditReason, outOfCreditWindows } from './credit.ts'
 export { AI_TOOL_BINS, localAiSetupReader } from './local.ts'
 export { listModels, listProviderModels, MIN_CONTEXT, type ModelList, type OllamaModel } from './ollama-models.ts'
 export { signedInEmail } from './signed-in.ts'
-export { parseAiSetup, withoutAccounts } from './validate.ts'
+export { parseAiSetup, parseClaudeAccounts, withoutAccounts } from './validate.ts'

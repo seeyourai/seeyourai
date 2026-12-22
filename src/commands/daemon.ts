@@ -313,7 +313,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const switchWatch: SwitchWatch | null = opts.switchWatch === false ? null : createSwitchWatch({
     ...realSwitchWatchDeps({
       home: switchHome, botsDir: opts.botsDir, harnessDir: opts.harnessDir ?? assets().root(),
-      readAiSetup: localAiSetupReader({ home: switchHome }),
+      readAiSetup: localAiSetupReader({ home: switchHome, claude: 'first' }),
       restart: restartAgentDefault({ seeyouraiHome: switchHome, harnessDir: opts.harnessDir ?? assets().root(), givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession }, switchHome),
     }),
     ...(opts.switchWatch ?? {}),

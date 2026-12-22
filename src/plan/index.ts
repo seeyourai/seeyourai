@@ -76,5 +76,5 @@ export function planMeterAt(home: string): PlanMeter {
 export const costsToSend = bucketsToSend
 export type { CostBuckets }
 export type { CapacityBot } from './capacity.ts'
-export type { PlanLimits } from './limits.ts'
+export type { PlanLimits, PlanLimitsResult } from './limits.ts'
 export type { ProviderLimitsOpts } from './provider-limits.ts'

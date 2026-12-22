@@ -15,6 +15,7 @@ import { runsOf } from '../run-rows.ts'
 import { LOCAL_WORKER } from '../../lib/core/local-worker.ts'
 import { withThisComputer } from '../computer-overview.ts'
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
+import { ClaudeAccounts, WorkerClaudeAccounts } from '../components/ClaudeAccounts.tsx'
 import { JobDetail } from '../components/JobDetail.tsx'
 import { Link } from '../components/bot-parts.tsx'
 import { Section, SectionStack } from '../components/Section.tsx'
@@ -113,6 +114,8 @@ export function ComputerPage({ name }: { name: string }) {
           ) : ref.worker ? (
             <WorkerCard here worker={ref.worker} isOwner={isOwner} newest={newest} onChanged={workers.reload} />
           ) : null)}
+          {ref.self && section === 'computer' && <ClaudeAccounts />}
+          {!ref.self && ref.worker && <WorkerClaudeAccounts worker={ref.worker} isOwner={isOwner} onChanged={workers.reload} />}
           {section === 'computer' && <DashboardLine offer={dashboardOffer(ref, peerList)} />}
           {ref.self && section === 'jobs' && <LocalJobsPanel />}
           {ref.self && (section === 'jobs' || section === 'settings') && <ThisComputerPanels isOwner={isOwner} part={section} />}

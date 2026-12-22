@@ -338,6 +338,8 @@ export function privatePlaces(o: { jobDir: string; userHome: string; seeyouraiHo
     join(o.userHome, '.seeyourai'),
     join(o.userHome, '.ssh'),
     join(o.userHome, '.claude'),
+    // Claude Code's own state beside it (who is signed in, every folder it was used in).
+    join(o.userHome, '.claude.json'),
     join(o.userHome, '.config'),
     join(o.userHome, '.aws'),
     join(o.userHome, '.gnupg'),

@@ -2,6 +2,7 @@
 // agent's Claude still answers, and the routes.
 
 export { authHealthCheck } from './answering-check.ts'
+export { claudeAccountRoutes } from './claude-account-routes.ts'
 export { type AuthStatus, ClaudeLogin, signInEnv } from './claude-login.ts'
 export { DEFAULT_MODEL, memoryNotes, OLLAMA_DOWNLOAD, type OllamaDeps, ollamaNow, OllamaPull, prepareModel, sameModel } from './ollama-setup.ts'
 export { aiSetupRoutes } from './routes.ts'

@@ -9,14 +9,14 @@ import { join } from 'node:path'
 import { loadWorkers, WORKER_NAME_RE } from './worker-tokens.ts'
 import { inspectRefusal, parseWorkerInspect } from './worker-inspect.ts'
 
-export type WorkerCommandKind = 'info' | 'update' | 'restart' | 'agent' | 'resume' | 'inspect'
+export type WorkerCommandKind = 'info' | 'update' | 'restart' | 'agent' | 'resume' | 'inspect' | 'claude-account'
 
 /**
  * The commands a worker says it knows beyond the first set (info, update, restart, agent, resume), in its info
  * report. The primary sends one of these only to a worker that listed it: an older worker would not
  * read the offer at all, so it is told to update instead of left waiting.
  */
-export const WORKER_EXTRA_COMMANDS = ['inspect'] as const
+export const WORKER_EXTRA_COMMANDS = ['inspect', 'claude-account'] as const
 export type WorkerCommandStatus = 'queued' | 'running' | 'done' | 'failed'
 
 export interface WorkerAgentInfo {
@@ -32,6 +32,8 @@ export interface WorkerInfo {
   disk: { totalBytes: number; freeBytes: number } | null
   harnesses: WorkerHarnessInfo
   aiSetup?: AiSetup
+  /** Its Claude accounts, by name, with no email; absent from an older worker. */
+  claudeAccounts?: ClaudeAccountView[]
   agents: WorkerAgentInfo[]
   uptimeSec: number
   collectedAt: number
@@ -72,7 +74,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     const { totalBytes, freeBytes } = record(v)
     return number(totalBytes) && number(freeBytes) ? { totalBytes, freeBytes } : null
   }
-  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, agents, uptimeSec, collectedAt, selfCheck, commands, browser, gpu, jobsApiKey, memoryAvailableBytes, load1, cpuBusy } = record(value)
+  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, claudeAccounts, agents, uptimeSec, collectedAt, selfCheck, commands, browser, gpu, jobsApiKey, memoryAvailableBytes, load1, cpuBusy } = record(value)
   const { platform, release, arch } = record(os)
   const mem = bytes(memory)
   const storage = bytes(disk)
@@ -83,6 +85,8 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
       typeof codex !== 'boolean' || typeof ollama !== 'boolean' || !Array.isArray(agents)) return null
   const setup = aiSetup === undefined ? undefined : parseAiSetup(aiSetup)
   if (setup === null) return null
+  // Lenient: a list that is not one is left out, and the worker is then shown as before there were accounts.
+  const accounts = claudeAccounts === undefined ? null : parseClaudeAccounts(claudeAccounts)
   const agentInfo: WorkerAgentInfo[] = []
   for (const agent of agents) {
     const { name, status } = record(agent)
@@ -98,7 +102,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
   const known = Array.isArray(commands) && commands.length <= 32 && commands.every(c => typeof c === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(c))
     ? commands as string[] : undefined
   return { version, os: { platform, release, arch }, cpuCores, memory: mem, disk: storage,
-    harnesses: { claude, antigravity, grok, codex, ollama }, ...(setup ? { aiSetup: setup } : {}), agents: agentInfo, uptimeSec, collectedAt, ...(check ? { selfCheck: check } : {}),
+    harnesses: { claude, antigravity, grok, codex, ollama }, ...(setup ? { aiSetup: setup } : {}), ...(accounts ? { claudeAccounts: accounts } : {}), agents: agentInfo, uptimeSec, collectedAt, ...(check ? { selfCheck: check } : {}),
     ...(known ? { commands: known } : {}), ...(typeof browser === 'boolean' ? { browser } : {}), ...(typeof gpu === 'boolean' ? { gpu } : {}),
     ...(jobsApiKey === true ? { jobsApiKey } : {}),
     ...(number(memoryAvailableBytes) ? { memoryAvailableBytes } : {}), ...(number(load1) ? { load1 } : {}),
@@ -115,6 +119,8 @@ export type WorkerCommandSpec =
   | { kind: 'agent'; agent: string; action: 'start' | 'stop' }
   /** Read-only health (worker-inspect.ts). No arguments: the worker answers with a fixed set of facts. */
   | { kind: 'inspect' }
+  /** Which of its Claude accounts new work there uses (ai-setup/claude-accounts.ts), by the id the worker reported. */
+  | { kind: 'claude-account'; account: string }
 
 export interface WorkerCommand {
   id: string
@@ -123,6 +129,8 @@ export interface WorkerCommand {
   kind: WorkerCommandKind
   agent?: string
   action?: 'start' | 'stop'
+  /** The Claude account to use first. */
+  account?: string
   /** An update to this exact release (worker auto-update), from this release source. */
   version?: string
   source?: string
@@ -146,8 +154,8 @@ export const WORKER_CMD_ID_RE = /^c-[a-f0-9]{10}$/
 export const COMMAND_NONCE_RE = /^[a-f0-9]{32}$/
 export { COMMAND_TIMEOUT_MS, commandErrorWords } from './worker-command-words.ts'
 import { COMMAND_TIMEOUT_MS } from './worker-command-words.ts'
-import { parseAiSetup } from '../ai-setup/validate.ts'
-import type { AiSetup, WorkerHarnessInfo } from '../ai-setup/view.ts'
+import { parseAiSetup, parseClaudeAccounts } from '../ai-setup/validate.ts'
+import type { AiSetup, ClaudeAccountView, WorkerHarnessInfo } from '../ai-setup/view.ts'
 import { BOT_NAME_RE } from '../agents/view.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 
@@ -169,8 +177,9 @@ export async function readSeen(home: string): Promise<Record<string, number>> {
 export const commandAuditPath = (home: string): string => join(commandsDir(home), 'audit.log')
 export const newCommandId = (): string => `c-${randomBytes(5).toString('hex')}`
 
-export function describeCommand(c: Pick<WorkerCommand, 'kind' | 'agent' | 'action' | 'version'>): string {
+export function describeCommand(c: Pick<WorkerCommand, 'kind' | 'agent' | 'action' | 'version' | 'account'>): string {
   if (c.kind === 'agent') return `agent ${c.action ?? ''} ${c.agent ?? ''}`.trim()
+  if (c.kind === 'claude-account') return `claude-account ${c.account ?? ''}`.trim()
   if (c.kind === 'update' && c.version) return `update to v${c.version}`
   return c.kind
 }
@@ -180,13 +189,22 @@ export const RELEASE_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/
 /** The release source a worker updates from: always the official releases (worker-maintenance.ts drops any mirror). */
 export const OFFICIAL_RELEASE_SOURCE = 'official'
 
+const CLAUDE_ACCOUNT_ID_RE = /^(?:first|a-[0-9a-f]{8})$/
+
+/** Why the primary will not send `claude-account` to a worker, from what it last reported; null = it may. */
+function accountRefusal(worker: string, info: Pick<WorkerInfo, 'version' | 'commands'> | null): string | null {
+  if (!info) return `${worker} has not reported to this computer yet, so its Claude account cannot be changed from here`
+  return info.commands?.includes('claude-account') ? null
+    : `${worker} is on an older release (v${info.version}) that holds one Claude account. Update it first: seeyourai worker update ${worker}`
+}
+
 export function isCommandFinal(s: WorkerCommandStatus): boolean {
   return s === 'done' || s === 'failed'
 }
 
 export type WorkerCommandClaim = { id: string } & WorkerCommandSpec
 export const WORKER_BUSY = 'busy, a job is running'
-const commandErrors = ['command_failed', 'invalid_info', 'worker_revoked', 'command_timed_out', 'worker_not_connected', 'authorization_failed', 'worker_paused', WORKER_BUSY, 'downgrade_refused', 'foreign_release_source', 'command_cancelled'] as const
+const commandErrors = ['command_failed', 'invalid_info', 'worker_revoked', 'command_timed_out', 'worker_not_connected', 'authorization_failed', 'worker_paused', WORKER_BUSY, 'downgrade_refused', 'foreign_release_source', 'command_cancelled', 'claude_account_unknown', 'claude_account_signed_out'] as const
 export type WorkerCommandError = typeof commandErrors[number]
 
 export function workerCommandError(value: unknown): WorkerCommandError {
@@ -201,6 +219,10 @@ export function parseCommandSpec(value: unknown): WorkerCommandSpec | null {
       ? { kind, agent, action } : null
   }
   if (agent !== undefined || action !== undefined) return null
+  if (kind === 'claude-account') {
+    const { account } = value as Record<string, unknown>
+    return typeof account === 'string' && CLAUDE_ACCOUNT_ID_RE.test(account) ? { kind, account } : null
+  }
   if (kind === 'update') {
     const { version, source } = value as Record<string, unknown>
     if (version === undefined) return source === undefined ? { kind } : null
@@ -220,7 +242,7 @@ export function parseCommandClaim(value: unknown): WorkerCommandClaim | null {
 
 export function commandProof(enrollment: string, nonce: string, claim: WorkerCommandClaim, deliveryNonce: string): string {
   return createHmac('sha256', enrollment).update(JSON.stringify(['worker-command-v2', nonce, deliveryNonce, claim.id, claim.kind,
-    claim.kind === 'agent' ? [claim.agent, claim.action] : claim.kind === 'update' && claim.version ? [claim.version, claim.source ?? ''] : []])).digest('base64url')
+    claim.kind === 'agent' ? [claim.agent, claim.action] : claim.kind === 'claude-account' ? [claim.account] : claim.kind === 'update' && claim.version ? [claim.version, claim.source ?? ''] : []])).digest('base64url')
 }
 
 export function publicWorkerCommand({ enrollment: _, deliveryNonce: _nonce, ...command }: WorkerCommand): Omit<WorkerCommand, 'enrollment' | 'deliveryNonce'> {
@@ -355,8 +377,8 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
       if (!spec) return { ok: false, error: 'invalid worker command', status: 400 }
       const enrolled = (await loadWorkers(o.authDirPath)).workers.find(w => w.name === worker)
       if (!enrolled) return { ok: false, error: `no worker called '${worker}' (seeyourai worker list)`, status: 404 }
-      if (spec.kind === 'inspect') {
-        const refused = inspectRefusal(worker, (await loadCachedInfo(worker, enrolled.tokenHash))?.info ?? null)
+      if (spec.kind === 'inspect' || spec.kind === 'claude-account') {
+        const refused = (spec.kind === 'inspect' ? inspectRefusal : accountRefusal)(worker, (await loadCachedInfo(worker, enrolled.tokenHash))?.info ?? null)
         if (refused) return { ok: false, error: refused, status: 409 }
       }
       let id = newCommandId()
@@ -398,6 +420,7 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
       const c = read(claim.id)
       if (!c || c.worker !== worker || c.enrollment !== enrollment || c.deliveryNonce !== deliveryNonce ||
           c.kind !== claim.kind || (claim.kind === 'agent' && (c.agent !== claim.agent || c.action !== claim.action)) ||
+          (claim.kind === 'claude-account' && c.account !== claim.account) ||
           // A pinned update must come back as sent. An older worker reads no version and takes the newest official release.
           (claim.kind === 'update' && claim.version !== undefined && (c.version !== claim.version || c.source !== claim.source)) ||
           isCommandFinal(c.status) || now() - (c.startedAt ?? c.createdAt) >= COMMAND_TIMEOUT_MS ||

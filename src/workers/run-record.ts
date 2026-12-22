@@ -60,6 +60,8 @@ export interface RunRecordJob {
   agent?: string
   runner?: JobRunner
   billing?: JobBilling
+  /** The Claude account it ran on, on a computer that has more than one. */
+  claudeAccount?: string
   /** What the runner reported it cost, in US dollars; absent = not known. */
   costUsd?: number
   /** What its tokens would cost at list price, worked out when the runner gave tokens and a model but no cost. Kept apart from costUsd, which is only ever what the runner said. */
@@ -134,7 +136,7 @@ export const RUNNER_NAMES: Record<string, string> = {
 export const BILLING_NAMES: Record<string, string> = { plan: 'plan', 'api-key': 'API key' }
 
 /** Which harness ran and what paid for it: "Claude Agent SDK · API key · $0.42" or "Claude Code · plan". */
-export function harnessBillingLabel(j: Pick<RunRecordJob, 'runner' | 'harness' | 'billing' | 'costUsd'>): string {
+export function harnessBillingLabel(j: Pick<RunRecordJob, 'runner' | 'harness' | 'billing' | 'costUsd' | 'claudeAccount'>): string {
   const runner = j.runner ?? runnerOf(j.harness)
   const name = (runner && RUNNER_NAMES[runner]) || 'unknown harness'
   const billing = j.billing ?? (runner === 'agent-sdk' ? 'api-key' : undefined)
@@ -143,7 +145,7 @@ export function harnessBillingLabel(j: Pick<RunRecordJob, 'runner' | 'harness' |
     : billing
       ? BILLING_NAMES[billing]!
       : 'billing unknown'
-  const parts = [name, paid]
+  const parts = [name, paid, ...(j.claudeAccount ? [`account ${j.claudeAccount}`] : [])]
   if (billing === 'api-key' && typeof j.costUsd === 'number') parts.push(`$${j.costUsd.toFixed(2)}`)
   return parts.join(' · ')
 }

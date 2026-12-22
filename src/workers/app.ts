@@ -3,6 +3,7 @@
 // together imports this file (tests/layers.test.ts); everyone else uses index.ts.
 
 export { copyHooks } from './job-helper-start.ts'
+export { claudeAccountUsers } from './claude-account-users.ts'
 export { probeJobBrowser } from './browser-preflight.ts'
 export { BUNDLE_MAX_BYTES } from './job-bundle.ts'
 export { notePeerPort } from './job-caller.ts'

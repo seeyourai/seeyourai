@@ -21,6 +21,7 @@ const EXPANDS: Record<string, string[]> = {
 const OWNER_ONLY: Record<string, string> = {
   // Reads that carry what a lower level cannot see today.
   'GET /api/about-you': 'the owner\'s own profile, personal',
+  'GET /api/claude-accounts': 'the Claude accounts of this computer, their plans and what is left; the route asks for Full',
   'GET /api/brain-changes': 'the agent\'s change queue; the route lets only the owner or the agent itself read it',
   'GET /api/brain-changes/c-0123abcd': 'one change with its full memory text',
   'GET /api/brain-changes/review': 'Memory & learning: learned and waiting memory text; the route is the owner\'s',
@@ -46,6 +47,12 @@ const OWNER_ONLY: Record<string, string> = {
   'POST /api/brain-changes/c-0123abcd/generalize': 'asks the Steward to rewrite a learned line',
   'POST /api/brain-changes/c-0123abcd/generalize-revise': 'asks the Steward again',
   'POST /api/capacity/plan': 'asks every provider for its plan now',
+  'POST /api/claude-accounts': 'adds a Claude account; like every call under it, the route asks for the owner\'s signed-in session',
+  'POST /api/claude-accounts/helperbot/use': 'which account pays for new jobs and clones',
+  'POST /api/claude-accounts/helperbot/remove': 'takes an account off the list',
+  'POST /api/claude-accounts/helperbot/login': 'starts a Claude sign-in',
+  'POST /api/claude-accounts/helperbot/login/code': 'the code of a Claude sign-in',
+  'POST /api/claude-accounts/helperbot/login/cancel': 'ends a Claude sign-in',
   'POST /api/exposure/review': 'asks the Steward for a review',
   'POST /api/gap-notice/dismiss': 'hides the notice for every device (a lower device hides it on itself only)',
   'POST /api/instances': 'starts a clone: a shell on this computer or a worker',

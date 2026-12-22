@@ -68,6 +68,8 @@ export interface Instance {
   sessionId?: string
   /** The tool it runs on (a record from before this was kept ran on Claude Code). */
   tool?: InstanceTool
+  /** The Claude account it runs on, on a computer with more than one (instances/clone-account.ts). */
+  claudeAccount?: { id: string; name: string }
   /** The tier it was started for, and the model that tier meant for its tool. */
   tier?: string
   model?: string

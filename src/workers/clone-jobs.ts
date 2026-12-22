@@ -34,9 +34,10 @@ export function newCloneJob(o: { jobId: string; inst: Instance; prompt: string }
     ...(i.tool ? { tool: i.tool } : {}), ...(i.forkSession ? { forkSession: i.forkSession } : {}), ...(i.startedOn ? { startedOn: i.startedOn } : {}), ...(i.sessionId ? { sessionId: i.sessionId } : {}),
     questions: i.questions.map(q => ({ ...q })), ...(i.card ? { card: { ...i.card } } : {}), ...(i.workKind ? { workKind: i.workKind } : {}),
     ...(i.continuedFrom ? { continuedFrom: i.continuedFrom } : {}),
+    ...(i.claudeAccount ? { claudeAccount: { ...i.claudeAccount } } : {}),
   }
   // newJob writes the dials only when asked; a clone always says all three.
-  return { ...base, interactive: true, trust: 'brain', lifetime: 'open', status: 'running', claimedAt: now, startedAt: now, beatAt: now, clone }
+  return { ...base, interactive: true, trust: 'brain', lifetime: 'open', status: 'running', claimedAt: now, startedAt: now, beatAt: now, ...(i.claudeAccount ? { claudeAccount: i.claudeAccount.name } : {}), clone }
 }
 
 /** The clone as the instance code sees it, or null for a job that is not a clone. */
@@ -56,6 +57,7 @@ export function instanceOfJob(j: Job): Instance | null {
     ...(c.card ? { card: { ...c.card } } : {}),
     ...(c.workKind ? { workKind: c.workKind } : {}),
     ...(c.continuedFrom ? { continuedFrom: c.continuedFrom } : {}),
+    ...(c.claudeAccount ? { claudeAccount: { ...c.claudeAccount } } : {}),
     questions: c.questions.map(q => ({ ...q })),
     ...(isFinal(j.status) ? { ended: j.endedAt ?? j.createdAt, endReason: j.reason ?? (j.outcome === 'blocked' ? 'done (blocked)' : j.status) } : {}),
     job: j.id,

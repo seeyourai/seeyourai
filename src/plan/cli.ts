@@ -2,16 +2,22 @@
 // body of the hook that tells a bot about the plan each turn.
 
 import { parseArgs } from '../lib/core/args.ts'
-import { planLimits, formatPlanLimits } from './limits.ts'
+import { planLimits, formatPlanLimits, type PlanLimitsResult } from './limits.ts'
 import { agyLimits, formatAgyLimits } from './agy-limits.ts'
 import { grokLimits, formatGrokLimits } from './grok-limits.ts'
 import { codexLimits, formatCodexLimits } from './codex-limits.ts'
 import { planAdvice } from './advice.ts'
+import { sessionPlanLeft } from '../ai-setup/index.ts'
+import { findHarnessBin } from '../harness/index.ts'
 import { botRefs } from '../agents/index.ts'
 import { formatWindowText, windowHours, WINDOW_BYS, type WindowBy } from './usage-window.ts'
 import { gatherUsage, formatUsageText } from './usage.ts'
 import { SEEYOURAI_HOME, SELF_RUN } from '../cli/home.ts'
 import type { Command } from '../cli/command.ts'
+
+/** The plan of the Claude account this very process works on: a clone may be on an added one, everything else is on the first. */
+const ownPlan = async (o: { fresh?: boolean; cacheOnly?: boolean; ttlMs?: number }): Promise<PlanLimitsResult> =>
+  (await sessionPlanLeft({ ...o, home: SEEYOURAI_HOME, env: process.env, claude: () => findHarnessBin('claude') })) ?? planLimits(o)
 
 /** What `usage` does (its words and help: ./commands.ts). */
 export const usage: Command['run'] = cmdUsage
@@ -45,7 +51,7 @@ async function cmdLimits(args: string[]): Promise<void> {
     return
   }
   const [r, agy, grok, codex] = await Promise.all([
-    planLimits({ fresh: bools.fresh }),
+    ownPlan({ fresh: bools.fresh }),
     agyLimits({ fresh: bools.fresh }),
     grokLimits({ fresh: bools.fresh }),
     codexLimits({ fresh: bools.fresh }),
@@ -84,7 +90,7 @@ export async function runLimitsContext(args: string[]): Promise<void> {
   try {
     // Longer than the CLI's 60s: these windows move over hours.
     const ttlMs = values.ttl ? Number(values.ttl) * 1000 : 180_000
-    const r = await planLimits({ cacheOnly: true, ttlMs })
+    const r = await ownPlan({ cacheOnly: true, ttlMs })
 
     if (!r.ok || r.ageSeconds * 1000 > ttlMs) warmPlanLimitsCache()
 
