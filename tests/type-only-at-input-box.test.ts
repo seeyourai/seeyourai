@@ -227,14 +227,15 @@ describe('an unfollowed schedule is typed only at the empty box, and waits other
     })
   }
 
-  test('at the empty box, and on a turn (Claude Code queues it): typed as before', async () => {
-    for (const screen of [S.idle!, S.busy!]) {
+  // The stand-in's screen never shows the paste, so each run waits out its real looks at the box (about 2 s).
+  for (const [where, screen] of [['at the empty box', S.idle!], ['on a turn (Claude Code queues it)', S.busy!]] as const) {
+    test(`${where}: typed as before`, async () => {
       show(screen)
       expect(await runSchedule(ctxFor(), 'morning', async () => {})).toBe(true)
       expect(typed().some(l => l.startsWith('paste-buffer'))).toBe(true)
       expect(typed().at(-1)).toBe('send-keys -t =helperbot: Enter')
-    }
-  })
+    }, 20_000)
+  }
 })
 
 describe('the git-reconcile prompt is typed only at the empty box', () => {

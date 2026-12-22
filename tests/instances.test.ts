@@ -58,6 +58,13 @@ const fakeTmux = (failStart = false): Fake => {
   }
 }
 
+/** The service answers a call on its tick. Until the call itself is answered: its answer file may be read and gone before anyone looks for it. */
+async function tickUntil(svc: { tick: () => Promise<unknown> }, call: Promise<unknown>): Promise<void> {
+  let answered = false
+  void call.then(() => { answered = true }, () => { answered = true })
+  for (let k = 0; k < 200 && !answered; k++) { await svc.tick(); await new Promise(r => setTimeout(r, 10)) }
+}
+
 async function fixture(o: { tmux?: InstanceTmux; mail?: JobMail; version?: string; turn?: { current: AssistantTurn | null }; reset?: number | null } = {}) {
   const home = await temp()
   const agentDir = join(home, 'agents', 'helperbot')
@@ -412,7 +419,7 @@ describe('its tools, through the bridge folder', () => {
     const bridge = join(f.home, 'instances', `${id}.bridge`)
     const p = callBridge(bridge, call, { timeoutMs: 5000, pollMs: 10 })
     // The service answers on its tick.
-    for (let k = 0; k < 200; k++) { await f.svc.tick(); await new Promise(r => setTimeout(r, 10)); if ((await readdir(bridge)).some(n => n.startsWith('res-'))) break }
+    await tickUntil(f.svc, p)
     return p
   }
 
@@ -1269,7 +1276,7 @@ describe('renaming a clone', () => {
     const via = async (call: unknown) => {
       const bridge = join(f.home, 'instances', `${i.id}.bridge`)
       const p = callBridge(bridge, call, { timeoutMs: 5000, pollMs: 10 })
-      for (let k = 0; k < 200; k++) { await f.svc.tick(); await new Promise(r => setTimeout(r, 10)); if ((await readdir(bridge)).some(n => n.startsWith('res-'))) break }
+      await tickUntil(f.svc, p)
       return p
     }
     expect(await via({ tool: 'rename', title: ' Seed order ' })).toMatchObject({ ok: true, title: 'Seed order' })
