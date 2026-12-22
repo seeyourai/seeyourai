@@ -1,13 +1,13 @@
 // Work the queue, on a board: the choices (when, how many at once, how much), one button, and what the queue is doing.
 // Folded under "Automation" below the cards (the cards come first); open by itself while the queue is being worked.
 // Starting is the owner's hand (the daemon says so, shown as it is); stopping lets the running jobs finish. The owner hears
-// once, at the end (workers/work-queue.ts). The same thing as `seeyourai queue work`.
+// once, at the end, or once a day from a run that stays on (workers/work-queue.ts). The same thing as `seeyourai queue work`.
 
 import { useState } from 'react'
 import { ChevronRightIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import { DEFAULT_FORM, queueRequest, readyWords, SLOT_CHOICES, WINDOW_CHOICES, type QueueForm } from '../work-queue.ts'
+import { changeForm, DEFAULT_FORM, hearWords, queueRequest, readyWords, SLOT_CHOICES, stateWord, WINDOW_CHOICES, type QueueForm } from '../work-queue.ts'
 import { AGENT_SDK_HINT, claudeHarnessOptions } from '../harness-choices.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -28,7 +28,8 @@ export function WorkQueueBox({ bot }: { bot: string }) {
   const run = s.run
   const active = !!run && run.state !== 'ended'
   const mine = !run || run.options.bot === bot
-  const set = (patch: Partial<QueueForm>) => setForm(f => ({ ...f, ...patch }))
+  const set = (patch: Partial<QueueForm>) => setForm(f => changeForm(f, patch))
+  const aDay = form.window === 'always' ? ' a day' : ''
 
   const act = async (what: () => Promise<unknown>) => {
     setBusy(true)
@@ -36,7 +37,7 @@ export function WorkQueueBox({ bot }: { bot: string }) {
     try { await what(); poll.reload() } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
   }
 
-  const state = active && <Badge variant="outline" data-testid="work-queue-state">{run!.state === 'waiting' ? 'Waiting' : run!.state === 'ending' ? 'Stopping' : 'Working'}</Badge>
+  const state = active && <Badge variant="outline" data-testid="work-queue-state">{stateWord(run!)}</Badge>
   return (
     <details className="group/auto mt-1 mb-3" open={active} data-testid="work-queue-fold">
       <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-0.5 text-sm select-none [&::-webkit-details-marker]:hidden">
@@ -79,11 +80,11 @@ export function WorkQueueBox({ bot }: { bot: string }) {
               </Select>
             </div>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="wq-jobs">Most jobs</Label>
+              <Label htmlFor="wq-jobs">Most jobs{aDay}</Label>
               <Input id="wq-jobs" inputMode="numeric" className="min-h-11" value={form.maxJobs} onChange={e => set({ maxJobs: e.target.value })} />
             </div>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="wq-usd">API key, $ at most</Label>
+              <Label htmlFor="wq-usd">API key, $ {aDay ? 'a day' : 'at most'}</Label>
               <Input id="wq-usd" inputMode="decimal" className="min-h-11" value={form.maxUsd} onChange={e => set({ maxUsd: e.target.value })} />
             </div>
             <div className="flex flex-col gap-1.5">
@@ -94,7 +95,7 @@ export function WorkQueueBox({ bot }: { bot: string }) {
           <div className="flex flex-wrap items-center gap-3">
             <Button size="lg" className="min-h-11" disabled={busy} data-testid="work-queue-start" onClick={() => act(() => api.queueWork(queueRequest(bot, form)))}>{busy ? 'Starting…' : 'Work the queue'}</Button>
           </div>
-          <div className="text-xs text-muted-foreground" data-testid="work-queue-ready">{readyWords(s.ready)} You hear once, in the morning.</div>
+          <div className="text-xs text-muted-foreground" data-testid="work-queue-ready">{readyWords(s.ready)} {hearWords(form.window)}</div>
         </div>
       )}
       {active && mine && (
