@@ -13,7 +13,7 @@ export function BotPageTitle({ bot, name, host, picture, emoji, status, reach = 
   bot: string
   /** Its ID (the bare name, no `@host`): shown quietly after its display name, and what the buttons use. */
   name: string
-  /** Its computer; '…' while not known. A bot on another computer passes it to the buttons too. */
+  /** Its computer; nothing is shown while not known. A bot on another computer passes it to the buttons too. */
   host: string | null
   picture?: string | null
   emoji?: string | null
@@ -33,7 +33,7 @@ export function BotPageTitle({ bot, name, host, picture, emoji, status, reach = 
   // A Steward's name is its address already (`maintainer@demo-host`): not said again.
   const isAddress = shown.toLowerCase().startsWith(`${handle.toLowerCase()}@`)
   // What the title no longer says out loud: its ID (when a display name hides it).
-  const hover = isAddress || shown !== name ? `${name}@${host ?? '…'}` : undefined
+  const hover = isAddress || shown !== name ? (host ? `${name}@${host}` : name) : undefined
   return (
     <div data-testid="bot-title" className="flex items-center gap-3 mb-3 max-lg:hidden">
       <BotPicture bot={bot} picture={picture} emoji={emoji} size="lg" className="size-12" status={status} />
@@ -41,7 +41,7 @@ export function BotPageTitle({ bot, name, host, picture, emoji, status, reach = 
         <h1 title={hover} data-handle={handle !== name ? handle : undefined} className="m-0 min-w-0 flex flex-wrap items-baseline [overflow-wrap:anywhere] text-2xl leading-tight font-semibold tracking-[-0.02em]">
           {shown}
           {!isAddress && handle.toLowerCase() !== shown.toLowerCase() && <span className="botname-host ml-1.5 text-lg font-normal tracking-normal" data-testid="bot-handle">@{handle}</span>}
-          {!isAddress && <span className="botname-host ml-1.5 text-lg font-normal tracking-normal" data-testid="bot-host">· {host ?? '…'}</span>}
+          {!isAddress && host && <span className="botname-host ml-1.5 text-lg font-normal tracking-normal" data-testid="bot-host">· {host}</span>}
         </h1>
         {description ? <p className="m-0 truncate text-sm text-muted-foreground" data-testid="bot-description">{description}</p> : runs}
       </div>

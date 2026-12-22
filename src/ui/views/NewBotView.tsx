@@ -1,7 +1,7 @@
 // New bot. The checks, the words and the work are the server's (new-agent/make.ts);
 // this page asks it as you type and shows what it says.
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { FIRST_AGENT_NAME, FIRST_AGENT_PURPOSE } from '../../new-agent/view.ts'
 import { usernameFromName } from '../../agents/view.ts'
 import { AGENT_SDK_HINT, agentSdkOptionLabel, CLAUDE_CODE_OPTION_LABEL } from '../harness-choices.ts'
@@ -28,6 +28,8 @@ import { cn } from '@/lib/utils'
 import { DEFAULT_HARNESS, aboutOf, jobNameOf } from '../../harness/view.ts'
 
 export function NewBotView({ made }: { made?: string }) {
+  // Create is at the foot of the form: how the start goes is at the top.
+  useLayoutEffect(() => { if (made) window.scrollTo(0, 0) }, [made])
   return (
     <div className="max-w-[720px] mx-auto">
       <div className="small mb-3.5 text-right"><Link to="/setup">Step-by-step setup</Link></div>

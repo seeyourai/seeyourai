@@ -16,6 +16,7 @@ import type { Route } from '../App.tsx'
 import { botTabHref } from '../../lib/core/bot-tabs.ts'
 import { pageOf } from '../../lib/core/nav.ts'
 import { computerLabel } from '../../lib/core/local-worker.ts'
+import { scheduleLabel } from '../../schedules/names.ts'
 import { isSoftwareKeyboardOpen, visibleViewportBox } from '../visible-viewport.ts'
 import { useBotList } from '../useBotList.ts'
 import { useReplyAlert } from '../useReplyAlert.ts'
@@ -37,12 +38,12 @@ function currentLabel(route: Route): string {
   if (route.kind === 'new') return 'New agent'
   if (route.kind === 'bot') return route.bot ?? 'Agent'
   if (route.kind === 'task') return route.task ?? 'Card'
-  if (route.kind === 'schedule') return route.schedule ?? 'Schedule'
+  if (route.kind === 'schedule') return route.schedule ? scheduleLabel(route.schedule) : 'Schedule'
   if (route.kind === 'computer') return route.computer ? computerLabel(route.computer) : 'Computer'
   return pageOf(route.tab).label
 }
 /** Pages that draw their own big title (h1): on a phone the top bar does not repeat it as "· Page". */
-const TITLED_TABS: readonly string[] = ['home', 'unread', 'reports', 'brain', 'notifications', 'links', 'appearance', 'exposure', 'agent-settings', 'about-you', 'boards']
+const TITLED_TABS: readonly string[] = ['home', 'unread', 'reports', 'brain', 'notifications', 'links', 'appearance', 'exposure', 'agent-settings', 'about-you', 'boards', 'machines', 'activity', 'schedules', 'usage', 'access']
 export function hasOwnTitle(route: Route): boolean {
   if (route.unknown) return false
   if (route.kind === 'new' || route.kind === 'task' || route.kind === 'schedule' || route.kind === 'computer') return true
@@ -58,7 +59,7 @@ function PageHead({ route }: { route: Route }) {
         <span aria-hidden>›</span>
         <Link to={botTabHref(route.bot, 'schedules')}>{route.bot}</Link>
         <span aria-hidden>›</span>
-        <span aria-current="page">{route.schedule}</span>
+        <span aria-current="page">{route.schedule && scheduleLabel(route.schedule)}</span>
       </nav>
     )
   }

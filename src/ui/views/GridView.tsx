@@ -8,6 +8,7 @@ import type { CalDay, CalEvent, Recurring } from '../api.ts'
 import { botColor } from '../bot-identity.ts'
 import { parseLocalDate } from '../../lib/core/dates.ts'
 import { wallDate } from '../schedule-zone.ts'
+import { scheduleLabel } from '../../schedules/names.ts'
 import { cn } from '@/lib/utils'
 
 const HOUR_PX = 44
@@ -102,11 +103,11 @@ function DayColumn({ day, startHour, endHour, recurringCount, onDay, compact, zo
           return (
             <div
               key={`${p.ev.iso}-${p.ev.schedule}-${i}`}
-              title={`${p.ev.schedule} · ${p.ev.bot}`}
+              title={`${scheduleLabel(p.ev.schedule)} · ${p.ev.bot}`}
               className="absolute top-(--t) left-(--l) h-(--h) w-(--w) overflow-hidden rounded-[4px] border-l-3 border-l-(color:--c) bg-raised px-0.5 py-0.5 text-xs leading-[1.15]"
               style={{ '--t': `${p.top}px`, '--h': `${p.height}px`, '--l': `calc(${p.lane * w}% + 1px)`, '--w': `calc(${w}% - 2px)`, '--c': botColor(p.ev.bot) } as CSSProperties}
             >
-              <div className="truncate">{p.ev.schedule}</div>
+              <div className="truncate">{scheduleLabel(p.ev.schedule)}</div>
             </div>
           )
         })}

@@ -373,9 +373,13 @@ export async function readNote(agentDir: string, note: string): Promise<LinkedNo
   return { ...n, text: head, cut: true }
 }
 
-/** "3 days" and the like. */
+/** An age from `ageOf` as said of the past: "3 days ago", "just now". */
+export const agoOf = (age: string): string => (age === 'just now' ? age : `${age} ago`)
+
+/** "3 days" and the like; "just now" under half a minute. */
 export function ageOf(changed: number, now: number): string {
   const m = Math.max(0, Math.round((now - changed) / 60_000))
+  if (m === 0) return 'just now'
   if (m < 60) return `${m} minute${m === 1 ? '' : 's'}`
   const h = Math.round(m / 60)
   if (h < 48) return `${h} hour${h === 1 ? '' : 's'}`

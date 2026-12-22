@@ -797,3 +797,12 @@ describe('a new computer with its Steward', () => {
     await expect(helloSteward(async () => ({ maintainer: null, why: 'busy' }), wait)).rejects.toThrow('longer')
   })
 })
+
+describe('the heading of a computer', () => {
+  test('says "this computer" once when that is its name too', async () => {
+    const { HostHead } = (await import('../src/ui/views/HomeView.tsx' as string)) as { HostHead: (p: Record<string, unknown>) => ReactElement }
+    const head = (host: string) => renderToStaticMarkup(createElement(HostHead, { g: { host, self: true, reachable: true, bots: [] }, now: new Date() }))
+    expect(head('this computer').match(/this computer/g)).toHaveLength(1)
+    expect(head('demo-host')).toContain('<span>this computer</span>')
+  })
+})

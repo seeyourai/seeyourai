@@ -39,7 +39,7 @@ what an agent uses when it offers to [make something a routine](https://github.c
 and the owner says yes, or when asked for a one-time reminder; the schedule then shows in the dashboard's Schedules tab. A window (`--until` or `--duration`) can go with any of the three.
 
 Every agent that keeps a `memory/` folder also has a built-in nightly schedule with no file, listed as
-`built-in-dreaming`. See [Dreaming](DREAMING.md).
+"Nightly memory tidy-up" (`built-in-dreaming`). See [Dreaming](DREAMING.md).
 
 ## After a long gap
 

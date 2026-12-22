@@ -165,7 +165,7 @@ export function PlansNote() {
 }
 
 export function PlansSection({ accounts, showHourly = true, showNote = true }: { accounts: readonly PlanMeterAccount[]; /** The work-per-hour bars under each chart. */ showHourly?: boolean; showNote?: boolean }) {
-  if (accounts.length === 0) return <p className="m-0 text-xs text-dim">No plan meter samples yet. The tick records one about once a minute while Claude is signed in.</p>
+  if (accounts.length === 0) return <p className="m-0 text-xs text-dim">Nothing measured yet. This fills in within a few minutes once Claude is signed in.</p>
   return (
     <>
       <div className="grid cols2">{accounts.map(a => <PlanCard key={a.account} a={a} showHourly={showHourly} />)}</div>

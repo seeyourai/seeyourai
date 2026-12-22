@@ -9,7 +9,7 @@ import { BOT_ID_KEY, BOT_ID_RE } from '../agents/index.ts'
 import { runFolderVerb, unlinkedLines } from './brain-folder-cli.ts'
 import { readFolderLinks, unlinkFolders } from '../link/folder-link.ts'
 import {
-  ageOf, BrainLinkError, cleanText, instructionsLine, linkAgent, linkBrain, linkedAgent, linkFits, LINK_LIMITS, listNotes, readLinks, readNote, searchNotes, suggestNote, unlinkAll, unlinkBrain,
+  ageOf, agoOf, BrainLinkError, cleanText, instructionsLine, linkAgent, linkBrain, linkedAgent, linkFits, LINK_LIMITS, listNotes, readLinks, readNote, searchNotes, suggestNote, unlinkAll, unlinkBrain,
   type AgentIdOf,
 } from '../link/brain-link.ts'
 
@@ -176,7 +176,7 @@ export async function runBrainLinkCli(args: string[], d: BrainLinkCliDeps): Prom
         const note = p.positionals[1]
         if (!note) throw new BrainLinkError(`which note? seeyourai brain read ${a.name} <note> (names come from search)`)
         const n = await readNote(a.dir, note)
-        out(`${n.name}, changed ${ageOf(n.changed, now)} ago (${day(n.changed)})`)
+        out(`${n.name}, changed ${agoOf(ageOf(n.changed, now))} (${day(n.changed)})`)
         out(fence(a.name, id))
         write(n.text.endsWith('\n') ? n.text : `${n.text}\n`)
         if (n.cut) out(`(cut: only the first ${LINK_LIMITS.readBytes / 1024} KB are shown)`)

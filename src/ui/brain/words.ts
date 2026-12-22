@@ -48,8 +48,8 @@ export function timesChanged(h: Pick<NoteHistory, 'kept' | 'changes' | 'next_cur
   return n === 0 ? 'never changed' : n === 1 ? 'changed once' : `changed ${n} times`
 }
 
-/** "2 days ago", and "today" for a note changed today. */
-export const agoWords = (age: string): string => (age === 'today' ? age : `${age} ago`)
+/** "2 days ago"; "today" and "just now" are said as they are. */
+export const agoWords = (age: string): string => (age === 'today' || age === 'just now' ? age : `${age} ago`)
 
 /** A note's id as a name, for one that has no title of its own: "lemon-tree" is "Lemon tree". */
 export const nameWords = (id: string): string => { const w = id.replace(/[-_]+/g, ' ').trim(); return w.charAt(0).toUpperCase() + w.slice(1) }

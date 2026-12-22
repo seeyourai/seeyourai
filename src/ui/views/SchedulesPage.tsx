@@ -97,6 +97,7 @@ export function SchedulesPage({ bot, readOnly = false }: { bot?: string; readOnl
 
   return (
     <div className="min-w-0 max-w-full overflow-x-hidden">
+      {!bot && <h1 className="page">Schedules</h1>}
       <div className="mb-3 flex min-w-0 max-w-full flex-wrap items-center gap-2">
         <Button type="button" size="sm" variant="outline" data-testid="cal-today" onClick={() => go(view, localDateKey(new Date()))}>Today</Button>
         <Button type="button" size="icon" variant="outline" aria-label="Previous" data-testid="cal-prev" onClick={() => go(view, shiftDate(view, date, -1))}>‹</Button>

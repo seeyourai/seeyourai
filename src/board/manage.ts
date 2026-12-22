@@ -27,7 +27,7 @@ export interface SpaceInfo extends BoardCounts {
 }
 
 /** A bot still on its own old backlog/ folder, shown as a board of its own. */
-export interface OldBoard extends BoardCounts { bot: string; prefix: string }
+export interface OldBoard extends BoardCounts { bot: string; prefix: string; /** Every card it has, done and ideas too. */ cards: number }
 
 export interface BoardsList {
   spaces: SpaceInfo[]
@@ -77,7 +77,7 @@ export async function listBoards(refs: readonly BotDirRef[]): Promise<BoardsList
     if (!dir.startsWith(root)) {
       unmoved.push(r.name)
       const c = await countSpace(dir)
-      old.push({ bot: r.name, prefix: c.prefix, todo: c.todo, doing: c.doing, needsYou: c.needsYou })
+      old.push({ bot: r.name, prefix: c.prefix, cards: c.open + c.done + c.ideas, todo: c.todo, doing: c.doing, needsYou: c.needsYou })
       continue
     }
     const space = dir.slice(root.length + 1)

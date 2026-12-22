@@ -107,8 +107,7 @@ function BoardRowCard({ r }: { r: BoardRow }) {
     <Link to={r.href} className="block no-underline" data-testid={`board-${r.key}`}>
       <Card size="sm" className="gap-1 px-3.5 py-3 hover:ring-foreground/25">
         <div className="flex flex-wrap items-baseline gap-x-2">
-          <b>{r.title}</b><span className="tabular-nums faint">{r.prefix}-</span>
-          {r.old && <span className="small faint">its own list, not moved yet</span>}
+          <b>{r.title}</b>{r.cards !== 0 && <span className="tabular-nums faint">{r.prefix}-</span>}
           {r.needsYou > 0 && <Badge variant="attention" className="ml-auto">{r.needsYou} waiting on you</Badge>}
         </div>
         <div className="small muted" data-testid="board-counts">{countsText({ ...r, needsYou: 0 })}</div>
@@ -146,7 +145,7 @@ function Manage({ data, onMake, onUse, onAgents }: { data: BoardSpaces; onMake: 
       <Section title="Who may use each board">
         <div className="small muted mb-2">A board is open to every agent unless you pick some. This keeps well-behaved agents to their boards; it is not a lock. An agent with file access, or one that clears its session variable, can still reach the board. You always can.</div>
         <div className="flex flex-col gap-2">
-          {data.spaces.filter(s => s.exists).map(s => <AccessCard key={s.space} space={s.space} prefix={s.prefix} listed={s.agents ?? []} all={knownAgents(data.spaces, data.unmoved)} onSave={onAgents} />)}
+          {data.spaces.filter(s => s.exists).map(s => <AccessCard key={s.space} space={s.space} prefix={s.prefix} empty={s.open + s.done + s.ideas === 0} listed={s.agents ?? []} all={knownAgents(data.spaces, data.unmoved)} onSave={onAgents} />)}
         </div>
       </Section>
     </>
@@ -154,7 +153,7 @@ function Manage({ data, onMake, onUse, onAgents }: { data: BoardSpaces; onMake: 
 }
 
 /** One board's access: open to every agent, or restricted to the agents picked. Saved with a button; an empty pick is not a restriction. */
-function AccessCard({ space, prefix, listed, all, onSave }: { space: string; prefix: string; listed: string[]; all: string[]; onSave: (space: string, agents: string[]) => Promise<void> }) {
+function AccessCard({ space, prefix, empty, listed, all, onSave }: { space: string; prefix: string; empty: boolean; listed: string[]; all: string[]; onSave: (space: string, agents: string[]) => Promise<void> }) {
   const [restricted, setRestricted] = useState(listed.length > 0)
   const [picked, setPicked] = useState<string[]>(listed)
   const [busy, setBusy] = useState(false)
@@ -165,7 +164,7 @@ function AccessCard({ space, prefix, listed, all, onSave }: { space: string; pre
   const save = async () => { setBusy(true); try { await onSave(space, next) } finally { setBusy(false) } }
   return (
     <Card size="sm" className="gap-2 px-3.5 py-3" data-testid={`access-${space}`}>
-      <div className="flex items-baseline gap-2"><b>{spaceLabel(space).replace(' (default)', '')}</b><span className="tabular-nums faint">{prefix}-</span></div>
+      <div className="flex items-baseline gap-2"><b>{spaceLabel(space).replace(' (default)', '')}</b>{!empty && <span className="tabular-nums faint">{prefix}-</span>}</div>
       <label className="flex min-h-11 items-center justify-between gap-3">
         <span>Only some agents</span>
         <Switch checked={restricted} onCheckedChange={setRestricted} aria-label={`Restrict ${space} to some agents`} />

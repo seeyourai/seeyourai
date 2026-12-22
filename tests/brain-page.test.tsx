@@ -16,7 +16,8 @@ import { BeforeAfter, Read } from '../src/ui/brain/parts.tsx'
 import { answerKey, datesOf, HOME, keyParts, noteHref, noteKey, placeHref, placeOf, type BrainPlace } from '../src/ui/brain/place.ts'
 import { Results } from '../src/ui/brain/Search.tsx'
 import { cardAt, keyOf, ProposalCard } from '../src/ui/brain/Waiting.tsx'
-import { fromWords, lineChanges, listWords, marked, proposalWords, storyLine, timesChanged, totalsLine, whyWords } from '../src/ui/brain/words.ts'
+import { agoOf, ageOf } from '../src/link/brain-link.ts'
+import { agoWords, fromWords, lineChanges, listWords, marked, proposalWords, storyLine, timesChanged, totalsLine, whyWords } from '../src/ui/brain/words.ts'
 import { Head } from '../src/ui/views/BrainView.tsx'
 
 const draw = (e: ReactElement): string => renderToStaticMarkup(e)
@@ -178,6 +179,13 @@ describe('the words', () => {
     expect(storyLine({ ...n, written_by: { note: null, git: null } }, null)).toMatch(/^Written on .*, last changed 2 days ago$/)
     expect(timesChanged({ ...changes(30), next_cursor: '30' })).toBe('changed more than 29 times')
     expect(timesChanged({ ...changes(3), kept: 'none' })).toBeNull()
+  })
+
+  test('under a minute is "just now", never "0 minutes ago"', () => {
+    expect(ageOf(NOW - 20_000, NOW)).toBe('just now')
+    expect(ageOf(NOW - 60_000, NOW)).toBe('1 minute')
+    expect([agoWords('just now'), agoWords('1 minute')]).toEqual(['just now', '1 minute ago'])
+    expect(agoOf(ageOf(NOW, NOW))).toBe('just now')
   })
 
   test('two texts by line: only what differs is marked', () => {

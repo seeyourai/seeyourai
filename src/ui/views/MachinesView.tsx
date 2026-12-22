@@ -849,6 +849,7 @@ export function MachinesView() {
 
   return (
     <SectionStack>
+      <h1 className="page m-0">Computers</h1>
       <div className="grid cols4 pairs" data-testid="network-stats">
         <Stat n={known ? `${sum.online}/${sum.of}` : '…'} k="computers online" tone={known ? (sum.online === sum.of ? 'ok' : 'warn') : undefined} />
         <Stat n={jobs.data ? sum.jobs : '…'} k="jobs running" />
@@ -859,9 +860,11 @@ export function MachinesView() {
         note={known ? `${sum.online} / ${sum.of} online` : undefined}
         testid="computers"
       >
-        <div className="tiny faint">
-          Open a computer to see its specs, AI setup, jobs and settings. Forget a computer that is gone for good: it is listed again if it is ever seen. Hide one this dashboard should leave alone: it is not contacted until you unhide it.
-        </div>
+        {rows.length > 1 && (
+          <div className="tiny faint">
+            Open a computer to see its specs, AI setup, jobs and settings. Forget a computer that is gone for good: it is listed again if it is ever seen. Hide one this dashboard should leave alone: it is not contacted until you unhide it.
+          </div>
+        )}
         <Panel state={peers} what="Looking for computers">
           {p => (
             <>

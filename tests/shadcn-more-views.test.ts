@@ -18,6 +18,8 @@ describe('pages on shadcn components', () => {
   test('Machines: the totals and the computers, each as a titled section', async () => {
     const h = await html('views/MachinesView.tsx', 'MachinesView')
     expect(h).toContain('data-testid="network-stats"')
+    // One computer at most: nothing about forgetting or hiding another.
+    expect(h).not.toContain('Forget a computer')
     expect(h).toContain('data-testid="computers"')
     expect(h).toContain('data-slot="section-title"')
     for (const moved of ['This harness', 'Agent-to-agent mail', 'About you', 'Defaults for every agent']) expect(h).not.toContain(moved)

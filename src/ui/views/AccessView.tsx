@@ -44,6 +44,7 @@ const isIPv4 = (s: string) => IPV4_RE.test(s) && s.split('.').every(p => Number(
 export function AccessView() {
   return (
     <div>
+      <h1 className="page">Sign-in &amp; devices</h1>
       <ProfilePanel />
       <div className="small muted my-3" data-testid="about-you-link">What your agents know about you has its own page: <Link to="/about-you">About you</Link>.</div>
       <DevicesPanel />
@@ -87,12 +88,13 @@ function ProfilePanel() {
   }
   return (
     <Section title="This computer">
-      <Card className="gap-2 px-4" data-testid="access-profile">
+      <Card className="gap-2 px-4 [&>p]:m-0" data-testid="access-profile">
         <p className="small"><strong>{locked ? 'Locked.' : 'Home.'}</strong> {locked
           ? 'Every browser signs in, on this computer too. Trusted addresses in the dashboard\'s settings are ignored.'
           : 'Devices on this computer and its networks get in as sign-in is set below.'}</p>
         <p className="small faint" data-testid="access-reask">{reaskLine(locked ? 'locked' : 'home')}</p>
         {access.ignored.length > 0 && <p className="tiny faint">Ignored here: {access.ignored.join(', ')}.</p>}
+        {locked && access.owner && <div><Button variant="outline" size="sm" disabled={busy} onClick={() => { if (confirm('Go back to Home? Browsers on this computer and devices on trusted networks get in as sign-in is set.')) void run(api.setProfile('home')) }}>Back to Home</Button></div>}
         {!locked && <AccessBanner access={access} onChanged={setAccess} dismissible={false} />}
         <p className="small">Terminal (a shell as you, from this dashboard): <strong>{access.terminal ? 'on' : 'off'}</strong></p>
         <p className="small">
@@ -105,7 +107,7 @@ function ProfilePanel() {
         </p>
         <p className="small">
           HTTPS-only for other devices: <strong>{access.httpsOnly ? 'on' : 'off'}</strong>
-          {access.httpsOnly && access.tlsServing === false ? <span className="faint"> (TLS not serving yet)</span> : null}
+          {access.httpsOnly && access.tlsServing === false ? <span className="faint"> (HTTPS is not on yet)</span> : null}
         </p>
         <div className="flex items-center gap-2" data-testid="require-signin-row">
           <Switch checked={req === 'on'} disabled={busy || req === 'on' || req === 'needs-pin'} aria-label="Require sign-in"
@@ -144,7 +146,6 @@ function ProfilePanel() {
               </Button>
               <Button variant="outline" disabled={busy} onClick={() => void signOutEveryone()} data-testid="logout-all">Sign out everyone</Button>
               <Button variant="outline" disabled={busy} onClick={() => void makeCodes()} data-testid="recovery-codes">Recovery codes</Button>
-              {locked && <Button variant="outline" disabled={busy} onClick={() => { if (confirm('Go back to Home? Browsers on this computer and devices on trusted networks get in as sign-in is set.')) void run(api.setProfile('home')) }}>Back to Home</Button>}
             </div>
           : <p className="tiny faint">Only you can change these: sign in on this browser first.</p>}
         {note && <p className="small" role="status" data-testid="logout-all-note">{note}</p>}
@@ -547,7 +548,7 @@ function SignInPanel({ info, tls, reload, keys = [], sessions = [] }: { info: Si
   const hosts = Array.isArray(info.hosts) ? info.hosts.filter(h => h && typeof h.name === 'string') : []
   return (
     <Section title="Sign-in">
-      <Card className="gap-2 px-4">
+      <Card className="gap-2 px-4 [&>p]:m-0">
         {info.damaged && <p className="small access-err">The sign-in file on this computer is damaged, so nobody is signed in. Run seeyourai auth status on the machine.</p>}
         <p className="small"><strong>{MODES[info.mode] ?? String(info.mode)}</strong></p>
         <p className="small muted">

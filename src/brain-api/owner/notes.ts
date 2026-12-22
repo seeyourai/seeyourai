@@ -298,7 +298,7 @@ export class NoteReader {
   }
 }
 
-export const topicOf = (a: AgentNotes, n: HeldNote): string => a.topics.get(n.name) ?? words(n.type)
+export const topicOf = (a: AgentNotes, n: HeldNote): string => a.topics.get(n.name) ?? (n.type === 'no type' ? 'Other notes' : words(n.type))
 
 /** The other end of a link, by its title when there is a note by that name. */
 export const linkedLine = (read: AgentNotes, id: string): LinkedLine => {

@@ -44,6 +44,25 @@ const isNonPagePath = (pathname: string): boolean =>
   pathname.startsWith('/auth/') ||
   pathname === '/mcp' || pathname.startsWith('/mcp/')
 
+/** Fixed text: nothing from the request goes in it, it names no computer, and it loads nothing. */
+const HTTPS_NOT_ON_PAGE = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>HTTPS is not on yet</title>
+<style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:0 auto;padding:2rem 1rem}h1{font-size:1.4rem}</style>
+</head>
+<body>
+<h1>HTTPS is not on yet</h1>
+<p>This dashboard opens on other devices once HTTPS is on.</p>
+<p>On the computer it runs on, open Settings, Sign-in &amp; devices, HTTPS, or run <code>seeyourai tls setup</code>.</p>
+<p>Then open this address again.</p>
+</body>
+</html>
+`
+
 /**
  * Plain HTTP enforcement when `httpsOnly` is on. Returns a Response to refuse or
  * redirect the request, or null to let it proceed.
@@ -73,6 +92,10 @@ export async function checkHttpsOnly(opts: HttpsOnlyCheckOpts): Promise<Response
   const error = tlsServing
     ? `HTTPS is required for other devices. Use ${httpsOrigin}`
     : 'HTTPS is required for other devices, and TLS is not serving on this computer yet. On this computer run: seeyourai tls setup'
+  // A browser opening the page, with no HTTPS to send it to yet: the same refusal, in words.
+  if (isPageGet && !tlsServing && (req.headers.get('accept') ?? '').includes('text/html')) {
+    return new Response(HTTPS_NOT_ON_PAGE, { status: 403, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
+  }
   return Response.json(
     { error, reason: 'https-only', ...(tlsServing ? { httpsUrl: httpsOrigin } : {}) },
     { status: 403, headers: { 'cache-control': 'no-store' } },

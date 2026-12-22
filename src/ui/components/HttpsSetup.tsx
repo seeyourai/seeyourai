@@ -23,7 +23,7 @@ export function HttpsSetup({ setup }: { setup?: TlsInfo['setup'] }) {
   return (
     <div id="https">
       <Section title="HTTPS" testid="https-setup">
-        <Card className="gap-2 px-4">
+        <Card className="gap-2 px-4 [&>p]:m-0">
           <p className="small"><strong>Off.</strong> Voice from your phone and the phone app need it.</p>
           {first && <p className="small" data-testid="https-setup-first">{first}</p>}
           <p className="small">{first ? 'Then run this' : 'To turn it on, run this'} in a terminal on the computer this dashboard runs on:</p>
