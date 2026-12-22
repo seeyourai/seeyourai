@@ -35,6 +35,9 @@ describe('isCompiledPath', () => {
   test('recognizes the $bunfs virtual root', () => {
     expect(isCompiledPath('/$bunfs/root/cli.ts')).toBe(true)
     expect(isCompiledPath('/Users/x/harness/v2/src/cli.ts')).toBe(false)
+    // As import.meta.url names the same file: seen as "not compiled", the tick started its checks from a source file that is not there.
+    expect(isCompiledPath('file:///$bunfs/root/cli.ts')).toBe(true)
+    expect(isCompiledPath('file:///srv/harness/src/cli.ts')).toBe(false)
   })
 })
 
