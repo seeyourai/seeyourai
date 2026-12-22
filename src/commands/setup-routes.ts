@@ -6,6 +6,7 @@
 import { hostname } from 'node:os'
 import { declaredBots, botBusy, declaredBot } from '../agents/index.ts'
 import { describeBrainFolder, withoutAgents } from '../brain-care/app.ts'
+import { isMaintainerBot } from '../host/index.ts'
 import { providerStateDir } from '../screen/session-notes.ts'
 import { assertSessionOurs, type OurHome } from '../lib/system/session-owner.ts'
 import { answerScreen, botScreen, type ScreenDeps, ScreenError } from '../session/control.ts'
@@ -32,6 +33,8 @@ export interface SetupOpts {
   port: number
   hasSession: (session: string) => Promise<boolean>
   deps?: SetupDeps
+  /** A page saw that Claude is signed in here (host/make.ts stewardOnSignIn). */
+  onSignedIn?: () => void
 }
 
 // One sign-in and one download for this machine, whoever asks.
@@ -79,10 +82,13 @@ export async function setupRoutes(req: Request, url: URL, ctx: RouteCtx, o: Setu
             auth: login.status(),
           }
         }
-        const [needs, auth, bots] = await Promise.all([slow.needs, slow.auth, declaredBots(o.seeyouraiHome, o.hasSession)])
+        const [needs, auth, all] = await Promise.all([slow.needs, slow.auth, declaredBots(o.seeyouraiHome, o.hasSession)])
+        // The steps are about the owner's own agents, not the Steward, which the sign-in may just have made.
+        const bots = all.filter(b => !isMaintainerBot(o.seeyouraiHome, b.name))
         if (auth.loggedIn === true) {
           login.signedIn()
           view = login.state()
+          o.onSignedIn?.()
         }
         const note = login.keychainNote()
         const hidden = hiddenFrom(ctx, o.seeyouraiHome)

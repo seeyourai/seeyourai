@@ -456,6 +456,7 @@ const MEMBER_RULE_REVIEW: Record<string, string> = {
   'settings every agent follows': 'refused: settings',
   "this computer's Steward": 'refused: the Steward is the owner\'s',
   'a settings change for the owner to answer': 'refused: the Steward is the owner\'s',
+  'say hello to a new computer\'s Steward': 'refused: the Steward is the owner\'s',
   'a change the Steward makes and the owner can undo': 'refused: the Steward is the owner\'s',
   'turn the Steward on or off': 'refused: the Steward is the owner\'s',
   'what each model tier is good at': 'refused: settings',

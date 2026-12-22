@@ -20,7 +20,7 @@ import { runLabel, runParts } from '../run-label.ts'
 import { useRunDrop } from '../hooks.ts'
 import { api, computerState, type BoardWaiting, type InstanceBrief, type BotBrief, type BotState, type Peer, type WaitingScheduleCheck } from '../api.ts'
 import { CheckWaitingRow } from '../components/CheckWaiting.tsx'
-import { usePoll, useAccess as useAccessState } from '../hooks.ts'
+import { navigate, usePoll, useAccess as useAccessState } from '../hooks.ts'
 import { mayCall } from '../may-call.ts'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { Link } from '../components/bot-parts.tsx'
@@ -57,7 +57,7 @@ import { botTabHref } from '../../lib/core/bot-tabs.ts'
 import { BOT_STATUS, needsYouItems, type NeedsYouItem } from '../bot-status.ts'
 import { isLead, rowFacts, rowHref, rowLine, rowMark, rowWord, type RowFacts } from '../bot-list.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
-import { askingItems, chatWhen, groupWaiting, lastTs, isFirstRun, isNewBesideOthers, needsSetup, offlineItems, permissionItems, phoneLink, HTTPS_SETUP_PATH, workingText, welcomeSteps, type HomeGroup } from '../home-list.ts'
+import { askingItems, chatWhen, groupWaiting, lastTs, isFirstRun, isNewBesideOthers, stewardHere, helloSteward, WELCOME_CLOSED_KEY, needsSetup, offlineItems, permissionItems, phoneLink, HTTPS_SETUP_PATH, workingText, welcomeSteps, type HomeGroup } from '../home-list.ts'
 import { useAllClones } from '../useClones.ts'
 import { clonesNeedingYou, cloneHref, cloneLine, cloneName } from '../clones.ts'
 import { useBoardWaiting, useBotList } from '../useBotList.ts'
@@ -296,6 +296,9 @@ export function HomeView() {
   // An empty (or unreadable) Feed keeps the agents in sight below it.
   const feedBare = !feedAllowed || (!feed.data ? !!feed.error : feedIsEmpty(feed.data))
 
+  const [welcomeClosed, setWelcomeClosed] = useState(() => deviceKV.get(WELCOME_CLOSED_KEY) === '1')
+  const closeWelcome = () => { deviceKV.set(WELCOME_CLOSED_KEY, '1'); setWelcomeClosed(true) }
+
   // The first read of the list: loading, or (it failed, or the dashboard never answered) can't reach, with Retry.
   const [retryAt, setRetryAt] = useState<number | null>(null)
   const load = homeLoad(list, retryAt)
@@ -319,8 +322,10 @@ export function HomeView() {
       </>
     )
   }
-  if (isFirstRun(list.data)) return <Welcome peers={peers.data?.peers ?? null} />
-  const newHere = isNewBesideOthers(list.data)
+  const steward = stewardHere(list.data)
+  const welcome = { peers: peers.data?.peers ?? null, steward: steward ? rowHref(steward).href : undefined, onClose: closeWelcome }
+  if (isFirstRun(list.data, welcomeClosed)) return <Welcome {...welcome} />
+  const newHere = isNewBesideOthers(list.data, welcomeClosed)
 
   const now = new Date()
   const workerOf = new Map((workers.data?.workers ?? []).map(w => [w.name, w]))
@@ -337,7 +342,7 @@ export function HomeView() {
   return (
     <div className="home" data-testid="home">
       {newHere
-        ? <><Welcome peers={peers.data?.peers ?? null} others /><div className="ph mt-8"><h2>On your other computers</h2></div></>
+        ? <><Welcome {...welcome} others /><div className="ph mt-8"><h2>On your other computers</h2></div></>
         : <div className="ph"><h1>Home</h1><span className="sp" /><NewBot /></div>}
       {/* With no agent of its own (newHere) there is nothing here to search. */}
       <SearchUnlessNew newHere={newHere} bots={list.data.bots}>
@@ -394,10 +399,15 @@ export function HomeView() {
 
 const MARK: Record<string, string> = { done: '✓', failed: '✗' }
 
-/** `others`: this computer sees agents on other computers, listed below the welcome, so its phone card is left out. */
-function Welcome({ peers, others = false }: { peers: Peer[] | null; others?: boolean }) {
+/**
+ * `steward`: the address of the Steward's chat, when this computer has one; only then can the welcome be closed. One
+ * not made yet (the brain's place is not settled) is still the last step, and is made when that is tapped.
+ * `others`: this computer sees agents on other computers, listed below the welcome, so its phone card is left out.
+ */
+export function Welcome({ peers, steward, onClose, others = false }: { peers: Peer[] | null; steward?: string; onClose: () => void; others?: boolean }) {
   const machine = usePoll(api.machine, 10_000)
-  const steps = welcomeSteps(machine.data?.checks ?? (machine.error ? [] : null))
+  const hello = !!steward || (machine.data ? machine.data.steward === true : !machine.error)
+  const steps = welcomeSteps(machine.data?.checks ?? (machine.error ? [] : null), hello)
   const notReady = needsSetup(steps)
   return (
     <div className="welcome" data-testid="first-run">
@@ -410,13 +420,42 @@ function Welcome({ peers, others = false }: { peers: Peer[] | null; others?: boo
             <span className="wrap"><b>{s.title}</b><div className="text-xs text-muted-foreground">{s.state === 'checking' ? 'Checking…' : s.detail}</div></span>
           </div>
         ))}
-        {/* One button: what comes next. New agent stays one tap away in the menu (its +). */}
+        {/* First, what comes next. With a Steward, New agent is second. */}
         {notReady
           ? <Button asChild size="lg" className="welcome-go"><Link to="/setup" data-testid="setup-link">Set up this computer</Link></Button>
-          : <Button asChild size="lg" className="welcome-go"><Link to="/new">Make my first agent</Link></Button>}
+          : hello
+            ? <>
+                {steward ? <Button asChild size="lg" className="welcome-go"><Link to={steward} data-testid="welcome-steward">Say hello to your Steward</Link></Button> : <HelloSteward />}
+                <Button asChild size="lg" variant="outline" className="welcome-go"><Link to="/new" data-testid="welcome-new">New agent</Link></Button>
+              </>
+            : <Button asChild size="lg" className="welcome-go"><Link to="/new">Make my first agent</Link></Button>}
+        {steward && <Button type="button" variant="ghost" className="welcome-go" data-testid="welcome-close" onClick={onClose}>Close these steps</Button>}
       </div>
       {!others && <PhoneCard self={peers?.find(p => p.self) ?? null} />}
     </div>
+  )
+}
+
+/** Hello to a Steward that is not made yet: makes it, then opens its chat. */
+function HelloSteward() {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const go = async () => {
+    if (busy) return
+    setBusy(true); setErr(null)
+    try {
+      const r = await helloSteward(api.helloSteward)
+      navigate('go' in r ? r.go : rowHref({ bot: r.name }).href ?? '/')
+    } catch (e) {
+      setErr(`Your Steward is not ready yet: ${e instanceof Error ? e.message : String(e)}. Tap again to try once more.`)
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <Button type="button" size="lg" className="welcome-go" data-testid="welcome-steward" disabled={busy} onClick={() => void go()}>{busy ? 'Getting your Steward ready…' : 'Say hello to your Steward'}</Button>
+      {err && <ErrorBox error={err} />}
+    </>
   )
 }
 

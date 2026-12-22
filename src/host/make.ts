@@ -1,7 +1,9 @@
-// `seeyourai internal steward ensure`: make this computer's Steward once (docs/STEWARD.md). Run at the
-// end of `seeyourai setup`, after an agent is made on the dashboard, and after `seeyourai update` on
-// the new code. Running it again does nothing new; a lock file keeps two runs from both making one.
+// Make this computer's Steward once (docs/STEWARD.md): when Claude is signed in and the brain's place is settled (the
+// dashboard's start, its sign-in pages, the brain step, or hello in the welcome), at the end of `seeyourai setup`, after an
+// agent is made on the dashboard, and after `seeyourai update` on the new code. Running it again does nothing new; a lock file keeps two runs
+// from both making one.
 
+import { randomBytes } from 'node:crypto'
 import { closeSync, existsSync, openSync, rmSync, statSync, writeSync } from 'node:fs'
 import { mkdir, writeFile as writeFileAsync } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -14,7 +16,11 @@ import { renameUsername, retiredIdError, isDisabled } from '../agents/index.ts'
 import { displayNameOf } from '../agents/view.ts'
 import { parseEnvFile, setLiveEnvLine } from '../lib/core/env-file.ts'
 import { botEnvPath, botsDirOf } from '../lib/core/declared.ts'
-import { MAINTAINER_USERNAME, OLD_USERNAME_RE } from './view.ts'
+import { brainBeingCloned, brainRoot, brainRootChosen } from '../brain/brain-root.ts'
+import { MAINTAINER_USERNAME, OLD_USERNAME_RE, STEWARD_GREETING, stewardMadeText } from './view.ts'
+import { isRestrictedBot } from '../lib/core/restricted.ts'
+import { chatOf } from '../chat/index.ts'
+import type { MachineCheck } from '../commands/machine-check.ts'
 import { maintainerNameFor, maintainerOff, maintainerPurpose, MAINTAINER_ROLE, MAINTAINER_SETTING, MAINTAINER_ALLOW, MAINTAINER_READ_ALLOW, MAINTAINER_FIND_DENY, MAINTAINER_HOST_SWITCH_DENY } from './role.ts'
 import { addStewardSpellings, repairMaintainerLaunchFile } from './launch-file.ts'
 import { maintainerOf, maintainerRecordPath, readMaintainerRecord, writeMaintainerRecord } from './store.ts'
@@ -29,7 +35,7 @@ export const MAINTAINER_LOCK = 'maintainer.lock'
 const STALE_LOCK_MS = 10 * 60_000
 
 export type EnsureResult =
-  | { made: false; why: 'exists' | 'off' | 'removed' | 'no-agents' | 'busy'; name?: string }
+  | { made: false; why: 'exists' | 'off' | 'removed' | 'restricted' | 'no-agents' | 'brain' | 'busy'; name?: string }
   | { made: true; name: string; clash: string | null; started: string[]; notStarted?: string }
 
 export interface EnsureDeps {
@@ -47,25 +53,44 @@ export interface EnsureDeps {
   lifecycle?: LifecycleDeps
   say?: (line: string) => void
   now?: () => number
+  /** The owner asked for it (the Settings switch): made on a computer of locked-down agents too. */
+  byOwner?: boolean
+  /** The owner said go (hello in the welcome): a place for the brain not chosen yet becomes the default one. */
+  settleBrain?: boolean
 }
 
 /** Why nothing was made, in words. */
 export function ensureSays(r: EnsureResult): string {
-  if (r.made) return `Made ${r.name}, this computer's Steward${r.clash ? ` (an agent called ${r.clash} already exists, so it is ${r.name})` : ''}.`
+  if (r.made) return `${stewardMadeText(r.name)}${r.clash ? ` (An agent called ${r.clash} already exists, so it is ${r.name}.)` : ''}`
   switch (r.why) {
     case 'exists': return `This computer's Steward is ${r.name}.`
     case 'off': return 'The Steward is off on this computer; turn it on in Settings (Agent settings, Steward)'
     case 'removed': return `The Steward was removed on this computer, so it is not made again. To have it back, turn the Steward on in Settings (Agent settings, Steward)`
+    case 'restricted': return 'Every agent on this computer is locked down, so no Steward is made here by itself. To have one, turn the Steward on in Settings (Agent settings, Steward)'
     case 'no-agents': return 'No agents yet, and Claude is not signed in here: the Steward is made once it is.'
-    case 'busy': return 'Another run is making the Steward right now.'
+    case 'brain': return 'The Steward is made once this computer knows where your brain lives: open the dashboard and say hello to your Steward, or run seeyourai setup.'
+    case 'busy': return 'Another run is making the Steward right now, or a brain is being cloned.'
   }
+}
+
+/** Is every agent here locked down (a computer set up for a child, or for an app's agents)? */
+function onlyLockedDown(home: string, bots: { name: string }[]): boolean {
+  return bots.length > 0 && bots.every(b => {
+    try {
+      const env = parseEnvFile(readFileSync(botEnvPath(botsDirOf(home), b.name), 'utf8'))
+      return isRestrictedBot(env, env.BOT_CMD ?? '')
+    } catch {
+      return false
+    }
+  })
 }
 
 /**
  * Why nothing should be made now, or null when one should. On a computer with no agents the Steward is its first one, and is
- * made only when Claude is signed in there (`signedIn`): before that the setup is still asking for it.
+ * made only when Claude is signed in there (`signedIn`), and the place of the brain is settled (chosen, or `settleBrain`): before
+ * that the setup is still asking for them, and a Steward's folder there would be in the way of a brain cloned into it.
  */
-function notNow(home: string, signedIn: boolean): EnsureResult | null {
+function notNow(home: string, signedIn: boolean, { byOwner = false, settleBrain = false }: Pick<EnsureDeps, 'byOwner' | 'settleBrain'>): EnsureResult | null {
   if (maintainerOff(loadGlobalConfig(home))) return { made: false, why: 'off' }
   const there = maintainerOf(home)
   if (there) return { made: false, why: 'exists', name: there.name }
@@ -73,7 +98,11 @@ function notNow(home: string, signedIn: boolean): EnsureResult | null {
   // The one made here was removed: the owner's choice, kept.
   const rec = readMaintainerRecord(home)
   if (rec && !bots.some(b => b.id === rec.id)) return { made: false, why: 'removed', name: rec.name }
+  if (!byOwner && onlyLockedDown(home, bots)) return { made: false, why: 'restricted' }
   if (!bots.length && !signedIn) return { made: false, why: 'no-agents' }
+  // Its place is written when the clone is done: until then a Steward would be made in the middle of it, or beside it.
+  if (brainBeingCloned(home)) return { made: false, why: 'busy' }
+  if (!bots.length && !settleBrain && !brainRootChosen(home)) return { made: false, why: 'brain' }
   return null
 }
 
@@ -166,9 +195,44 @@ export async function setHostSwitch(on: boolean, d: EnsureDeps): Promise<{ lines
   }
   // A removed one is forgotten, so it is made again.
   const rec = readMaintainerRecord(home)
-  if (rec && !readBotNames(home).some(b => b.id === rec.id)) rmSync(maintainerRecordPath(home), { force: true })
-  const result = await ensureMaintainer(d)
+  const removed = !!rec && !readBotNames(home).some(b => b.id === rec.id)
+  if (removed) rmSync(maintainerRecordPath(home), { force: true })
+  // One was here, so its place was settled: not asked again when it was the only agent.
+  const result = await ensureMaintainer({ ...d, byOwner: true, settleBrain: removed })
   return { lines: [ensureSays(result), ...(result.made ? result.started : [])], result }
+}
+
+/** Its first message, a fixed text, so nothing is spent before the owner writes. Only into an empty chat. */
+async function greet(home: string, name: string, at: number): Promise<void> {
+  const chat = chatOf(home, name)
+  if ((await chat.read('voice', 1)).length) return
+  await chat.sayOnce('voice', randomBytes(4).toString('hex'), STEWARD_GREETING, new Date(at).toISOString())
+}
+
+/** Is this process a job's or a clone's? Neither ever makes a Steward. */
+export const inJobOrCopy = (env: Readonly<Record<string, string | undefined>>): boolean => !!(env.SEEYOURAI_JOB || env.SEEYOURAI_INSTANCE)
+
+/**
+ * The dashboard's automatic way in: makes the Steward as soon as Claude is signed in here, with no other agent needed. Call it
+ * at the dashboard's start, whenever a page sees a sign-in, and when the brain's place is chosen; calls that overlap are one.
+ * Never in a job, a clone or a test home. One it makes is one line in the dashboard's log. Never rejects.
+ */
+export function stewardOnSignIn(
+  d: EnsureDeps & { signedIn: () => Promise<MachineCheck | null>; env?: Readonly<Record<string, string | undefined>> },
+): () => Promise<EnsureResult | null> {
+  let running: Promise<EnsureResult | null> | undefined
+  const once = async (): Promise<EnsureResult | null> => {
+    const env = d.env ?? process.env
+    if (env.SEEYOURAI_TEST_SANDBOX === '1' || inJobOrCopy(env)) return null
+    // The files first: asking whether Claude is signed in starts a program.
+    const skip = notNow(d.seeyouraiHome, true, d)
+    if (skip) return skip
+    if ((await d.signedIn())?.state !== 'ok') return null
+    return await ensureMaintainer({ say: line => void process.stdout.write(`steward: ${line}\n`), ...d, newBotDeps: { ...d.newBotDeps, signedIn: d.signedIn } })
+  }
+  return () => running ??= once()
+    .catch(e => { process.stderr.write(`steward: not made: ${why(e)}\n`); return null })
+    .finally(() => { running = undefined })
 }
 
 /** Makes the Steward when this install should have one and has none. */
@@ -176,15 +240,21 @@ export async function ensureMaintainer(d: EnsureDeps): Promise<EnsureResult> {
   const home = d.seeyouraiHome
   // Asked only when it decides something: the check starts `claude`.
   const signedIn = readBotNames(home).length === 0 && (await d.newBotDeps?.signedIn?.().catch(() => null))?.state === 'ok'
-  const skip = notNow(home, signedIn)
+  const skip = notNow(home, signedIn, d)
   if (skip) return skip
   const unlock = lock(home, (d.now ?? Date.now)())
   if (!unlock) return { made: false, why: 'busy' }
   try {
     // Again, inside the lock: another run may have just made it.
-    const again = notNow(home, signedIn)
+    const again = notNow(home, signedIn, d)
     if (again) return again
     const bots = readBotNames(home)
+    // As the setup's brain step does for the default folder, so it is not asked again.
+    if (!bots.length && !brainRootChosen(home)) {
+      const brain = brainRoot(home)
+      await mkdir(brain, { recursive: true })
+      await setConfigLine(home, 'BRAIN_ROOT', brain)
+    }
     const tried = new Set<string>()
     const taken = (n: string) => tried.has(n.toLowerCase()) || nameError(n, true) !== null || retiredIdError(home, n) !== null
       || bots.some(b => b.name.toLowerCase() === n.toLowerCase() || b.username.toLowerCase() === n.toLowerCase())
@@ -207,6 +277,8 @@ export async function ensureMaintainer(d: EnsureDeps): Promise<EnsureResult> {
       }
       const id = readBotNames(home).find(b => b.name === made.name)?.id ?? ''
       await writeMaintainerRecord(home, { id, name: made.name, made: new Date((d.now ?? Date.now)()).toISOString() })
+      // There before anyone opens its chat. A failure here leaves the Steward made.
+      await greet(home, made.name, (d.now ?? Date.now)()).catch(e => d.say?.(`The Steward's first message was not written: ${why(e)}`))
       const up = d.bringUp ? await d.bringUp(made.name, startAtLogin, made.notSignedIn ? { notNow: 'Claude is not signed in on this machine, so it was not started.' } : {}) : { did: [] }
       const result: EnsureResult = { made: true, name: made.name, clash: clash && name !== clash ? clash : null, started: up.did, ...(up.notStarted ? { notStarted: up.notStarted } : {}) }
       d.say?.(ensureSays(result))

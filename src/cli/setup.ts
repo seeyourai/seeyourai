@@ -18,11 +18,13 @@ import type { Command } from './command.ts'
 import { missing, setupSteps, throughSsh, type SetupCliDeps } from './setup-cli.ts'
 import { speechSetup, speechStatus, type SpeechCliDeps } from '../voice/app.ts'
 import { makeBot, reportReady } from './bot-manage.ts'
-import { ensureMaintainer, ensureSays } from '../host/app.ts'
+import { ensureMaintainer, ensureSays, inJobOrCopy } from '../host/app.ts'
 import { channelsOn } from '../channels/index.ts'
+import { isMaintainerBot } from '../host/index.ts'
 
 /** `maintainer ensure`, said in a line or two; never fails setup. */
 async function runMaintainerEnsure(daemon: DaemonStart): Promise<void> {
+  if (inJobOrCopy(process.env)) return
   try {
     const r = await ensureMaintainer({ seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, bringUp: agentControl(lifecycle(daemon)).bringUp })
     if (r.made || r.why !== 'exists') say([ensureSays(r), ...(r.made && r.notStarted ? [`It is not started yet: ${r.notStarted}`] : [])])
@@ -55,7 +57,8 @@ export const setup: Command['run'] = async (args, given) => {
         process.off('SIGINT', stay)
       }
     },
-    bots: () => declaredBots(SEEYOURAI_HOME, hasSession),
+    // Not the Steward, which the dashboard may have made already: setup is about the owner's own agents.
+    bots: async () => (await declaredBots(SEEYOURAI_HOME, hasSession)).filter(b => !isMaintainerBot(SEEYOURAI_HOME, b.name)),
     brain: { home: SEEYOURAI_HOME },
   }
   if (!atTerminal()) {

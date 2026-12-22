@@ -14,9 +14,11 @@ import { startDaemon } from '../commands/daemon.ts'
 import { switchAllDefaultBypass } from '../agent-settings/index.ts'
 import { botsDirOf } from '../lib/core/declared.ts'
 import { alreadyAnswering, daemonAction, daemonHow, daemonRunning, daemonServiceAction, daemonServiceInstalled, describePortHolder, foregroundAppApi, foregroundRefusal, installDaemonService, backgroundDeps, claimBackground } from '../service/app.ts'
-import { daemonStatus, machineChecks } from '../commands/machine-check.ts'
+import { daemonStatus, loginCheck, machineChecks } from '../commands/machine-check.ts'
 import { daemonUnit, DEFAULT_PORT, userServicesUp } from '../service/index.ts'
-import { DAEMON_PORT, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
+import { DAEMON_PORT, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN, lifecycle } from './context.ts'
+import { stewardOnSignIn } from '../host/app.ts'
+import { agentControl } from '../session/control.ts'
 import type { Command } from './command.ts'
 import { spawnJournalWorker } from './journal-cli.ts'
 import { HistoryIndex, markThreadWriter, threadReader } from '../chat/app.ts'
@@ -143,11 +145,18 @@ export async function runDaemon(port: number, botsDir: string | undefined, o: { 
   markThreadWriter(SEEYOURAI_HOME, 'dashboard', { version: harnessVersion() })
   // Chat threads start from the history index after a restart (a rebuildable copy; the files stay the truth).
   if (process.env.SEEYOURAI_NO_HISTORY_INDEX !== '1') threadReader.useIndex(new HistoryIndex(SEEYOURAI_HOME))
+  // This computer's Steward, as soon as Claude is signed in here (docs/STEWARD.md): tried now, and when a page sees a sign-in.
+  const steward = stewardOnSignIn({
+    seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS,
+    signedIn: () => loginCheck({ seeyouraiHome: SEEYOURAI_HOME }),
+    bringUp: agentControl(lifecycle(undefined)).bringUp,
+  })
   let server
   try {
     server = await startDaemon({ port, botsDir, seeyouraiHome: SEEYOURAI_HOME, hasSession, version: harnessVersion(), harnessDir: SELF_HARNESS, appApiPort: o.appApiPort, workerPort: port === DEFAULT_PORT || process.env.SEEYOURAI_WORKER_PORT ? workerPortFromEnv() : null, workerPortWhen: 'needed', workerHost: workerBindHost({ env: process.env, tailnet: localTailnet, installed: () => commandExists('tailscale') }),
       // A new install starts Locked; one used before keeps working as it did (access/access-profile).
       freshInstallProfile: 'locked',
+      onSignedIn: () => void steward(),
       journalCheck: () => journalTickAll({ seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, deps: { spawn: spawnJournalWorker } }),
       registryCheck: () => registryCheckin({ seeyouraiHome: SEEYOURAI_HOME, botsDir, hasSession, version: harnessVersion(), port }),
       portalCheck: portalCheckinPass({ seeyouraiHome: SEEYOURAI_HOME, botsDir, version: harnessVersion(), port }),
@@ -159,6 +168,7 @@ export async function runDaemon(port: number, botsDir: string | undefined, o: { 
   }
   // Say where this install is, for programs that cannot be told (the Buzz plugin). A failure here must not stop the dashboard.
   await writeInstallPointer({ home: SEEYOURAI_HOME, binary: launcherOf(SELF_HARNESS), dashboard: server.url, version: harnessVersion(), startedAt: new Date().toISOString() }).catch(() => {})
+  void steward()
   process.stdout.write(`seeyourai daemon → ${server.url}  ·  dashboard + /api + MCP at ${server.url}/mcp\n`)
   // Bypass by default becomes auto mode, once per bot; each running bot keeps what it has until its next restart.
   await reportDefaultSwitch(await switchAllDefaultBypass(botsDirOf(SEEYOURAI_HOME), { home: SEEYOURAI_HOME }).catch(e => ({ switched: [], warned: [], failed: [{ bot: '*', error: e instanceof Error ? e.message : String(e) }] })))

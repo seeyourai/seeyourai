@@ -180,10 +180,20 @@ export const scenes: Scene[] = [
       && document.querySelectorAll('[data-testid="sidebar-bot"]').length >= 3
       && [...document.querySelectorAll('.menu-panel button')].map(b => b.textContent).join() === 'Back,Forward,Reload'`,
   }),
-  // A computer with no bot yet: the welcome, its steps from the machine checks, and the phone card (over plain http, with the line that voice needs HTTPS).
+  // A computer with no bot yet: the welcome (its last step makes the Steward), its steps from the machine checks, and the phone card (over plain http, with the line that voice needs HTTPS).
   ...pair('home-first-run', 'Home on a computer with no agent yet: the welcome', 'no-bots', {
     ...still, path: '/',
     ready: `${drawn} && !!document.querySelector('[data-testid="first-run"]') && !document.querySelector('[data-state="checking"]') && !!document.querySelector('.qr') && !!document.querySelector('[data-testid="phone-voice-note"]')`,
+  }),
+  // Signed in, and the Steward is the only agent: the last step says hello to it, with New agent second.
+  ...pair('home-first-run-steward', 'Home on a new computer that has its Steward: the last step says hello to it', 'only-steward', {
+    ...still, path: '/',
+    ready: `${drawn} && !!document.querySelector('[data-testid="welcome-steward"]') && !document.querySelector('[data-state="checking"]') && !!document.querySelector('.qr')`,
+  }),
+  // Its chat the first time it is opened: the fixed first message is already there.
+  ...pair('steward-first-chat', "The Steward's chat the first time it is opened: its first message and the box to answer in", 'only-steward', {
+    ...still, path: '/talk?bot=steward', clock: 'paused', maxChanged: COMPOSER_NOISE,
+    ready: `${drawn} && document.body.innerText.includes('What would you like help with first?') && !!document.querySelector('textarea')`,
   }),
   // The same new computer beside others that have agents: the welcome on top, their agents below.
   ...pair('home-first-run-others', 'Home on a new computer that already sees agents on other computers: the welcome, then those agents', 'no-bots-peers', {

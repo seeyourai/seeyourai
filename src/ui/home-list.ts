@@ -155,11 +155,42 @@ export function withRemembered<B extends HomeBot>(
   return extra.length ? { ...list, bots: [...list.bots, ...extra] } : list
 }
 
-/** No bot anywhere: Home shows the welcome instead of the list. */
-export const isFirstRun = (list: { bots: readonly unknown[] }): boolean => list.bots.length === 0
+type WelcomeBot = { bot: string; remote?: unknown; maintainer?: boolean; disabled?: boolean }
 
-/** No agent on THIS computer, though it sees agents on others: a new computer beside older ones. Home shows the welcome above them. */
-export const isNewBesideOthers = (list: { bots: readonly { bot: string; remote?: unknown }[] }): boolean => list.bots.length > 0 && list.bots.every(b => b.remote)
+/** This computer's Steward in the list, or undefined. One that is turned off is not offered. */
+export const stewardHere = <B extends WelcomeBot>(list: { bots: readonly B[] }): B | undefined => list.bots.find(b => b.maintainer && !b.remote && !b.disabled)
+
+/**
+ * Is this computer still new: no agent of the owner's own on it? A computer with only its Steward counts
+ * as new until the owner closes the welcome (`closed`).
+ */
+const newHereYet = (list: { bots: readonly WelcomeBot[] }, closed: boolean): boolean =>
+  list.bots.every(b => b.remote || b.maintainer) && !(closed && stewardHere(list))
+
+/** No agent anywhere but perhaps the Steward: Home shows the welcome instead of the list. */
+export const isFirstRun = (list: { bots: readonly WelcomeBot[] }, closed = false): boolean => !list.bots.some(b => b.remote) && newHereYet(list, closed)
+
+/** A new computer that sees agents on others. Home shows the welcome above them. */
+export const isNewBesideOthers = (list: { bots: readonly WelcomeBot[] }, closed = false): boolean => list.bots.some(b => b.remote) && newHereYet(list, closed)
+
+/**
+ * The welcome's hello when the Steward is not made yet: asks for it until it is here. Answers its name, or the
+ * page that has what is missing (the sign-in ran out: setup; it was turned off or removed meanwhile: New agent).
+ */
+export async function helloSteward(
+  ask: () => Promise<{ maintainer: string | null; why?: string }>, wait: () => Promise<unknown> = () => new Promise(r => setTimeout(r, 1000)),
+): Promise<{ name: string } | { go: string }> {
+  for (let i = 0; i < 30; i++) {
+    const r = await ask()
+    if (r.maintainer) return { name: r.maintainer }
+    if (r.why !== 'busy') return { go: r.why === 'no-agents' ? '/setup' : '/new' }
+    await wait()
+  }
+  throw new Error('it is taking longer than usual')
+}
+
+/** Where this device keeps that the welcome was closed. */
+export const WELCOME_CLOSED_KEY = 'sya:welcome-closed'
 
 const names = (bots: readonly HomeBot[]): string => {
   const n = bots.map(b => labelOf(b.remote?.bot ?? b.bot, b.displayName))
@@ -241,11 +272,12 @@ export interface WelcomeStep {
 }
 
 /**
- * The welcome's four steps, from GET /api/machine (null while it loads). Step 1 is every
+ * The welcome's steps, from GET /api/machine (null while it loads). Step 1 is every
  * required check but the Claude login (that is step 2, the same check the New bot page shows);
- * a failing one is named.
+ * a failing one is named. With a Steward here, or one that hello makes (`steward`), the last step is saying hello to it;
+ * without one, making the first agent and saying hello.
  */
-export function welcomeSteps(checks: readonly HomeCheck[] | null): WelcomeStep[] {
+export function welcomeSteps(checks: readonly HomeCheck[] | null, steward = false): WelcomeStep[] {
   const required = (checks ?? []).filter(c => c.required && c.id !== 'login')
   const failing = required.filter(c => c.state === 'fail')
   const login = checks?.find(c => c.id === 'login')
@@ -265,8 +297,12 @@ export function welcomeSteps(checks: readonly HomeCheck[] | null): WelcomeStep[]
       detail: signedIn === 'failed' ? (login?.detail || 'Not logged in yet.') : 'Agents use your Claude plan.',
       state: signedIn,
     },
-    { id: 'bot', title: 'Make your first agent', detail: 'A name and what it is for. Takes a minute.', state: ready ? 'now' : 'later' },
-    { id: 'hello', title: 'Say hello', detail: 'You land in its chat as soon as it starts.', state: 'later' },
+    ...(steward
+      ? [{ id: 'hello', title: 'Say hello to your Steward', detail: 'It looks after this computer and can make your first agent with you.', state: ready ? 'now' : 'later' } as const]
+      : [
+          { id: 'bot', title: 'Make your first agent', detail: 'A name and what it is for. Takes a minute.', state: ready ? 'now' : 'later' } as const,
+          { id: 'hello', title: 'Say hello', detail: 'You land in its chat as soon as it starts.', state: 'later' } as const,
+        ]),
   ]
 }
 

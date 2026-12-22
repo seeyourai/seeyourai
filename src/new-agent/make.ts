@@ -32,7 +32,7 @@ import { findTemplate, RESUME_SECTION, RIGHT_HAND_SECTION, scopeSection, type Bo
 import { harnessNamed, isModelId } from '../harness/index.ts'
 import { CLAUDE_CODE, HARNESSES, jobNameOf, kindUnlessDefault } from '../harness/which.ts'
 import type { JobTool } from '../harness/view.ts'
-import { maintainerPurpose, MAINTAINER_ROLE, maintainerLaunchCmd, maintainerTemplate, reservedUsernameError, ROLE_KEY } from '../host/index.ts'
+import { maintainerPurpose, MAINTAINER_ROLE, maintainerLaunchCmd, maintainerTemplate, reservedUsernameError, ROLE_KEY, isMaintainerBot } from '../host/index.ts'
 import { channel } from '../channels/index.ts'
 import { providerStateDir } from '../screen/session-notes.ts'
 import { brandName } from '../lib/core/brand.ts'
@@ -623,7 +623,7 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
 
   // The first bot on an install is the lead (agents/lead.ts) unless one was chosen: the agent that helps
   // set up the rest. Never with full scope; that stays the owner's to give.
-  if (!maintainer && !leadNamed(d.seeyouraiHome) && declaredNames(botsDir).length === 1) await setLeadBot(d.seeyouraiHome, botsDir, name).catch(() => {})
+  if (!maintainer && !leadNamed(d.seeyouraiHome) && declaredNames(botsDir).filter(n => !isMaintainerBot(d.seeyouraiHome, n)).length === 1) await setLeadBot(d.seeyouraiHome, botsDir, name).catch(() => {})
 
   // It exists and works without a shortcut, so that is not worth failing for.
   const taken = d.shortcut && shadowed(name, d)

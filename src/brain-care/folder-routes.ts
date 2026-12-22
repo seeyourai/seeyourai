@@ -12,7 +12,7 @@ import { hasFullAccess, requireFull, type RouteCtx } from '../access/index.ts'
 import { hiddenFrom } from '../host/index.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 
-export async function brainFolderRoutes(req: Request, url: URL, ctx: RouteCtx, o: { seeyouraiHome?: string; env?: Record<string, string | undefined>; userHome?: string }): Promise<Response | null> {
+export async function brainFolderRoutes(req: Request, url: URL, ctx: RouteCtx, o: { seeyouraiHome?: string; env?: Record<string, string | undefined>; userHome?: string; /** The place was just chosen. */ onSet?: () => void }): Promise<Response | null> {
   if (url.pathname !== '/api/brain-folder') return null
   const home = homeOf(o)
   const env = o.env ?? process.env
@@ -26,6 +26,7 @@ export async function brainFolderRoutes(req: Request, url: URL, ctx: RouteCtx, o
   const repo = typeof body.repo === 'string' && body.repo.trim() ? body.repo.trim() : undefined
   try {
     const info = await setBrainFolder(home, body.path, { create: body.create === true, repo, env, userHome: o.userHome })
+    o.onSet?.()
     return Response.json({ ...withoutAgents(info, hidden), canChange: true }, nostore)
   } catch (e) {
     return no(errorText(e), e instanceof BrainFolderError ? e.status : 500)

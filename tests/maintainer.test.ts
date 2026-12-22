@@ -2,10 +2,10 @@
 // proposal the owner taps Yes on. Real files in a temp home; createBot runs for real against a stub
 // harness folder (as tests/bot-new.test.ts does), nothing is started.
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { mkdtempSync } from './tmp'
 import { parseEnvFile } from '../src/lib/core/env-file.ts'
 import { findTemplate, templateNames } from '../src/new-agent/templates.ts'
@@ -25,12 +25,17 @@ import { sessionOf } from '../src/agents/roster.ts'
 import { maintainerOf, readMaintainerRecord } from '../src/host/store.ts'
 import { createBot, type NewBotDeps, type NewBotRequest } from '../src/new-agent/make.ts'
 import {
-  ensureMaintainer, hostSwitchState, setHostSwitch, migrateHostInstructions, MAINTAINER_ALLOW_ADDED, MAINTAINER_DENY_ADDED, refreshMaintainerSettings,
+  ensureMaintainer, stewardOnSignIn, inJobOrCopy, hostSwitchState, setHostSwitch, migrateHostInstructions, MAINTAINER_ALLOW_ADDED, MAINTAINER_DENY_ADDED, refreshMaintainerSettings,
   repairMaintainerLaunch, repairMaintainerLaunchFile, type EnsureDeps,
 } from '../src/host/make.ts'
 import { actsEnabled, doNow, changeText, propose, PROPOSAL_TTL_MS, PROPOSALS_FILE, proposalCard, readProposals, settleProposal } from '../src/host/proposals.ts'
 import { readDefaults, writeDefaults } from '../src/agent-settings/install-defaults.ts'
 import { readThread } from '../src/chat/store.ts'
+import { STEWARD_GREETING, stewardMadeText } from '../src/host/view.ts'
+import { brainBeingCloned } from '../src/brain/brain-root.ts'
+import { setBrainFolder } from '../src/brain-care/folder.ts'
+import { gatherActivity } from '../src/commands/activity.ts'
+import { setupSteps } from '../src/cli/setup-cli.ts'
 import { personAgentsNow, resolvePersonAgents } from '../src/access/people.ts'
 import { readBotNames } from '../src/agents/username.ts'
 import { leadNamed, setLeadBot } from '../src/agents/lead.ts'
@@ -79,6 +84,278 @@ const ensure = (over: Partial<EnsureDeps> = {}) => ensureMaintainer({
 const actsOff = async (): Promise<void> => { await configSet(join(bh, 'bots'), 'steward', 'MAINTAINER_ACTS', 'off', true) }
 const envOf = (name: string) => parseEnvFile(readFileSync(join(bh, 'bots', `${name}.env`), 'utf8'))
 
+describe('made by itself once Claude is signed in', () => {
+  const login = (state: 'ok' | 'fail' | 'unknown') => async () => ({ id: 'login', label: 'Claude login', state, required: true, detail: '' }) as never
+  const auto = (over: Partial<Parameters<typeof stewardOnSignIn>[0]> = {}) => stewardOnSignIn({
+    seeyouraiHome: bh, harnessDir: harness, home, newBotDeps, env: {}, signedIn: login('ok'),
+    bringUp: async name => { started.push({ name, service: false }); return { did: [] } },
+    ...over,
+  })
+  // Where the brain lives is settled here; what happens before that is the next describe.
+  beforeEach(() => writeFileSync(join(bh, 'config'), `BRAIN_ROOT=${join(bh, 'brain')}\n`))
+  const said = async (): Promise<string[]> => (await readThread(bh, 'steward', 'voice')).map(m => `${m.direction}: ${m.text}`)
+
+  test('with no other agent, with its fixed first message in its chat; calls that overlap or repeat make one, and say it once', async () => {
+    started.length = 0
+    const run = auto()
+    const [a, b] = await Promise.all([run(), run()])
+    expect(a).toMatchObject({ made: true, name: 'steward' })
+    expect(b).toEqual(a)
+    expect(await run()).toMatchObject({ made: false, why: 'exists' })
+    expect(await auto()()).toMatchObject({ made: false, why: 'exists' })
+    expect(started.map(s => s.name)).toEqual(['steward'])
+    expect(readBotNames(bh).map(x => x.name)).toEqual(['steward'])
+    expect(await said()).toEqual([`out: ${STEWARD_GREETING}`])
+  })
+
+  test('never while signed out or unknown', async () => {
+    for (const state of ['fail', 'unknown'] as const) expect(await auto({ signedIn: login(state) })()).toBeNull()
+    expect(await auto({ signedIn: async () => { throw new Error('no answer') } })()).toBeNull()
+    expect(readBotNames(bh)).toEqual([])
+  })
+
+  test('never in a job, a clone or a test home', async () => {
+    for (const env of [{ SEEYOURAI_JOB: 'j-example' }, { SEEYOURAI_INSTANCE: 'i-example' }, { SEEYOURAI_TEST_SANDBOX: '1' }]) expect(await auto({ env })()).toBeNull()
+    expect(inJobOrCopy({ SEEYOURAI_JOB: 'j-example' })).toBe(true)
+    expect(inJobOrCopy({})).toBe(false)
+    expect(readBotNames(bh)).toEqual([])
+  })
+
+  test('never once it was removed', async () => {
+    await auto()()
+    rmSync(join(bh, 'bots', 'steward.env'))
+    expect(await auto()()).toMatchObject({ made: false, why: 'removed' })
+    expect(readBotNames(bh)).toEqual([])
+  })
+
+  test('never when it is turned off', async () => {
+    await setHostSwitch(false, { seeyouraiHome: bh, harnessDir: harness })
+    expect(await auto()()).toMatchObject({ made: false, why: 'off' })
+    expect(readBotNames(bh)).toEqual([])
+  })
+
+  test('never on a computer of locked-down agents only, unless the owner turns it on', async () => {
+    agent('kidbot', 'PROVISIONED=1\n')
+    expect(await auto()()).toMatchObject({ made: false, why: 'restricted' })
+    expect(await ensure()).toMatchObject({ made: false, why: 'restricted' })
+    expect(maintainerOf(bh)).toBeNull()
+    const r = await setHostSwitch(true, { seeyouraiHome: bh, harnessDir: harness, home, newBotDeps })
+    expect(r.result).toMatchObject({ made: true })
+  })
+
+  test('the first own agent made after it still becomes the lead', async () => {
+    await auto()()
+    await createBot({ name: 'helperbot', where: 'new', purpose: 'Helps.', provider: 'claude', consent: true, service: false }, { shortcut: null, ...newBotDeps, seeyouraiHome: bh, harnessDir: harness, home })
+    expect(leadNamed(bh)).toBe('helperbot')
+  })
+
+  test('one locked-down agent beside an ordinary one does not stop it', async () => {
+    agent('kidbot', 'PROVISIONED=1\n')
+    agent()
+    expect(await auto()()).toMatchObject({ made: true })
+  })
+
+  test('a chat that already has messages is not greeted again', async () => {
+    await auto()()
+    rmSync(join(bh, 'bots', 'steward.env'))
+    await setHostSwitch(true, { seeyouraiHome: bh, harnessDir: harness, home, newBotDeps: { ...newBotDeps, signedIn: login('ok') } })
+    expect(await said()).toEqual([`out: ${STEWARD_GREETING}`])
+  })
+})
+
+describe('not before the place of the brain is settled', () => {
+  const brain = () => join(bh, 'brain')
+  const steward = () => maintainerOf(bh)?.name ?? null
+  const stewardDir = () => realpathSync(envOf('steward').BOT_DIR!)
+  let signedIn: boolean
+  let log: string[]
+  let sessions: Set<string>
+  beforeEach(() => { signedIn = true; log = []; sessions = new Set(); mkdirSync(join(root, 'services'), { recursive: true }) })
+
+  /** The dashboard's own way in, as cli/dashboard.ts makes it. */
+  const dashboard = () => stewardOnSignIn({
+    seeyouraiHome: bh, harnessDir: harness, home, newBotDeps, env: {}, say: l => { log.push(l) },
+    signedIn: async () => ({ id: 'login', label: 'Claude login', state: signedIn ? 'ok' : 'fail', required: true, detail: '' }) as never,
+    bringUp: async () => ({ did: [] }),
+  })
+  /** The dashboard's routes, with a `claude` that says whether it is signed in; `seen` is what a page's sign-in or brain step sets off. */
+  function pages(seen?: () => void) {
+    const lifecycle = {
+      platform: 'linux', serviceDir: join(root, 'services'), home, exec: async () => ({ code: 3, stdout: 'inactive', stderr: '' }),
+      hasSession: async (s: string) => sessions.has(s), killSession: async (s: string) => sessions.delete(s), newSession: async (s: string) => { sessions.add(s); return true },
+      currentSession: async () => null, sessionHome: async () => null, tmuxAvailable: () => true, sleep: async () => {}, env: {},
+      ready: { which: () => '/usr/bin/claude', path: async () => null },
+    } as unknown as LifecycleDeps
+    const machine = {
+      which: (b: string) => `/usr/bin/${b}`, newestTurn: () => null, ollama: async () => ({ ok: false }), owner: async () => 'none', tmuxPath: async () => null,
+      unitPath: () => join(root, 'none'), env: {}, home,
+      exec: async (cmd: string[]) => cmd.join(' ').endsWith('auth status') ? { code: signedIn ? 0 : 1, stdout: JSON.stringify({ loggedIn: signedIn }), stderr: '' } : { code: 1, stdout: '', stderr: '' },
+    } as never
+    const route = webRoute({
+      seeyouraiHome: bh, harnessDir: harness, port: 45124, hasSession: async s => sessions.has(s), onSignedIn: seen,
+      deviceNotifier: { kind: 'none', describe: 'none', notify: async () => ({ delivered: false, detail: '' }) },
+      botAdmin: { timeUp: () => new Promise(() => {}), lifecycle, machine, create: { home, ...newBotDeps } },
+    })
+    return async (method: string, path: string, body?: object, ctx: RouteCtx = { access: 'full', via: 'session', scope: 'owner', profile: 'locked', signIn: true, proofAt: Date.now() }) => {
+      const res = await route(new Request(`http://demo-host:45124${path}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }), ctx)
+      return { status: res?.status, body: (await res?.json()) as any }
+    }
+  }
+  /** A page's sign-in or brain step sets the dashboard's way in off, and forgets it; here it can be waited for. */
+  function wired() {
+    const run = dashboard()
+    let last: Promise<unknown> = Promise.resolve()
+    return { run, call: pages(() => { last = run() }), settled: () => last }
+  }
+
+  test('signed in first, then a brain cloned into the default folder: the folder is still free, and the Steward is made in the clone', async () => {
+    const { run } = wired()
+    expect(await run()).toEqual({ made: false, why: 'brain' })
+    expect(existsSync(brain())).toBe(false)
+    await setBrainFolder(bh, brain(), { repo: 'https://example.com/demo/brain.git', env: {}, clone: async (_r, dir) => { mkdirSync(join(dir, 'boards'), { recursive: true }); return true } })
+    expect(await run()).toMatchObject({ made: true, name: 'steward' })
+    expect(stewardDir().startsWith(brain())).toBe(true)
+  })
+
+  test('signed in first, then another folder on the setup page: made there at once, nothing left in the default one', async () => {
+    const { run, call, settled } = wired()
+    await run()
+    const other = join(home, 'my-brain')
+    expect((await call('POST', '/api/brain-folder', { path: other, create: true })).status).toBe(200)
+    await settled()
+    expect(steward()).toBe('steward')
+    expect(stewardDir().startsWith(other)).toBe(true)
+    expect(existsSync(brain())).toBe(false)
+  })
+
+  test('the default folder confirmed: made at once; a refused choice settles nothing', async () => {
+    const { run, call, settled } = wired()
+    await run()
+    expect((await call('POST', '/api/brain-folder', { path: 'not/a/full/path' })).status).toBe(400)
+    await settled()
+    expect(steward()).toBeNull()
+    expect((await call('POST', '/api/brain-folder', { path: brain(), create: true })).status).toBe(200)
+    await settled()
+    expect(steward()).toBe('steward')
+  })
+
+  test('the brain step skipped: the welcome still offers it, and hello settles the default folder and makes it', async () => {
+    const { run, call } = wired()
+    await run()
+    expect((await call('GET', '/api/machine')).body.steward).toBe(true)
+    expect(steward()).toBeNull()
+    expect(await call('POST', '/api/maintainer/hello', {})).toMatchObject({ status: 200, body: { ok: true, maintainer: 'steward' } })
+    expect(stewardDir().startsWith(brain())).toBe(true)
+    expect(readFileSync(join(bh, 'config'), 'utf8')).toContain(`BRAIN_ROOT=${brain()}`)
+    // Again (a second tap): the same one.
+    expect((await call('POST', '/api/maintainer/hello', {})).body.maintainer).toBe('steward')
+    expect(readBotNames(bh)).toHaveLength(1)
+  })
+
+  test('hello while a brain is being cloned waits for it: nothing is made in the clone, and a failed clone leaves the way open', async () => {
+    const { call } = wired()
+    const hello = async () => (await call('POST', '/api/maintainer/hello', {})).body
+    for (const works of [false, true]) {
+      const other = join(bh, '..', `${basename(bh)}-brain-${works}`)
+      const said: unknown[] = []
+      const cloning = setBrainFolder(bh, works ? other : brain(), { repo: 'https://example.com/demo/brain.git', env: {}, clone: async (_r, dir) => {
+        mkdirSync(join(dir, 'boards'), { recursive: true })
+        said.push(await hello())
+        await expect(setBrainFolder(bh, other, { create: true, env: {} })).rejects.toThrow('being cloned')
+        return works
+      } })
+      if (works) await cloning
+      else await expect(cloning).rejects.toThrow('Could not clone')
+      expect(said).toEqual([{ ok: true, maintainer: null, why: 'busy' }])
+      expect(steward()).toBeNull()
+      if (!works) { expect(existsSync(brain())).toBe(false); continue }
+      expect((await hello()).maintainer).toBe('steward')
+      expect(stewardDir().startsWith(other)).toBe(true)
+      rmSync(other, { recursive: true, force: true })
+    }
+    // A mark left by a program that is gone counts for nothing.
+    writeFileSync(join(bh, '.brain-cloning'), '999999999')
+    expect(brainBeingCloned(bh)).toBe(false)
+  })
+
+  test('hello while signed out, or with the Steward off, makes and settles nothing and says which', async () => {
+    signedIn = false
+    const { call } = wired()
+    expect((await call('POST', '/api/maintainer/hello', {})).body).toEqual({ ok: true, maintainer: null, why: 'no-agents' })
+    expect(existsSync(join(bh, 'config'))).toBe(false)
+    writeFileSync(join(bh, 'config'), 'MAINTAINER=off\n')
+    expect((await call('GET', '/api/machine')).body.steward).toBe(false)
+    expect((await call('POST', '/api/maintainer/hello', {})).body).toEqual({ ok: true, maintainer: null, why: 'off' })
+  })
+
+  test('hello is as far as making an agent: a no-terminal device may, a chat-only one, a member and another computer may not', async () => {
+    expect(classifyRoute('POST', '/api/maintainer/hello')).toBe(classifyRoute('POST', '/api/new-bot'))
+    const { call } = wired()
+    expect((await call('POST', '/api/maintainer/hello', {}, { access: 'host', via: 'host', signIn: true } as RouteCtx)).status).toBe(403)
+    expect((await call('POST', '/api/maintainer/hello', {}, { access: 'full', via: 'session', scope: 'member', person: { id: 'p1', name: 'Friend', agents: [] }, signIn: true } as RouteCtx)).status).toBe(403)
+    expect(steward()).toBeNull()
+  })
+
+  test('an existing install (an agent, no folder ever chosen): made at the start, its config untouched, and one line in the log', async () => {
+    agent()
+    const run = dashboard()
+    expect(await run()).toMatchObject({ made: true, name: 'steward' })
+    expect(existsSync(join(bh, 'config'))).toBe(false)
+    await run()
+    expect(log).toEqual([stewardMadeText('steward')])
+  })
+
+  test('with nothing given to say it with, the line goes to the dashboard\'s own output', async () => {
+    agent()
+    const write = spyOn(process.stdout, 'write').mockImplementation(() => true)
+    try {
+      await stewardOnSignIn({ seeyouraiHome: bh, harnessDir: harness, home, newBotDeps, env: {}, signedIn: async () => ({ id: 'login', label: '', state: 'ok', required: true, detail: '' }) as never })()
+      expect(write.mock.calls.map(c => String(c[0])).filter(l => l.startsWith('steward: '))).toEqual([`steward: ${stewardMadeText('steward')}\n`])
+    } finally { write.mockRestore() }
+  })
+
+  test('`seeyourai setup` at a terminal, signed in first: its brain step can still clone into the default folder, then the Steward follows', async () => {
+    const run = dashboard()
+    await run()
+    const answers = ['3', 'https://example.com/demo/brain.git', '', '1']
+    const said: string[] = []
+    const flags = await setupSteps({
+      needs: async () => [], bots: async () => [], signIn: async () => {}, login: { status: async () => ({ installed: true, loggedIn: true }), keychainNote: () => null },
+      brain: { home: bh, env: {}, clone: async (_r, dir) => { mkdirSync(join(dir, 'boards'), { recursive: true }); return true } },
+    }, { ask: async () => answers.shift()!, say: l => { said.push(l) }, progress: () => {} })
+    expect(flags).toEqual(['--provider', 'claude'])
+    expect(said.join('\n')).not.toContain('not empty')
+    expect(await run()).toMatchObject({ made: true })
+    expect(stewardDir().startsWith(brain())).toBe(true)
+  })
+
+  test('a removed Steward that was the only agent is made again by the switch, through the route, when Claude is signed in', async () => {
+    agent()
+    await dashboard()()
+    for (const name of ['steward', 'helperbot']) rmSync(join(bh, 'bots', `${name}.env`))
+    const { call } = wired()
+    const r = await call('POST', '/api/maintainer/switch', { on: true })
+    expect(r).toMatchObject({ status: 200, body: { ok: true, state: 'on', maintainer: 'steward' } })
+    expect(r.body.lines.join('\n')).not.toContain('not signed in')
+  })
+
+  test('the switch on a computer that never had one does not choose the brain folder for the owner', async () => {
+    const { call } = wired()
+    expect((await call('POST', '/api/maintainer/switch', { on: true })).body).toMatchObject({ maintainer: null, state: 'on' })
+    expect(existsSync(brain())).toBe(false)
+  })
+
+  test('Activity says once that it arrived, for the one that is here', async () => {
+    agent()
+    await dashboard()()
+    const lines = async (bot?: string) => (await gatherActivity({ seeyouraiHome: bh, hasSession: async () => false, claudeProjectsDir: join(root, 'none'), bot })).events.filter(e => e.text === stewardMadeText('steward'))
+    expect(await lines()).toEqual([{ ts: readMaintainerRecord(bh)!.made, bot: 'steward', kind: 'system', text: stewardMadeText('steward') }])
+    expect(await lines('helperbot')).toEqual([])
+    rmSync(join(bh, 'bots', 'steward.env'))
+    expect(await lines()).toEqual([])
+  })
+})
+
 describe('made once', () => {
   test('no agent yet: nothing is made', async () => {
     expect(await ensure()).toEqual({ made: false, why: 'no-agents' })
@@ -91,6 +368,7 @@ describe('made once', () => {
     }
     expect(await ensure({ newBotDeps: { ...newBotDeps, signedIn: async () => { throw new Error('no answer') } } })).toEqual({ made: false, why: 'no-agents' })
     started.length = 0
+    writeFileSync(join(bh, 'config'), `BRAIN_ROOT=${join(bh, 'brain')}\n`)
     const ok = async () => ({ id: 'login', label: 'Claude login', state: 'ok', required: true, detail: '' }) as never
     expect(await ensure({ newBotDeps: { ...newBotDeps, signedIn: ok } })).toMatchObject({ made: true, name: 'steward' })
     expect(started.map(s => s.name)).toEqual(['steward'])
@@ -325,8 +603,11 @@ const ctxChat = { access: 'full', via: 'session', scope: 'chat', profile: 'locke
 /** A program on this computer, the Steward included, with sign-in on. */
 const ctxLocal = { access: 'full', via: 'loopback', signIn: true } satisfies RouteCtx
 
+/** Claude signed out, whatever this computer's own is. */
+const signedOut = { machine: { which: () => null, exec: async () => ({ code: 1, stdout: '', stderr: '' }), newestTurn: () => null } } as const
+
 function routes(lifecycle?: LifecycleDeps) {
-  const route = webRoute({ seeyouraiHome: bh, port: 45124, hasSession: async () => false, deviceNotifier: { kind: 'none', describe: 'none', notify: async () => ({ delivered: false, detail: '' }) }, botAdmin: { timeUp: () => new Promise(() => {}), ...(lifecycle ? { lifecycle } : {}) } })
+  const route = webRoute({ seeyouraiHome: bh, port: 45124, hasSession: async () => false, deviceNotifier: { kind: 'none', describe: 'none', notify: async () => ({ delivered: false, detail: '' }) }, botAdmin: { ...signedOut, timeUp: () => new Promise(() => {}), ...(lifecycle ? { lifecycle } : {}) } })
   const call = async (ctx: RouteCtx, method: string, path: string, body?: object) => {
     const res = await route(new Request(`http://demo-host:45124${path}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }), ctx)
     return { status: res?.status, body: (await res?.json()) as any }

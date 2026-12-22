@@ -195,7 +195,7 @@ describe('layers', () => {
     agents: { wiring: ['src/cli/bot-config.ts', 'src/cli/fleet.ts', 'src/commands/activity.ts', 'src/commands/bot-admin-routes.ts', 'src/commands/insight-routes.ts', 'src/commands/web-routes.ts'], doors: ['names.ts', 'view.ts', 'keys.ts'] },
     'agent-settings': { wiring: ['src/commands/bot-admin-routes.ts'], doors: ['defaults.ts', 'launch.ts', 'view.ts'] },
     'new-agent': { wiring: ['src/cli/apps.ts'], doors: ['view.ts'] },
-    host: { wiring: ['src/cli/maintainer-cli.ts', 'src/cli/internal.ts', 'src/cli/machine.ts', 'src/cli/setup.ts', 'src/commands/bot-admin-routes.ts', 'src/commands/daemon.ts'], doors: ['view.ts', 'folder.ts', 'proposals.ts', 'launch-file.ts'] },
+    host: { wiring: ['src/cli/maintainer-cli.ts', 'src/cli/internal.ts', 'src/cli/machine.ts', 'src/cli/setup.ts', 'src/cli/dashboard.ts', 'src/commands/bot-admin-routes.ts', 'src/commands/daemon.ts'], doors: ['view.ts', 'folder.ts', 'proposals.ts', 'launch-file.ts'] },
     reminders: { wiring: ['src/cli/internal.ts', 'src/commands/web-routes.ts'], doors: ['view.ts'] },
     history: { wiring: ['src/commands/web-routes.ts'] },
     reports: { wiring: ['src/commands/web-routes.ts'], doors: ['view.ts'] },

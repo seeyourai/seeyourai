@@ -2,13 +2,14 @@
 //   GET  /api/maintainer           who it is, whether it is off, the proposals still open
 //   POST /api/maintainer/propose   { thread, why, kind?: settings | delete | agent-config, set | paths | agent+set+unset+restart } → a Yes/No card in that thread
 //   POST /api/maintainer/switch   { on: boolean }: the Steward's on/off switch in Settings; the owner's own signed-in session, a fresh sign-in
+//   POST /api/maintainer/hello     the welcome's "Say hello to your Steward": settles the default brain folder when none is chosen, and makes the Steward → { maintainer, why? }
 //   POST /api/maintainer/do        the same body, plus ask?: applied at once when every rule passes (a receipt card with Undo), else the Yes/No card
 // The tap that applies a proposal is the chat answer route (chat-routes.ts, maintainer-proposals.ts).
 
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import { maintainerOff } from './role.ts'
 import { maintainerOf, readMaintainerRecord } from './store.ts'
-import { hostSwitchState, setHostSwitch, type EnsureDeps } from './make.ts'
+import { ensureMaintainer, hostSwitchState, setHostSwitch, type EnsureDeps } from './make.ts'
 import { doNow, propose, ProposalError, readProposals } from './proposals.ts'
 import { errorText } from '../commands/route-kit.ts'
 import { isOwnerSession, requireFreshProof, requireFull, requireOwnerSession, type RouteCtx } from '../access/index.ts'
@@ -17,7 +18,7 @@ import { no, nostore } from '../lib/core/refusal.ts'
 export interface MaintainerRouteOpts { seeyouraiHome: string; clock?: () => number; /** What making the Steward needs besides the home: where the framework is, how a made one is started. Absent: the switch is read-only here. */ ensure?: () => Omit<EnsureDeps, 'seeyouraiHome'>; restartAgent?: (bot: string) => Promise<{ ok: boolean; error?: string }> }
 
 export async function maintainerRoute(req: Request, url: URL, ctx: RouteCtx, o: MaintainerRouteOpts): Promise<Response | null> {
-  if (url.pathname !== '/api/maintainer' && url.pathname !== '/api/maintainer/propose' && url.pathname !== '/api/maintainer/do' && url.pathname !== '/api/maintainer/switch') return null
+  if (url.pathname !== '/api/maintainer' && url.pathname !== '/api/maintainer/propose' && url.pathname !== '/api/maintainer/do' && url.pathname !== '/api/maintainer/switch' && url.pathname !== '/api/maintainer/hello') return null
   // This computer's own: never a person's device or another computer.
   if (ctx.via === 'host') return no('this is answered on this computer only', 403)
   if (ctx.scope === 'member' || ctx.person) return no('not allowed from this device', 403)
@@ -52,6 +53,15 @@ export async function maintainerRoute(req: Request, url: URL, ctx: RouteCtx, o: 
       if (r instanceof Error) return no(r.message, 409)
       // Turning it on and not making one is fine (no agent yet, or one is being made). On but not started is said too.
       return Response.json({ ok: true, state: hostSwitchState(home), lines: r.lines, ...(r.notStarted ? { notStarted: r.notStarted } : {}), maintainer: maintainerOf(home)?.name ?? null }, nostore)
+    }
+    if (url.pathname === '/api/maintainer/hello') {
+      if (!o.ensure) return no('this dashboard cannot make the Steward', 501)
+      const making = ensureMaintainer({ seeyouraiHome: home, ...o.ensure(), settleBrain: true })
+      // Starting it can take longer than the page's connection lives; the page asks again.
+      const r = await Promise.race([making, new Promise<null>(done => setTimeout(() => done(null), 7000))])
+      if (!r) making.catch(e => process.stderr.write(`steward: not made: ${errorText(e)}\n`))
+      const name = maintainerOf(home)?.name ?? null
+      return Response.json({ ok: true, maintainer: name, ...(name ? {} : { why: r && !r.made ? r.why : 'busy' }) }, nostore)
     }
     const bot = maintainerOf(home)?.name
     if (!bot) return no('this computer has no Steward', 404)

@@ -31,3 +31,10 @@ export const maintainerLabel = (username: string, computer: string | null | unde
 
 /** Does a shown name already say "steward"? (`steward`, `steward@demo-mac`, `steward-2`.) Then no extra Steward badge is needed. */
 export const nameSaysMaintainer = (shown: string): boolean => /^steward(?:-\d+)?(?:@|$)/i.test(shown.trim())
+
+/** The one line that says this computer got a Steward: in the log, in the terminal and in Activity. */
+export const stewardMadeText = (name: string): string =>
+  `This computer now has a Steward, ${name}, that looks after it. To turn it off: Settings, Agent settings, Steward.`
+
+/** The Steward's first message, already in its chat when the owner opens it. Fixed words: no model writes it. */
+export const STEWARD_GREETING = "Hi, I'm your Steward. I look after this computer: I keep things running, help with space and settings, and can set up an agent with you. What would you like help with first?"

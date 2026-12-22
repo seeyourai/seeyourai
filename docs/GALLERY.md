@@ -54,7 +54,7 @@ On a wide screen the agents are also always down the left, on every page: Everyt
 
 ![The agent list down the left, open on one agent](media/bot-list-desktop.webp)
 
-With no agent yet, a welcome: is this computer ready, are you logged in to Claude, then make one. The code opens the same page on your phone.
+With no agent yet, a welcome: is this computer ready, are you logged in to Claude, then say hello to your Steward, which can make one with you. The code opens the same page on your phone.
 
 ![The welcome on a computer with no agents](media/home-first-run-desktop.webp)
 

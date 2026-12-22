@@ -259,17 +259,37 @@ Whatever its `.claude/settings.json` or `settings.local.json` allows or denies a
 
 ## When it is made
 
-`seeyourai internal steward ensure` makes it, once:
+It needs no other agent. A computer with a dashboard and Claude signed in gets its Steward by itself, once it is
+settled where your brain lives:
 
-- at the end of `seeyourai setup`, after your first agent;
-- after you make an agent on the dashboard;
-- after `seeyourai update` (the new version runs `seeyourai migrate`, which runs it), so an install
-  that has no Steward gets one on its next update.
+- when the dashboard starts;
+- as soon as a dashboard page sees the sign-in (the welcome steps, the setup page, or a sign-in made in a terminal);
+- as soon as you choose the brain folder on the setup page, or confirm the default one;
+- when you tap **Say hello to your Steward** in the welcome, which settles the default folder if you chose none;
+- at the end of `seeyourai setup`, and after you make an agent on the dashboard;
+- after `seeyourai update` (the new version runs `seeyourai migrate`).
 
-It is made only when the install has no Steward. On a computer with no agents yet it is the first one, and is made once Claude is
-signed in there (by the next `seeyourai update`). If an agent already has
-the name `steward`, the Steward is `steward-2`, and seeyourai says so. It starts like any
-agent, and starts at login when this computer's default says so.
+The place is settled when there is an agent, or a brain folder was chosen or confirmed. Until then nothing is put in the
+default folder, so you can still clone your brain into it.
+
+When it is made, one line says so in the dashboard's log (or the update's output) and in Activity.
+
+It is made once. It is not made while it is turned off, after you removed it, or in a job, a clone or a test home.
+It is also not made on a computer whose agents are all locked down (a child's, or an app's); turning its switch
+on in Settings makes it there anyway. If an agent already has the name `steward`, the Steward is `steward-2`, and
+seeyourai says so. It starts like any agent, and starts at login when this computer's default says so.
+`seeyourai internal steward ensure` does the same by hand.
+
+### Its first message
+
+Its chat already holds a short hello that ends in one question. The words are fixed, so nothing is spent until
+you write back.
+
+### The welcome steps
+
+On a new computer the last step on Home is **Say hello to your Steward**, which opens its chat; **New agent** is
+second. A computer whose only agent is the Steward still shows the steps, until you make your first own agent
+or tap **Close these steps** (remembered on that device).
 
 ## Exposure review
 
@@ -293,7 +313,7 @@ this computer".
 - **Removed:** removing it (`seeyourai agent remove <name>`) is remembered, so it is not made again until
   you turn the switch on.
 - **On:** a Steward that was turned off is enabled and started with its memory as it was. A removed one is
-  made new, when this computer has an agent.
+  made new, when this computer has an agent or Claude is signed in. One turned off is not offered in the welcome.
 
 Only you can change it: your own signed-in dashboard session, signed in less than 5 minutes ago (the
 same as turning permission checks off). An agent, a job, a member or another computer is refused
