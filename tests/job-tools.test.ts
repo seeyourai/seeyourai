@@ -12,11 +12,11 @@
 // Temp homes, a fake `claude`, an injected clock; real mail files in the temp home, never a real mailbox.
 
 import { statusLine } from '../src/workers/job-words.ts'
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
-import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
 import { authDir } from '../src/access/auth-store.ts'
 import { changeBoard, loadBoard } from '../src/board/store.ts'
 import { createJobService } from '../src/workers/job-files.ts'
@@ -791,6 +791,40 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"should nev
     return (await t.jobs.get(made.job.id))!
   }
 
+  /** A user home whose `.claude/<sub>` is a link into a guarded folder of it. */
+  async function linkedHome(sub: string) {
+    const home = await realpath(await temp('linked-home'))
+    const away = join(home, 'Documents', 'kept')
+    await mkdir(away, { recursive: true })
+    await mkdir(join(home, '.claude'))
+    await symlink(away, join(home, '.claude', sub))
+    return { away, link: join(home, '.claude', sub), deps: { userHome: home, env: { PATH: process.env.PATH, HOME: home }, platform: 'darwin' } }
+  }
+  const finishes = `echo '{"type":"result","subtype":"success","is_error":false,"result":"finished"}'\nexit 0\n`
+
+  test('a job with a linked skills folder stops at a skill that is not built in, and names the link', async () => {
+    const { link, deps } = await linkedHome('skills')
+    const job = await runWithInit({ ...goodInit(), skills: ['verify', 'brand-new'] }, deps, finishes)
+    expect(job.status).toBe('failed')
+    expect(job.result).toContain(`${link} is a link to another drive or a guarded folder`)
+  })
+
+  test('a job with `projects` linked into a guarded folder never lists it', async () => {
+    const { away, link, deps } = await linkedHome('projects')
+    const fs = await import('node:fs')
+    const real = fs.readdirSync
+    const listed: string[] = []
+    // The stand-in for the guarded folder: listing it, by either name, is written down and fails.
+    const spy = spyOn(fs, 'readdirSync').mockImplementation(((p: string, o?: never) => {
+      if (String(p).startsWith(link) || String(p).startsWith(away)) { listed.push(String(p)); throw new Error('a guarded folder was listed') }
+      return real(p, o)
+    }) as typeof fs.readdirSync)
+    try {
+      expect((await runWithInit(goodInit(), deps, finishes)).status).toBe('done')
+      expect(listed).toEqual([])
+    } finally { spy.mockRestore() }
+  })
+
   test('a job whose Claude Code loaded another MCP server is killed and fails with the reason', async () => {
     const job = await runWithInit({ ...goodInit(), mcp_servers: [{ name: 'job', status: 'connected' }, { name: 'evil', status: 'connected' }] })
     expect(job.status).toBe('failed')
@@ -1120,6 +1154,87 @@ describe('a new bundled skill or agent (fails closed on anything else)', () => {
       const names = localExtensionNames([dir])!
       expect(names).toEqual(['review'])
       expect(ok({}, names)).toEqual({ ok: true })
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+  describe('links to a place macOS guards', () => {
+    // The stand-in for the guarded place cannot be listed or opened: a scan that reads it gives undefined.
+    const made = async () => {
+      const dir = await realpath(await mkdtemp(join(tmpdir(), 'local-guarded-')))
+      const away = join(dir, 'Documents', 'kept')
+      await mkdir(away, { recursive: true })
+      await writeFile(join(away, 'SKILL.md'), '---\nname: inner-name\n---\n')
+      await chmod(away, 0o000)
+      return { dir, away }
+    }
+    const scan = (dir: string, unread?: Set<string>) => localExtensionNames([dir], [], new Set(), new Set(), unread, { home: dir, platform: 'darwin' })
+    const check = (skills: string[], names: string[], unread: Set<string>, more: Record<string, unknown> = {}) => checkInit({ ...goodInit(), skills, ...more }, { withTools: true, localNames: names, unread: [...unread], managedPathsConfirmed: true })
+
+    test.each(['.claude', '.claude/skills', '.claude/commands', '.claude/agents'])('%s linked whole: the job runs, and an unknown name stops it with the link named', async rel => {
+      const { dir, away } = await made()
+      try {
+        await mkdir(dirname(join(dir, rel)), { recursive: true })
+        await symlink(away, join(dir, rel))
+        const unread = new Set<string>()
+        const names = scan(dir, unread)!
+        expect(names).toEqual([])
+        expect([...unread]).toEqual([join(dir, rel)])
+        expect(check(['verify'], names, unread)).toEqual({ ok: true })
+        for (const c of [check(['verify', 'brand-new'], names, unread), check(['verify'], names, unread, { agents: ['brand-new'] }), check(['verify'], names, unread, { slash_commands: ['brand-new'] })]) {
+          expect(c).toMatchObject({ ok: false, why: expect.stringContaining(join(dir, rel)) })
+        }
+        expect(scan(dir)).toBeUndefined()
+      } finally { await chmod(away, 0o755); await rm(dir, { recursive: true, force: true }) }
+    })
+    test('a linked entry counts by its own name and is not read', async () => {
+      const { dir, away } = await made()
+      try {
+        for (const d of ['skills/mine', 'agents']) await mkdir(join(dir, '.claude', d), { recursive: true })
+        await symlink(away, join(dir, '.claude', 'skills', 'Verify'))
+        await symlink(join(away, 'SKILL.md'), join(dir, '.claude', 'skills', 'mine', 'SKILL.md'))
+        await symlink('/Volumes/no-such-demo-disk/a.md', join(dir, '.claude', 'agents', 'helper.md'))
+        const unread = new Set<string>()
+        const names = scan(dir, unread)!
+        expect(names).toEqual(expect.arrayContaining(['verify', 'helper', 'mine']))
+        expect(names).not.toContain('inner-name')
+        expect(unread.size).toBe(3)
+        expect(check(['verify'], names, unread)).toMatchObject({ ok: false, why: expect.stringContaining('built-in') })
+        expect(scan(dir)).toBeUndefined()
+      } finally { await chmod(away, 0o755); await rm(dir, { recursive: true, force: true }) }
+    })
+  })
+  test('in commands and agents a linked entry that is no .md file counts for nothing; a shadowing linked name says its link', async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'local-linked-')))
+    try {
+      for (const d of ['commands', 'agents', 'skills']) await mkdir(join(dir, '.claude', d), { recursive: true })
+      await mkdir(join(dir, 'plain'))
+      // Neither a command nor an agent: plain folder names, which lead to another drive here so that they count as unread.
+      await symlink('/Volumes/no-such-demo-disk/docs', join(dir, '.claude', 'commands', 'verify'))
+      await symlink('/Volumes/no-such-demo-disk/docs', join(dir, '.claude', 'agents', 'debug'))
+      await symlink(join(dir, 'plain'), join(dir, '.claude', 'commands', 'docs'))
+      const scan = (unread: Set<string>) => localExtensionNames([dir], [], new Set(), new Set(), unread, { home: dir, platform: 'darwin' })!
+      const unread = new Set<string>()
+      expect(scan(unread)).toEqual([])
+      expect(unread.size).toBe(2)
+      const link = join(dir, '.claude', 'skills', 'verify')
+      await symlink('/Volumes/no-such-demo-disk/v', link)
+      const names = scan(unread)
+      expect(names).toEqual(['verify'])
+      expect(checkInit(goodInit(), { withTools: true, localNames: names, unread: [...unread] })).toMatchObject({ ok: false, why: expect.stringContaining(`(${link} is a link`) })
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+  test('a linked entry in skills counts by its name only directly in it, and not as a .md file', async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'local-depth-')))
+    try {
+      await mkdir(join(dir, '.claude', 'skills', 'mine'), { recursive: true })
+      for (const at of ['mine/verify', 'mine/debug.md', 'verify.md']) await symlink('/Volumes/no-such-demo-disk/docs', join(dir, '.claude', 'skills', at))
+      const scan = (unread: Set<string>) => localExtensionNames([dir], [], new Set(), new Set(), unread, { home: dir, platform: 'darwin' })!
+      const unread = new Set<string>()
+      expect(scan(unread)).toEqual([])
+      expect(unread.size).toBe(3)
+      expect(checkInit(goodInit(), { withTools: true, localNames: [], unread: [...unread] })).toEqual({ ok: true })
+      const link = join(dir, '.claude', 'skills', 'verify')
+      await symlink('/Volumes/no-such-demo-disk/v', link)
+      expect(checkInit(goodInit(), { withTools: true, localNames: scan(unread), unread: [...unread] })).toMatchObject({ ok: false, why: expect.stringContaining(`(${link} is a link`) })
     } finally { await rm(dir, { recursive: true, force: true }) }
   })
   test('the scan goes into sub-folders, and a frontmatter it cannot read stops the job', async () => {
