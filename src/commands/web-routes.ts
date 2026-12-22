@@ -410,13 +410,14 @@ export function localChatFeed(o: { botsDir?: string; seeyouraiHome?: string }): 
 export const brainLookup = (home: string) => (agent: Parameters<typeof lookUpIn>[1], call: Parameters<typeof lookUpIn>[2]) => lookUpIn(home, agent, call)
 
 /** Jobs handed to this computer's workers, kept in <home>/jobs; their cards are on this computer's bots' boards. */
-export function localJobs(o: { botsDir?: string; seeyouraiHome?: string; localActive?: () => boolean; /** The daemon's job sweep interval (ms), only where that loop runs: it lets the service tell its own stall from a lost worker. */ loopMs?: number }): JobService {
+export function localJobs(o: { botsDir?: string; seeyouraiHome?: string; localActive?: () => boolean; /** That runner has not started yet, or is stopping. */ localPending?: () => boolean; /** The daemon's job sweep interval (ms), only where that loop runs: it lets the service tell its own stall from a lost worker. */ loopMs?: number }): JobService {
   const home = homeOf(o)
   return createJobService({
     home, authDirPath: authDir(o.seeyouraiHome),
     botDir: async bot => (await resolveBotRef(bot, knownBots(o)))?.dir ?? null,
     // On in the setting AND the runner is taking jobs: never a job nobody will run.
     localEnabled: async () => (await loadLocalJobs(home)).enabled && (o.localActive?.() ?? true),
+    ...(o.localPending ? { localPending: o.localPending } : {}),
     // A job's questions and proposals reach its agent as mail from the job's own plus-address.
     mail: createJobMail({ home, botsDir: o.botsDir }),
     lookUp: brainLookup(home),

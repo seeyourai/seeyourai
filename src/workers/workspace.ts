@@ -8,6 +8,7 @@ import { lstat, mkdir, readdir, realpath, rename, rm, stat, utimes, writeFile } 
 import { dirname, join, sep } from 'node:path'
 import { JOB_ID_RE } from './job-store.ts'
 import { jobEnvFile, jobEnvScript, jobTmpDir } from './job-command.ts'
+import { BEFORE_DIR_NAME } from './job-restart.ts'
 
 export const workerJobsRoot = (home: string): string => join(home, 'jobs')
 
@@ -122,4 +123,33 @@ export async function keepJobDir(home: string, id: string, botDirs: readonly str
     await pruneKept(home, botDirs, { rootDir, now: now() })
     return { kept: true, dir: await realpath(dest).catch(() => dest) }
   } catch (e) { return { kept: false, why: e instanceof Error ? e.message : String(e) } }
+}
+
+/**
+ * Put the kept folder of an interrupted job inside its new one, as `.seeyourai-before/checkout`: one rename, nothing in it is read or
+ * run here, since the job could write it. The `.gitignore` of `*` keeps git (and the job's commits) out of it. False = there is none.
+ */
+export async function takeBefore(home: string, id: string, botDirs: readonly string[], keptIn: string, jobDir: string): Promise<boolean> {
+  const kroot = keptRoot(home, keptIn)
+  if (await refuseRemoval(home, id, botDirs, kroot)) return false
+  const at = join(jobDir, BEFORE_DIR_NAME)
+  await rm(at, { recursive: true, force: true })
+  await mkdir(at, { mode: 0o700 })
+  await writeFile(join(at, '.gitignore'), '*\n', { flag: 'wx', mode: 0o600 })
+  await rename(join(kroot, id), join(at, 'checkout'))
+  return true
+}
+
+/** The job did not finish after all: its earlier folder goes back to `.kept`. Its processes are gone; a link where the folder was is left alone. */
+export async function putBackBefore(home: string, id: string, botDirs: readonly string[], keptIn: string, jobDir: string): Promise<void> {
+  const from = join(jobDir, BEFORE_DIR_NAME, 'checkout')
+  const real = await realpath(jobDir).catch(() => null)
+  if (!real || await realpath(from).catch(() => null) !== join(real, BEFORE_DIR_NAME, 'checkout') || !(await lstat(from)).isDirectory()) return
+  const dest = join(keptRoot(home, keptIn), id)
+  // The whole new folder was kept instead, with this one in it.
+  if (await lstat(dest).catch(() => null)) return
+  await rename(from, dest)
+  const t = new Date()
+  await utimes(dest, t, t).catch(() => {})
+  await pruneKept(home, botDirs, { rootDir: keptIn })
 }

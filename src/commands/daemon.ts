@@ -212,6 +212,8 @@ export interface DaemonServer {
   appApiPort?: number
   /** The worker port, when it is listening. */
   workerPort?: number
+  /** End the programs of the jobs running here and leave those jobs for the next start (workers/local-jobs-service.ts stop): a few seconds at most. */
+  leaveJobs: () => Promise<void>
   stop: () => void
 }
 
@@ -269,7 +271,9 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   push.start()
   // Jobs on worker computers: one service, swept on a timer so a lost worker's job ends.
   let localRunnerRef: LocalJobRunner | undefined
-  const jobs = opts.jobs ?? localJobs({ ...opts, localActive: () => localRunnerRef?.active() ?? false, loopMs: opts.jobSweepMs ?? 15_000 })
+  // Until its runner has started, this computer cannot say which of its jobs still run: no sweep may end one meanwhile.
+  let localStaysOff = opts.localRunner === false || !opts.seeyouraiHome
+  const jobs = opts.jobs ?? localJobs({ ...opts, localActive: () => localRunnerRef?.active() ?? false, localPending: () => !localStaysOff && (localRunnerRef?.pending() ?? true), loopMs: opts.jobSweepMs ?? 15_000 })
   const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)
   const stewards = opts.stewards ?? localWorkerStewards(opts, workerCommands)
   // Instances you can talk to: the daemon answers their tool calls and hands them their mail, twice a second.
@@ -1018,6 +1022,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   await workerService?.startIfReady().catch(err => console.error('worker service did not start:', err))
   // A worker already enrolled under a name this computer's runner uses would be confused with it: say so, and stay off.
   const clash = opts.seeyouraiHome ? (await workersAt(opts.seeyouraiHome).file())?.workers.filter(w => RESERVED_WORKER_NAMES.includes(w.name)).map(w => w.name) ?? [] : []
+  localStaysOff ||= clash.length > 0
   if (clash.length) console.error(`daemon: LOCAL JOBS stay off: a worker is enrolled as ${clash.join(', ')}, a name reserved for this computer's own runner (seeyourai worker revoke ${clash[0]})`)
   else await localRunner?.startIfReady().catch(err => console.error('local jobs did not start:', err))
   return {
@@ -1028,6 +1033,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     appApiPort: appApi?.port,
     // Live: the port may open late (tailnet came up) or close (nothing needs it).
     get workerPort() { return workerServer?.port },
+    leaveJobs: async () => { await localRunner?.stop() },
     stop: () => {
       clearInterval(renewTimer)
       stopTlsWatch()

@@ -1,0 +1,53 @@
+// A job on this computer whose dashboard stopped while it ran (`seeyourai daemon restart`, an update, a crash). The next start
+// (local-jobs-service.ts) moves its folder to `.kept` and asks here what becomes of the job: it goes on once, by itself, or it
+// ends with the true reason. Pure: the words and the decision.
+//
+// What a second start repeats, tool by tool: `mail` is refused to a job; `ask`, `note`, `link` and `propose` are read by the agent,
+// which can see one twice; a `helper` only reads, and is counted on the job's record. `land` puts a change on the main branch: a job
+// that called it never starts again. Nor does one that was given hosts to act on, or that spends an API key under a cap.
+
+import { isFinal, type Job } from './job-store.ts'
+import { PACKAGE_TTL_MS } from '../link/package-names.ts'
+
+export const RESTARTED = 'the dashboard on this computer restarted while it ran'
+
+/** Where a job that goes on finds what it had: a folder in its new one that git ignores, with the old folder in `checkout`. */
+export const BEFORE_DIR_NAME = '.seeyourai-before'
+
+/** Why an interrupted job is not started again by itself; null when it is. */
+export function goOnRefusal(job: Job, now: number): string | null {
+  if (isFinal(job.status) || job.status === 'queued') return `it is ${job.status}`
+  if (job.interrupted) return 'it was interrupted once before'
+  if (job.cancelRequested) return 'it was asked to stop'
+  if (job.doneCall) return 'it had called done'
+  if (job.instance || job.clone) return 'a copy of an agent is not a one-shot job'
+  if (job.land) return 'it had started to land its change'
+  if (job.bundle || job.files?.length) return 'it was already sending its work back'
+  if (job.allowHosts?.length) return 'it was given network hosts, and what it did there must not happen twice'
+  if (job.runner === 'agent-sdk') return 'it is billed to an API key, and a second start would spend its cap again'
+  if (job.takeOver || job.pausedMs) return 'its owner had taken it over, and what they told it is gone'
+  if (job.package && now - job.createdAt > PACKAGE_TTL_MS) return 'its agent package is too old'
+  return null
+}
+
+/** The interrupted job, waiting again on this computer: nothing of its first attempt's claim is kept. A question nobody answered is closed, so that a later answer goes to the one it asks now. */
+export function queueAgain(job: Job, now: number): Job {
+  const { jobKeyHash: _k, claimedBy: _c, claimedAt: _a, startedAt: _s, beatAt: _b, steerable: _st, lateOk: _l, heldAt: _h, terminal: _te, stopCommand: _sc, takeable: _ta, turnDone: _td, ...rest } = job
+  return {
+    ...rest, status: 'queued', seq: 0, interrupted: { at: now },
+    ...(job.questions ? { questions: job.questions.map(q => (q.answer === undefined ? { ...q, answer: '(not answered before the job was interrupted)', answeredAt: now, answeredBy: 'the dashboard' } : q)) } : {}),
+  }
+}
+
+/** What stands before the task of a job that goes on. `kept`: its earlier folder is there. */
+export function interruptedBrief(job: Pick<Job, 'questions' | 'repo'>, kept: boolean): string {
+  const at = `${BEFORE_DIR_NAME}/checkout`
+  return [
+    `YOU WERE INTERRUPTED: ${RESTARTED.replace('it ran', 'you worked on this task')}. This is a second and last start of the same task. Look at what is there before you do anything.`,
+    !kept ? '- Nothing of your earlier folder is left: begin from the start.'
+      : job.repo ? `- Your earlier checkout, with your commits and the files you had not committed, is in ${at} (git ignores it, and it does not come back with your result). This checkout is a new one. Bring over what is good: \`git fetch ./${at} HEAD\`, then \`git merge --ff-only FETCH_HEAD\` or \`git cherry-pick\`, and copy the changed files.`
+      : `- Your earlier folder, with the files you had made, is in ${at}. Copy over what is good.`,
+    '- What you did outside your folder may be done already (a card note, a link, a proposal, a reviewer, a request to a server): do not do it twice.',
+    ...(job.questions ?? []).map(q => `- You asked: ${JSON.stringify(q.text)} The answer: ${JSON.stringify(q.answer ?? '')}`),
+  ].join('\n')
+}

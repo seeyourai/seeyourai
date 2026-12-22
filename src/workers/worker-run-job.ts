@@ -46,7 +46,7 @@ import { TAKE_OVER } from './take-over-view.ts'
 import { GROK_GIT_DENY, GROK_JOB_PROFILE, grokClosedGlobs, grokGlobOk, grokDenyEntries, makeGrokHome, realGrokDirs, removeGrokHome } from './grok-home.ts'
 import { saveInboxFiles } from './inbox-files.ts'
 import { findUnsavedWork, unsavedWorkWords } from './unsaved-work.ts'
-import { keepJobDir, keptRoot, makeJobDir, makeJobTmpDir, pruneKept, refuseRemoval, removeJobDir, workerJobsRoot } from './workspace.ts'
+import { keepJobDir, keptRoot, makeJobDir, makeJobTmpDir, pruneKept, putBackBefore, refuseRemoval, removeJobDir, takeBefore, workerJobsRoot } from './workspace.ts'
 import { closedCommandTmp, keepCommandTmp, listCommandTmps, makeCommandTmp, removeCommandTmp } from './job-tmp.ts'
 import { keepForLater, outboxBundle, outboxDir } from './late-delivery.ts'
 import { collectOutputs, makeOutputDir, MAX_LEFT_OUT, OUTPUT_DIR_NAME, outputsTaskLine, type OutputLeftOut } from './job-outputs.ts'
@@ -506,6 +506,11 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   /** A live instance's folder has been looked through for git work, and kept when it held some (never twice). */
   let unsavedChecked: { kept: KeptCheckout | null; why: string } | null = null
   let revoked = false
+  /** The dashboard is stopping: this job is left as it is, for the next start. */
+  let left = false
+  /** Its earlier folder is in this one, and goes back to `.kept` unless the job ends done. */
+  let tookBefore = false
+  let endedDone = false
   // The primary no longer wants this job: nothing further is set up, and the folders go in the finally below.
   const stoppedInSetup = async (): Promise<'ok' | 'revoked'> => {
     log(`job ${job.id}: stopped during setup (${setup.stopped}); cleaning up`)
@@ -734,6 +739,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // The folder for files the job brings back, when the primary keeps them (an older one does not say so, and the job is not told).
     const outputs = job.files === true && !persistent && !!link.sendFile
     if (outputs) await makeOutputDir(dir)
+    if (d.before) tookBefore = await takeBefore(d.home, job.id, d.botDirs, d.before, dir)
     // Only a trusted computer's browser job got anything widened, so only it is checked; elsewhere the job runs as before.
     // On a Mac no browser can start in Claude Code's own sandbox (Chromium must register a system service, and no setting allows that): the
     // repo's check starts it, in the check's sandbox. So there is nothing to try here, and without a check there is no browser to give.
@@ -1154,7 +1160,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         if (stderrTail.length > STDERR_KEPT) stderrTail = stderrTail.slice(-STDERR_KEPT).replace(/^\S+/, '')
       })
     }
-    read(launch(cmd).child)
+    // An earlier folder is one the job could write, .git and all: Claude Code runs no git of its own as it starts (see below).
+    read(launch(tookBefore ? { ...cmd, env: { ...cmd.env, CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: '1' } } : cmd).child)
 
     // Told to stop (Ctrl-C, the service stopping): the job goes first, never left running.
     const onAbort = () => { if (!killedFor) workerStopped = true; kill('cancel') }
@@ -1259,6 +1266,11 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     await bridge?.idle(10_000)
     stopBeat()
     d.signal?.removeEventListener('abort', onAbort)
+    if (workerStopped && d.leave?.()) {
+      left = true
+      log(`job ${job.id}: the dashboard is stopping; its folder is left for the next start`)
+      return 'ok'
+    }
     // Sent beside the commits and files below; the end waits for it a moment at most.
     const feedEnd = feed.end(TERMINAL_END_MS)
     await initNotice
@@ -1275,6 +1287,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         ? (killedFor ? (killedFor === 'lost' || killedFor === 'guard' ? 'failed' : 'cancelled') : code === 0 ? 'done' : 'failed')
         // The worker itself stopped: nobody cancelled this job, so it failed, and whoever asked is told.
         : killedFor ? (killedFor === 'timeout' || killedFor === 'guard' || workerStopped ? 'failed' : 'cancelled') : ok ? 'done' : 'failed'
+      endedDone = status === 'done'
       const tail = mask(stderrTail.trim(), STDERR_KEPT).slice(-500)
       const failMsg = code !== 0
         ? `${harness} exited ${code ?? 'abnormally'}${tail ? `: ${tail}` : ''}`
@@ -1406,6 +1419,11 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     if (pkgDir) await removePackageDir(d, job.id, log)
     stopKeepingTmp()
     if (commandTmp) await removeCommandTmp({ home: d.home, id: job.id, botDirs: d.botDirs, jobsRoot: d.jobsRoot ?? workerJobsRoot(d.home), base: d.tmpBase, log })
+    if (left) {
+      d.onState?.({ job: job.id, state: 'cleaned', detail: 'left for the next start' })
+      return 'ok'
+    }
+    if (tookBefore && !endedDone) await putBackBefore(d.home, job.id, d.botDirs, d.before!, dir).catch(e => log(`job ${job.id}: its earlier folder could not be kept again: ${e instanceof Error ? e.message : String(e)}`))
     // However the instance ended (revoked, a failure, the worker stopping), a folder with git work in it is kept, not deleted.
     await keepUnsavedWork().catch(e => log(`job ${job.id}: could not check its folder for git work: ${e instanceof Error ? e.message : String(e)}`))
     // Git work that could not be kept is not deleted either: it stays where it is, and the log says so.

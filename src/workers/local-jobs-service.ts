@@ -14,15 +14,19 @@ import { CHECKS_ROOT_NAME } from './check-phase.ts'
 import { execFile } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { lstat, readdir, readFile, realpath, rm } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 import { localTailnet } from '../access/index.ts'
-import { normalizeJobHarness } from './job-command.ts'
+import { JOB_TMP_NAME, normalizeJobHarness } from './job-command.ts'
 import { listCommandTmps, removeCommandTmp } from './job-tmp.ts'
 import type { JobService } from './job-files.ts'
-import { pruneKept, removeJobDir } from './workspace.ts'
+import { keepJobDir, keptRoot, pruneKept, removeJobDir } from './workspace.ts'
+import { interruptedBrief } from './job-restart.ts'
+import { KEEP_DAYS, type KeptCheckout } from './job-bundle.ts'
+import { OUTPUT_DIR_NAME } from './job-output-words.ts'
+import { tryMachineLock } from '../lib/core/machine-lock.ts'
 import { jobConfigDir, sweepJobSessions } from './job-session.ts'
-import { JOB_ID_RE } from './job-store.ts'
+import { isFinal, JOB_ID_RE } from './job-store.ts'
 import {
   autoRoom, loadLocalJobs, LOCAL_HARNESSES, LOCAL_SLOTS, LOCAL_WORKER, localRunRoot, saveLocalJobs, type LocalJobsConfig, type MachineSample, readMachine,
 } from './local-jobs.ts'
@@ -49,10 +53,16 @@ export interface LocalJobRunner {
   configure(patch: { enabled?: boolean; memoryPct?: number; cpuPct?: number; maxAtOnce?: number }): Promise<LocalJobsStatus>
   /** Start the runner if the saved setting is on. */
   startIfReady(): Promise<void>
+  /**
+   * The dashboard is stopping: the jobs' programs are ended, and their folders and records stay as they are for the next start, which
+   * keeps their work and may go on with them (job-restart.ts). Waits STOP_WAIT_MS at most: a start after a kill finds the same.
+   */
   stop(): Promise<void>
+  /** Not started yet, or stopping: whether its jobs still run cannot be said now (JobServiceOpts.localPending). */
+  pending(): boolean
   /** Is the runner taking jobs now? A job is only accepted for this computer while it is. */
   active(): boolean
-  /** After a crash: kill what a job left running and remove its folder. Run before starting. */
+  /** What an earlier dashboard left: what its jobs left running is killed, the work of a job that had not ended is kept, the other folders go. Run before starting. */
   sweepLeftovers(): Promise<void>
 }
 
@@ -80,7 +90,16 @@ export interface LocalJobRunnerOpts {
   /** How long to wait before looking for room again (default 5 s; tests resolve it by hand). */
   roomWait?: (signal: AbortSignal) => Promise<void>
   now?: () => number
+  /** How long stop() waits for the jobs' programs (default STOP_WAIT_MS; tests resolve it by hand). */
+  stopWait?: () => Promise<void>
+  /** Take this home's one place for running jobs, or null while another dashboard has it (default: a file lock the system drops with its holder). */
+  lock?: () => (() => void) | null
+  /** Call `fn` once, later, to ask for that place again (default 1 s); returns how to cancel. */
+  lockRetry?: (fn: () => void) => () => void
 }
+
+/** The most a stopping dashboard waits for its jobs' programs to end. */
+export const STOP_WAIT_MS = 3_000
 
 /** A started job counts at its estimated cost for this long, before the machine's numbers show it. */
 const STARTING_MS = 60_000
@@ -173,6 +192,15 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
     writeFileSync(pidFile(id), `${pid}\n`, { mode: 0o600 })
   }
 
+  /** Set by stop(): what ends now is left for the next start, not reported. */
+  let leaving = false
+  let ready = false
+  let unlock: (() => void) | null = null
+  let noRetry = () => {}
+  /** One dashboard runs this home's jobs: a second one would take the first one's running jobs for leftovers. */
+  const own = (): boolean => (unlock ??= (o.lock ?? (() => tryMachineLock(join(o.home, 'local-jobs', 'runner.lock'))))()) !== null
+  const lockRetry = o.lockRetry ?? ((fn: () => void) => { const t = setTimeout(fn, 1_000); t.unref?.(); return () => clearTimeout(t) })
+
   /** The leftover sweep under way, if any: a job claimed meanwhile waits for it before it starts. */
   let sweeping: Promise<void> | null = null
   /**
@@ -210,13 +238,15 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
       }
       await rm(join(pidDir, f), { force: true }).catch(() => {})
     }
-    // Their folders go through the same checked removal as a finished job's: never a symlinked root or folder.
+    // What a job that had not ended was working on is kept, before anything is removed.
     const botDirs = await (o.botDirs ?? (() => defaultBotDirs(o.home)))().catch(() => [] as string[])
+    const unsure = await recover(roots, botDirs)
+    // Their folders go through the same checked removal as a finished job's: never a symlinked root or folder.
     for (const root of roots) {
       // A kept checkout (its commits could not be sent) past its time goes: one log line each.
       for (const id of await pruneKept(o.home, botDirs, { rootDir: root }).catch(() => [] as string[])) log(`removed a kept checkout that was past its time: ${id}`)
       for (const id of await readdir(root).catch(() => [] as string[])) {
-        if (!JOB_ID_RE.test(id)) continue
+        if (!JOB_ID_RE.test(id) || unsure.has(id)) continue
         const r = await removeJobDir(o.home, id, botDirs, root)
         if (!r.removed && r.why !== 'not there') log(`left ${id} in place: ${r.why}`)
       }
@@ -237,6 +267,44 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
     }
   }
 
+  /** Does the folder hold more than what the runner itself put there? */
+  const holdsWork = async (dir: string): Promise<boolean> => {
+    const names = (await readdir(dir).catch(() => [] as string[])).filter(n => n !== JOB_TMP_NAME)
+    return names.some(n => n !== OUTPUT_DIR_NAME) || (names.length > 0 && (await readdir(join(dir, OUTPUT_DIR_NAME)).catch(() => [])).length > 0)
+  }
+  /** The slot root whose `.kept` holds this job's folder. */
+  const keptIn = async (roots: string[], id: string): Promise<string | null> => {
+    for (const r of roots) if ((await lstat(join(keptRoot(o.home, r), id)).catch(() => null))?.isDirectory()) return r
+    return null
+  }
+  /**
+   * The jobs the last dashboard had here when it stopped, however it stopped: their records are still open. Each one's folder is kept
+   * and its record told (JobService.restarted). A job that was only queued is not one of them: it waits on. Returns the jobs this did
+   * not work for, whose folders stay where they are until the next start.
+   */
+  const recover = async (roots: string[], botDirs: string[]): Promise<Set<string>> => {
+    const unsure = new Set<string>()
+    const { enabled } = await loadLocalJobs(o.home)
+    for (const j of await o.jobs.list({ worker: LOCAL_WORKER })) {
+      if (isFinal(j.status) || j.status === 'queued' || j.clone) continue
+      try {
+        for (const root of roots) {
+          if (!await holdsWork(join(root, j.id))) continue
+          const k = await keepJobDir(o.home, j.id, botDirs, root)
+          if (!k.kept) throw new Error(`its folder could not be kept: ${k.why}`)
+        }
+        const at = await keptIn(roots, j.id)
+        const kept: KeptCheckout | null = at ? { computer: hostname(), dir: join(keptRoot(o.home, at), j.id), days: KEEP_DAYS } : null
+        const r = await o.jobs.restarted(j.id, { kept, goOn: enabled })
+        if (!r.ok) throw new Error(r.error)
+      } catch (e) {
+        unsure.add(j.id)
+        log(`job ${j.id}: it was interrupted, and its folder stays where it is: ${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
+    return unsure
+  }
+
   const extraPrivateFor = async (index: number): Promise<string[]> => {
     const h = await realpath(o.home).catch(() => o.home)
     return [join(h, 'jobs'), ...Array.from({ length: LOCAL_SLOTS }, (_, i) => i).filter(i => i !== index).map(i => join(h, 'local-jobs', `run-${i}`))]
@@ -248,9 +316,10 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
     const link = linkFor(job.id, jobKey)
     running.add(job.id)
     try {
+      const before = job.interrupted ? await keptIn(Array.from({ length: LOCAL_SLOTS }, (_, i) => localRunRoot(o.home, i)), job.id) : null
       const harness = typeof job.harness === 'string' ? normalizeJobHarness(job.harness) ?? undefined : undefined
       await (o.runJob ?? runJob)({
-        id: job.id, prompt: job.prompt, timeoutSec: job.timeoutSec, jobKey,
+        id: job.id, prompt: job.interrupted ? `${interruptedBrief(job, before !== null)}\n\n${job.prompt}` : job.prompt, timeoutSec: job.timeoutSec, jobKey,
         ...(job.repo ? { repo: job.repo } : {}),
         ...(job.ref ? { ref: job.ref } : {}),
         ...(job.allowHosts?.length ? { allowHosts: job.allowHosts } : {}),
@@ -274,6 +343,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
         ...o.deps, home: o.home, signal, botDirs: await (o.botDirs ?? (() => defaultBotDirs(o.home)))(),
         // Its own folder root per slot; the job store and the other slots' folders are off limits to it.
         jobsRoot: localRunRoot(o.home, index),
+        leave: () => leaving, ...(before ? { before } : {}),
         // Real paths (the sandbox matches those): the home resolved once, so slot roots not made yet resolve too.
         extraPrivate: await extraPrivateFor(index),
         onlyHarnesses: LOCAL_HARNESSES,
@@ -285,6 +355,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
         },
       }, log)
     } catch (e) {
+      if (leaving) { log(`job ${job.id}: left for the next start: ${e instanceof Error ? e.name : 'error'}`); return }
       // The reason itself, in one plain line, in the log and on the job's record: no secret, no path outside this app's home.
       const why = failureLine(e, { home: o.home, homeReal: await realpath(o.home).catch(() => o.home), secrets: [jobKey] })
       log(`job ${job.id}: the runner failed before the job could run: ${why}`)
@@ -326,7 +397,8 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
         // A sweep started while the claim was out removes every job folder it finds: start this job only after it.
         while (got && sweeping && !signal.aborted) await Promise.race([sweeping.catch(() => {}), stopped])
         if (signal.aborted) {
-          void claim.then(g => g && o.jobs.finish(g.job.id, LOCAL_WORKER, g.jobKey, { status: 'failed', result: 'this computer stopped running jobs before it started', exitCode: null })).catch(() => {})
+          // A stopping dashboard leaves it claimed: the next start queues it again.
+          if (!leaving) void claim.then(g => g && o.jobs.finish(g.job.id, LOCAL_WORKER, g.jobKey, { status: 'failed', result: 'this computer stopped running jobs before it started', exitCode: null })).catch(() => {})
           return
         }
       } catch (e) {
@@ -355,6 +427,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
   const reconcile = async (): Promise<LocalJobsConfig> => {
     const c = await loadLocalJobs(o.home)
     if (!c.enabled) { await halt(); return c }
+    if (!own()) return c // startIfReady asks again until it has it
     if (!ac) {
       ac = new AbortController()
       loops.push(dispatch(ac.signal).catch(e => log(`runner stopped: ${e instanceof Error ? e.message : String(e)}`)))
@@ -368,6 +441,32 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
     return { ...c, running: [...running], room: r.room, ...(c.enabled && waiting ? { waiting } : {}) }
   }
 
+  const startIfReady = async (): Promise<void> => {
+    leaving = false
+    noRetry()
+    if (!own()) {
+      if (!waiting) log('another dashboard of this home runs its jobs: this one waits for it to stop')
+      waiting = 'waiting for another dashboard of this home to stop'
+      noRetry = lockRetry(() => void startIfReady().catch(e => log(`did not start: ${e instanceof Error ? e.message : String(e)}`)))
+      return
+    }
+    waiting = undefined
+    await sweepLeftovers().catch(e => log(`leftover sweep failed: ${e instanceof Error ? e.message : String(e)}`))
+    if (leaving) return
+    await reconcile()
+    ready = true
+  }
+
+  const stop = async (): Promise<void> => {
+    leaving = true
+    ready = false
+    noRetry()
+    let t: ReturnType<typeof setTimeout> | undefined
+    const over = halt().then(() => { unlock?.(); unlock = null })
+    await Promise.race([over, o.stopWait?.() ?? new Promise<void>(r => { t = setTimeout(r, STOP_WAIT_MS) })])
+    clearTimeout(t)
+  }
+
   return {
     status,
     configure: async patch => {
@@ -375,8 +474,9 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
       await reconcile()
       return status()
     },
-    startIfReady: async () => { await sweepLeftovers().catch(e => log(`leftover sweep failed: ${e instanceof Error ? e.message : String(e)}`)); await reconcile() },
-    stop: halt,
+    startIfReady,
+    stop,
+    pending: () => !ready,
     active: () => ac !== null,
     sweepLeftovers,
   }

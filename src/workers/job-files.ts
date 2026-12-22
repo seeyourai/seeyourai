@@ -13,7 +13,8 @@ import { createReadStream } from 'node:fs'
 import { appendFile, copyFile, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
-import { BUNDLE_MAX_BYTES, dropJobBranch, inspectBundle, type RemoteTip, jobBundlePath, packBundlePath, startBundlePath } from './job-bundle.ts'
+import { BUNDLE_MAX_BYTES, bundleLostWhy, dropJobBranch, inspectBundle, type KeptCheckout, type RemoteTip, jobBundlePath, packBundlePath, startBundlePath } from './job-bundle.ts'
+import { goOnRefusal, queueAgain, RESTARTED } from './job-restart.ts'
 import { ANOTHER_AGENT, copyRefusal, HELPER_LIMITS, helperRefusal, helperResultText, helpersOf, helperTime, helperVerdict, jobEnding, VERDICT_WORDS, type CopyHooks } from './job-helper.ts'
 import { jobOutputPath, jobOutputsDir, OUTPUT_LIMITS, outputType, sameName, sizeWords } from './job-outputs.ts'
 import { loadWorkers } from './worker-tokens.ts'
@@ -61,6 +62,8 @@ export interface JobServiceOpts {
   botDir: (bot: string) => Promise<string | null>
   /** Is this computer's own runner on (workers/local-jobs.ts)? Then it counts as an enrolled worker. */
   localEnabled?: () => Promise<boolean>
+  /** This computer's own runner has not started yet, or is stopping: nothing can be said of its jobs, so time changes none of them (local-jobs-service.ts pending). */
+  localPending?: () => boolean
   /** Tests: how a landing reads the remote's default branch, and when a process started (workers/job-landing.ts). */
   landing?: { remoteTip?: RemoteTip; startOf?: StartOf }
   /** Mail with the agent a job belongs to (workers/job-mail.ts); absent = questions and proposals stay on the card only. */
@@ -200,6 +203,11 @@ export interface JobService {
    * `to.cap`: the most jobs that computer runs at once (absent for this computer, whose own runner says).
    */
   moveWaiting(id: string, from: string, to: { computer: string; cap?: number; placed: string }, note: string, still: (job: Job) => Promise<string | null>): Promise<Step>
+  /**
+   * A job of this computer that the dashboard stopped under (local-jobs-service.ts, at its start). `kept`: where its folder is now.
+   * `goOn`: this computer takes jobs, so it may be queued again, once (job-restart.ts); else it ends, saying why and where its work is.
+   */
+  restarted(id: string, o: { kept: KeptCheckout | null; goOn: boolean }): Promise<Step>
   /** The worker could not read the job's repo (workers/repo-access.ts): remembered, once the job's key is checked. */
   repoUnreadable(id: string, worker: string, jobKey: string | null): Promise<boolean>
   /** A job's tool call (workers/job-tools.ts): only with the job's own key, only about that job. */
@@ -496,6 +504,7 @@ export function createJobService(o: JobServiceOpts): JobService {
   /** Sweep one job: revoked, lost, timed out; then its card, then telling the owner. Inside serial. */
   const settle = async (job0: Job, enrolled: Set<string>): Promise<Job> => {
     let job = job0
+    if (job.worker === LOCAL_WORKER && !job.clone && o.localPending?.()) return job
     // A helper lives only as long as the job that waits for it.
     if (job.helper && !isFinal(job.status) && !job.cancelRequested) {
       const parent = job.parent ? await read(job.parent) : null
@@ -1421,6 +1430,32 @@ export function createJobService(o: JobServiceOpts): JobService {
       await save(step.job)
       if (step.job.repo && (step.job.status === 'done' || repoRefused(body))) await noteRepo(step.job, step.job.status === 'done')
       wake()
+      return { ok: true, job: await planNotice(await toCard(step.job)) }
+    }),
+    restarted: (id, r) => serial(async () => {
+      const job = await read(id)
+      if (!job || job.worker !== LOCAL_WORKER || job.clone) return { ok: false, error: 'no such job', status: 404 }
+      if (isFinal(job.status) || job.status === 'queued') return { ok: false, error: `the job is ${job.status}`, status: 409 }
+      const no = goOnRefusal(job, now()) ?? (r.goOn ? null : 'jobs on this computer are off')
+      if (!no) {
+        const noted = await addEvent(job, { type: 'note', text: `Interrupted: ${RESTARTED}. It is queued again, once, and starts from the work it had${r.kept ? ` (kept at ${r.kept.dir} until then)` : ' (none was found)'}.` })
+        const next = queueAgain(noted, now())
+        await save(next)
+        await terminals.reset(id).catch(() => {})
+        log(`job ${id}: ${RESTARTED}; queued again`)
+        wake()
+        return { ok: true, job: await toCard(urgent(next)) }
+      }
+      // Its commits may have come before the end: then only what it had not committed is in the folder.
+      const lost = job.repo && !job.bundle ? bundleLostWhy({ kind: 'failed', why: RESTARTED }, null, [], r.kept) : null
+      const where = lost ?? (r.kept ? `Its folder was kept on ${r.kept.computer} at ${r.kept.dir} for ${r.kept.days} days: copy only plain files out of it, no links.` : '')
+      const step = finish(job, LOCAL_WORKER, { status: 'failed', reason: RESTARTED, result: `${RESTARTED[0]!.toUpperCase()}${RESTARTED.slice(1)}. It was not started again by itself: ${no}.${where ? `\n\n[${where}]` : ''}`, exitCode: null, ...(lost ? { commitsLost: lost } : {}) }, now())
+      if (!step.ok) return step
+      await save(step.job)
+      log(`job ${id}: ${RESTARTED}; ended ${step.job.status} (${no})`)
+      wake()
+      // The end of a card's job is mailed by its notice; any other job's agent is told here.
+      if (!step.job.card) await mailAgent(step.job, `ended ${step.job.status}`, [`${RESTARTED}. It was not started again by itself: ${no}.`, ...(where ? ['', where] : []), '', `Log: seeyourai job logs ${id}`])
       return { ok: true, job: await planNotice(await toCard(step.job)) }
     }),
     repoUnreadable: (id, worker, jobKey) => serial(async () => {
