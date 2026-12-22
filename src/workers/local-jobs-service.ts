@@ -20,6 +20,7 @@ import { localTailnet } from '../access/index.ts'
 import { commandTmpRoot, normalizeJobHarness } from './job-command.ts'
 import type { JobService } from './job-files.ts'
 import { pruneKept, removeJobDir } from './workspace.ts'
+import { jobConfigDir, sweepJobSessions } from './job-session.ts'
 import { JOB_ID_RE } from './job-store.ts'
 import {
   autoRoom, loadLocalJobs, LOCAL_HARNESSES, LOCAL_SLOTS, LOCAL_WORKER, localRunRoot, saveLocalJobs, type LocalJobsConfig, type MachineSample, readMachine,
@@ -143,7 +144,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
   /** The job's side of the wire: this computer's own job service, as the worker's calls would reach it. */
   const linkFor = (id: string, jobKey: string): JobLink => ({
     report: async batch => {
-      const r = await o.jobs.report(id, LOCAL_WORKER, jobKey, batch.seq, batch.events)
+      const r = await o.jobs.report(id, LOCAL_WORKER, jobKey, batch.seq, batch.events, batch.takeOver)
       if (r.ok) return r.job
       // As over the wire: only "no such job" and "wrong key" end it; any other trouble is one missed report.
       return r.status === 404 || r.status === 403 ? 'gone' : { cancel: false }
@@ -218,6 +219,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
         const r = await removeJobDir(o.home, id, botDirs, root)
         if (!r.removed && r.why !== 'not there') log(`left ${id} in place: ${r.why}`)
       }
+      for (const id of await sweepJobSessions(jobConfigDir(o.deps?.env ?? process.env, o.deps?.userHome), root).catch(() => [] as string[])) log(`removed the session of job ${id}, left by an earlier run`)
       // The temp folders of their commands.
       const tmps = commandTmpRoot(root)
       for (const id of await readdir(tmps).catch(() => [] as string[])) {
@@ -269,6 +271,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
         // This computer keeps the files a job brings back (workers/job-outputs.ts).
         files: true,
         ...(job.terminal ? { terminal: true as const } : {}),
+        ...(job.takeable ? { takeOver: true as const } : {}),
       }, link, {
         tailnet: localTailnet, env: process.env, userHome: homedir(), localJobs: true,
         ...o.deps, home: o.home, signal, botDirs: await (o.botDirs ?? (() => defaultBotDirs(o.home)))(),
@@ -320,7 +323,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
       let got: Awaited<ReturnType<JobService['claimNext']>>
       try {
         // Stopping must not wait out a long poll: a claim that lands after it is ended, not run.
-        const claim = o.jobs.claimNext(LOCAL_WORKER, (o.waitS ?? 5) * 1000, running.size + 1, { terminal: true })
+        const claim = o.jobs.claimNext(LOCAL_WORKER, (o.waitS ?? 5) * 1000, running.size + 1, { terminal: true, takeOver: true })
         const stopped = new Promise<null>(res => signal.addEventListener('abort', () => res(null), { once: true }))
         got = await Promise.race([claim, stopped])
         // A sweep started while the claim was out removes every job folder it finds: start this job only after it.

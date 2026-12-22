@@ -21,6 +21,9 @@ import { LOCAL_WORKER } from './local-jobs.ts'
 import { KEEP_MS } from './workspace.ts'
 import { createTerminalStore, terminalFile, type TerminalRead } from './terminal-store.ts'
 import { JobEventReader } from './job-events-read.ts'
+import { askHandBack, askStopTurn, askTakeOver, heardTakeOver, orderOf, sayToTaken } from './take-over-record.ts'
+import { cleanReport, type TakeOverOrder } from './take-over-view.ts'
+import { typedMessage } from './instance.ts'
 import type { TranscriptFs } from '../lib/claude/transcript-cache.ts'
 import { planCard, jobAuthor } from './job-card.ts'
 import { computerTrustedFor, jobTrustedComputer, onOutsideInput } from './trusted-computers.ts'
@@ -82,6 +85,8 @@ export interface JobServiceOpts {
   loopMs?: number
 }
 
+export type TakeOverAct = { do: 'start'; by: string } | { do: 'say'; text: string } | { do: 'stop-turn' } | { do: 'hand-back' }
+
 export interface JobService {
   create(o: {
     worker: string
@@ -135,7 +140,7 @@ export interface JobService {
   /** Stop it. A job that waits for its end after a lost connection (`job.lost`) declines that end instead. `by`: who, for its log. */
   cancel(id: string, reason?: string, by?: string): Promise<Job | null>
   /** The worker asks for work, waiting up to `waitMs`. `instance`: it runs live copies of an agent (an older worker does not say so, and is never given one). */
-  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean; terminal?: boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string): Promise<{ job: Job; jobKey: string } | null>
+  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean; terminal?: boolean; takeOver?: boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string): Promise<{ job: Job; jobKey: string } | null>
   /**
    * Put a message in an instance job's inbox (already framed by the caller). False = no such open instance job, or its inbox is full.
    * Throws SecretTextError for text that looks like it holds a secret, unless `cleared`: a person typed it signed in, or it was checked before.
@@ -162,13 +167,15 @@ export interface JobService {
    * and the job's count and total are checked here again; the type comes from the name. Kept with the record like the bundle.
    */
   putFile(id: string, worker: string, jobKey: string | null, name: string, data: Buffer | { file: string }, enrollment?: string): Promise<Step>
-  report(id: string, worker: string, jobKey: string | null, seq: number, events: unknown[]): Promise<Step<{ cancel: boolean; stopCommand?: { id: string; at: number } }>>
+  report(id: string, worker: string, jobKey: string | null, seq: number, events: unknown[], /** How a take over stands on the worker (take-over-view.ts TakeOverReport). */ takeOver?: unknown): Promise<Step<{ cancel: boolean; stopCommand?: { id: string; at: number }; takeOver?: TakeOverOrder }>>
   /** A batch of what the job's terminal shows (workers/terminal-feed.ts), from its worker with the job's key while it runs. It changes nothing else. */
   putTerminal(id: string, worker: string, jobKey: string | null, batch: { seq?: unknown; sentAt?: unknown; entries?: unknown; running?: unknown }): Promise<Step<null>>
   /** The kept terminal from entry `after` on, or the newest with 'end'. Nothing runs in an ended job. Null = no such job. */
   terminal(id: string, after: number | 'end'): Promise<{ job: Job; page: TerminalRead; now: number } | null>
   /** Ask the job's worker to end the running command (`command`: its tool call's id; absent = the only one). The caller has checked it is the owner. */
   stopCommand(id: string, command: string | undefined, by: string): Promise<Step>
+  /** The owner takes a running job over, writes to it, stops what it does with a message, or hands it back (take-over-record.ts). The caller has checked, this time too, that it is the owner. */
+  takeOver(id: string, act: TakeOverAct): Promise<Step>
   /**
    * The worker's end. A job ended only by a lost connection (`job.lost`) takes it once more, late, from the same enrollment with the
    * same key within LATE_DELIVERY_MS (`enrollment`: the caller's token hash; without it nothing late is taken). So do putBundle and putFile.
@@ -270,6 +277,15 @@ export function createJobService(o: JobServiceOpts): JobService {
     const keep = msgs.filter(m => m.n > upTo)
     const newBase = Math.max(base, ...msgs.filter(m => m.n <= upTo).map(m => m.n))
     await writeFileAtomic(inboxFile(id), `${JSON.stringify({ base: newBase })}\n${keep.map(m => JSON.stringify(m) + '\n').join('')}`, { mode: 0o600 })
+  }
+
+  /** Put a message at the end of a job's inbox; false when it is full (only what the worker has not read counts: it trims what it has read). Inside serial. */
+  const addToInbox = async (job: Job, text: string, sent: InboxFile[] = []): Promise<boolean> => {
+    const { base, msgs } = await readInboxState(job.id)
+    if (msgs.length >= INBOX_LIMITS.messages) return false
+    await mkdir(dir, { recursive: true, mode: 0o700 })
+    await appendFile(inboxFile(job.id), `${JSON.stringify({ n: Math.max(base, msgs.at(-1)?.n ?? 0) + 1, text, ...(sent.length ? { files: sent } : {}), at: now() })}\n`, { mode: 0o600 })
+    return true
   }
 
   // One change at a time.
@@ -876,6 +892,7 @@ export function createJobService(o: JobServiceOpts): JobService {
         return { ok: true }
       }
       // done
+      if (job.takeOver) return refuse('your owner has taken over this job: answer them here and wait. It is yours to end once they hand it back', 409)
       if (job.land?.state === 'running') return refuse('your change is landing: wait for it with land {"wait":true}, then call done', 409)
       // A summary that ends on a question, with ask never called: nobody could answer it. Say so where the result is read.
       const lost = !call.blocked && !(job.questions?.length) && endsWithQuestion(call.summary)
@@ -1065,6 +1082,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       // Who took it, and whether the owner trusted that computer then: only that enrollment may end it late or add to its end.
       const claimed: Job = enrollment ? { ...late, claimedBy: { enrollment, ...(await computerTrustedFor(o.home, worker, enrollment).catch(() => false) ? { trusted: true as const } : {}) } } : late
       if (features.terminal === true) claimed.terminal = true
+      // Only a one-shot Claude Code job on the worker's sign-in, and only where its terminal can be watched.
+      if (features.takeOver === true && claimed.terminal && !claimed.instance && claimed.runner !== 'agent-sdk' && (claimed.harness ?? 'claude') === 'claude') claimed.takeable = true
       await save(claimed)
       wake()
       return { job: await toCard(claimed), jobKey }
@@ -1079,11 +1098,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (!clean.trim() && !sent.length) return false
       // A cap on what one message carries: base64 is 4 bytes for every 3.
       if (sent.reduce((n, f) => n + f.data.length, 0) > Math.ceil(INBOX_FILES_MAX_BYTES * 4 / 3)) return false
-      // Only what the worker has not read yet counts toward the cap (it trims what it has read).
-      const { base, msgs } = await readInboxState(id)
-      if (msgs.length >= INBOX_LIMITS.messages) return false
-      await mkdir(dir, { recursive: true, mode: 0o700 })
-      await appendFile(inboxFile(id), `${JSON.stringify({ n: Math.max(base, msgs.at(-1)?.n ?? 0) + 1, text: clean, ...(sent.length ? { files: sent } : {}), at: now() })}\n`, { mode: 0o600 })
+      if (!await addToInbox(job, clean, sent)) return false
       wake()
       return true
     }),
@@ -1108,7 +1123,8 @@ export function createJobService(o: JobServiceOpts): JobService {
         const over = isFinal(job.status) || !!job.cancelRequested
         if (!isFinal(job.status)) await serial(async () => { const j = await read(id); if (j && !isFinal(j.status) && now() - (j.beatAt ?? 0) > 5000) await save({ ...j, beatAt: now() }) })
         if (!over && from > 0) await serial(() => trimInbox(id, from))
-        const messages = over ? [] : (await readInbox(id)).filter(m => m.n > from)
+        // Its owner has taken it over: what others wrote waits until it is handed back.
+        const messages = over || job.takeOver ? [] : (await readInbox(id)).filter(m => m.n > from)
         return over || messages.length ? { ok: true as const, job: { messages, ended: over } } : null
       })
       return hit ?? { ok: true, job: { messages: [], ended: false } }
@@ -1221,7 +1237,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       await save(next)
       return { ok: true, job: next }
     }),
-    report: (id, worker, jobKey, seq, events) => serial(async () => {
+    report: (id, worker, jobKey, seq, events, takeOver) => serial(async () => {
       const job = await read(id)
       if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
       if (!isFinal(job.status) && !(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
@@ -1232,11 +1248,18 @@ export function createJobService(o: JobServiceOpts): JobService {
         await mkdir(dir, { recursive: true, mode: 0o700 })
         await appendFile(evFile(id), take.map(e => JSON.stringify(e) + '\n').join(''), { mode: 0o600 })
       }
-      let next = step.job.job
+      const heard = heardTakeOver(step.job.job, cleanReport(takeOver), now())
+      let next = heard.job
       if (next !== job) await save(next)
+      if (heard.back) {
+        // Messages that crossed with its going back to work: read at its next turn where it reads messages, else said to be unread.
+        for (const text of heard.unread) if (next.steerable) await addToInbox(next, typedMessage('the owner', text))
+        if (heard.unread.length && !next.steerable) { next = await addEvent(next, { type: 'note', text: `Not read, it had just gone back to work by itself: ${oneLine(heard.unread.join(' / '), 400)}` }); await save(next) }
+        wake()
+      }
       next = await settle(next, await enrolledNow())
       if (take.length || next.status !== job.status) wake()
-      return { ok: true, job: { cancel: cancel || isFinal(next.status) || !!next.cancelRequested, ...(next.stopCommand ? { stopCommand: { id: next.stopCommand.id, at: next.stopCommand.at } } : {}) } }
+      return { ok: true, job: { cancel: cancel || isFinal(next.status) || !!next.cancelRequested, ...(next.stopCommand ? { stopCommand: { id: next.stopCommand.id, at: next.stopCommand.at } } : {}), ...(next.takeOver && !isFinal(next.status) ? { takeOver: orderOf(next.takeOver) } : {}) } }
     }),
     putTerminal: async (id, worker, jobKey, batch) => {
       // Outside the one-at-a-time chain: a chatty terminal never holds up the jobs. The store keeps its own order.
@@ -1267,6 +1290,16 @@ export function createJobService(o: JobServiceOpts): JobService {
       await save(next)
       wake()
       return { ok: true, job: await toCard(next) }
+    }),
+    takeOver: (id, act) => serial(async () => {
+      const job = await read(id)
+      if (!job) return { ok: false, error: 'no such job', status: 404 }
+      const step = act.do === 'start' ? askTakeOver(job, act.by, now()) : act.do === 'say' ? sayToTaken(job, act.text) : act.do === 'stop-turn' ? askStopTurn(job) : askHandBack(job)
+      if (!step.ok) return step
+      const next = act.do === 'start' ? await addEvent(step.job, { type: 'note', text: `${act.by[0]!.toUpperCase()}${act.by.slice(1)} took over this job.` }) : step.job
+      await save(next)
+      wake()
+      return { ok: true, job: act.do === 'start' ? await toCard(next) : next }
     }),
     finish: (id, worker, jobKey, body, enrollment) => serial(async () => {
       const job = await read(id)

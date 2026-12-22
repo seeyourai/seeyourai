@@ -790,7 +790,7 @@ describe('a folder a stopped worker left behind', () => {
     await mk('j-old000002', false)
     const scanGit = (args: string[], o: { cwd?: string; isolate?: boolean }) => execCapture(['git', ...safeGitArgs({ fileOk: false }), ...args], { ...(o.cwd ? { cwd: o.cwd } : {}), env: { PATH: process.env.PATH, HOME: tmpdir(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', ...(o.isolate && o.cwd ? { GIT_DIR: join(o.cwd, '.git') } : {}) } })
     const lines: string[] = []
-    await sweepLeftovers({ home, botDirs: [], scanGit } as never, l => lines.push(l))
+    await sweepLeftovers({ home, botDirs: [], scanGit, env: { CLAUDE_CONFIG_DIR: join(home, 'claude') } } as never, l => lines.push(l))
     const { readdir } = await import('node:fs/promises')
     expect((await readdir(join(home, 'jobs'))).sort()).toEqual(['.kept'])
     expect(await readdir(join(home, 'jobs', '.kept'))).toEqual(['j-old000001'])

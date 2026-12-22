@@ -1965,6 +1965,11 @@ export const api = {
   jobTerminal: (id: string, after?: number) => getJSON<TerminalPage>(`/api/jobs/${encodeURIComponent(id)}/terminal${after === undefined ? '' : `?after=${after}`}`),
   /** End one running command of a job, named by its id in the terminal; the job carries on. The owner's signed-in session only. */
   stopJobCommand: (id: string, command: string) => postJSON<{ job: JobFull }>(`/api/jobs/${encodeURIComponent(id)}/stop-command`, { command }),
+  /** Take over a running job: it stops where it is and works on your messages only, until it is handed back. The owner's signed-in session only, for all four. */
+  takeOverJob: (id: string) => postJSON<{ job: JobFull }>(`/api/jobs/${encodeURIComponent(id)}/take-over`, {}),
+  takeOverSay: (id: string, text: string) => postJSON<{ job: JobFull }>(`/api/jobs/${encodeURIComponent(id)}/take-over-say`, { text }),
+  takeOverStop: (id: string) => postJSON<{ job: JobFull }>(`/api/jobs/${encodeURIComponent(id)}/take-over-stop`, {}),
+  handBackJob: (id: string) => postJSON<{ job: JobFull }>(`/api/jobs/${encodeURIComponent(id)}/hand-back`, {}),
   /** The owner's answer to one open question of a job (POST /api/jobs/<id>/answer). */
   answerJob: (id: string, text: string, question?: string) => postJSON<{ job: JobFull }>(`/api/jobs/${encodeURIComponent(id)}/answer`, { text, ...(question ? { question } : {}) }),
   /** A message to a steerable job, read at its next turn (POST /api/jobs/<id>/say). */

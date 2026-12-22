@@ -12,6 +12,8 @@ import type { WorkerCommandService } from './worker-commands.ts'
 import type { WorkerStewards } from './steward-hub.ts'
 import type { InstanceCallerDeps } from './job-caller.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
+import { viewOf } from './take-over-record.ts'
+import type { TakeOverView } from './take-over-view.ts'
 import type { LocalJobRunner } from './local-jobs-service.ts'
 import { loadWorkers, workerCapacity } from './worker-tokens.ts'
 import type { WorkerEndpoint } from './worker-invite.ts'
@@ -102,11 +104,12 @@ export const MAX_WAIT_S = 25
 export const waitOf = (url: URL) => Math.max(0, Math.min(MAX_WAIT_S, Number(url.searchParams.get('wait')) || 0)) * 1000
 
 /** A job as this computer's own callers see it (no key hash). */
-export function jobView(j: Job): Omit<Job, 'jobKeyHash' | 'setupRun' | 'lost' | 'claimedBy' | 'tailKeyHash'> & { setup?: 'owner command'; lost?: { at: number } } {
+export function jobView(j: Job): Omit<Job, 'jobKeyHash' | 'setupRun' | 'lost' | 'claimedBy' | 'tailKeyHash' | 'takeOver'> & { takeOver?: TakeOverView; setup?: 'owner command'; lost?: { at: number } } {
   // The owner's setup command goes to the worker only: whoever reads the job (agents too) sees that there is one, not its text.
   // A lost job's kept key hash and enrollment stay here too: readers see only when it was lost.
-  const { jobKeyHash: _k, setupRun, lost, claimedBy: _c, tailKeyHash: _t, ...rest } = withRunRecord(j)
-  return { ...rest, ...(setupRun ? { setup: 'owner command' as const } : {}), ...(lost ? { lost: { at: lost.at } } : {}) }
+  // Nor the owner's words to a job they have taken over: readers see how it stands.
+  const { jobKeyHash: _k, setupRun, lost, claimedBy: _c, tailKeyHash: _t, takeOver, ...rest } = withRunRecord(j)
+  return { ...rest, ...(takeOver ? { takeOver: viewOf(takeOver) } : {}), ...(setupRun ? { setup: 'owner command' as const } : {}), ...(lost ? { lost: { at: lost.at } } : {}) }
 }
 
 /**

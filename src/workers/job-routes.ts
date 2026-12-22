@@ -5,7 +5,7 @@
 // daemon serves them on the worker port only, over the pinned HTTPS (workers/worker-trust.ts).
 //   POST /api/worker/enroll {token, publicKey}                   → {token, name}   (the join token is the credential)
 //   GET  /api/worker/next?wait=25                                → 204, or {job: {id, prompt, timeoutSec, jobKey}}
-//   POST /api/worker/jobs/<id>/events  (x-job-key) {seq, events} → {cancel}   (also the heartbeat; {stopCommand} when the owner asked to end the running command)
+//   POST /api/worker/jobs/<id>/events  (x-job-key) {seq, events} → {cancel}   (also the heartbeat; {stopCommand} when the owner asked to end the running command, {takeOver} while they have taken it over; the batch then says how that stands)
 //   POST /api/worker/jobs/<id>/terminal (x-job-key) {seq, sentAt, entries, running}   what its terminal shows (workers/terminal-feed.ts)
 //   POST /api/worker/jobs/<id>/finish  (x-job-key) {status, result, exitCode}
 //   POST /api/worker/jobs/<id>/tool    (x-job-key) {tool: ask|wait|helper|land|propose|note|link|done, ...}   (workers/job-tools.ts)
@@ -19,6 +19,10 @@
 //   GET  /api/jobs/<id>/events?after=N&wait=25             POST /api/jobs/<id>/cancel
 //   GET  /api/jobs/<id>/terminal[?after=N]                 what the job's terminal shows, the newest without `after` (the same reach as its log)
 //   POST /api/jobs/<id>/stop-command {command?}            owner session only: end the command running now (its tool call's id), the job goes on
+//   POST /api/jobs/<id>/take-over                          owner session only, like the three below: stop the job where it is and drive its session (workers/take-over-record.ts)
+//   POST /api/jobs/<id>/take-over-say {text}               one message to it; the worker takes it with its next heartbeat
+//   POST /api/jobs/<id>/take-over-stop                     stop what it does with the message
+//   POST /api/jobs/<id>/hand-back                          it goes on with its task by itself
 //   POST /api/jobs/<id>/answer {text, question?, bot?}     answers a blocked job's question
 //   POST /api/jobs/<id>/fetch {into}                       owner session only: land a repo job's commits as branch job/<id> in that checkout (what `job fetch` does)
 //   POST /api/worker/jobs/<id>/bundle (x-job-key, x-commits)  raw git bundle of a repo job's commits, before finish

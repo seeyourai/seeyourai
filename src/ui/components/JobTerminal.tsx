@@ -46,6 +46,7 @@ function Entry({ e, of }: { e: TerminalEntry; of: string | null }) {
   switch (e.k) {
     case 'cmd': return <span className="font-semibold text-[#fff]"><span className="text-[#7ee787]">$ </span>{e.text}</span>
     case 'say': return <span className="text-[#a5d6ff]">{e.text}</span>
+    case 'owner': return <span className="font-semibold text-[#ffd8a8]">You: {e.text}</span>
     case 'tool': return <span className="text-[#8b949e]">{e.text}</span>
     case 'note': return <span className="text-[#e3b341]">{e.text}</span>
     case 'edit': return <>{e.path} <span className="text-[#7ee787]">+{e.add}</span> <span className="text-[#ffa198]">-{e.del}</span></>

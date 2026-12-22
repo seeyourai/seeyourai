@@ -4,7 +4,7 @@ import { providerUrl } from '../harness/index.ts'
 import { readAuth } from '../ai-setup/index.ts'
 import { processLauncher } from './launcher.ts'
 import { constants, readdirSync } from 'node:fs'
-import { copyFile, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { hostname, platform } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
@@ -33,19 +33,22 @@ import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness } from './j
 import { PackageError, unlockForRemoval, unpackPackage, WEB_UNTRUSTED_LINE } from '../link/agent-package.ts'
 import { browserJobNote, findJobBrowser } from './browser-check.ts'
 import { browserPreflight } from './browser-preflight.ts'
-import { applyStart, bundleLostWhy, bundleNote, headOf, KEEP_DAYS, makeJobBundle, type KeptCheckout, type MadeBundle } from './job-bundle.ts'
+import { applyStart, bundleLostWhy, bundleNote, headOf, KEEP_DAYS, makeJobBundle, sandboxedGit, untrustedConfig, untrustedGitDir, type KeptCheckout, type MadeBundle } from './job-bundle.ts'
 import type { DiffStat } from './diff-stat.ts'
 import { prepareJobWorktree, pruneJobWorktree } from './repo.ts'
 import { parseStreamLine } from './stream-events.ts'
 import { createTerminalFeed, maskTerminal, NO_FEED } from './terminal-feed.ts'
 import { typedMessage } from './instance.ts'
+import { createJobSession, jobConfigDir, sweepJobSessions, type JobSession } from './job-session.ts'
+import { createTakeOver } from './take-over.ts'
+import { TAKE_OVER } from './take-over-view.ts'
 import { GROK_GIT_DENY, GROK_JOB_PROFILE, grokClosedGlobs, grokGlobOk, grokDenyEntries, makeGrokHome, realGrokDirs, removeGrokHome } from './grok-home.ts'
 import { saveInboxFiles } from './inbox-files.ts'
 import { findUnsavedWork, unsavedWorkWords } from './unsaved-work.ts'
 import { keepJobDir, keptRoot, makeJobDir, makeJobTmpDir, pruneKept, refuseRemoval, removeJobDir, workerJobsRoot } from './workspace.ts'
 import { keepForLater, outboxBundle, outboxDir } from './late-delivery.ts'
 import { collectOutputs, makeOutputDir, MAX_LEFT_OUT, OUTPUT_DIR_NAME, outputsTaskLine, type OutputLeftOut } from './job-outputs.ts'
-import { trackJob, JOB_TAG_ENV } from './job-sweep.ts'
+import { trackJob, JOB_TAG_ENV, type JobSweeper } from './job-sweep.ts'
 import { chooseJobSandbox, pathWithSandbox, type JobSandboxChoice } from './job-sandbox-apparmor.ts'
 import { JobLink, RunDeps, WorkerJobPayload } from './worker-types.ts'
 import { HEARTBEAT_MS, INIT_WAIT_MS, INSTANCE_LOST_MS, allowHostsOf, defaultSelfRun, oneLine, retry, runDir } from './worker-kit.ts'
@@ -175,6 +178,7 @@ export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Prom
       else if (r.why !== 'not there') log(`could not remove ${join(base, name)}: ${r.why}`)
     }
   }
+  for (const id of await sweepJobSessions(jobConfigDir(d.env, d.userHome), root).catch(() => [] as string[])) log(`removed the session of job ${id}, left by an earlier run`)
   // The copies of checks that were running (check-phase.ts): nothing in them is anybody's work.
   await sweepChecks(join(root, CHECKS_ROOT_NAME), log)
   for (const name of await readdir(runDir(d.home)).catch(() => [] as string[])) {
@@ -193,6 +197,14 @@ async function withTold(result: Promise<ToolResult>, call: unknown, waiting: str
 /** Run one job in its own folder, sandboxed, and report through `link`. Returns 'revoked' when the link says the worker is no longer accepted. */
 /** The caps an Agent SDK job runs under here: what the primary sent, never above the caps, else the defaults. */
 const clampBudget = (v: number | undefined): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(CAP_MAX_BUDGET_USD, v) : DEFAULT_MAX_BUDGET_USD)
+
+/** The cost and tokens of a job's sessions together. */
+const spent = (a: number | undefined, b: number | undefined): number | undefined => (a === undefined ? b : b === undefined ? a : a + b)
+const addTokens = (a: JobTokens | undefined, b: JobTokens | undefined): JobTokens | undefined => {
+  if (!a || !b) return a ?? b
+  const cacheRead = spent(a.cacheRead, b.cacheRead), cacheCreation = spent(a.cacheCreation, b.cacheCreation)
+  return { input: a.input + b.input, output: a.output + b.output, ...(cacheRead !== undefined ? { cacheRead } : {}), ...(cacheCreation !== undefined ? { cacheCreation } : {}) }
+}
 
 const clampTurns = (v: number | undefined): number => (typeof v === 'number' && Number.isFinite(v) && v >= 1 ? Math.min(CAP_MAX_TURNS, Math.floor(v)) : DEFAULT_MAX_TURNS)
 
@@ -470,6 +482,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     else log(`job ${job.id}: its folder held git work (${w.why}) but could not be kept: ${k.why}`)
     return (unsavedChecked = { why: w.why, kept: k.kept ? { computer: hostname(), dir: k.dir, days: KEEP_DAYS } : null })
   }
+  /** The job's Claude Code session, kept while it runs when its owner may take it over. */
+  let session: JobSession | null = null
   /** A trusted computer's agent network: the worker's own any-host proxy, for the job's life. */
   let openProxy: EgressProxy | null = null
   try {
@@ -644,9 +658,11 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     const web = job.web === true || (persistent && job.trustedComputer === true && harness === 'claude' && !sdk)
     const allowHosts = allowHostsOf(job.allowHosts)
     // The config folder the job's Claude Code runs with (Claude Code, Ollama's Claude Code and the Agent SDK's): as jobEnv passes it.
-    const claudeConfigDir = harness === 'ollama' ? ollamaConfigDir : harness === 'claude' ? (d.env.CLAUDE_CONFIG_DIR || join(d.env.HOME || d.userHome, '.claude')) : undefined
+    const claudeConfigDir = harness === 'ollama' ? ollamaConfigDir : harness === 'claude' ? jobConfigDir(d.env, d.userHome) : undefined
     const { privateDirs, otherJobSet, closedRoots, denyGlobs, ownReadDirs } = await jobOffLimits(d, dir, job.id, pkgRoot, allowHosts.length > 0 || openProxy !== null || web, claudeConfigDir)
     scanDeny = privateDirs
+    // Kept only in a folder that is this job's alone (jobOffLimits opened it to the job): with none, the job runs as before and cannot be taken over.
+    if (job.takeOver && harness === 'claude' && !sdk && !persistent && ownReadDirs[0]) session = createJobSession({ configDir: claudeConfigDir!, dir: ownReadDirs[0] })
     packDeny = [...privateDirs, ...closedRoots]
     if (allowHosts.length && !openProxy) setup.step(`Network allowed for this job: ${allowHosts.join(', ')}`)
     if (web) setup.step('Web search allowed for this job (it runs on Anthropic\'s side: no network is opened on this computer)')
@@ -730,16 +746,17 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       .filter((part): part is string => part !== undefined).join('\n\n')
     const taskText = toolServer && !persistent ? withToolReminder(prompt) : prompt
     if (sdk && pluginDir) setup.step('The API-key runner reads skills as text (the Agent SDK is not given the skills plugin): they stay listed in the prompt')
-    const cmd = sdk
+    /** The program with `text` as its task; `kept` = the session it starts, or goes on with. Its limits are the same every time. */
+    const commandFor = (text: string, kept?: { id: string; resume: boolean }): { args: string[]; env: Record<string, string>; stdin?: string } => sdk
       ? {
           args: sdkJobArgs({ selfRun: d.jobSdk ?? defaultSelfRun(d), claudeBin: resolved.bin, settingsFile, cwd: dir, maxBudgetUsd: clampBudget(job.maxBudgetUsd), maxTurns: clampTurns(job.maxTurns), model: job.model, promptFile, toolServer }),
           env: withJobTmp(sdkJobEnv(d.env), tmpDir),
-          stdin: taskText,
+          stdin: text,
         }
       : buildJobCommand({
           harness,
           bin: resolved.bin,
-          prompt: taskText,
+          prompt: text,
           settingsFile,
           model: resolved.ollama?.model ?? job.model,
           ambient: d.env,
@@ -751,9 +768,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           ...(grok ? { grok } : {}),
           tmpDir,
           ollama: resolved.ollama ? { url: resolved.ollama.url, configDir: ollamaConfigDir } : undefined,
+          ...(kept ? { session: kept } : {}),
         })
-    // Only the Claude Code a job starts gets seeyourai's own bwrap copy first on PATH; everything else keeps /usr/bin/bwrap.
-    if (sandboxFirst) cmd.env.PATH = pathWithSandbox(cmd.env.PATH, sandboxFirst)
+    const cmd = commandFor(taskText, await session?.args())
     // The Agent SDK child starts in the run folder, which the job cannot write: a repo's own bunfig.toml or .env never meets it. Claude Code itself gets the job's folder as its working folder (--cwd).
     // Scanned before the child starts and again when its report arrives; a file made in between counts, and either scan failing stops the job.
     const scanPlaces = localScanPlaces({ jobDir: dir, userHome: d.userHome, ...(cmd.env.HOME ? { ambientHome: cmd.env.HOME } : {}), ...(cmd.env.CLAUDE_CONFIG_DIR ? { configDir: cmd.env.CLAUDE_CONFIG_DIR } : {}) })
@@ -765,35 +782,89 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     const jobBilling: 'plan' | 'api-key' | undefined = sdk ? 'api-key'
       : harness !== 'claude' || resolved.ollama ? undefined
         : await (d.authKind ?? (async () => (await readAuth({ botDir: join(d.home, 'worker'), env: cmd.env, home: d.home, claudeHome: cmd.env.CLAUDE_CONFIG_DIR || join(d.userHome, '.claude') }).catch(() => null))?.kind))().catch(() => undefined)
-    const child = processLauncher.start({ argv: cmd.args, cwd: sdk ? runDir(d.home) : dir, env: { ...cmd.env, [JOB_TAG_ENV]: job.id } })
-    // Everything that stands in the job's folder or came from the harness is found again at the end: a process that left the group (setsid) is killed too.
-    const sweeper = child.pid ? trackJob({ rootPid: child.pid, dir, id: job.id, log, ...(setupStartedAt !== undefined ? { since: setupStartedAt } : {}) }) : null
-    // When the child exits, anything it left running in its group goes too; then the pipes close.
-    const closed = new Promise<void>(r => { child.on('close', () => r()); child.on('error', () => r()) })
-    const exited = new Promise<number | null>(r => { child.on('exit', code => r(code)); child.on('error', () => r(null)) })
-      .then(async code => {
+    // An instance keeps its stdin open for the rest of its life: its first turn is the prompt, the rest come from its inbox.
+    const userTurn = (text: string): string => `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })}\n`
+    interface Program {
+      child: ReturnType<typeof processLauncher.start>
+      sweeper: JobSweeper | null
+      startedAt: number
+      /** Only it has gone (what it left running is ended next). */
+      gone: Promise<void>
+      /** It and everything it left running are gone: its exit code. */
+      exited: Promise<number | null>
+    }
+    /** The job's program now; null between two of them (its owner has taken the job over). */
+    let live: Program | null = null
+    /** After the last program ended, the job's processes could be listed: nothing of it runs any more. */
+    let listed = false
+    const launch = (c: ReturnType<typeof commandFor>): Program => {
+      // Only the Claude Code a job starts gets seeyourai's own bwrap copy first on PATH; everything else keeps /usr/bin/bwrap.
+      const env = sandboxFirst ? { ...c.env, PATH: pathWithSandbox(c.env.PATH, sandboxFirst) } : c.env
+      const child = processLauncher.start({ argv: c.args, cwd: sdk ? runDir(d.home) : dir, env: { ...env, [JOB_TAG_ENV]: job.id } })
+      // Everything that stands in the job's folder or came from the harness is found again at the end: a process that left the group (setsid) is killed too.
+      const sweeper = child.pid ? trackJob({ rootPid: child.pid, dir, id: job.id, log, ...(setupStartedAt !== undefined ? { since: setupStartedAt } : {}) }) : null
+      // When the child exits, anything it left running in its group goes too; then the pipes close.
+      const closed = new Promise<void>(r => { child.on('close', () => r()); child.on('error', () => r()) })
+      const ended = new Promise<number | null>(r => { child.on('exit', code => r(code)); child.on('error', () => r(null)) })
+      const exited = ended.then(async code => {
         try { if (child.pid) process.kill(-child.pid, 'SIGKILL') } catch { /* none left */ }
-        const left = await sweeper?.sweep().catch(() => 0) ?? 0
+        const left = await sweeper?.sweep().catch(() => null) ?? null
+        listed = left !== null
         if (left) log(`job ${job.id}: ${left} process${left === 1 ? '' : 'es'} had left the job's process group and ${left === 1 ? 'was' : 'were'} killed`)
         await closed
         return code
       })
-    child.stdin.on('error', () => {})
-    // An instance keeps its stdin open for the rest of its life: its first turn is the prompt, the rest come from its inbox.
-    const userTurn = (text: string): string => `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })}\n`
-    if (persistent || steer) child.stdin.write(userTurn(taskText))
-    else if (cmd.stdin !== undefined) child.stdin.end(cmd.stdin)
-    else child.stdin.end()
-    d.onState?.({ job: job.id, state: 'started', pid: child.pid })
+      child.stdin.on('error', () => {})
+      if (persistent || steer) child.stdin.write(userTurn(c.stdin ?? ''))
+      else if (c.stdin !== undefined) child.stdin.end(c.stdin)
+      else child.stdin.end()
+      d.onState?.({ job: job.id, state: 'started', pid: child.pid })
+      return (live = { child, sweeper, startedAt: now(), gone: ended.then(() => {}), exited })
+    }
     let workerStopped = false
     let killedFor: 'cancel' | 'revoked' | 'timeout' | 'guard' | 'lost' | null = null
     const kill = (why: 'cancel' | 'revoked' | 'timeout' | 'guard' | 'lost') => {
       if (killedFor) return
       killedFor = why
       // The whole process group: the harness and anything it started.
-      try { if (child.pid) process.kill(-child.pid, 'SIGKILL') } catch { try { child.kill('SIGKILL') } catch { /* gone */ } }
+      const child = live?.child
+      try { if (child?.pid) process.kill(-child.pid, 'SIGKILL') } catch { try { child?.kill('SIGKILL') } catch { /* gone */ } }
+      over.end()
       d.onState?.({ job: job.id, state: 'killed', detail: why })
     }
+    /** What came for the job while its owner had it, or just before and perhaps unread: it reads this when it is handed back. */
+    const held: string[] = []
+    /** Messages written to the program that it may not have read yet: `seen` = a tool's result came after, where it reads them. */
+    let written: { text: string; seen: boolean }[] = []
+    const deliver = (text: string): void => {
+      if (over.active() || !live) { held.push(text); return }
+      if (session) written.push({ text, seen: false })
+      try { live.child.stdin.write(userTurn(text)) } catch { /* it is going away */ }
+    }
+    /** End the program alone, so that its session can be gone on with: the running command first (as Stop this command does), then the program, asked to stop and given time to write down what it has. */
+    const stopProgram = async (): Promise<void> => {
+      const p = live
+      if (!p) return
+      held.unshift(...written.map(w => w.text))
+      written = []
+      const running = () => feed.running().filter(r => r.stop)
+      for (const r of running()) {
+        const c = feed.command(r.id)
+        if (c?.check) checks?.stopCurrent()
+        else if (c) void p.sweeper?.stopCommand({ command: c.text, at: c.at, first: c.first }).catch(() => {})
+      }
+      // Until the program has written down that it ended, and no longer: it must not begin something else.
+      for (let i = 0; i < 60 && running().length && live === p; i++) await new Promise(r => setTimeout(r, 50))
+      if (live !== p) return
+      try { p.child.kill('SIGTERM') } catch { /* gone */ }
+      const waited = await Promise.race([p.gone.then(() => true), new Promise<false>(r => { setTimeout(() => r(false), 5_000).unref?.() })])
+      if (!waited && live === p) { try { process.kill(-p.child.pid!, 'SIGKILL') } catch { /* gone */ } }
+    }
+    const over = createTakeOver({
+      can: session !== null, now, note: t => say(t), said: t => feed.owner(t),
+      stop: () => { void stopProgram() },
+      poke: () => { void flush() },
+    })
 
     /** The stops already acted on: the primary repeats one with every heartbeat until it is replaced. */
     const stops = new Set<string>()
@@ -808,7 +879,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       const told = () => {
         say(`The owner stopped this command: ${words}`)
         const tell = `The owner stopped this command, it looked stuck: ${words} . That it failed is no mistake of yours. Do not run it again the same way: go on with the task, another way or with a time limit.`
-        if (persistent || steer) { try { child.stdin.write(userTurn(typedMessage('the owner', tell))) } catch { /* it is going away */ } } else toTell.push(tell)
+        // While the owner has the job they see it themselves, and the session has the command's own end.
+        if (over.active()) return
+        if (persistent || steer) { try { live?.child.stdin.write(userTurn(typedMessage('the owner', tell))) } catch { /* it is going away */ } } else toTell.push(tell)
       }
       try {
         if (c.check) {
@@ -816,7 +889,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           else feed.notStopped(s.id, 'the check had just ended')
           return
         }
-        const r = await (sweeper?.stopCommand({ command: c.text, at: c.at, first: c.first, onEnding: told }) ?? { why: 'the job has no process' })
+        const r = await (live?.sweeper?.stopCommand({ command: c.text, at: c.at, first: c.first, onEnding: told }) ?? { why: 'the job has no process' })
         if ('why' in r) { log(`job ${job.id}: a command was not stopped: ${r.why}`); feed.notStopped(s.id, r.why) }
         else log(`job ${job.id}: ${r.ended} process${r.ended === 1 ? '' : 'es'} of a stopped command ended`)
       } catch (e) { feed.notStopped(s.id, e instanceof Error ? e.message : String(e)) }
@@ -829,24 +902,33 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     let lastHeard = now()
     let batch: { seq: number; events: JobEvent[] } | null = null
     let inFlight: Promise<void> | null = null
-    const send = async (): Promise<void> => {
+    /** True when the primary answered. */
+    const send = async (): Promise<boolean> => {
       // The child can print before setup's last steps are sent: those go first, or a step would be lost.
       if (!batch) { await setup.stop(); batch = { seq: setup.nextSeq(), events: queue.splice(0, 200) } }
       try {
-        const res = await link.report(batch)
+        const taken = over.report()
+        const res = await link.report({ ...batch, ...(taken ? { takeOver: taken } : {}) })
         lastHeard = now()
-        if (res === 'revoked') { revoked = true; kill('revoked'); return }
-        if (res === 'gone') { kill('cancel'); batch = null; return }
+        if (res === 'revoked') { revoked = true; kill('revoked'); return true }
+        if (res === 'gone') { kill('cancel'); batch = null; return true }
         batch = null
         d.onState?.({ job: job.id, state: 'reported' })
         if (res.cancel) kill('cancel')
-        else if (res.stopCommand) void stopCommand(res.stopCommand)
+        else {
+          if (res.stopCommand) void stopCommand(res.stopCommand)
+          if (session || job.takeOver) over.hear(res.takeOver)
+        }
+        return true
       } catch (e) {
         log(`job ${job.id}: could not report (${e instanceof Error ? e.message : String(e)}); will send again`)
+        return false
       }
     }
     const flush = (): Promise<void> => {
-      if (!inFlight) inFlight = send().finally(() => { inFlight = null; if (queue.length && !killedFor) void flush() })
+      // After one that failed, the next heartbeat sends again: at once would be a loop without a pause while the primary is away.
+      let ok = false
+      inFlight ??= send().then(v => { ok = v }).finally(() => { inFlight = null; if (ok && queue.length && !killedFor) void flush() })
       return inFlight
     }
 
@@ -856,6 +938,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     let resultOk: boolean | null = null
     let costUsd: number | undefined
     let tokens: JobTokens | undefined
+    /** What sessions before this one came to. A result counts its whole session, also what came before a `--resume`, so only the last one of each counts. */
+    let before: { costUsd?: number; tokens?: JobTokens } = {}
     let limitHit: 'budget' | 'turns' | undefined
     let modelUsed = resolved.ollama?.model
     const plainOut: string[] = []
@@ -912,6 +996,11 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       }
       const claude = harness === 'claude' || harness === 'ollama'
       if (claude) feed.line(line)
+      if (written.length) {
+        const kind = /^\s*\{\s*"type"\s*:\s*"(user|assistant)"/.exec(line)?.[1]
+        if (kind === 'user') for (const w of written) w.seen = true
+        else if (kind === 'assistant') written = written.filter(w => !w.seen)
+      }
       // Whatever the job printed loses its secrets before it is cut, queued, logged or sent anywhere: a cut first could leave part of one.
       // A tool's line carries what it was called with (a command, a path): masked as a command line is, paths from the job's folder.
       const p = parseStreamLine(line, {
@@ -924,11 +1013,11 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         if (whole && whole.kind !== 'none') for (const ev of whole.events) if (ev.type === 'progress' || ev.type === 'error') feed.say(ev.text)
         // A steerable job is done when its turn is: closing its input lets Claude Code exit (a message after this is too late, and says so by the job ending).
         if (steer && p.kind === 'result') {
-          try { child.stdin.end() } catch { /* gone */ }
-          // Tell the primary the turn is over, so `job say` says so instead of queueing a message nobody will read.
-          void Promise.resolve(link.inbox!(0, 0, undefined, true)).catch(() => {})
+          try { live?.child.stdin.end() } catch { /* gone */ }
+          // Tell the primary the turn is over, so `job say` says so instead of queueing a message nobody will read. (Not while its owner has it: it goes on after.)
+          if (!over.active()) void Promise.resolve(link.inbox!(0, 0, undefined, true)).catch(() => {})
         }
-        if (p.kind === 'result') { resultText = p.text.slice(0, MAX_RESULT_BYTES); resultCut = p.text.length > MAX_RESULT_BYTES; resultOk = p.ok; costUsd = p.costUsd; tokens = p.tokens; limitHit = p.limit }
+        if (p.kind === 'result') { resultText = p.text.slice(0, MAX_RESULT_BYTES); resultCut = p.text.length > MAX_RESULT_BYTES; resultOk = p.ok; costUsd = spent(before.costUsd, p.costUsd); tokens = addTokens(before.tokens, p.tokens); limitHit = p.limit }
         for (const ev of p.events) {
           if (ev.type === 'progress') log(`job ${job.id}: ${oneLine(redactSecrets(ev.text, [secret]), 200)}`)
           else if (ev.type === 'error') log(`job ${job.id}: error: ${oneLine(redactSecrets(ev.text, [secret]), 200)}`)
@@ -949,22 +1038,26 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       return false
     }
     let partial = ''
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (chunk: string) => {
-      partial += chunk
-      if (partial.length > 4 * 1024 * 1024) partial = partial.slice(-1024 * 1024).replace(/^\S+/, '') // not half a word: it could be half a secret
-      let nl: number
-      let got = false
-      while ((nl = partial.indexOf('\n')) >= 0) {
-        const line = partial.slice(0, nl)
-        partial = partial.slice(nl + 1)
-        if (handleLine(line)) got = true
-      }
-      if (got) void flush()
-    })
     let stderrTail = ''
-    child.stderr.setEncoding('utf8')
-    child.stderr.on('data', (c: string) => { stderrTail = (stderrTail + c).slice(-2000) })
+    /** Read what a program prints. Called right after it is started: nothing may be awaited in between. */
+    const read = (child: Program['child']): void => {
+      child.stdout.setEncoding('utf8')
+      child.stdout.on('data', (chunk: string) => {
+        partial += chunk
+        if (partial.length > 4 * 1024 * 1024) partial = partial.slice(-1024 * 1024).replace(/^\S+/, '') // not half a word: it could be half a secret
+        let nl: number
+        let got = false
+        while ((nl = partial.indexOf('\n')) >= 0) {
+          const line = partial.slice(0, nl)
+          partial = partial.slice(nl + 1)
+          if (handleLine(line)) got = true
+        }
+        if (got) void flush()
+      })
+      child.stderr.setEncoding('utf8')
+      child.stderr.on('data', (c: string) => { stderrTail = (stderrTail + c).slice(-2000) })
+    }
+    read(launch(cmd).child)
 
     // Told to stop (Ctrl-C, the service stopping): the job goes first, never left running.
     const onAbort = () => { if (!killedFor) workerStopped = true; kill('cancel') }
@@ -973,11 +1066,14 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     const started = now()
     await setup.stop() // the run's own beat takes over
     const stopBeat = (d.beat ?? ((fn: () => void) => { const t = setInterval(fn, HEARTBEAT_MS); return () => clearInterval(t) }))(() => {
-      if (!persistent && now() - started > job.timeoutSec * 1000) kill('timeout')
+      if (!persistent && now() - started - over.pausedMs() > job.timeoutSec * 1000) kill('timeout')
       if (persistent && now() - lastHeard > (d.instanceLostMs ?? INSTANCE_LOST_MS)) kill('lost')
-      if (!initSeen && (harness === 'claude' || harness === 'ollama') && now() - started > INIT_WAIT_MS) guardStop('no start-up report within 45 seconds')
+      if (live && !initSeen && (harness === 'claude' || harness === 'ollama') && now() - live.startedAt > INIT_WAIT_MS) guardStop('no start-up report within 45 seconds')
+      over.tick()
       void flush()
     })
+    // While its owner has it, what they write should not wait for the slow beat.
+    const quick = session ? setInterval(() => { if (over.active()) { over.tick(); void flush() } }, TAKE_OVER.beatMs) : undefined
     // The instance's inbox: what the owner and the agent say to it becomes its next turns; `ended` is the primary's word to stop.
     const inboxAc = new AbortController()
     const inboxLoop = persistent || steer ? (async () => {
@@ -992,7 +1088,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
             after = Math.max(after, m.n)
             // Files that came with it are saved in the job's folder; the clone is told the paths like a chat attachment is.
             const saved = m.files?.length ? await saveInboxFiles(dir, m.n, m.files).catch(() => []) : []
-            try { child.stdin.write(userTurn([m.text, ...saved].filter(Boolean).join('\n'))) } catch { /* it is going away */ }
+            deliver([m.text, ...saved].filter(Boolean).join('\n'))
           }
           if (r.ended) { kill('cancel'); return }
           if (!r.messages.length && (d.waitS ?? 25) === 0) await retry(200, inboxAc.signal, d.pause)
@@ -1004,7 +1100,58 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       }
     })() : Promise.resolve()
     const stopBridge = bridge ? (d.bridgeEvery ?? ((fn: () => void) => { const t = setInterval(fn, 200); return () => clearInterval(t) }))(() => { void bridge!.tick() }) : () => {}
-    const code = await exited
+    const untrustedCheckout = async (): Promise<string | null> => {
+      if (!listed) return 'this computer could not say whether something of the job still runs and may change it'
+      const there = async (name: string) => !!(await lstat(join(dir, name)).catch(() => null))
+      // Git takes a folder with these in it for a repository of its own, also when its .git is no good.
+      if (await there('HEAD') && (await there('objects') || await there('commondir'))) return 'the folder itself is made to look like a git repository'
+      const gitDir = join(dir, '.git')
+      if (!(await there('.git'))) return null
+      return (await untrustedGitDir(gitDir)) ?? untrustedConfig(d.scanGit ?? sandboxedGit({ jobDir: dir, outDir: dir, readDeny: privateDirs }), dir)
+    }
+    let code: number | null = null
+    let by: 'owner' | 'job' = 'job'
+    for (;;) {
+      code = await live!.exited
+      live = null
+      if (partial) { handleLine(partial); partial = '' }
+      // Nothing of a program that was stopped runs any more, and its session is whole. A job nobody took over ends here.
+      if (session) feed.stopped()
+      const turnFailed = by === 'owner' && resultOk === null && !over.stopping()
+      // Its last words are the reason; what a program prints as it starts comes before them.
+      const why = turnFailed ? maskTerminal(stderrTail, { head: 2000, secrets: [secret, job.jobKey] }).text.trim().split('\n').at(-1) : undefined
+      if (turnFailed) say(`That turn ended before it was done: ${harness} exited ${code ?? 'abnormally'}${why ? `: ${oneLine(why, 300)}` : ''}`)
+      const step = killedFor ? null : await over.next()
+      const kept = step && !killedFor ? await session!.args() : null
+      if (!step || !kept || killedFor) break
+      // The first program began before the job had written anything. This one begins in a folder the job could change, and may
+      // run git there outside the job's sandbox: no .git that would make git run a program or read elsewhere.
+      const gitWhy = await untrustedCheckout()
+      if (gitWhy) { guardStop(`it could not go on, because git in its folder is not as it was: ${gitWhy}`, true); break }
+      if (killedFor) break
+      if (!kept.resume) before = { costUsd, tokens }
+      by = step.by
+      const late = by === 'job' ? held.splice(0) : []
+      const text = [
+        // Stopped before anything was written down: there is no session to go on with, so this one begins with the task.
+        ...(kept.resume ? [] : [`Your task, for when you work by yourself:\n\n${taskText}`]),
+        step.text,
+        ...(late.length ? [`These messages came for you in the meantime (you may have read the first of them already):\n${late.join('\n')}`] : []),
+      ].join('\n\n')
+      initSeen = false
+      resultText = ''
+      resultCut = false
+      resultOk = null
+      limitHit = undefined
+      stderrTail = ''
+      written = []
+      const c = commandFor(text, kept)
+      // And Claude Code runs no `git status` or `git log` of its own as it starts (it puts them in a session's first words): the
+      // two that could run a filter the job set up, in a nested repository say. What is left (ls-files, remote) reads only.
+      read(launch({ ...c, env: { ...c.env, CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: '1' } }).child)
+      if (over.stopping()) void stopProgram()
+    }
+    clearInterval(quick)
     // A check still running is the job's too: it ends with it, and nothing of it is left, before the checkout is read.
     await checks?.stop()
     inboxAc.abort()
@@ -1013,10 +1160,6 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     await bridge?.idle(10_000)
     stopBeat()
     d.signal?.removeEventListener('abort', onAbort)
-    if (partial) {
-      handleLine(partial)
-      partial = ''
-    }
     // Sent beside the commits and files below; the end waits for it a moment at most.
     const feedEnd = feed.end(TERMINAL_END_MS)
     await initNotice
@@ -1149,6 +1292,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   } finally {
     await checks?.stop()
     await openProxy?.close().catch(() => {})
+    // Before the job's folder: whatever happens to that (kept for its commits, say), the session never goes with it.
+    await session?.remove().catch(e => log(`job ${job.id}: its session could not be deleted: ${e instanceof Error ? e.message : String(e)}`))
     await rm(settingsFile, { force: true }).catch(() => {})
     if (sdk) await rm(keyFile, { force: true }).catch(() => {})
     await rm(join(runDir(d.home), `${job.id}.bridge`), { recursive: true, force: true }).catch(() => {})

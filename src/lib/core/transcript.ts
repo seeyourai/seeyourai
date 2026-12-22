@@ -19,6 +19,13 @@ export function escapeCwd(absDir: string): string {
   return absDir.replace(/[^a-zA-Z0-9]/g, '-')
 }
 
+/**
+ * Is this folder of `projects/` a job's session (workers/job-session.ts), by the name of the job's folder: `<home>/jobs/j-…` on a
+ * worker, `<home>/local-jobs/run-N/j-…` on this computer? What a job spends is counted from its record (plan/job-costs.ts), so what
+ * adds up transcripts leaves these out.
+ */
+export const isJobSessionDir = (name: string): boolean => /-(?:jobs|local-jobs-run-\d+)-j-[a-z0-9]{6,32}$/.test(name)
+
 // Locate the transcript dir for a cwd, tolerant of escaping drift: exact escape
 // first, else the project dir whose name best matches (longest endsWith either
 // way). Returns null if nothing plausible exists.

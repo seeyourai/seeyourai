@@ -149,8 +149,8 @@ export interface JobSweeper {
   stopCommand(o: { command: string; at: number; first: number; onEnding?: () => void }): Promise<{ ended: number } | { why: string }>
   /** Stop polling. */
   stop(): void
-  /** Kill every process of the job that is still alive; returns how many were killed. */
-  sweep(): Promise<number>
+  /** Kill every process of the job that is still alive; returns how many were killed. Null: the processes could not be listed, or every look found another, so some may be left. */
+  sweep(): Promise<number | null>
 }
 
 export function trackJob(o: { rootPid: number; dir: string; id: string; /** Count the job's processes from this time (ms) instead: when its setup step began. */ since?: number; pollMs?: number; log?: (line: string) => void; kill?: (pid: number) => void; /** Tests: the process table, the arguments of processes, the first (gentle) signal, and the wait after it. */ table?: () => Promise<Proc[]>; argv?: (pids: number[]) => Promise<Map<number, string>>; ask?: (pid: number) => void; graceMs?: number }): JobSweeper {
@@ -230,8 +230,7 @@ export function trackJob(o: { rootPid: number; dir: string; id: string; /** Coun
       const killed = new Set<number>()
       for (let pass = 0; pass < PASSES; pass++) {
         const table = await readTable().catch(() => [] as Proc[])
-        // No process table (ps failed): nothing is known, so nothing is killed this pass.
-        if (!table.length) break
+        if (!table.length) return null
         note(table)
         const live = new Map(table.map(p => [p.pid, p.key]))
         const keep = protectedPids(table)
@@ -244,11 +243,12 @@ export function trackJob(o: { rootPid: number; dir: string; id: string; /** Coun
         for (const pid of await pidsInFolder(dir, young).catch(() => new Set<number>())) hit.add(pid)
         for (const pid of await pidsWithTag(o.id, youngSet).catch(() => new Set<number>())) hit.add(pid)
         const targets = [...hit].filter(p => !keep.has(p))
-        if (!targets.length) break
+        if (!targets.length) return killed.size
         for (const pid of targets) { kill(pid); killed.add(pid) }
         await new Promise(r => setTimeout(r, 100))
       }
-      return killed.size
+      // Every look found one more: a job that keeps starting processes may have one still.
+      return null
     },
   }
 }

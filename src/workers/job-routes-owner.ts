@@ -516,7 +516,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     if (!job || !kept || !path) return no(job?.filesExpired ? 'its files were kept two weeks and have been removed' : 'no such file', 404)
     return outputResponse(path, name, req.headers.get('range'), url.searchParams.get('download') === '1')
   }
-  const m = /^\/api\/jobs\/([^/]+)(?:\/(events|terminal|stop-command|cancel|answer|say|fetch))?$/.exec(p)
+  const m = /^\/api\/jobs\/([^/]+)(?:\/(events|terminal|stop-command|take-over|take-over-say|take-over-stop|hand-back|cancel|answer|say|fetch))?$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return no('no such job', 404)
   const id = m[1]!
   if (hostClosedTo(ctx)) { const j = await o.jobs.get(id); if (j && hiddenJob(j)) return no('no such job', 404) }
@@ -545,6 +545,16 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     const command = (await body(req))?.command
     if (command !== undefined && (typeof command !== 'string' || !TOOL_CALL_ID_RE.test(command))) return no('command must be the id of the running command, as GET /api/jobs/<id>/terminal names it', 400)
     const r = await o.jobs.stopCommand(id, command, 'the owner')
+    return r.ok ? Response.json({ job: jobView(r.job) }, nostore) : no(r.error, r.status)
+  }
+  if (m[2] === 'take-over' || m[2] === 'take-over-say' || m[2] === 'take-over-stop' || m[2] === 'hand-back') {
+    // The owner's own hand only, checked for every one of these calls, each message too: the same as stop-command.
+    if (req.method !== 'POST') return no('POST only', 405)
+    const owner = requireOwnerSession(ctx)
+    if (owner) return owner
+    const text = m[2] === 'take-over-say' ? (await body(req))?.text : undefined
+    if (m[2] === 'take-over-say' && typeof text !== 'string') return no('send {text}', 400)
+    const r = await o.jobs.takeOver(id, m[2] === 'take-over' ? { do: 'start', by: 'the owner' } : m[2] === 'take-over-stop' ? { do: 'stop-turn' } : m[2] === 'hand-back' ? { do: 'hand-back' } : { do: 'say', text: text as string })
     return r.ok ? Response.json({ job: jobView(r.job) }, nostore) : no(r.error, r.status)
   }
   if (m[2] === 'fetch') {
@@ -591,6 +601,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
         if (job.turnDone) return no(`${job.id} has finished its turn: it reads no more messages (it ends in a moment)`, 409)
         if (refused) return no(SECRET_NOT_SENT, 422)
         const sent = await o.jobs.message(id, typedMessage(who.by, text), undefined, { cleared: typed })
+        if (sent && job.takeOver) return Response.json({ job: jobView(job), delivered: false, queued: true, note: 'queued: its owner has taken over this job, and it reads this when they hand it back' }, nostore)
         // A job still waiting for its worker has no reader yet: say it is queued, not delivered.
         if (sent && job.status === 'queued' && !job.instance) return Response.json({ job: jobView(job), delivered: false, queued: true, note: 'queued: delivered when it starts, if its worker can read messages' }, nostore)
         return sent ? Response.json({ job: jobView(job), delivered: true }, nostore) : no('its inbox is full or it has ended: try again in a moment', 409)

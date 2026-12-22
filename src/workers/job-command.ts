@@ -3,7 +3,7 @@
 //
 // Modelled on lib/claude/claude-oneshot.ts, which does the same for untrusted text, with tools:
 // a fresh one-off session in the job's own folder, no CLAUDE.md/AGENTS.md, skills, plugins (so
-// no Telegram plugin), hooks or MCP servers, no saved session, nobody to answer a permission
+// no Telegram plugin), hooks or MCP servers, no saved session (but the one its owner can take over, job-session.ts), nobody to answer a permission
 // prompt, and Claude Code's own Bash sandbox with writes only in the job folder.
 
 import { lstat, mkdir, writeFile } from 'node:fs/promises'
@@ -101,7 +101,7 @@ export function jobToolList(o: { skills?: boolean; web?: boolean } = {}): string
   return [JOB_TOOLS, ...(o.skills ? [SKILL_TOOL] : []), ...(o.web ? WEB_TOOLS : [])].join(',')
 }
 
-export function jobArgs(claudeBin: string, settingsFile: string, model?: string, promptFile?: string, toolServer?: JobToolServer, streamInput?: boolean, pluginDir?: string, web?: boolean): string[] {
+export function jobArgs(claudeBin: string, settingsFile: string, model?: string, promptFile?: string, toolServer?: JobToolServer, streamInput?: boolean, pluginDir?: string, web?: boolean, /** Keep the session, or go on with it (job-session.ts); left out, nothing is kept. */ session?: { id: string; resume: boolean }): string[] {
   return [
     claudeBin, '-p',
     // An instance keeps its stdin open and is sent turns as stream-json messages; a job's prompt is all of its input.
@@ -114,7 +114,7 @@ export function jobArgs(claudeBin: string, settingsFile: string, model?: string,
     '--tools', jobToolList({ skills: !!pluginDir, web: !!web }),
     '--permission-mode', 'dontAsk',
     '--permission-prompts', 'none',
-    '--no-session-persistence',
+    ...(session ? [session.resume ? '--resume' : '--session-id', session.id] : ['--no-session-persistence']),
     '--no-chrome',
     ...(promptFile ? ['--append-system-prompt-file', promptFile] : []),
     // The package's skills, live: a read-only folder outside the job's, loaded as a plugin (nothing in the job's folder is).
@@ -522,6 +522,8 @@ export function buildJobCommand(o: {
   web?: boolean
   /** The job's own temp folder (jobTmpDir): TMPDIR, TMP and TEMP point there, for every harness. */
   tmpDir?: string
+  /** A job its owner may take over (claude only): its session is kept, and `resume` goes on with it. */
+  session?: { id: string; resume: boolean }
 }): { args: string[]; env: Record<string, string>; stdin?: string } {
   const cmd = harnessCommand(o)
   return { ...cmd, env: withJobTmp(cmd.env, o.tmpDir) }
@@ -530,7 +532,7 @@ export function buildJobCommand(o: {
 function harnessCommand(o: Parameters<typeof buildJobCommand>[0]): { args: string[]; env: Record<string, string>; stdin?: string } {
   switch (o.harness) {
     case 'claude':
-      return { args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile, o.toolServer, o.streamInput, o.pluginDir, o.web), env: jobEnv(o.ambient), stdin: o.prompt }
+      return { args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile, o.toolServer, o.streamInput, o.pluginDir, o.web, o.session), env: jobEnv(o.ambient), stdin: o.prompt }
     case 'ollama':
       // Web search is a tool of Anthropic's API: a local model has none, so an Ollama job never gets it.
       if (o.web) throw new Error('web search (--web) is for Claude Code jobs only')

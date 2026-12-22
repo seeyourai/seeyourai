@@ -143,4 +143,14 @@ describe('sweeping a job', () => {
       for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
     }
   })
+  test('a job that always has one more process, or a list that cannot be read, is never said to be gone', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'sweep-')), started = Date.now()
+    let next = 900_000
+    const row = (pid: number, ppid: number) => ({ pid, ppid, started, key: `${pid}@${started}` })
+    const killed: number[] = []
+    const more = trackJob({ rootPid: next, dir, id: 'j-mno345', pollMs: 60_000, kill: pid => { killed.push(pid) }, table: async () => [row(next, 1), row(++next, next - 1)] })
+    expect(await more.sweep()).toBeNull()
+    expect(killed.length).toBeGreaterThan(0)
+    expect(await trackJob({ rootPid: 900_000, dir, id: 'j-mno345', pollMs: 60_000, table: async () => { throw new Error('no ps') } }).sweep()).toBeNull()
+  })
 })

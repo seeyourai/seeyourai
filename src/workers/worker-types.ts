@@ -12,6 +12,7 @@ import { type JobEvent, type JobHarness, type JobNeed, type JobPackage } from '.
 import { findJobBrowser } from './browser-check.ts'
 import { browserPreflight } from './browser-preflight.ts'
 import type { SendTerminal } from './terminal-feed.ts'
+import type { TakeOverOrder, TakeOverReport } from './take-over-view.ts'
 import type { runCheck } from './check-phase.ts'
 import { type SelfCheckRun } from './worker-self-check.ts'
 import { type WorkerInfo } from './worker-commands.ts'
@@ -208,7 +209,7 @@ export type RunOutcome = { stopped: 'revoked' | 'signal' | 'done' } | { error: s
  */
 export interface JobLink {
   /** `cancel`: told to stop; `revoked`: the worker is no longer accepted; `gone`: the job is not there (or not this runner's) any more. */
-  report(batch: { seq: number; events: JobEvent[] }): Promise<{ cancel: boolean; /** The owner asked to end this one running command (its tool call's id), at that time. */ stopCommand?: { id: string; at: number } } | 'revoked' | 'gone'>
+  report(batch: { seq: number; events: JobEvent[]; /** How a take over stands here (workers/take-over.ts). */ takeOver?: TakeOverReport }): Promise<{ cancel: boolean; /** The owner has taken the job over: what they want of it. */ takeOver?: TakeOverOrder; /** The owner asked to end this one running command (its tool call's id), at that time. */ stopCommand?: { id: string; at: number } } | 'revoked' | 'gone'>
   /** A batch of what the job's terminal shows (workers/terminal-feed.ts), apart from its events; only used when the job came with `terminal`. */
   terminal?: SendTerminal
   finish(body: { status: string; result: string; resultCut?: true; billing?: 'plan' | 'api-key'; reason?: string; commitsLost?: string; diffStat?: DiffStat; filesLeft?: OutputLeftOut[]; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
@@ -265,6 +266,8 @@ export interface WorkerJobPayload {
   start?: { parent: string; commit: string }
   /** The primary keeps what the job's terminal shows (workers/terminal-feed.ts). Absent (an older primary) = it is not sent. */
   terminal?: true
+  /** The owner may take this job over from the primary: keep its session (workers/job-session.ts). Absent (an older primary) = nothing is kept. */
+  takeOver?: true
   /** The primary takes this job's end late, after a lost connection (workers/late-delivery.ts). Absent (an older primary) = an end that cannot be sent is lost, as before. */
   late?: true
 }

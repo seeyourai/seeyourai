@@ -105,6 +105,10 @@ export interface TerminalFeed {
   say(text: string): void
   /** The worker's own words. */
   note(text: string): void
+  /** What the owner wrote, in a job they have taken over. */
+  owner(text: string): void
+  /** The program ended and another may follow: nothing it ran runs any more. */
+  stopped(): void
   /** What runs now, oldest first. */
   running(): RunningTool[]
   /** The running command with this id, with its words as typed, and when the job's first tool ran; null when it is not running (any more) or is not a command. */
@@ -116,7 +120,7 @@ export interface TerminalFeed {
 }
 
 /** The feed that goes nowhere: a primary that does not take one. */
-export const NO_FEED: TerminalFeed = { line() {}, say() {}, note() {}, running: () => [], command: () => null, notStopped() {}, end: async () => {} }
+export const NO_FEED: TerminalFeed = { line() {}, say() {}, note() {}, owner() {}, stopped() {}, running: () => [], command: () => null, notStopped() {}, end: async () => {} }
 
 interface Open { kind: 'cmd' | 'tool' | 'edit'; line: string; /** Unmasked: it stays on this computer. */ raw: string; at: number; check: boolean; input: Record<string, unknown>; why?: string }
 
@@ -246,6 +250,8 @@ export function createTerminalFeed(o: {
     line: json => safe(() => take(json)),
     say: text => safe(() => { if (text.trim()) push({ k: 'say', at: now(), text: one(text, L.say) }) }),
     note: text => safe(() => { if (text.trim()) push({ k: 'note', at: now(), text: one(text) }) }),
+    owner: text => safe(() => { if (text.trim()) push({ k: 'owner', at: now(), text: one(text, L.say) }) }),
+    stopped: () => safe(() => { for (const id of [...open.keys()]) finish(id, '', false, undefined); first = undefined }),
     running: runningNow,
     command: id => { const t = open.get(id); return t?.kind === 'cmd' ? { text: t.raw, at: t.at, first: first ?? t.at, check: t.check } : null },
     notStopped: (id, why) => { const t = open.get(id); if (t) { t.why = one(why, 200); dirty = true; schedule() } },

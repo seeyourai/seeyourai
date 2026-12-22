@@ -8,6 +8,8 @@
 export type TerminalEntry =
   /** The agent's own words. */
   | { k: 'say'; at: number; text: string }
+  /** The owner's words, while they have taken the job over. */
+  | { k: 'owner'; at: number; text: string }
   /** A command, as typed. */
   | { k: 'cmd'; at: number; id: string; text: string }
   /** Another tool, in one line ("Read src/login.ts"). */
@@ -42,7 +44,7 @@ export interface TerminalPage {
   earlier: boolean
   running: RunningTool[]
   now: number
-  /** This caller may stop the running command (the owner's signed-in session). */
+  /** This caller may stop the running command and take the job over (the owner's signed-in session). */
   mayStop: boolean
 }
 
@@ -115,6 +117,7 @@ export const leftOutWords = (n: number): string => `… ${n.toLocaleString('en-U
 export function terminalText(e: TerminalEntry): string {
   switch (e.k) {
     case 'cmd': return `$ ${e.text}`
+    case 'owner': return `Owner: ${e.text}`
     case 'tool': return `(${e.text})`
     case 'edit': return `${e.path}  +${e.add} -${e.del}`
     case 'done': {
@@ -137,6 +140,7 @@ export function cleanTerminalEntry(raw: unknown): TerminalEntry | null {
   const id = typeof r.id === 'string' && TOOL_CALL_ID_RE.test(r.id) ? r.id : null
   switch (r.k) {
     case 'say': { const text = str(r.text, L.say + 100); return text.trim() ? { k: 'say', at, text } : null }
+    case 'owner': { const text = str(r.text, L.say + 100); return text.trim() ? { k: 'owner', at, text } : null }
     case 'note': { const text = str(r.text, L.line + 100); return text.trim() ? { k: 'note', at, text } : null }
     case 'cmd': { const text = str(r.text, L.command + 100); return id && text.trim() ? { k: 'cmd', at, id, text } : null }
     case 'tool': { const text = str(r.text, L.line + 100); return id && text.trim() ? { k: 'tool', at, id, text } : null }

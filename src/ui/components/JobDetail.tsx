@@ -1,5 +1,5 @@
 // One run, opened from a row of Runs: its state, computer and time, the result, its terminal (JobTerminal.tsx) or, from an
-// older worker, only the event log (live while it runs), the questions it asked (each with an Answer box), a Say box for a job that reads messages, Cancel, and
+// older worker, only the event log (live while it runs), the questions it asked (each with an Answer box), a Say box for a job that reads messages, Take over (JobTakeOver.tsx), Cancel, and
 // for a repo job whose commits came back the `seeyourai job fetch` command to copy, and the files it brought back (pictures and
 // videos shown, everything a download). The browser never writes
 // a checkout: fetching is the owner's own command at their terminal. Same routes the CLI uses (workers/job-routes.ts).
@@ -11,6 +11,8 @@ import { Link } from './bot-parts.tsx'
 import { computerHref } from '../computer-page.ts'
 import { copyText } from '../copy-text.ts'
 import { Disclosure } from './Disclosure.tsx'
+import { Reply } from './JobReply.tsx'
+import { JobTakeOver, type TakeOverActions } from './JobTakeOver.tsx'
 import { JobTerminal, useJobTerminal } from './JobTerminal.tsx'
 import { canSay, cloneLastReply, commitsWords, eventText, fetchCommandFor, jobEnded, jobFileUrl, openQuestions, type TerminalState } from '../job-detail.ts'
 import { filesFetchCommand, filesWords, manifestView, shownKind, sizeWords, withRunRecord } from '../../workers/view.ts'
@@ -21,7 +23,6 @@ import { PackageBody } from './BotPackage.tsx'
 import { Badge } from './ui/badge.tsx'
 import { Button } from './ui/button.tsx'
 import { Input } from './ui/input.tsx'
-import { Textarea } from './ui/textarea.tsx'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from './ui/sheet.tsx'
 
 export interface JobDetailActions {
@@ -30,6 +31,8 @@ export interface JobDetailActions {
   cancel: () => Promise<void>
   /** End one running command, by its id in the terminal. */
   stopCommand?: (command: string) => Promise<void>
+  /** Take the job over, write to it, and hand it back (JobTakeOver.tsx). */
+  takeOver?: TakeOverActions
   copy: (text: string) => Promise<void> | void
 }
 
@@ -39,26 +42,6 @@ function Block({ title, testid, children }: { title: string; testid: string; chi
       <h3 className="m-0 text-xs font-semibold text-muted-foreground">{title}</h3>
       {children}
     </section>
-  )
-}
-
-function Reply({ label, placeholder, send, testid, multiline }: { label: string; placeholder: string; send: (text: string) => Promise<string | void>; testid: string; multiline?: boolean }) {
-  const [text, setText] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [note, setNote] = useState<string | null>(null)
-  const go = async () => {
-    if (!text.trim() || busy) return
-    setBusy(true); setNote(null)
-    try { const n = await send(text.trim()); setText(''); if (n) setNote(n) } catch (e) { setNote(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
-  }
-  return (
-    <div className="flex flex-col gap-1.5" data-testid={testid}>
-      {multiline
-        ? <Textarea aria-label={label} placeholder={placeholder} value={text} onChange={e => setText(e.target.value)} />
-        : <Input aria-label={label} placeholder={placeholder} value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') void go() }} />}
-      <Button type="button" size="sm" className="self-start" disabled={busy || !text.trim()} onClick={() => void go()}>{busy ? 'Sending…' : label}</Button>
-      {note && <p className="m-0 text-xs text-warn" role="status" data-testid={`${testid}-note`}>{note}</p>}
-    </div>
   )
 }
 
@@ -194,7 +177,7 @@ export function JobDetailView({ job: raw, events, actions, now = Date.now(), las
         )
         : (
           <>
-            {hasTerminal && <Block title="Terminal" testid="job-terminal"><JobTerminal job={job} state={terminal} error={terminalError ?? null} stop={actions.stopCommand} now={now} /></Block>}
+            {hasTerminal && <Block title="Terminal" testid="job-terminal"><JobTerminal job={job} state={terminal} error={terminalError ?? null} stop={actions.stopCommand} now={now} />{actions.takeOver && <JobTakeOver job={job} mayDrive={!!terminal?.mayStop} actions={actions.takeOver} />}</Block>}
             {hasTerminal
               ? <Disclosure id="job-log" title="Log" count={events.length} row testid="job-log-fold">{logLines}</Disclosure>
               : <Block title={ended ? 'Log' : 'Log (live)'} testid="job-log">{logLines}</Block>}
@@ -256,6 +239,12 @@ function Body({ id }: { id: string }) {
     say: async text => { const r = await api.sayJob(id, text); poll.reload(); return r.queued ? r.note : undefined },
     cancel: async () => { await api.cancelJob(id); poll.reload() },
     stopCommand: async command => { await api.stopJobCommand(id, command); poll.reload() },
+    takeOver: {
+      start: async () => { await api.takeOverJob(id); poll.reload() },
+      say: async text => { await api.takeOverSay(id, text); poll.reload() },
+      stopTurn: async () => { await api.takeOverStop(id); poll.reload() },
+      handBack: async () => { await api.handBackJob(id); poll.reload() },
+    },
     copy: copyText,
   }
   return <JobDetailView job={job} events={poll.data?.events ?? []} actions={actions} terminal={terminal.state} terminalError={terminal.error} {...(clone ? { lastReply: cloneLastReply(thread.data ?? []) } : {})} />

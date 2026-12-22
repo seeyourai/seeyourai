@@ -8,9 +8,9 @@ export const jobEnded = (j: Pick<JobFull, 'status'>): boolean => FINAL.includes(
 /** The questions still waiting for an answer. */
 export const openQuestions = (j: Pick<JobFull, 'questions'>) => (j.questions ?? []).filter(q => q.answer === undefined)
 
-/** Can a message be sent to it now: a job that reads its inbox, still open, with its turn not over. */
-export const canSay = (j: Pick<JobFull, 'status' | 'steerable' | 'instance' | 'turnDone' | 'cancelRequested'>): boolean =>
-  !jobEnded(j) && !j.cancelRequested && !j.turnDone && !!(j.steerable || j.instance)
+/** Can a message be sent to it now: a job that reads its inbox, still open, with its turn not over. One that is taken over has its own box. */
+export const canSay = (j: Pick<JobFull, 'status' | 'steerable' | 'instance' | 'turnDone' | 'cancelRequested' | 'takeOver'>): boolean =>
+  !jobEnded(j) && !j.takeOver && !j.cancelRequested && !j.turnDone && !!(j.steerable || j.instance)
 
 /** One event as a line of the log. */
 export function eventText(e: JobEventView): string {
@@ -96,11 +96,12 @@ export const stopPending = (at: number | null | undefined, now: number): boolean
 export interface NowLine { text: string; span?: string; more?: number; stuck?: true; stop?: RunningTool }
 
 /** What the job is doing now (`now` on the computer's clock): the command that has run longest, else another tool, else that it is between commands. */
-export function nowLine(job: Pick<JobFull, 'status' | 'worker'>, running: readonly RunningTool[], now: number): NowLine {
+export function nowLine(job: Pick<JobFull, 'status' | 'worker' | 'takeOver'>, running: readonly RunningTool[], now: number): NowLine {
   if (jobEnded(job)) return { text: 'Ended. This is what its terminal showed.' }
   if (job.status === 'queued' || job.status === 'claimed') return { text: 'Waiting to start.' }
   const byAge = [...running].sort((a, b) => a.at - b.at)
   const r = byAge.find(x => x.stop) ?? byAge[0]
+  if (!r && job.takeOver && job.takeOver.state !== 'turn') return { text: 'Nothing is running.' }
   if (!r) return { text: 'No command is running: the agent is thinking or writing.' }
   const ran = Math.max(0, now - r.at)
   return { text: r.text, span: terminalSpan(ran), ...(running.length > 1 ? { more: running.length - 1 } : {}), ...(r.stop ? { stop: r } : {}), ...(r.stop && ran > QUIET_MS ? { stuck: true as const } : {}) }
