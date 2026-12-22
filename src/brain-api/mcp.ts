@@ -1,5 +1,5 @@
 // The functions as MCP tools: name, description and an inputSchema (JSON Schema), made from the same definitions the CLI uses.
-// Not mounted anywhere yet: exposing brain reads and writes over a network needs its own security design.
+// Served on stdio only, to a program on this computer (mcp-server.ts): over a network they would need their own security design.
 
 import { invoke } from './call.ts'
 import { FUNCTIONS } from './functions.ts'

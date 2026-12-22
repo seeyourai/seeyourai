@@ -13,9 +13,12 @@ import { SELF_RUN } from '../../cli/home.ts'
 import { lstat, mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { BotContext } from '../../agents/index.ts'
+import type { McpServerEntry } from '../../lib/core/mcp-toml.ts'
 import { makeLogger, type Logger } from '../../lib/core/log.ts'
 import { launcherOf } from '../../lib/core/assets.ts'
-import { provisionAssembledInstructions } from '../shared/assemble-instructions.ts'
+import { provisionWithin } from '../shared/assemble-instructions.ts'
+import { codexDocRoom } from './doc-room.ts'
+import { BRAIN_MCP_NAME, brainMcpEntry } from '../../lib/core/brain-mcp.ts'
 import { harnessRulesBlocks } from '../../lib/bot/managed-rules.ts'
 import { provisionTelegramEnv } from '../../commands/bot-folder.ts'
 import { hookChannels, hookServerEnv } from '../shared/hook-telegram.ts'
@@ -69,11 +72,18 @@ export async function provisionCodexFolder(ctx: BotContext, log: Logger, o: { la
     }
   }
   applyCodexEnv(env, ctx.stateDir)
-  const servers = Object.fromEntries(hookChannels(CODEX_CHANNELS, ctx).map(name => {
+  const servers: Record<string, McpServerEntry> = Object.fromEntries(hookChannels(CODEX_CHANNELS, ctx).map(name => {
     const spec = channel(name).spec(ctx.harnessDir)
     const command = spec.command === 'bun' ? Bun.which('bun', { PATH: ctx.childEnv.PATH }) ?? 'bun' : spec.command
     return [name, { ...spec, command, env: { ...env, ...hookServerEnv(name, ctx) } }]
   }))
+  // The brain, outside the sandbox Codex may run commands in. A locked-down agent may not use it, so it gets none.
+  if (!ctx.restricted) {
+    servers[BRAIN_MCP_NAME] = brainMcpEntry({ launcher, env: {
+      BOT_NAME: ctx.botName, SEEYOURAI_HOME: ctx.seeyouraiHome, BOT_RESTRICTED: '0',
+      ...(ctx.childEnv.SEEYOURAI_PORT ? { SEEYOURAI_PORT: ctx.childEnv.SEEYOURAI_PORT } : {}),
+    } })
+  }
   const files: Record<string, string> = {
     ...renderCodexFiles({ launcher, botDir: ctx.botDir, servers }),
     ...(await harnessSkillFiles(ctx.harnessDir, CODEX_SKILLS_DIR)),
@@ -96,7 +106,9 @@ export async function provisionCodexFolder(ctx: BotContext, log: Logger, o: { la
   if (changed.length) await log(`codex: wrote ${changed.join(', ')}`)
   await provisionTelegramEnv(ctx)
   await provisionCodexLinks(ctx.botDir, log)
-  const wrote = await provisionAssembledInstructions(ctx.botDir, 'agents-override', line => log(`codex: ${line}`), await harnessRulesBlocks(ctx, log))
+  const room = await codexDocRoom(ctx.botDir, ctx.childEnv.CODEX_HOME)
+  if (room.note) await log(`codex: ${room.note}`)
+  const wrote = await provisionWithin(ctx.botDir, room.bytes, line => log(`codex: ${line}`), await harnessRulesBlocks(ctx, log))
   if (wrote) changed.push(wrote)
   return changed
 }

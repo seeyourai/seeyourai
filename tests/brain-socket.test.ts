@@ -96,6 +96,30 @@ describe('the handler', () => {
   })
 })
 
+describe('a sandbox that blocks the socket', () => {
+  const post = async (): Promise<never> => { throw Object.assign(new TypeError('EPERM: Was there a typo in the url or port?'), { code: 'EPERM' }) }
+  const at = (fn: string, args: Record<string, unknown>, env: Record<string, string> = {}) => callBrain(fn, args, { home, env, ensure: never, post })
+
+  test('says what happened and which command works instead; the daemon is not started', async () => {
+    const r = await at('find', { kind: 'note', words: 'deploy', agent: 'helperbot' })
+    if (r.ok) throw new Error('must fail')
+    expect(r.error.code).toBe('blocked')
+    expect(r.error.message).toContain('EPERM')
+    expect(r.error.message).toContain('inside a sandbox')
+    expect(r.error.message).not.toContain('typo')
+    expect(r.error.next).toContain('find tool of the seeyourai-brain MCP server')
+    expect(r.error.next).toContain('seeyourai brain search helperbot')
+    const read = await at('read', { kind: 'note', id: 'x', agent: 'helperbot' })
+    expect(!read.ok && read.error.next).toContain('seeyourai brain read helperbot <note>')
+  })
+  test('the older commands need a link, so an agent in its own session, and what they cannot do, get only the tool', async () => {
+    for (const r of [await at('find', { kind: 'note' }, { BOT_NAME: 'helperbot' }), await at('list_agents', {}), await at('find', { kind: 'rule', agent: 'helperbot' })]) {
+      expect(!r.ok && r.error.code).toBe('blocked')
+      expect(!r.ok && r.error.next).not.toContain('or run:')
+    }
+  })
+})
+
 describe('the socket', () => {
   utest('the folder is 0700, the socket 0600, and no half-made file is left', () => {
     const s = serve()

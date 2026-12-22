@@ -15,7 +15,7 @@
 
 import { AGENT_INBOX, type Pending, envelope } from '../shared/agent-inbox.ts'
 import type { HookAnswer } from '../shared/hook.ts'
-import type { McpServerEntry } from '../shared/mcp-toml.ts'
+import type { McpServerEntry } from '../../lib/core/mcp-toml.ts'
 import type { TurnState, TurnStateName } from '../shared/turn-state.ts'
 
 export const PLUGIN = 'seeyourai'

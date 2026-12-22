@@ -68,6 +68,13 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
     return
   }
 
+  // The brain's MCP server, on stdio, as Codex starts it (lib/core/brain-mcp.ts).
+  if (sub === 'brain-mcp') {
+    const { values } = parseArgs(args.slice(1), { valueFlags: ['agent'] })
+    await (await import('./workers.ts')).brainMcp(values.agent)
+    return
+  }
+
   // A local clone's Stop hook: the text of the turn that ended goes to its chat thread (workers/clone-reply.ts). Never fails the turn.
   if (sub === 'clone-reply') {
     const dir = args[1] === '--dir' ? args[2] : undefined

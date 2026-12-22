@@ -27,7 +27,7 @@
 import { type TurnState } from '../shared/turn-state.ts'
 import { type HookAnswer } from '../shared/hook.ts'
 import { AGENT_INBOX, envelope, type Pending } from '../shared/agent-inbox.ts'
-import { type McpServerEntry, renderMcpServersToml, tomlStr, tomlKey } from '../shared/mcp-toml.ts'
+import { type McpServerEntry, renderMcpServersToml, tomlStr, tomlKey } from '../../lib/core/mcp-toml.ts'
 
 export const GROK_STATE = 'grok-state.json'
 /** The bot's own grok folder (project scope: config, hooks, skills). */

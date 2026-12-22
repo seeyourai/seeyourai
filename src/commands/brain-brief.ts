@@ -10,12 +10,13 @@ import { join } from 'node:path'
 import { displayNameOf } from '../agents/view.ts'
 import { instructionsFileIn } from '../brain/instructions-file.ts'
 import { SOUL_FILE } from '../brain/soul.ts'
-import { expandImports, fenceAfter } from '../harness/run.ts'
+import { bytesOf, cutTo, fenceAfter, fitPieces, importPieces, leftOutWhy, withoutSecrets } from '../harness/run.ts'
 import { boardOf, boardSpaces } from '../board/index.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import type { EnvRecord } from '../lib/core/env-file.ts'
 import { agentDataDir } from '../lib/core/data-dir.ts'
 import { cleanText, listNotes } from '../link/brain-link.ts'
+import { SOUL_CONTEXT_LIMIT } from '../link/adapter-shared.ts'
 import { mailAt, subjectOf, bodyOf } from '../mail/index.ts'
 import { schedulesOf } from '../schedules/index.ts'
 
@@ -37,18 +38,15 @@ export interface BriefOpts {
   agentDir: string
   raw: EnvRecord
   now?: Date
-  /** Put the agent's soul, rules and the files its rules import (its memory index) first, for a tool that cannot import them (Codex): under 8,000 tokens in all. */
+  /** Put the agent's soul, rules and the files its rules import (its memory index) first, for a tool that cannot import them (Codex): under SOUL_CONTEXT_LIMIT tokens in all. */
   soul?: boolean
 }
 
-/** Characters of the soul and of the rules a brief with `soul` holds at most (the brief's own cap is on top). */
-export const SOUL_MAX_CHARS = 6000
-export const RULES_MAX_CHARS = 14000
-/** Soul, rules and imported files together: the imported files get what the first two leave, so they never push a rule out. */
-export const FIRST_MAX_CHARS = 26000
-const CUT = '\n\n(Cut here for length. Find the rest with: seeyourai brain search.)'
-
-const clip = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s)
+/** What Codex shows of the whole at most: it counts four bytes as a token. Over it, the agent would get only a preview. */
+export const SOUL_BRIEF_MAX_BYTES = SOUL_CONTEXT_LIMIT * 4
+/** When not everything fits: bytes of the soul and of the rules at most. The imported files get what these leave, so they never push a rule out. */
+export const SOUL_MAX_BYTES = 6000
+export const RULES_MAX_BYTES = 14000
 async function fileText(p: string): Promise<string> { try { return cleanText(await readFile(p, 'utf8')).trim() } catch { return '' } }
 
 /** The instructions without their import lines (a line that is only `@path`), code fences left alone. */
@@ -63,22 +61,23 @@ function withoutImports(text: string): string {
 
 /**
  * The agent's soul, its rules (its instructions file without its import lines), then the files those lines import (its
- * memory index, as an agent seeyourai runs gets them), each under its own cap. Only the imported files are cut for the
- * others. '' when the agent has none of them.
+ * memory index and the shared one, as an agent seeyourai runs gets them), in at most `max` bytes. What does not fit is cut
+ * with a line that says how much is missing and which file has it. A file marked private is left out, secrets are masked.
+ * '' when the agent has none of them.
  */
-export async function soulAndRules(agentDir: string): Promise<string> {
+export async function soulAndRules(agentDir: string, max: number): Promise<string> {
   const soulFile = join(agentDir, SOUL_FILE)
-  const soul = clip(await fileText(soulFile), SOUL_MAX_CHARS)
+  let soul = withoutSecrets(await fileText(soulFile))
   const ins = instructionsFileIn(agentDir)
-  let rules = '', imported = ''
-  if (ins) {
-    const file = join(agentDir, ins)
-    imported = cleanText(await expandImports(file, agentDir, [], true, [soulFile]).catch(() => '')).trim()
-    rules = clip(withoutImports(await fileText(file)), RULES_MAX_CHARS)
-  }
-  const room = FIRST_MAX_CHARS - soul.length - rules.length
-  if (imported.length > room) imported = `${imported.slice(0, room - CUT.length).trimEnd()}${CUT}`
-  return [soul && `## Soul\n\n${soul}`, rules && `## Rules\n\n${rules}`, imported && `## Memory\n\n${imported}`].filter(Boolean).join('\n\n')
+  const file = join(agentDir, ins ?? '')
+  let rules = ins ? withoutSecrets(withoutImports(await fileText(file))) : ''
+  const imported = ins ? (await importPieces(file, { onlyImports: true, skip: [soulFile], leaveOut: leftOutWhy }).catch(() => [])).map(p => ({ ...p, text: withoutSecrets(cleanText(p.text)) })) : []
+  const join3 = (memory: string): string => [soul && `## Soul\n\n${soul}`, rules && `## Rules\n\n${rules}`, memory && `## Memory\n\n${memory}`].filter(Boolean).join('\n\n')
+  const all = join3(fitPieces(imported, Infinity, { shown: '', path: '' }).text.trim())
+  if (bytesOf(all) <= max) return all
+  soul = cutTo(soul, SOUL_MAX_BYTES, SOUL_FILE, soulFile)
+  rules = cutTo(rules, RULES_MAX_BYTES, ins ?? '', file)
+  return join3(fitPieces(imported, max - bytesOf(join3('x')), { shown: ins ?? '', path: file }).text.trim())
 }
 
 async function boardPart(o: BriefOpts): Promise<string[]> {
@@ -124,8 +123,8 @@ export async function brainBrief(o: BriefOpts): Promise<string> {
   const text = [head, ...parts.map(p => p.join('\n'))].join('\n\n') + '\n'
   const brief = text.length > BRIEF_MAX_CHARS ? `${text.slice(0, BRIEF_MAX_CHARS - 1).trimEnd()}…\n` : text
   if (!o.soul) return brief
-  // The soul and rules come first and are never cut for the notes: only the brief's own cap trims what follows them.
-  const first = await soulAndRules(o.agentDir)
+  // The soul and rules come first and get all the room the brief leaves.
+  const first = await soulAndRules(o.agentDir, SOUL_BRIEF_MAX_BYTES - bytesOf(brief) - 2)
   return first ? `${first}\n\n${brief}` : brief
 }
 

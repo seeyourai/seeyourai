@@ -56,7 +56,7 @@ async function briefable(name: string, d: FolderCliDeps) {
 export const unlinkedLines = (r: FolderUnlinked): string[] => [
   ...r.undone.map(c => `${c.what}: ${c.file}`),
   `${r.link.dir} is no longer linked to ${r.link.agent}`,
-  ...(r.gone ? [`That folder is not there any more. If you moved it, take out what link wrote yourself, or a session there still loads ${r.link.agent}'s soul and rules; it is in: ${r.link.changed.map(c => c.file.startsWith(`${r.link.dir}/`) ? c.file.slice(r.link.dir.length + 1) : c.file).join(', ')}`] : []),
+  ...(r.gone ? [`That folder is not there any more. If you moved it, take out what link wrote yourself, or a session there still loads ${r.link.agent}'s soul and rules; it is in: ${r.link.changed.filter(c => c.undo).map(c => c.file.startsWith(`${r.link.dir}/`) ? c.file.slice(r.link.dir.length + 1) : c.file).join(', ')}`] : []),
 ]
 
 export async function runFolderVerb(verb: 'link' | 'unlink' | 'brief' | 'mail-notice', a: { agent?: string; dir?: string; flagAgent?: string; tool?: string; soul?: boolean }, d: FolderCliDeps): Promise<number> {

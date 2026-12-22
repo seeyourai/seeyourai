@@ -64,12 +64,16 @@ In the agent's folder, at each start (`.codex/` is gitignored):
 ```text
 .codex/
   .gitignore       ignores everything under .codex/
-  config.toml      notify command (turn-end detection) and mail/web MCP servers
+  config.toml      notify command (turn-end detection) and the mail, web and brain (seeyourai-brain) MCP servers
   hooks.json       SessionStart, UserPromptSubmit, Stop, Interrupt, SessionEnd hooks
   skills/seeyourai/ a copy of the built-in seeyourai skill
 ```
 
-Codex reads `AGENTS.md` and `.agents/skills/` natively. If an older agent only has `CLAUDE.md` or `.claude/skills/`, seeyourai links `AGENTS.md` and `.agents/skills` to them. Codex does not follow the `@file` imports in `CLAUDE.md`, so at each start seeyourai writes `AGENTS.override.md` (which Codex reads in place of `AGENTS.md`) with those files filled in. It is generated and git-ignored; `CLAUDE.md` and `AGENTS.md` are never changed. The rules Claude Code reads from `.claude/rules/` reach Codex as a `seeyourai:rules` block: in `AGENTS.override.md` when that is generated, otherwise in `AGENTS.md` (an override would hide a hand-written `AGENTS.md`). Text outside the markers is never changed.
+Codex reads `AGENTS.md` and `.agents/skills/` natively. If an older agent only has `CLAUDE.md` or `.claude/skills/`, seeyourai links `AGENTS.md` and `.agents/skills` to them. Codex does not follow `@file` imports, so at each start seeyourai writes `AGENTS.override.md` (which Codex reads in place of `AGENTS.md`) from `CLAUDE.md`, or from `AGENTS.md` when there is no `CLAUDE.md`, with those files (the memory indexes) filled in. It is generated and git-ignored; `CLAUDE.md` and `AGENTS.md` are never changed. The rules Claude Code reads from `.claude/rules/` reach Codex as a `seeyourai:rules` block: in `AGENTS.override.md` when that is generated, otherwise in `AGENTS.md` (an override would hide a hand-written `AGENTS.md`). Text outside the markers is never changed.
+
+Codex reads 32 KiB of instructions in all, the `AGENTS.md` files of the folders above in the same repository included. When an agent has more, the owner profile becomes a pointer to its file, then the imported files are cut, then the agent's own text; the managed rules stay whole. The top of the file names what is not shown whole, each cut says how much is missing and which file has it, and the agent's log says so too. To let Codex read more, set `project_doc_max_bytes` in `~/.codex/config.toml`: seeyourai uses that number. An imported file marked private is left out, and secrets are masked. An `AGENTS.override.md` you wrote yourself is never replaced.
+
+The agent looks things up in its brain with the `seeyourai-brain` tools, which work whatever sandbox Codex runs commands in: [the brain functions](BRAIN.md#the-brain-functions).
 
 ### Codex: what works
 

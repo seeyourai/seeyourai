@@ -16,7 +16,7 @@
 import { type TurnState } from '../shared/turn-state.ts'
 import { type HookAnswer } from '../shared/hook.ts'
 import { AGENT_INBOX, envelope, type Pending } from '../shared/agent-inbox.ts'
-import { type McpServerEntry, renderMcpServersToml, tomlStr } from '../shared/mcp-toml.ts'
+import { type McpServerEntry, renderMcpServersToml, tomlStr } from '../../lib/core/mcp-toml.ts'
 import { lstat, mkdir, readFile, realpath } from 'node:fs/promises'
 import { dirname, join, sep as pathSep } from 'node:path'
 import { writeFileAtomic } from '../../lib/core/atomic-write.ts'
@@ -31,7 +31,7 @@ export const CODEX_CONFIG_FILE = `${CODEX_DIR}/config.toml`
 export const CODEX_HOOKS_FILE = `${CODEX_DIR}/hooks.json`
 export const CODEX_SKILLS_DIR = `${CODEX_DIR}/skills`
 
-/** The only MCP servers a codex bot starts. */
+/** The channel servers a codex bot starts (the brain's server is added in run.ts). */
 export const CODEX_CHANNELS = ['mail', 'web'] as const
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined)
