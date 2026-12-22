@@ -22,6 +22,7 @@ import { bridgeRunner } from './tool-bridge.ts'
 import { sweepChecks } from './check-cleanup.ts'
 import { CHECKS_ROOT_NAME, createJobChecks, isCheckCall, planCheck, runCheck, type JobChecks } from './check-phase.ts'
 import type { JobCheck } from './job-setup.ts'
+import { linkIntoGuarded } from '../lib/system/guarded-places.ts'
 import { checkInit, describeFirstEvent, missingSandboxTool, sandboxExceptionRefusal, noticeNewCommands, localExtensionNames, localScanPlaces } from './init-guard.ts'
 import { CAP_MAX_BUDGET_USD, CAP_MAX_TURNS, DEFAULT_MAX_BUDGET_USD, DEFAULT_MAX_TURNS, type JobTokens } from './job-runner.ts'
 import { findJobApiKey, KeyFileError, WorkspaceIdError, KeyRuleError, noKeyMessage } from './job-key.ts'
@@ -290,7 +291,10 @@ async function jobOffLimits(d: RunDeps, dir: string, jobId: string, pkgRoot: str
   // The job's own Claude Code session folder (where a large command output is saved for it to read back) is inside the worker's
   // ~/.claude, which is private: that place leaves the list for everything beside the way down to the folder, and is closed whole.
   // A real path, as the sandbox matches: an Ollama job's config folder is made only after this, so its parent is resolved.
-  const realConfig = claudeConfigDir ? await realpath(claudeConfigDir).catch(async () => join(await real(dirname(claudeConfigDir)), basename(claudeConfigDir))) : null
+  // A link to another drive or a guarded folder on the way to that session folder (the config folder, or `projects` in it) is
+  // never opened here (it would hold the whole program): ~/.claude stays closed whole, so the job cannot read back large
+  // output, and it cannot be taken over either (that needs the session folder).
+  const realConfig = claudeConfigDir && !linkIntoGuarded(claudeProjectDir(claudeConfigDir, dir) ?? claudeConfigDir, { home: d.userHome, platform: d.platform }) ? await realpath(claudeConfigDir).catch(async () => join(await real(dirname(claudeConfigDir)), basename(claudeConfigDir))) : null
   let own = realConfig ? claudeProjectDir(realConfig, dir) : null
   // Fail closed: a folder that already holds files is not the job's alone (another working folder whose name Claude Code writes the
   // same way would share it), and the sandbox's allowRead wins over denyRead, so those files could not be kept closed. Leave it
@@ -824,7 +828,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     const scanPlaces = localScanPlaces({ jobDir: dir, userHome: d.userHome, ...(cmd.env.HOME ? { ambientHome: cmd.env.HOME } : {}), ...(cmd.env.CLAUDE_CONFIG_DIR ? { configDir: cmd.env.CLAUDE_CONFIG_DIR } : {}) })
     const syncedNames = new Set<string>()
     const syncRoots = new Set([join(d.userHome, '.claude', 'skills'), ...(cmd.env.HOME ? [join(cmd.env.HOME, '.claude', 'skills')] : []), ...(cmd.env.CLAUDE_CONFIG_DIR ? [join(cmd.env.CLAUDE_CONFIG_DIR, 'skills')] : [])])
-    const namesBefore = localExtensionNames(scanPlaces.roots, scanPlaces.direct, syncedNames, syncRoots)
+    const unread = new Set<string>()
+    const guardedHome = { home: d.userHome, platform: d.platform }
+    const namesBefore = localExtensionNames(scanPlaces.roots, scanPlaces.direct, syncedNames, syncRoots, unread, guardedHome)
     // Looked up before the child starts: nothing may be awaited between the spawn and the readers below, or a fast child's output can be gone before they attach.
     // What paid for it, when this computer knows: the key it injected, or a plan sign-in. Nothing when unknown.
     const jobBilling: 'plan' | 'api-key' | undefined = sdk ? 'api-key'
@@ -1013,10 +1019,10 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           if (o.type === 'system' && o.subtype === 'init') {
             initSeen = true
             // Scanned now, when the report arrives (after start-up), so a file made since the job began is seen; an unreadable folder gives undefined and stops the job.
-            const namesNow = localExtensionNames(scanPlaces.roots, scanPlaces.direct, syncedNames, syncRoots)
+            const namesNow = localExtensionNames(scanPlaces.roots, scanPlaces.direct, syncedNames, syncRoots, unread, guardedHome)
             const localNames = namesBefore && namesNow ? [...new Set([...namesBefore, ...namesNow])] : undefined
             if (!localNames) { guardStop('a skill, agent or command folder could not be read, so user files could not be ruled out'); return false }
-            const c = checkInit(o, { withTools: !!toolServer, localNames, syncedNames: [...syncedNames], ...(sdk ? { keyHelper: true } : {}), ...(pluginDir && !sdk ? { skillsPlugin: { dir: pluginDir, skills: pkgSkills } } : {}), ...(web ? { web: true } : {}) })
+            const c = checkInit(o, { withTools: !!toolServer, localNames, syncedNames: [...syncedNames], unread: [...unread], ...(sdk ? { keyHelper: true } : {}), ...(pluginDir && !sdk ? { skillsPlugin: { dir: pluginDir, skills: pkgSkills } } : {}), ...(web ? { web: true } : {}) })
             if (typeof o.model === 'string') modelUsed = o.model.slice(0, 120)
             if (!persistent && typeof o.claude_code_version === 'string') queue.push({ type: 'text', text: `Claude Code ${redactSecrets(o.claude_code_version.slice(0, 40), [secret])}` })
             if (!c.ok) { guardStop(c.why); return false }

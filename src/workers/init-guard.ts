@@ -23,6 +23,7 @@ import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync, r
 import { mkdir, readFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
+import { linkChecker, type RealPathDeps } from '../lib/system/guarded-places.ts'
 import { JOB_TOOLS, JOB_TOOLS_SERVER_NAME, SKILL_TOOL, WEB_TOOLS } from './job-command.ts'
 import { SKILLS_PLUGIN_NAME } from '../link/package-names.ts'
 
@@ -116,10 +117,21 @@ function frontmatterName(file: string): string | null | undefined {
  * skill-folder name and the frontmatter `name:` are returned. A folder that does not exist is fine; any other read
  * error, a cap hit, or a frontmatter that cannot be read returns `undefined` so the caller stops the job (fail closed).
  * Synchronous, so it can run when the report arrives.
+ * A link that leads to another drive or a guarded folder is never followed or listed (macOS would hold the whole program
+ * until the owner answers): the link goes into `unread`, and an entry that is one counts by its own file name where that
+ * can be a name (directly in `skills`, not ending in .md; in `commands` and `agents`, ending in .md). Without
+ * `unread` such a link gives `undefined`. `places` says whose home it is (and stands in for the platform in tests).
  */
-export function localExtensionNames(roots: readonly string[], direct: readonly string[] = [], syncedOut?: Set<string>, syncRoots: ReadonlySet<string> = new Set()): string[] | undefined {
+export function localExtensionNames(roots: readonly string[], direct: readonly string[] = [], syncedOut?: Set<string>, syncRoots: ReadonlySet<string> = new Set(), unread?: Set<string>, places: RealPathDeps = {}): string[] | undefined {
   const out = new Set<string>()
   let seen = 0
+  const linkInto = linkChecker(places)
+  /** `p` is not to be opened: the link on the way to it is written down. */
+  const closed = (p: string): boolean => {
+    const link = linkInto(p)
+    if (link) unread?.add(link)
+    return link !== null
+  }
   const walk = (d: string, depth: number, skillsOnly: boolean, synced = false): boolean => {
     const into = synced && syncedOut ? syncedOut : out
     if (depth > MAX_SCAN_DEPTH) return false
@@ -132,13 +144,24 @@ export function localExtensionNames(roots: readonly string[], direct: readonly s
       if (++seen > MAX_SCAN_ENTRIES) return false
       const path = join(d, f.name)
       let isDir = f.isDirectory()
+      if (f.isSymbolicLink() && closed(path)) {
+        // A folder or a file, and under which name inside: not to be told. Its own name counts.
+        if (skillsOnly ? depth === 0 && !/\.md$/i.test(f.name) : /\.md$/i.test(f.name)) {
+          into.add(f.name.toLowerCase())
+          into.add(f.name.replace(/\.md$/i, '').toLowerCase())
+        }
+        if (!unread) return false
+        continue
+      }
       if (f.isSymbolicLink()) { try { isDir = statSync(path).isDirectory() } catch { return false } }
       if (isDir) {
-        let skillFile: string | undefined
-        try { skillFile = readdirSync(path).find(n => /^skill\.md$/i.test(n)) } catch { return false }
+        let skillFile: import('node:fs').Dirent | undefined
+        try { skillFile = readdirSync(path, { withFileTypes: true }).find(e => /^skill\.md$/i.test(e.name)) } catch { return false }
         if (skillFile) {
           into.add(f.name.toLowerCase())
-          const n = frontmatterName(join(path, skillFile))
+          const file = join(path, skillFile.name)
+          // The way to `path` is checked already, so only a file that is itself a link can lead elsewhere.
+          const n = skillFile.isSymbolicLink() && closed(file) ? (unread ? null : undefined) : frontmatterName(file)
           if (n === undefined) return false
           if (n) into.add(n.toLowerCase())
         }
@@ -154,7 +177,10 @@ export function localExtensionNames(roots: readonly string[], direct: readonly s
     return true
   }
   const dirs = [...roots.flatMap(r => ['skills', 'commands', 'agents'].map(sub => join(r, '.claude', sub))), ...direct]
-  for (const d of dirs) if (!walk(d, 0, basename(d) === 'skills')) return undefined
+  for (const d of dirs) {
+    if (closed(d)) { if (!unread) return undefined; continue }
+    if (!walk(d, 0, basename(d) === 'skills')) return undefined
+  }
   return [...out]
 }
 
@@ -174,10 +200,15 @@ export function localScanPlaces(o: { jobDir: string; userHome: string; ambientHo
 const names = (v: unknown): string[] => (Array.isArray(v) ? v.map(x => (typeof x === 'string' ? x : String((x as { name?: unknown })?.name ?? '?'))) : [])
 
 /** Check a parsed init event. `localNames`: user and project skill, command and agent names found on disk (see `localExtensionNames`). `withTools`: the job's own tool server is expected, and is the only server allowed. */
-export function checkInit(init: Record<string, unknown>, o: { withTools: boolean; localNames?: readonly string[]; /** Names found under `skills/synced/` (the user's claude.ai skills): not shadows of built-in names, but still local when not on the built-in lists. */ syncedNames?: readonly string[]; /** Tests: stands in for MANAGED_PATHS_CONFIRMED. */ managedPathsConfirmed?: boolean; /** An Agent SDK job: its key comes from the key helper the worker wrote, and from nowhere else. */ keyHelper?: boolean; /** The agent package's skills plugin (--plugin-dir) is expected: this one plugin, these skills, and the Skill tool. */ skillsPlugin?: { dir: string; skills: string[] }; /** `job run --web`: WEB_TOOLS are expected too, and nothing else of the web. */ web?: boolean }): InitCheck {
+export function checkInit(init: Record<string, unknown>, o: { withTools: boolean; localNames?: readonly string[]; /** Names found under `skills/synced/` (the user's claude.ai skills): not shadows of built-in names, but still local when not on the built-in lists. */ syncedNames?: readonly string[]; /** Tests: stands in for MANAGED_PATHS_CONFIRMED. */ managedPathsConfirmed?: boolean; /** An Agent SDK job: its key comes from the key helper the worker wrote, and from nowhere else. */ keyHelper?: boolean; /** The agent package's skills plugin (--plugin-dir) is expected: this one plugin, these skills, and the Skill tool. */ skillsPlugin?: { dir: string; skills: string[] }; /** `job run --web`: WEB_TOOLS are expected too, and nothing else of the web. */ web?: boolean; /** Links the scan did not follow (`localExtensionNames`): nothing new is let through, as their names are not all known. */ unread?: readonly string[] }): InitCheck {
   const ver = typeof init.claude_code_version === 'string' ? init.claude_code_version.slice(0, 40) : 'this version'
   const added = (what: string, list: string[]): InitCheck => ({ ok: false, why: `Claude Code ${ver} added ${what} ${list.slice(0, 5).map(x => `'${x}'`).join(', ')}; update the allowlist in init-guard.ts` })
   const bad = (why: string): InitCheck => ({ ok: false, why })
+  // With a link unread, only the built-in lists pass: a new name could be the person's own. Left over, and accepted: a
+  // linked skill or agent whose inner `name:` copies a built-in one is not seen, and with a whole skills folder linked, a
+  // skill folder named like a built-in one is not seen either (jobs load no user files to begin with).
+  const unread = o.unread ?? []
+  const hidden = (what: string, list: string[]): InitCheck => bad(`Claude Code ${ver} loaded ${what} ${list.slice(0, 5).map(x => `'${x.slice(0, 80)}'`).join(', ')}, not on the built-in list, and it cannot be told from your own: ${unread[0]}${unread.length > 1 ? ` (and ${unread.length - 1} more)` : ''} is a link to another drive or a guarded folder, which was not read`)
   const servers = Array.isArray(init.mcp_servers) ? init.mcp_servers as Array<{ name?: unknown; status?: unknown }> : null
   if (!servers) return bad('the start-up report has no MCP server list')
   if (o.withTools) {
@@ -203,9 +234,16 @@ export function checkInit(init: Record<string, unknown>, o: { withTools: boolean
   // A user skill or agent with a bundled name can shadow the bundled one, so it stops the job. Built-in COMMAND names are not checked: a repo's own commands/review.md is common and cannot replace a skill.
   const bundledLower = new Set([...BUNDLED_SKILLS, ...BUNDLED_AGENTS].map(n => n.toLowerCase()))
   const shadow = [...local].filter(n => bundledLower.has(n))
-  if (shadow.length) return bad(`a user, project or managed skill, command or agent has the name of a built-in one: ${shadow.slice(0, 5).map(x => `'${x.slice(0, 80)}'`).join(', ')}`)
+  if (shadow.length) {
+    // A name taken from a link that was not read: say which link, as nothing else shows where the name comes from.
+    // Only a link that counts by its own name (see `localExtensionNames`).
+    const counts = (l: string) => { const at = l.split(/[\\/]/); const i = at.lastIndexOf('skills'); return i < 0 ? /\.md$/i.test(l) : i === at.length - 2 && !/\.md$/i.test(l) }
+    const from = unread.find(l => counts(l) && shadow.includes(basename(l).replace(/\.md$/i, '').toLowerCase()))
+    return bad(`a user, project or managed skill, command or agent has the name of a built-in one: ${shadow.slice(0, 5).map(x => `'${x.slice(0, 80)}'`).join(', ')}${from ? ` (${from} is a link to another drive or a guarded folder, which was not read, so it counts by its own name)` : ''}`)
+  }
   const fresh = (list: string[], what: string): string[] | InitCheck => {
     if (!list.length) return []
+    if (unread.length) return hidden(what, list)
     if (!o.localNames || !(o.managedPathsConfirmed ?? (MANAGED_PATHS_CONFIRMED && !onWsl()))) return added(what, list)
     const mine2 = list.filter(n => local.has(n.toLowerCase()) || synced.has(n.toLowerCase()) || !BARE_NAME.test(n))
     if (mine2.length) return added(what, mine2)
@@ -223,6 +261,7 @@ export function checkInit(init: Record<string, unknown>, o: { withTools: boolean
   if (localCmd.length) return bad(`a user or project command was loaded: ${localCmd.slice(0, 5).map(x => `'${x.slice(0, 80)}'`).join(', ')}`)
   const shady = cmds.filter(s => !BARE_COMMAND.test(s))
   if (shady.length) return bad(`a slash command from a plugin or an MCP server was loaded: ${shady.slice(0, 5).map(x => `'${x.slice(0, 80)}'`).join(', ')}`)
+  if (cmds.length && unread.length) return hidden('the slash command', cmds)
   if (cmds.length > MAX_NEW_COMMANDS) return added(`${cmds.length} slash commands at once, more than a release adds, such as`, cmds)
   if (init.sandbox_enabled !== true) return bad('the sandbox was not on')
   if (init.permissionMode !== 'dontAsk') return bad(`the permission mode was ${String(init.permissionMode)}, not dontAsk`)
