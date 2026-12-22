@@ -10,7 +10,7 @@
 // Owner only means a signed-in browser, in either profile: never this machine by itself, so a
 // bot asked in chat to "let that computer in" has no route here that does it.
 
-import { accessProfile, allSessions, authDir, revokeAllSessions, setRecoveryCode, hashPassword, pinProblem, verifyPassword, withoutPinSessions, httpsOnlyOn, isConfigured, lockedTo, loadAuth, keysOfLiveSessions, remoteSignInMethods, requireBlocker, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from './auth-store.ts'
+import { accessProfile, allSessions, authDir, revokeAllSessions, setRecoveryCode, hashPassword, pinProblem, verifyPassword, withoutPinSessions, httpsOnlyOn, isConfigured, lockedTo, loadAuth, keysOfLiveSessions, remoteSignInMethods, requireBlocker, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState, nothingSetUp } from './auth-store.ts'
 import { remotePasskeys } from './local-link.ts'
 import { ignoredWideningNote } from './access-profile.ts'
 import { looksLikeBrowser } from './access-profile.ts'
@@ -355,7 +355,6 @@ async function pinRoute(req: Request, ctx: RouteCtx, o: AccessRouteOpts, dir: st
 const defaultPinGuard = createPinGuard()
 
 /** Nothing at all to sign in with: no PIN, password, recovery code, or passkey (this computer's Touch ID one included). */
-const nothingSetUp = (s: AuthState): boolean => s.pinHash === null && s.passwordHash === null && s.recoveryHash === null && s.credentials.length === 0
 
 /**
  * The first PIN at the computer itself must come from the dashboard page in a browser: it sends an Origin that is this

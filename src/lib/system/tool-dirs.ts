@@ -28,15 +28,31 @@ export function selfBinDirs(seeyouraiHome: string, execPath: string = process.ex
 
 export type Tool = 'tmux' | 'claude' | 'git' | 'bun'
 
+/** Homebrew's own install command, from https://brew.sh. */
+export const HOMEBREW_INSTALL = '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
+
+type InstallOn = { platform?: NodeJS.Platform; arch?: string; has: (cmd: string) => boolean }
+
+/** A Mac with no Homebrew: what the command also installs, to say beside it. Otherwise nothing. */
+export function installNote(tool: Tool, o: InstallOn): string {
+  if (tool !== 'tmux' || (o.platform ?? process.platform) !== 'darwin' || o.has('brew')) return ''
+  return 'Homebrew (the package manager for macOS, https://brew.sh) is not installed: this command installs it and then tmux, and Homebrew asks for your Mac password.'
+}
+
 /**
- * The one command that installs `tool` here. On Linux: Homebrew when there is one (no sudo),
+ * The one command that installs `tool` here. On a Mac with no Homebrew, Homebrew's comes first. On Linux: Homebrew when there is one (no sudo),
  * else the package manager there is. `has` says whether a command is on the PATH looked in.
  */
-export function howToInstall(tool: Tool, o: { platform?: NodeJS.Platform; has: (cmd: string) => boolean }): string {
+export function howToInstall(tool: Tool, o: InstallOn): string {
   if (tool === 'claude') return 'curl -fsSL https://claude.ai/install.sh | bash'
   if (tool === 'bun') return 'curl -fsSL https://bun.sh/install | bash'
   const mac = (o.platform ?? process.platform) === 'darwin'
-  if (mac) return tool === 'git' ? 'xcode-select --install' : 'brew install tmux'
+  if (mac) {
+    if (tool === 'git') return 'xcode-select --install'
+    if (o.has('brew')) return 'brew install tmux'
+    // By its full path: a fresh Homebrew is not on this terminal's PATH yet.
+    return `${HOMEBREW_INSTALL} && ${(o.arch ?? process.arch) === 'arm64' ? '/opt/homebrew' : '/usr/local'}/bin/brew install tmux`
+  }
   if (o.has('brew')) return `brew install ${tool}`
   const managers: [string, string][] = [['apt-get', 'sudo apt-get install -y'], ['dnf', 'sudo dnf install -y'], ['yum', 'sudo yum install -y'], ['pacman', 'sudo pacman -S --noconfirm'], ['zypper', 'sudo zypper install -y'], ['apk', 'sudo apk add']]
   const m = managers.find(([cmd]) => o.has(cmd))

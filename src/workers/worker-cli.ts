@@ -12,6 +12,7 @@ import { hasLegacyPrimary, LEGACY_PRIMARY_NOTE, loadPrimary } from './worker-pri
 import { authDir, busyDaemon, type DaemonOwner, daemonOwner, loadAuth, SESSION_COOKIE, type Tailnet } from '../access/index.ts'
 import { autoUpdateWords, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from './worker-auto-update.ts'
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
+import { howToInstall, installNote } from '../lib/system/tool-dirs.ts'
 import { COMMAND_TIMEOUT_MS, commandErrorWords, isCommandFinal, type WorkerCommand, type WorkerCommandSpec, type WorkerInfo } from './worker-commands.ts'
 import { inspectLines, parseWorkerInspect } from './worker-inspect.ts'
 import { inviteWorker, INVITE_MINUTES, probedEndpoint, workerEndpoint } from './worker-invite.ts'
@@ -66,6 +67,8 @@ export interface WorkerCliDeps {
   joinPause?: (ms: number) => Promise<void>
   /** Join: this computer's user, as the question names it (default: the user running this). */
   localUser?: string
+  /** Join: is this program installed (PATH and the usual tool folders)? Not asked when not given. */
+  has?: (cmd: string) => boolean
   /** The primary's worker port, for the join link (default SEEYOURAI_WORKER_PORT, else 4303). */
   workerPort?: number
   /** Join: check the primary's certificate against the pin (tests: a fake network). */
@@ -515,6 +518,13 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
         else d.write(`Warning: ${s.error}\n`)
       }
       d.write(await sandboxNote())
+      if (d.has) {
+        for (const [tool, name, why] of [['claude', 'Claude Code', 'Jobs run in it'], ['tmux', 'tmux', 'Copies of agents run in it']] as const) {
+          if (d.has(tool)) continue
+          const note = installNote(tool, { has: d.has })
+          d.write(`Missing on this computer: ${name}. ${why}. ${note ? `${note} ` : ''}Install it:  ${howToInstall(tool, { has: d.has })}\n`)
+        }
+      }
       return 0
     }
     case 'status': {

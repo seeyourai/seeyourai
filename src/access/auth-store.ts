@@ -456,6 +456,8 @@ export async function verifyPassword(plain: string, hash: string | null): Promis
   return Bun.password.verify(plain, hash).catch(() => false)
 }
 
+/** No way to sign in of any kind, a passkey of this computer only included. */
+export const nothingSetUp = (s: AuthState): boolean => s.pinHash === null && s.passwordHash === null && s.recoveryHash === null && s.credentials.length === 0
 
 /** Digits only, six or more; the cap only keeps a paste out of the slow hash. */
 export const PIN_RE = /^\d{6,12}$/

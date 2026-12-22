@@ -21,7 +21,7 @@ import { findNewestAssistantTurn } from '../lib/claude/newest-turn.ts'
 import { listModels } from '../ai-setup/index.ts'
 import { INSTALL_CLAUDE } from '../harness/which.ts'
 import { serviceFiles, serviceSays, DAEMON_LABEL, DAEMON_UNIT, daemonUnit, daemonUnitPath, type DaemonUnit, NO_USER_SYSTEMD, userServicesUp } from '../service/index.ts'
-import { howToInstall, toolDirs } from '../lib/system/tool-dirs.ts'
+import { howToInstall, installNote, toolDirs } from '../lib/system/tool-dirs.ts'
 import { lastTickAt, tickedBy, TICK_STALE_MS, tickIsRunning } from '../lib/core/clock-stamp.ts'
 import { compiledBinary, assets } from '../lib/core/assets.ts'
 import { BINARY_INSTALL } from '../lib/core/binary-install.ts'
@@ -320,7 +320,10 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
   )
   add('claude', 'Claude Code', true, claude)
   add('login', 'Logged in to Claude', true, login)
-  add('tmux', 'tmux', true, () => program('tmux', ['-V'], { text: 'Install tmux.', command: howToInstall('tmux', { platform: d.platform, has: cmd => which(cmd, `${env.PATH ?? ''}:${usual}`) !== null }) }, env.PATH ?? ''))
+  add('tmux', 'tmux', true, () => {
+    const here = { platform: d.platform, has: (cmd: string) => which(cmd, `${env.PATH ?? ''}:${usual}`) !== null }
+    return program('tmux', ['-V'], { text: installNote('tmux', here) || 'Install tmux.', command: howToInstall('tmux', here) }, env.PATH ?? '')
+  })
   // The channel servers are started as plain `bun`, on the bot's PATH. A binary runs them itself.
   add('bun', 'Bun', true, () => (binary ? { state: 'ok', detail: `Not needed: this seeyourai is one binary (${binary}).` } : program('bun', ['--version'], INSTALL.bun)))
   add('cron', 'Background running', true, cron)

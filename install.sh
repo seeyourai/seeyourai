@@ -20,6 +20,13 @@
 #                                artifact end users run (no bun needed to run it;
 #                                bun is still needed here to build).
 #
+# With a terminal, missing tmux, Claude Code or git are offered: it lists the commands it would
+# run (each the tool's own, never with sudo) and runs them on one yes. With no terminal, or no,
+# it only says how to get them.
+#
+# With a terminal (even when piped from curl) and the dashboard service, a computer with no way
+# to sign in yet is asked for the dashboard's PIN there, and the page is opened.
+#
 # Flags:
 #   --bindir DIR     where to put the `seeyourai` launcher (default
 #                    $SEEYOURAI_BINDIR, else $SEEYOURAI_HOME/bin, else
@@ -53,6 +60,8 @@
 #   SEEYOURAI_PORT       daemon port (default 4300)
 #   SEEYOURAI_NO_PATH=1  don't edit your shell rc; just print the PATH line
 #   SEEYOURAI_NO_LOAD=1  write the service and tick files, don't start them
+#   SEEYOURAI_GIT_STUB   where macOS's placeholder git is (default /usr/bin/git)
+#   SEEYOURAI_TTY        the terminal to ask on (default: the one it is run in)
 #   SEEYOURAI_TOOL_DIRS  where else to look for tmux, bun and claude
 #   SEEYOURAI_RELEASE_URL  with --binary: the folder of release files to
 #                        download from (default the GitHub release's)
@@ -144,14 +153,23 @@ for d in $TOOL_HOME_DIRS; do add_tool_dir "$HOME/$d"; done
 for d in ${SEEYOURAI_TOOL_DIRS-$TOOL_DIRS}; do add_tool_dir "$d"; done
 export PATH
 
-# The one command that installs it here: the same as howToInstall in src/lib/system/tool-dirs.ts.
+# Homebrew's own install command, and where it puts brew: as in src/lib/system/tool-dirs.ts.
+HOMEBREW_INSTALL='/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
+brew_home() { if [ "$(uname -m)" = arm64 ]; then echo /opt/homebrew; else echo /usr/local; fi; }
+
+# How to install it here: the same as howToInstall in src/lib/system/tool-dirs.ts.
 how_to_get() {
   case "$1" in
     bun)    echo "curl -fsSL https://bun.sh/install | bash"; return ;;
     claude) echo "curl -fsSL https://claude.ai/install.sh | bash"; return ;;
   esac
   if [ "$(uname)" = Darwin ]; then
-    if [ "$1" = git ]; then echo "xcode-select --install"; else echo "brew install $1   (Homebrew: https://brew.sh)"; fi
+    if [ "$1" = git ]; then echo "xcode-select --install"
+    elif command -v brew >/dev/null 2>&1; then echo "brew install $1"
+    else
+      echo "Homebrew (the package manager for macOS, https://brew.sh) is not on this Mac. Install it first:  $HOMEBREW_INSTALL"
+      echo "           then:  $(brew_home)/bin/brew install $1"
+    fi
     return
   fi
   if command -v brew >/dev/null 2>&1; then echo "brew install $1"
@@ -163,15 +181,30 @@ how_to_get() {
   elif command -v apk >/dev/null 2>&1; then echo "sudo apk add $1"
   else echo "install $1 with your package manager"; fi
 }
+# A tool found only in one of those folders: a terminal will not find it by itself.
+note_path() {
+  local at
+  (PATH="$SHELL_PATH"; command -v "$1" >/dev/null) && return 0
+  at="$(command -v "$1")"
+  case "$1" in bun|claude) echo "note: $1 is in $(dirname "$at"), which is not on your PATH. To use it in a terminal, add to your shell's startup file:  export PATH=\"$(dirname "$at"):\$PATH\"" ;; esac
+}
 # All of them at once. Only bun is needed to install from a checkout (a binary needs
 # none); a bot needs the rest. What is missing is said again at the end.
 TOOLS="bun tmux claude git"
 [ "$MODE" != binary ] || TOOLS="tmux claude git"
 MISSING=""
+# macOS has a placeholder /usr/bin/git that only offers Apple's developer tools when run.
+# `xcode-select -p` says whether they are there without opening that window.
+GIT_STUB="${SEEYOURAI_GIT_STUB:-/usr/bin/git}"
+only_git_stub() {
+  [ "$(uname -s)" = Darwin ] && [ "$(type -a -P git | grep -vxF "$GIT_STUB" | head -1)" = "" ] && ! xcode-select -p >/dev/null 2>&1
+}
 for tool in $TOOLS; do
-  if at="$(command -v "$tool")"; then
-    (PATH="$SHELL_PATH"; command -v "$tool" >/dev/null) && continue
-    case "$tool" in bun|claude) echo "note: $tool is in $(dirname "$at"), which is not on your PATH. To use it in a terminal, add to your shell's startup file:  export PATH=\"$(dirname "$at"):\$PATH\"" ;; esac
+  if [ "$tool" = git ] && command -v git >/dev/null 2>&1 && only_git_stub; then
+    MISSING="$MISSING git"
+    echo "warn: git here is only Apple's placeholder: the command line developer tools are not installed. Get them:  $(how_to_get git)" >&2
+  elif command -v "$tool" >/dev/null; then
+    note_path "$tool"
   elif [ "$tool" = bun ]; then
     echo "install: bun is required. Get it:  $(how_to_get bun)" >&2
   else
@@ -615,6 +648,73 @@ if [ "$NEW_INSTALL" = 1 ] && [ "$(uname -s)" = Darwin ] && [ -x "$BINDIR/seeyour
   "$BINDIR/seeyourai" responsibility on >/dev/null 2>&1 || true
 fi
 
+# Questions go to the terminal itself: piped from curl, stdin is this script.
+# By its own name (/dev/ttys012), not /dev/tty: Bun cannot wait for keys on /dev/tty on a Mac, so a
+# question there crashed, and what was typed next was shown.
+own_tty() {
+  local t
+  t="$(ps -o tty= -p $$ 2>/dev/null | tr -d ' ')"
+  case "$t" in ''|*[!A-Za-z0-9/]*) ;; *) if [ -c "/dev/$t" ]; then echo "/dev/$t"; return; fi ;; esac
+  echo /dev/tty
+}
+TTY_DEV="${SEEYOURAI_TTY:-$(own_tty)}"
+has_tty() { [ -r "$TTY_DEV" ] && [ -w "$TTY_DEV" ] && ( : < "$TTY_DEV" ) 2>/dev/null; }
+
+# With a terminal, what is missing is offered with one yes: exactly the commands listed, each the
+# tool's own. Never sudo from here (Homebrew's installer asks for the password itself), so a Linux
+# package that needs it stays advice. No terminal, or no yes: nothing is run.
+NL='
+'
+offer_tools() {
+  local cmds="" tool brew="" homebrew=0 answer="" cmd left="" d
+  command -v brew >/dev/null 2>&1 && brew=1
+  for tool in $MISSING; do   # tmux first: its Homebrew brings the developer tools, and git with them
+    case "$tool" in
+      tmux)
+        if [ -z "$brew" ]; then
+          [ "$(uname -s)" = Darwin ] || continue
+          homebrew=1
+          cmds="$cmds$HOMEBREW_INSTALL$NL"
+        fi
+        cmds="${cmds}brew install tmux$NL" ;;
+      claude) cmds="$cmds$(how_to_get claude)$NL" ;;
+      git)
+        if [ "$(uname -s)" = Darwin ]; then [ "$homebrew" = 1 ] || cmds="${cmds}xcode-select --install$NL"
+        elif [ -n "$brew" ]; then cmds="${cmds}brew install git$NL"; fi ;;
+    esac
+  done
+  [ -n "$cmds" ] || return 0
+  echo
+  echo "Missing before an agent can start:$MISSING. This installer can run these now, in this order:"
+  printf '%s' "$cmds" | sed 's/^/    /'
+  [ "$homebrew" = 0 ] || echo "The first installs Homebrew (the package manager for macOS, https://brew.sh); it asks for your Mac password itself."
+  printf 'Run them? [y/N] '
+  IFS= read -r answer < "$TTY_DEV" || true
+  echo
+  case "$answer" in y|Y|yes|Yes|YES) ;; *) return 0 ;; esac
+  # Read into the loop on fd 3: each command gets the terminal as its input, never this script.
+  while IFS= read -r cmd <&3; do
+    [ -n "$cmd" ] || continue
+    echo "running: $cmd"
+    /bin/bash -c "set -o pipefail; $cmd" < "$TTY_DEV" 3<&- || echo "warn: that did not finish: $cmd" >&2
+    for d in $TOOL_HOME_DIRS; do add_tool_dir "$HOME/$d"; done
+    for d in ${SEEYOURAI_TOOL_DIRS-$TOOL_DIRS}; do add_tool_dir "$d"; done
+    hash -r
+  done 3<<LIST
+$cmds
+LIST
+  for tool in $MISSING; do
+    if command -v "$tool" >/dev/null 2>&1 && ! { [ "$tool" = git ] && only_git_stub; }; then
+      note_path "$tool"
+    else
+      left="$left $tool"
+      [ "$tool" != git ] || [ "$(uname -s)" != Darwin ] || echo "note: if Apple's window opened, click Install there; git is ready when it finishes."
+    fi
+  done
+  MISSING="$left"
+}
+if [ -n "$MISSING" ] && has_tty; then offer_tools; fi
+
 # The summary: what is here, what is still missing, and the next step, whatever happened above.
 PORT="${SEEYOURAI_PORT:-4300}"
 echo
@@ -629,12 +729,21 @@ fi
 if [ "$LINGER" = "Linger=no" ]; then
   echo "note: your user services stop when you log out (Linger=no). On a machine you SSH into, keep the dashboard and agents running after logout:  sudo loginctl enable-linger \$USER"
 fi
-# --worker: join a primary. Piped from curl, stdin is this script, so the questions go to the terminal itself.
+# The dashboard page in this computer's own browser; not over SSH, and not on a Linux with no desktop.
+open_page() {   # $1 = url
+  [ -z "${SSH_CONNECTION:-}${SSH_TTY:-}" ] || return 1
+  case "$(uname -s)" in
+    Darwin) command -v open >/dev/null 2>&1 && open "$1" >/dev/null 2>&1 ;;
+    Linux)  [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null 2>&1 && xdg-open "$1" >/dev/null 2>&1 ;;
+    *) return 1 ;;
+  esac
+}
+
+# --worker: join a primary.
 WORKER_EXIT=0
 if [ "$WORKER" = 1 ]; then
-  TTY_DEV="${SEEYOURAI_TTY:-/dev/tty}"
   echo
-  if [ -r "$TTY_DEV" ] && [ -w "$TTY_DEV" ] && ( : < "$TTY_DEV" ) 2>/dev/null; then
+  if has_tty; then
     "$BINDIR/seeyourai" worker join < "$TTY_DEV" || WORKER_EXIT=$?
   else
     echo "worker: no terminal to ask on. In a terminal on this computer, run:"
@@ -642,10 +751,29 @@ if [ "$WORKER" = 1 ]; then
     echo "(the primary's name or address and the code come from its Computers page, Add worker)"
   fi
 fi
-echo "next: open http://localhost:$PORT/setup (or, in a new terminal: seeyourai setup)"
-# The first page of a new install asks for a PIN that is chosen at a terminal here, so say so before it is opened.
-if [ "$NEW_INSTALL" = 1 ] && [ "$SIGN_IN_SEEN" = 0 ] && [ "$DAEMON_FAILED" = 0 ]; then
-  echo "  The page asks for a PIN. Choose one first, in a new terminal:  seeyourai auth pin"
+# With a terminal and no way to sign in yet, the PIN is chosen here and the page opened. The
+# command asks for it and keeps it: it never passes through this script.
+PIN=""   # set | skipped
+if [ "$DO_DAEMON" = 1 ] && [ "$DAEMON_FAILED" = 0 ] && [ "$WORKER" = 0 ] && [ "${SEEYOURAI_NO_LOAD:-}" != 1 ] &&
+   has_tty && "$BINDIR/seeyourai" internal first-pin --check >/dev/null 2>&1; then
+  echo
+  if "$BINDIR/seeyourai" internal first-pin < "$TTY_DEV" > "$TTY_DEV"; then PIN=set; else PIN=skipped; fi
+fi
+URL="http://localhost:$PORT/setup"
+if [ "$PIN" = set ]; then
+  # The service was only just started: give it a moment to answer.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if curl -fsS -m 1 "http://localhost:$PORT/healthz" >/dev/null 2>&1; then break; fi
+    sleep 0.5
+  done
+  if open_page "$URL"; then echo "next: sign in with your PIN on the page that just opened ($URL)"
+  else echo "next: open $URL and sign in with your PIN"; fi
+else
+  echo "next: open $URL (or, in a new terminal: seeyourai setup)"
+  # The first page of a new install asks for a PIN that is chosen at a terminal here, so say so before it is opened.
+  if [ "$PIN" = skipped ] || { [ "$NEW_INSTALL" = 1 ] && [ "$SIGN_IN_SEEN" = 0 ] && [ "$DAEMON_FAILED" = 0 ]; }; then
+    echo "  The page asks for a PIN. Choose one first, in a new terminal:  seeyourai auth pin"
+  fi
 fi
 [ "$DAEMON_FAILED" = 0 ] || [ "$WORKER_EXIT" = 0 ] || echo "install: the dashboard did not start (see above). Try: seeyourai daemon start" >&2
 [ "$WORKER_EXIT" = 0 ] || { echo "install: installed, but joining the primary did not finish. Run: seeyourai worker join" >&2; exit 1; }

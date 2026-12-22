@@ -30,6 +30,7 @@ beforeEach(() => {
   for (const t of ['tmux', 'claude', 'git']) stub(t, ':')
   for (const t of ['launchctl', 'systemctl', 'crontab']) stub(t, `echo "${t} $*" >> "${dir}/calls"`)
   stub('curl', 'exit 7') // no daemon anywhere
+  for (const t of ['open', 'xdg-open']) stub(t, `echo "${t} $*" >> "${dir}/calls"`)
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -38,7 +39,8 @@ function install(args: string[] = [], env: Record<string, string> = {}) {
     cwd: root, // a relative path must land in the temp dir, not in this checkout
     env: {
       HOME: home, SHELL: '/bin/zsh', PATH: `${stubs}:/usr/bin:/bin:/usr/sbin:/sbin`,
-      SEEYOURAI_TOOL_DIRS: '', SEEYOURAI_LAUNCHAGENTS: join(dir, 'agents'), SEEYOURAI_SYSTEMD_USER: join(dir, 'units'),
+      SEEYOURAI_TOOL_DIRS: '', SEEYOURAI_TTY: join(dir, 'no-tty'), // never the terminal the tests run in
+ SEEYOURAI_LAUNCHAGENTS: join(dir, 'agents'), SEEYOURAI_SYSTEMD_USER: join(dir, 'units'),
       ...env,
     },
     stdout: 'pipe', stderr: 'pipe',
@@ -316,6 +318,140 @@ describe('install.sh', () => {
     expect(install().out).toMatch(/^next: open .*\n/m)
   })
 
+  test('a Mac with no Homebrew: says what it is and its own command before brew install', () => {
+    stub('uname', `[ "$1" = -m ] && echo arm64 || echo Darwin`)
+    rmSync(join(stubs, 'tmux'))
+    const summary = install().out.split('Still needed')[1]!
+    expect(summary).toContain('Homebrew (the package manager for macOS, https://brew.sh) is not on this Mac. Install it first:  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"')
+    expect(summary).toContain('then:  /opt/homebrew/bin/brew install tmux')
+    stub('brew', ':')
+    const withBrew = install().out.split('Still needed')[1]!
+    expect(withBrew).toMatch(/ {2}tmux +brew install tmux/)
+    expect(withBrew).not.toContain('Homebrew')
+  })
+
+  test("macOS's placeholder git, with no developer tools, is missing; xcode-select is only asked, never run to install", () => {
+    stub('uname', 'echo Darwin')
+    stub('git', `echo "git $*" >> "${dir}/calls"`)
+    stub('xcode-select', `echo "xcode-select $*" >> "${dir}/calls"; exit 2`)
+    const env = { SEEYOURAI_GIT_STUB: join(stubs, 'git'), PATH: `${stubs}:/bin:/usr/sbin:/sbin:${join(dir, 'sys')}` }
+    // Every system tool but git, so the placeholder is the only one there is.
+    mkdirSync(join(dir, 'sys'))
+    for (const n of readdirSync('/usr/bin')) if (n !== 'git') symlinkSync(join('/usr/bin', n), join(dir, 'sys', n))
+    const r = install([], env)
+    expect(r.code).toBe(0)
+    expect(r.err).toContain("git here is only Apple's placeholder")
+    expect(r.out).toMatch(/ {2}git +xcode-select --install/)
+    expect(calls()).toContain('xcode-select -p')
+    expect(calls()).not.toMatch(/xcode-select --install|^git /m)
+    stub('xcode-select', 'echo /some/developer/dir')
+    expect(install([], env).err).not.toContain('placeholder')
+  })
+
+  describe('missing tools, offered with one yes', () => {
+    const brewDir = () => join(dir, 'brewbin')
+    // A Mac with no Homebrew, tmux or Claude Code. curl hands out stand-ins for the two official installers.
+    const newMac = () => {
+      stub('uname', `[ "$1" = -m ] && echo arm64 || echo Darwin`)
+      for (const t of ['tmux', 'claude']) rmSync(join(stubs, t))
+      stub('sudo', `echo "sudo $*" >> "${dir}/calls"`)
+      stub('curl', `echo "curl $*" >> "${dir}/calls"
+case "$*" in
+  *Homebrew/install*) cat <<'BREW'
+mkdir -p "${brewDir()}"
+printf '#!/bin/bash\\ncat >/dev/null\\necho "brew $*" >> "${dir}/calls"\\nprintf "#!/bin/bash\\\\n" > "${brewDir()}/tmux"\\nchmod +x "${brewDir()}/tmux"\\n' > "${brewDir()}/brew"
+chmod +x "${brewDir()}/brew"
+BREW
+  ;;
+  *claude.ai*) cat <<'CLAUDE'
+mkdir -p "$HOME/.local/bin"
+printf '#!/bin/bash\\n' > "$HOME/.local/bin/claude"
+chmod +x "$HOME/.local/bin/claude"
+CLAUDE
+  ;;
+  *) exit 7 ;;
+esac`)
+    }
+    const answered = (answer: string) => {
+      writeFileSync(join(dir, 'tty'), answer)
+      return install([], { SEEYOURAI_TTY: join(dir, 'tty'), SEEYOURAI_TOOL_DIRS: brewDir() })
+    }
+
+    test('yes: the listed commands, in order, and nothing still needed', () => {
+      newMac()
+      const r = answered('y\n')
+      expect(r.code).toBe(0)
+      const listed = r.out.split('in this order:\n')[1]!.split('\nThe first')[0]!.split('\n').map(l => l.trim())
+      expect(listed).toEqual([
+        '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"',
+        'brew install tmux',
+        'curl -fsSL https://claude.ai/install.sh | bash',
+      ])
+      expect([...r.out.matchAll(/^running: (.*)$/gm)].map(m => m[1])).toEqual(listed)
+      expect(r.out).toContain('asks for your Mac password itself')
+      expect(calls()).toContain('brew install tmux')
+      expect(calls()).not.toContain('sudo')
+      expect(r.out).not.toContain('Still needed')
+      expect(r.out).toContain(`note: claude is in ${home}/.local/bin, which is not on your PATH.`)
+    })
+
+    test('anything but yes runs nothing and leaves the advice', () => {
+      newMac()
+      for (const answer of ['n\n', '\n', '']) {
+        const r = answered(answer)
+        expect(r.code).toBe(0)
+        expect(r.out).toContain('Run them? [y/N]')
+        expect(r.out).toContain('Still needed before an agent can start:')
+        expect(r.out).not.toContain('running:')
+      }
+      expect(calls()).not.toContain('curl -fsSL')
+      expect(existsSync(brewDir())).toBe(false)
+    })
+
+    test('no terminal: not asked, nothing run', () => {
+      newMac()
+      const r = install([], { SEEYOURAI_TOOL_DIRS: brewDir() })
+      expect(r.out).not.toContain('Run them?')
+      expect(r.out).toContain('Still needed')
+      expect(calls()).not.toContain('curl -fsSL')
+    })
+
+    test('a command that fails is said, and the tool stays in the list', () => {
+      newMac()
+      stub('curl', 'exit 7')
+      const r = answered('yes\n')
+      expect(r.code).toBe(0)
+      expect(r.err).toContain('warn: that did not finish:')
+      expect(r.out.split('Still needed')[1]).toContain('tmux')
+      expect(r.out.split('Still needed')[1]).toContain('claude')
+    })
+
+    test('the placeholder git alone: Apple\'s own installer, after the yes', () => {
+      stub('uname', 'echo Darwin')
+      stub('git', ':')
+      stub('xcode-select', `echo "xcode-select $*" >> "${dir}/calls"; [ "$1" != -p ]`)
+      mkdirSync(join(dir, 'sys'))
+      for (const n of readdirSync('/usr/bin')) if (n !== 'git') symlinkSync(join('/usr/bin', n), join(dir, 'sys', n))
+      writeFileSync(join(dir, 'tty'), 'y\n')
+      const r = install([], { SEEYOURAI_TTY: join(dir, 'tty'), SEEYOURAI_GIT_STUB: join(stubs, 'git'), PATH: `${stubs}:/bin:/usr/sbin:/sbin:${join(dir, 'sys')}` })
+      expect(r.out).toContain('running: xcode-select --install')
+      expect(calls()).toContain('xcode-select --install')
+      expect(r.out).toContain("if Apple's window opened")
+    })
+
+    test('Linux without Homebrew: a package that needs sudo stays advice', () => {
+      stub('uname', 'echo Linux')
+      for (const t of ['tmux', 'claude']) rmSync(join(stubs, t))
+      for (const t of ['apt-get', 'sudo']) stub(t, `echo "${t} $*" >> "${dir}/calls"`)
+      writeFileSync(join(dir, 'tty'), 'y\n')
+      const r = install([], { SEEYOURAI_TTY: join(dir, 'tty') })
+      expect(r.code).toBe(0)
+      expect(r.out).toContain('running: curl -fsSL https://claude.ai/install.sh | bash')
+      expect(r.out).not.toContain('running: sudo')
+      expect(calls()).not.toMatch(/^(sudo|apt-get) /m)
+    })
+  })
+
   test('tmux from Linuxbrew is found, as the command and doctor find it', () => {
     rmSync(join(stubs, 'tmux'))
     mkdirSync(join(home, '.linuxbrew', 'bin'), { recursive: true })
@@ -448,7 +584,7 @@ case "$url" in file://*) cp "\${url#file://}" "$out" ;; *) exit 22 ;; esac`)
       env: {
         HOME: home, SHELL: '/bin/zsh', PATH: `${stubs}:/usr/bin:/bin:/usr/sbin:/sbin`, SEEYOURAI_NO_PATH: '1',
         SEEYOURAI_TOOL_DIRS: '', SEEYOURAI_LAUNCHAGENTS: join(dir, 'agents'), SEEYOURAI_SYSTEMD_USER: join(dir, 'units'),
-        SEEYOURAI_RELEASE_URL: `file://${rel}`,
+        SEEYOURAI_RELEASE_URL: `file://${rel}`, SEEYOURAI_TTY: join(dir, 'no-tty'),
         ...env,
       },
       stdout: 'pipe', stderr: 'pipe',
@@ -651,9 +787,93 @@ case "$url" in file://*) cp "\${url#file://}" "$out" ;; *) exit 22 ;; esac`)
     expect(calls()).toContain('binary install-cron')
   })
 
+  describe('the PIN, asked for on the terminal', () => {
+    // The stand-in binary says when a PIN is wanted (first-pin --check) and whether it was set.
+    const run = (o: { check?: number; ask?: number; tty?: boolean; args?: string[]; env?: Record<string, string> } = {}) => {
+      writeFileSync(join(rel, asset), [
+        '#!/bin/bash',
+        `echo "binary $*" >> "${dir}/calls"`,
+        `case "$1 $2 $3" in "internal first-pin --check") exit ${o.check ?? 0} ;; "internal first-pin ") read -r pin; echo asked; exit ${o.ask ?? 0} ;; esac`,
+        `case "$1 $2" in "internal asset") echo "${REPO}/$3" ;; "internal daemon-unit") ;; *) echo "seeyourai 2026.12.1" ;; esac`,
+        '',
+      ].join('\n'))
+      writeFileSync(join(rel, 'SHA256SUMS'), `${new Bun.CryptoHasher('sha256').update(readFileSync(join(rel, asset))).digest('hex')}  ${asset}\n`)
+      stub('curl', `out=""; url=""; while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -m) shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
+case "$url" in file://*) cp "\${url#file://}" "$out" ;; */healthz) echo '{}' ;; *) exit 22 ;; esac`)
+      rmSync(join(dir, 'calls'), { force: true })
+      const tty = join(dir, o.tty === false ? 'no-tty' : 'fake-tty')
+      if (o.tty !== false) writeFileSync(tty, '000000\n')
+      return bare(o.args ?? [], { SEEYOURAI_TTY: tty, DISPLAY: ':0', ...o.env }, { piped: true })
+    }
+    const asked = () => /binary internal first-pin\n/.test(calls())
+    const opened = () => /^(xdg-)?open http:\/\/localhost:4300\/setup$/m.test(calls())
+
+    test.if(supported)('asked there, even piped, then the page is opened', () => {
+      const r = run()
+      expect(r.code).toBe(0)
+      expect(asked()).toBe(true)
+      expect(readFileSync(join(dir, 'fake-tty'), 'utf8')).toBe('asked\n') // its words go to the terminal
+      expect(opened()).toBe(true)
+      expect(r.out).toContain('next: sign in with your PIN on the page that just opened')
+      expect(r.out + r.err + calls()).not.toContain('000000')
+      expect(r.out).not.toContain('Choose one first')
+    })
+
+    test.if(supported)('over SSH the page is named, not opened', () => {
+      const r = run({ env: { SSH_CONNECTION: '192.0.2.1 1 192.0.2.2 22' } })
+      expect(opened()).toBe(false)
+      expect(r.out).toContain('next: open http://localhost:4300/setup and sign in with your PIN')
+    })
+
+    test.if(supported)('skipped: the command to set one later, and nothing is opened', () => {
+      mkdirSync(join(home, '.seeyourai', 'auth'), { recursive: true }) // a re-run with still no PIN
+      const r = run({ ask: 1 })
+      expect(r.code).toBe(0)
+      expect(opened()).toBe(false)
+      expect(r.out).toContain('seeyourai auth pin')
+    })
+
+    test.if(supported)('no terminal, a PIN already set, no dashboard service, or a worker: not asked', () => {
+      for (const o of [{ tty: false }, { check: 1 }, { args: ['--no-daemon'] }, { args: ['--worker'] }, { env: { SEEYOURAI_NO_LOAD: '1' } }]) {
+        const r = run(o)
+        expect(r.code).toBe(0)
+        expect(asked()).toBe(false)
+        expect(opened()).toBe(false)
+        expect(r.out).toMatch(/^next: open http:\/\/localhost:4300\/setup \(or/m)
+      }
+    })
+  })
+
+  test.if(supported)('piped, the offered commands read the terminal, never the script', () => {
+    rmSync(join(stubs, 'claude'))
+    // This curl also hands out a stand-in Claude Code installer.
+    stub('curl', `out=""; url=""; while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
+case "$url" in file://*) cp "\${url#file://}" "$out" ;; *claude.ai*) echo 'cat >/dev/null' ;; *) exit 22 ;; esac`)
+    writeFileSync(join(dir, 'tty'), 'y\n')
+    const r = bare(['--no-daemon', '--no-tick'], { SEEYOURAI_TTY: join(dir, 'tty') }, { piped: true })
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('running: curl -fsSL https://claude.ai/install.sh | bash')
+    expect(r.out).toContain('next: open') // the script was still there to the end
+  })
+
   test('--version is only for --binary', () => {
     const r = install(['--version', 'v1'])
     expect(r.code).toBe(1)
     expect(r.err).toContain('--version is for --binary')
   })
+})
+
+// In a real terminal made by `script`: Bun cannot wait for keys on /dev/tty on macOS (kqueue: EINVAL), so the installer names the terminal itself.
+test.skipIf(!Bun.which('script'))('questions go to the terminal by its own name, never /dev/tty, with the script itself on stdin', async () => {
+  const sh = readFileSync(join(REPO, 'install.sh'), 'utf8')
+  const own = sh.slice(sh.indexOf('own_tty() {'), sh.indexOf('TTY_DEV="${SEEYOURAI_TTY:-'))
+  expect(own).toContain('ps -o tty=')
+  writeFileSync(join(dir, 'ask.sh'), `${own}\necho "ASKS=$(own_tty)"\n`)
+  const run = `cat ${join(dir, 'ask.sh')} | /bin/bash`
+  const argv = process.platform === 'darwin' ? ['script', '-q', '/dev/null', '/bin/bash', '-c', run] : ['script', '-qec', run, '/dev/null']
+  const p = Bun.spawn(argv, { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
+  const out = await new Response(p.stdout).text()
+  await p.exited
+  if (/no (more )?pty|openpty|not permitted/i.test(out + await new Response(p.stderr).text())) return // a sandbox with no terminals
+  expect(out).toMatch(/ASKS=\/dev\/(ttys\d+|pts\/\d+)/)
 })

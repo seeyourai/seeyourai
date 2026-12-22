@@ -2,6 +2,7 @@
 // (docs/WORKERS.md). Neither starts or restarts the dashboard service: `worker` edits files or
 // talks to another computer, and `job` talks only to this home's own running daemon.
 
+import { toolDirs } from '../lib/system/tool-dirs.ts'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { authDir, busyDaemon, daemonOwner, localTailnet } from '../access/index.ts'
@@ -74,6 +75,7 @@ export const worker: Command['run'] = async args => {
     terminal,
     ownerCheck: action => ownerAtTerminal({ seeyouraiHome: SEEYOURAI_HOME }, cliOwnerTerminal(), action),
     service: localWorkerService(),
+    has: cmd => Bun.which(cmd, { PATH: [process.env.PATH ?? '', ...toolDirs()].join(':') }) !== null,
     sandboxState: async () => (await detectJobSandbox()).state,
     run: args[0] === 'run' ? {
       claudeBin: claude ?? 'claude',

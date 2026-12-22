@@ -60,8 +60,8 @@ On a phone, the way most people use it. Made-up agents and replies.
   ahead, a check stops what looks risky and the agent asks you in chat or on Telegram.
   Turning the check off is a separate choice per agent. Either way it has your account's rights.
 - **The dashboard is as powerful as a shell,** and it listens on every network
-  interface. A new install is locked: every browser signs in, this machine's too, so set a
-  PIN first (`seeyourai auth pin`). A computer that ran seeyourai before keeps its old
+  interface. A new install is locked: every browser signs in, this machine's too, with a PIN
+  the installer asks for (or `seeyourai auth pin`). A computer that ran seeyourai before keeps its old
   behaviour (this machine and any Tailscale address get in without a password) until you
   lock it ([SECURITY](docs/SECURITY.md#locked-and-home)). Never forward port 4300.
 - It uses your own Claude account, so an agent spends your plan when it works.
@@ -90,9 +90,10 @@ The dashboard comes with it, now and after a restart, and so does a timer that r
 schedules and backup every minute. To leave one out, end the line with
 `| bash -s -- --no-daemon` (or `--no-tick`).
 
-Then open the dashboard and follow its setup. You need macOS or [Linux](docs/LINUX.md),
+In a terminal, the installer then asks you to choose the dashboard's PIN and opens the
+page; follow its setup. You need macOS or [Linux](docs/LINUX.md),
 [tmux](https://github.com/tmux/tmux), git and [Claude Code](https://claude.com/claude-code);
-the installer says what is missing and how to get it. Windows is not supported. Open a
+the installer says what is missing and, in a terminal, offers to install it. Windows is not supported. Open a
 new terminal for the `seeyourai` command.
 
 ![Installing and setting up in a terminal](https://seeyour.ai/media/install.gif)
