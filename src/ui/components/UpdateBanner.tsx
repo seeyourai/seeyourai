@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button'
 const CHECK_MS = 30_000
 
 /** A text field with focus that holds text. */
-const typingNow = (): boolean => {
+export const typingNow = (): boolean => {
   const a = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
   return !!a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT') && typeof a.value === 'string' && a.value.trim() !== ''
 }

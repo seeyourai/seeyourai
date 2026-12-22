@@ -282,7 +282,7 @@ function FullTerminal({ name }: { name: string }) {
         </span>
       </div>
       <div className={`relative border border-line rounded-card overflow-hidden bg-[#0d1017] p-1.5 ${full ? 'flex-1 min-h-0' : ''}`}>
-        <div ref={host} className={`term-host w-full ${full ? 'h-full' : 'h-[60vh] max-desk:h-[52vh]'}`} />
+        <div ref={host} data-no-pull className={`term-host w-full ${full ? 'h-full' : 'h-[60vh] max-desk:h-[52vh]'}`} />
         {!typing && status.state === 'open' && (
           // Over the terminal, so a tap never lands in it (nor opens a phone's keyboard) by accident.
           <div className="term-viewonly absolute inset-x-0 bottom-0 flex justify-center p-3 bg-[linear-gradient(to_top,rgb(0_0_0/0.8),transparent)]">

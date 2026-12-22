@@ -27,6 +27,7 @@ import { BotTopbar } from './BotTopbar.tsx'
 import { ListSplit } from './ListSplit.tsx'
 import { NavMenu } from './NavMenu.tsx'
 import { OpenInAppBar } from './OpenInApp.tsx'
+import { PullToRefresh } from './PullToRefresh.tsx'
 import { Wordmark } from './Wordmark.tsx'
 import { Button } from './ui/button.tsx'
 import { SidebarProvider } from './ui/sidebar.tsx'
@@ -193,6 +194,7 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
           </div>
           </ListSplit>
           <CallFloat onTalk={talkShell} embed={embed} />
+          <PullToRefresh />
           </BotMenuProvider>
         </SidebarProvider>
       </TooltipProvider>

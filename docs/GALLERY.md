@@ -82,7 +82,7 @@ Hold the mic and speak, or tap **Call** in the header to start Live: the agent's
 
 ## On a phone
 
-The same dashboard, on a small screen. Nothing sits along the bottom: the **Menu** button in the header, next to the name, opens your agents (the same list a wide screen keeps down the left: Everything, then the agents that need you, then those working), then Activity, Schedules, an Other label with every other page under it, and Back, Forward and Reload.
+The same dashboard, on a small screen. Nothing sits along the bottom: the **Menu** button in the header, next to the name, opens your agents (the same list a wide screen keeps down the left: Everything, then the agents that need you, then those working), then Activity, Schedules, an Other label with every other page under it, and Back and Forward. **Reload** is the button in the menu's top row. In the Android app, or a page installed to the home screen, pulling down from the top of a page refreshes it too.
 
 <img src="media/home-phone.webp" width="300" alt="Your agents on a phone"> <img src="media/menu-open-phone.webp" width="300" alt="The Menu open on a phone: your agents, then Activity, Schedules, then Other and its pages"> <img src="media/phone-chat.webp" width="300" alt="Chat on a phone">
 

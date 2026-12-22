@@ -25,6 +25,7 @@ const { AppLayout } = (await ui('components/AppLayout.tsx')) as { AppLayout: (p:
 const { Button } = (await ui('components/ui/button.tsx')) as { Button: FunctionComponent<any> }
 const { SidebarProvider } = (await ui('components/ui/sidebar.tsx')) as { SidebarProvider: FunctionComponent<any> }
 const { NavMenu } = (await ui('components/NavMenu.tsx')) as { NavMenu: FunctionComponent<{ count?: number }> }
+const { ReloadButton } = (await ui('components/NavMenu.tsx')) as { ReloadButton: (p: { onPick?: () => void; reload?: () => void }) => ReactElement }
 const { MenuPanel, pageActions } = (await ui('components/NavMenu.tsx')) as {
   MenuPanel: (p: { items: ReturnType<typeof menuItems>; id: string; onPick?: () => void; actions: { back(): void; forward(): void; reload(): void } }) => ReactElement
   pageActions: { back(): void; forward(): void; reload(): void }
@@ -365,11 +366,11 @@ describe('the phone menu', () => {
     expect(html).toMatch(/aria-current="page"[^>]*>(?:(?!<\/a>).)*Usage/)
     expect(html).toContain('aria-label="4 waiting"')
     expect(html.split('menu-badge').length - 1).toBe(1)
-    // Back, Forward and Reload close it, and are the only rows that are not links (their own tests are below).
-    expect(html.endsWith('Reload</span></button></nav>')).toBe(true)
+    // Back and Forward close it, and are the only rows that are not links (their own tests are below).
+    expect(html.endsWith('Forward</span></button></nav>')).toBe(true)
     // The count is a shared Badge.
     expect(html).toMatch(/data-slot="badge" data-variant="count" class="[^"]*menu-badge[^"]*" aria-label="4 waiting"/)
-    expect(html.split('<button').length - 1).toBe(3) // Back, Forward and Reload
+    expect(html.split('<button').length - 1).toBe(2) // Back and Forward
     expect(html).toMatch(/<a[^>]*aria-label="Account"[^>]*href="\/access"/)
     expect(renderToStaticMarkup(createElement(MenuPanel, { items: at('/'), id: 'm', actions: { back() {}, forward() {}, reload() {} } }))).not.toContain('menu-badge')
   })
@@ -398,10 +399,11 @@ describe('Back, Forward and Reload', () => {
   }
   const none = { back() {}, forward() {}, reload() {} }
 
-  test('are the last three rows, in that order, each a button', () => {
+  test('Back and Forward are the last two rows, in that order, each a button; Reload is no row', () => {
     const html = renderToStaticMarkup(createElement(MenuPanel, { items: menuItems({ kind: 'tab', tab: 'home' }), id: 'm', actions: none }))
-    expect(html.split('<button').length - 1).toBe(3)
-    expect(html).toMatch(/>Back<\/span><\/button><button[^>]*><span[^>]*><svg[^>]*lucide-arrow-right[^>]*>.*?<\/svg><\/span><span class="l[^"]*">Forward<\/span><\/button><button[^>]*><span[^>]*><svg[^>]*lucide-rotate-cw[^>]*>.*?<\/svg><\/span><span class="l[^"]*">Reload<\/span><\/button><\/nav>$/)
+    expect(html.split('<button').length - 1).toBe(2)
+    expect(html).toMatch(/>Back<\/span><\/button><button[^>]*><span[^>]*><svg[^>]*lucide-arrow-right[^>]*>.*?<\/svg><\/span><span class="l[^"]*">Forward<\/span><\/button><\/nav>$/)
+    expect(html).not.toContain('Reload')
     // Shared Buttons, 44px rows, still carrying the marker class.
     expect(html.split('data-slot="button"').length - 1).toBe(html.split('menu-i ').length - 1)
     // The places and pages above them are links.
@@ -412,22 +414,29 @@ describe('Back, Forward and Reload', () => {
     const calls: string[] = []
     let picked = 0
     const tree = MenuPanel({ items: [], id: 'm', onPick: () => { picked++ }, actions: { back: () => calls.push('back'), forward: () => calls.push('forward'), reload: () => calls.push('reload') } })
-    const [back, forward, reload] = buttons(tree)
+    const [back, forward] = buttons(tree)
     expect(calls).toEqual([])
     back!.props!.onClick!()
     expect(calls).toEqual(['back'])
     forward!.props!.onClick!()
-    reload!.props!.onClick!()
-    expect(calls).toEqual(['back', 'forward', 'reload'])
-    expect(picked).toBe(3)
+    expect(calls).toEqual(['back', 'forward'])
+    expect(picked).toBe(2)
   })
 
   test('are in the menu of every route', () => {
     for (const href of ['/', '/activity', '/bot/helperbot', '/talk', '/new', '/usage', '/setup']) {
       const r = parseRoute(href)
       const html = renderToStaticMarkup(createElement(MenuPanel, { items: menuItems({ kind: r.kind, tab: r.tab as PageId }), id: 'm', actions: none }))
-      for (const w of ['>Back<', '>Forward<', '>Reload<']) expect(html).toContain(w)
+      for (const w of ['>Back<', '>Forward<']) expect(html).toContain(w)
     }
+  })
+
+  test('Reload is a named icon button for the top row, which closes the menu and loads the page again', () => {
+    expect(renderToStaticMarkup(createElement(ReloadButton, {}))).toMatch(/^<button[^>]*class="[^"]*size-11[^"]*"[^>]*aria-label="Reload"/)
+    const calls: string[] = []
+    const el = ReloadButton({ onPick: () => calls.push('close'), reload: () => calls.push('reload') }) as El
+    el.props!.onClick!()
+    expect(calls).toEqual(['close', 'reload'])
   })
 
   test('the real ones go through the browser: history back and forward, and a reload of the page', () => {

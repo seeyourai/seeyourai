@@ -1,7 +1,7 @@
 // The phone's way around: one Menu button in the header (AppLayout.tsx). It opens the bot list as a
 // sheet (BotSidebar.tsx, shadcn's Sidebar on a narrow screen): Home, your bots, then the places, the folded
-// Settings section, then Back, Forward and Reload (MenuPanel, below). What is in the last part, and
-// which row is the current one, is nav.ts menuItems. A wide screen has the list down the left instead.
+// Settings section, then Back and Forward (MenuPanel, below); Reload is a button in the sheet's top row
+// (ReloadButton). What is in the list, and which row is the current one, is nav.ts menuItems. A wide screen has the list down the left instead.
 
 import { Fragment, type ReactNode } from 'react'
 import { ArrowLeftIcon, ArrowLeftRightIcon, ArrowRightIcon, ChevronRightIcon, MenuIcon, RotateCwIcon, XIcon, type LucideIcon } from 'lucide-react'
@@ -15,7 +15,7 @@ import { AccountItem } from './AccountItem.tsx'
 import { Button } from './ui/button.tsx'
 import { useSidebar } from './ui/sidebar.tsx'
 
-/** What the last rows of the menu do to the page: step back or forward through where this window has been,
+/** What the menu does to the page: step back or forward through where this window has been,
  *  or load the page again. A thin app around the dashboard (a WebView) has no browser buttons of its own, so the
  *  menu has them. A function of its own so a test can pass its own and count the calls. */
 export interface PageActions { back(): void; forward(): void; reload(): void; /** Only inside the Android app that has it (app-computers.ts): open its computer switcher. */ computers?: (() => void) | null }
@@ -47,7 +47,7 @@ export function SettingsFold({ items, className = '', labelClassName = '', child
   )
 }
 
-/** The pages part of the open menu: the places, the folded Settings section, then Back, Forward and Reload. Nothing is fetched here. */
+/** The pages part of the open menu: the places, the folded Settings section, then Back and Forward. Nothing is fetched here. */
 
 export function MenuPanel({ items, id, onPick, actions, scope = 'owner' }: { items: readonly MenuItem[]; id: string; onPick?: () => void; actions: PageActions; scope?: 'owner' | 'full' | 'no-terminal' | 'chat' }) {
   const visible = items.filter(i => canSeeNavItem(i.id, scope))
@@ -55,7 +55,6 @@ export function MenuPanel({ items, id, onPick, actions, scope = 'owner' }: { ite
     ...(actions.computers ? [{ key: 'computers', icon: ArrowLeftRightIcon, label: COMPUTERS_LABEL, run: actions.computers }] : []),
     { key: 'back', icon: ArrowLeftIcon, label: 'Back', run: actions.back },
     { key: 'forward', icon: ArrowRightIcon, label: 'Forward', run: actions.forward },
-    { key: 'reload', icon: RotateCwIcon, label: 'Reload', run: actions.reload },
   ]
   const row = (i: MenuItem) => (
     <Fragment key={i.id}>
@@ -88,6 +87,15 @@ export function MenuPanel({ items, id, onPick, actions, scope = 'owner' }: { ite
         </Fragment>
       ))}
     </nav>
+  )
+}
+
+/** Load the page again: in the top row of the phone's menu sheet, where it is seen without scrolling. */
+export function ReloadButton({ onPick, reload = pageActions.reload }: { onPick?: () => void; reload?: () => void }) {
+  return (
+    <Button type="button" variant="ghost" size="icon-lg" className="menu-reload flex-none text-dim hover:text-fg" aria-label="Reload" title="Reload" onClick={() => { onPick?.(); reload() }}>
+      <RotateCwIcon aria-hidden className="size-5" />
+    </Button>
   )
 }
 

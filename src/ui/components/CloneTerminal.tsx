@@ -12,7 +12,7 @@ import { TerminalModes } from './FullTerminal.tsx'
 export function CloneTerminal({ id, computer }: { id: string; computer?: string }) {
   if (computer) return <CloneActivity id={id} computer={computer} />
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="clone-terminal-modes">
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="clone-terminal-modes" data-no-pull>
       <TerminalModes name={id} linesLabel="Watch" fill>
         <ClonePane id={id} />
       </TerminalModes>
@@ -25,7 +25,7 @@ function CloneActivity({ id, computer }: { id: string; computer: string }) {
   const q = usePoll(() => api.cloneTerminal(id), 2000, [id])
   if (q.error && !q.data) return <p className="m-0 text-sm text-muted-foreground" role="status" data-testid="clone-terminal-remote">This clone runs on {computer}; its activity could not be read from here ({String(q.error)}).</p>
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="clone-terminal-remote">
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="clone-terminal-remote" data-no-pull>
       <ClonePane id={id} label="Clone activity on another computer (read only)" note={`Activity on ${computer}: what the clone reported, not a raw terminal. It refreshes every couple of seconds. Type to it in the Chat tab.`} />
     </div>
   )
@@ -41,7 +41,7 @@ function ClonePane({ id, label = 'Clone terminal (read only)', note }: { id: str
     if (el && stuck.current) el.scrollTop = el.scrollHeight
   }, [text])
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-1" data-testid="clone-terminal">
+    <div className="flex min-h-0 flex-1 flex-col gap-1" data-testid="clone-terminal" data-no-pull>
       {q.error && !q.data && <ErrorBox error={q.error} />}
       <pre
         ref={box}
