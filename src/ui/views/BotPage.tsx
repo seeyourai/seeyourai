@@ -100,8 +100,10 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
   const sleepItem: BotMenuConfig['sleepItem'] = sleepKind && may('POST', `/api/bot/${encodeURIComponent(bot)}/${sleepKind}`)
     ? { kind: sleepKind, ...(sleepKind === 'sleep' && mine?.sleepRefusal ? { refusal: mine.sleepRefusal } : {}), ...(sleepKind === 'sleep' && mine?.sleepNote ? { note: mine.sleepNote } : {}), run: () => { setSleepErr(null); (sleepKind === 'sleep' ? api.sleepBot(bot) : api.wakeBot(bot)).then(() => list.reload(), e => setSleepErr(e instanceof Error ? e.message : String(e))) } }
     : undefined
+  const reports = usePoll(() => api.reportCount(bot), 0, [bot])
   const menuConfig: BotMenuConfig = {
     bot,
+    reports: reports.data?.count,
     sleepItem,
     ...(may('POST', '/api/instances') ? { onStartClone: () => setCloning(true) } : {}),
     ...(may('GET', '/api/instances') ? { onArchivedClones: () => setArchiveFor(bot) } : {}),

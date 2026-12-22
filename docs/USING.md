@@ -878,6 +878,21 @@ A page that is closed cannot show any of this; that needs push messages, which t
 
 ![Notifications, with the sound switch on](media/reply-sound-phone.webp)
 
+## Reports
+
+A report is a longer write-up an agent keeps to be read later: a Markdown file in its own folder,
+`reports/<YYYY-MM-DD>-<slug>.md`, whose first line is `# Title`. Nothing else marks one, so a file you put there
+yourself shows too. Agents are told to write one when they have researched something worth keeping, and to send you
+its link.
+
+**Reports** in the menu lists them for all agents, newest first, with a filter for one agent and a box that searches
+titles and text. An agent's own menu has a link to its reports when it has some. Only plain `.md` files directly in
+`reports/` are read (no links, at most 256 KB each).
+
+Reports are for the owner's own signed-in devices: a person you let in and another computer do not get them, and while
+sign-in is off another device has to sign in first. Agents on other
+computers keep theirs on their own dashboard.
+
 ## Signing in
 
 Off by default. `seeyourai auth pin`, then `auth require watch` and `auth require on`,

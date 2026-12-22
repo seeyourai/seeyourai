@@ -1,3 +1,4 @@
+import type { Report, ReportList } from '../reports/view.ts'
 import type { GapRecord } from '../clock/gap-text.ts'
 import type { ExposureReport } from '../exposure/view.ts'
 export type { ExposureReport }
@@ -1457,6 +1458,12 @@ export const api = {
     return p
   }),
   /** Every bot's events, newest first; with `bot`, only that bot's (and mail to it). */
+  reports: (o: { agent?: string; q?: string } = {}) => {
+    const query = new URLSearchParams(Object.entries(o).filter((e): e is [string, string] => !!e[1])).toString()
+    return getJSON<ReportList>(`/api/reports${query ? `?${query}` : ''}`)
+  },
+  reportCount: (agent: string) => getJSON<{ count: number }>(`/api/reports?count=1&agent=${encodeURIComponent(agent)}`),
+  report: (agent: string, name: string) => getJSON<Report>(`/api/reports/${encodeURIComponent(agent)}/${encodeURIComponent(name)}`),
   activity: (limit = 80, bot?: string) =>
     getJSON<Activity>(`/api/activity?limit=${limit}${bot ? `&bot=${encodeURIComponent(bot)}` : ''}`),
   /** What one bot did on Telegram, mail and schedules (read-only), oldest first. */

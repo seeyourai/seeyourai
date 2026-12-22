@@ -233,6 +233,8 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:avatar-stills|eyebot|avatar\/eyebot\.vrm|avatar\/eyebot-stills\.webp)$/, label: 'avatar assets' },
   { minScope: 'chat', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT_OR_REMOTE}/(?:activity|board|board/feed)$`), label: 'read-only agent activity and board' },
   { minScope: 'chat', methods: ['GET', 'HEAD'], match: new RegExp(`^/api/bot/${BOT}/picture-image$`), label: 'agent image picture' },
+  // Agents' written reports, as their chats are read; a member and another computer are refused (reports/index.ts).
+  { minScope: 'chat', methods: ['GET'], match: /^\/api\/reports(?:\/[^/]+\/[^/]+)?$/, label: 'agent reports' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/bot-states$/, label: 'read-only agent states, many at once' },
   { minScope: 'chat', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT}/(?:state|status|about|avatar|avatar-still|picture|skills|provider|provider/models|model|harness|telegram|permission-mode|permissions|idle-fit|schedules.*)$`), label: 'read-only agent details' },
 
