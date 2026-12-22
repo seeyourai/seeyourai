@@ -42,6 +42,12 @@ const defaultGitExec: GitExec = async (cmd, opts = {}) => {
 /** A URL with its user:password part hidden, for anything shown or logged. */
 export const hideUrlAuth = (s: string): string => s.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/gi, '$1***@')
 
+/** The host of a repo URL, to show in a command to paste: a plain host name only, else null. */
+function sshHost(url: string): string | null {
+  const host = /^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? new URL(url).hostname : url.replace(/^[^@]*@/, '').replace(/:.*$/, '')
+  return /^[a-z0-9][a-z0-9.-]*$/i.test(host) ? host : null
+}
+
 export const CHECKOUT_TIMEOUT_MS = 15 * 60_000
 
 const SCP_SSH_RE = /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s]+$/
@@ -116,10 +122,13 @@ export const isLockError = (text: string): boolean => /cannot lock ref|unable to
 /** Git's progress, not a reason: "Cloning into", "From <url>", and the ref lines (" * [new branch] a -> b", "   1a2b..3c4d  x -> y"). A rejected ref ("! ") stays. */
 const GIT_PROGRESS = /^(cloning into|from )|^([*+=t-] )?(\[[^\]]+\]|[0-9a-f]{7,}\.{2,3}[0-9a-f]{7,})\s.*->/i
 
-/** Git's output without its progress lines, so a failure shows what went wrong; all of it when that leaves nothing. */
+/** What git adds after every failed SSH connection. It never says why, and it pushed the line that does out of the message. */
+const GIT_SSH_ADVICE = /^(please make sure you have the correct access rights|and the repository exists\.?)$/i
+
+/** Git's output without its progress lines and its standing advice, so a failure shows what went wrong; all of it when that leaves nothing. */
 export function gitErrorLines(text: string): string[] {
   const lines = text.split('\n').map(l => l.trim()).filter(Boolean)
-  const said = lines.filter(l => !GIT_PROGRESS.test(l))
+  const said = lines.filter(l => !GIT_PROGRESS.test(l) && !GIT_SSH_ADVICE.test(l))
   return said.length ? said : lines
 }
 
@@ -160,8 +169,10 @@ export async function prepareJobWorktree(o: {
   const jobGit = async (cmd: string[], bounded = false) => { stopped(); const r = await raw(cmd, { ...(bounded ? { timeoutMs: limit } : {}), ...(o.signal ? { signal: o.signal } : {}), env: { ...CHECKOUT_GIT_ENV } }); stopped(); return r }
   const gitFail = (what: string, r: { code: number; stdout: string; stderr: string }) => {
     const out = gitErrorLines(hideUrlAuth((r.stderr || r.stdout).trim())).slice(-3).join(' / ').slice(-400) || `exit ${r.code}`
-    const hint = /host key verification failed|permission denied|could not read username|terminal prompts disabled|authentication failed/i.test(out)
-      ? ' (git runs here without prompts: the worker needs its own working git credentials or ssh key, and the host in its known_hosts)' : ''
+    const hint = /host key verification failed/i.test(out)
+      ? ` (that computer does not trust the git host's key: ${sshHost(vUrl.url) ? `in a terminal there, run \`ssh -T git@${sshHost(vUrl.url)}\` once and check what it asks` : 'add the host to its known_hosts'})`
+      : /permission denied|could not read username|terminal prompts disabled|authentication failed/i.test(out)
+      ? ' (that computer needs its own git credentials or ssh key for this repo)' : ''
     return new Error(r.code === 124 ? `${what} timed out after ${Math.round(limit / 60_000)} min: ${out}` : `${what} failed: ${out}${hint}`)
   }
   const cloneDir = repoCloneDir(o.home, vUrl.url)
