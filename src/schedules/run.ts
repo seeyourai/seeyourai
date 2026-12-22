@@ -34,6 +34,7 @@ import { triggerOf } from '../calendar/index.ts'
 import { recordFired } from './glance.ts'
 import { requestWake, sleepStateOf } from '../session/index.ts'
 import { DREAMING_NAME } from './dreaming.ts'
+import { isBuiltIn } from './names.ts'
 import { dreamingPassDropped } from './dreaming-run.ts'
 import { buildSchedulePrompt, keepImagePaths } from './prompt.ts'
 
@@ -161,9 +162,9 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
     return true
   }
   const schedFile = join(ctx.schedulesDir, `${name}.md`)
-  // The built-in nightly dreaming run has no file: it brings its own prompt.
+  // A built-in run (the nightly dreaming, the idle check) has no file: it brings its own prompt.
   const haveFile = await Bun.file(schedFile).exists()
-  if (!haveFile && !(name === DREAMING_NAME && prepared?.prompt)) {
+  if (!haveFile && !(isBuiltIn(name) && prepared?.prompt)) {
     await log(`no schedule file: ${schedFile}`)
     return true
   }

@@ -9,16 +9,16 @@ import { readDeclared } from '../lib/core/declared.ts'
 import { frameworkWrites, ownEditScanDue, scanOwnEdits } from '../brain/own-edits.ts'
 import { listChanges } from '../brain/brain-changes.ts'
 import { ownerHere } from '../owner/index.ts'
-import { newsSince, reconcileCheck, restartPendingStep, unstickSleeping } from '../session/app.ts'
+import { newsSince, readPending, reconcileCheck, restartPendingStep, stillBusy, unstickSleeping } from '../session/app.ts'
 import { requestWake, sleepStateOf } from '../session/index.ts'
-import { advanceRuns, fireDreaming, provisionHeartbeat, provisionWeeklyInsight, runWaitingSchedules, type CheckHooks, type DreamDeps } from '../schedules/app.ts'
+import { advanceRuns, fireDreaming, idleCheck, provisionHeartbeat, provisionWeeklyInsight, runWaitingSchedules, type CheckHooks, type DreamDeps } from '../schedules/app.ts'
 import { schedulesOf } from '../schedules/index.ts'
 import { providerStateDir } from '../screen/session-notes.ts'
 import { authHealthCheck } from '../ai-setup/app.ts'
 import { mailOwnershipCheck, typedMailNotice } from '../mail/app.ts'
 import { existsSync } from 'node:fs'
 import { checkFleetNoBox, checkNoInputBox, type FleetAgent } from '../screen/index.ts'
-import { drawsInputBox } from '../screen/look.ts'
+import { drawsInputBox, lookAt } from '../screen/look.ts'
 import { claudeBinFromBotCmd, readClaudeVersion } from '../lib/claude/claude-version.ts'
 import { readProcTable, type ProcRow } from '../lib/core/proc.ts'
 import { capturePane } from '../lib/system/tmux.ts'
@@ -41,6 +41,10 @@ export interface TickHooks extends CheckHooks {
   procRows?: () => Promise<ProcRow[]>
   /** Once per machine tick: records the plan meter sample. Absent = none, so tests touch no network. */
   planMeter?: () => Promise<unknown>
+  /** Percent of the weekly plan used, for the idle check. Absent = not known, so tests touch no network. */
+  planUsed?: () => Promise<number | null>
+  /** Why the agent is not free for a nudge from the idle check, or null; read from its screen and processes when absent. */
+  notFree?: (ctx: BotContext) => Promise<string | null>
   /** When the OS booted (epoch ms), for the note about a long gap; the real one when absent. */
   bootTime?: () => number | null
 }
@@ -56,12 +60,20 @@ async function awakeClaudeAgents(home: string): Promise<FleetAgent[]> {
   return out
 }
 
+/** Why nothing may be handed to the agent now, or null: it is at its empty input box and nothing of it runs. */
+async function notFree(ctx: BotContext): Promise<string | null> {
+  const pane = await capturePane(ctx.tmuxSession, { escapes: true })
+  return lookAt(pane).box.state === 'ready' ? stillBusy(ctx, pane) : 'it is not at an empty input box'
+}
+
 /** One tick for one agent, and what the chores before found out. */
 export interface AgentTurn extends Turn {
   /** Not asleep. Known once the sleep check ran: nothing is typed into an agent that is not awake, it is asked to wake. */
   awake: boolean
   /** The nightly dreaming started on this tick. */
   dreamed: boolean
+  /** The idle check nudged it on this tick. */
+  nudged: boolean
 }
 
 export function agentChores(deps: DreamDeps, hooks?: TickHooks): Chore<BotContext, AgentTurn>[] {
@@ -240,6 +252,20 @@ export function agentChores(deps: DreamDeps, hooks?: TickHooks): Chore<BotContex
             log,
           })
         }
+      },
+    },
+    // Cards it could start, no job, and idle: one line to get it going (schedules/idle-check.ts). Not while an update waits to restart it.
+    {
+      name: 'idle check',
+      onError: 'why',
+      async run(ctx, turn) {
+        if (await readPending(ctx.stateDir)) return
+        turn.nudged = await idleCheck(ctx, turn.now.getTime(), log, {
+          busy: () => (hooks?.notFree ?? notFree)(ctx),
+          inUseSince: since => newsSince(ctx, since) !== null,
+          planUsed: hooks?.planUsed,
+          run: deps.run,
+        })
       },
     },
   ]

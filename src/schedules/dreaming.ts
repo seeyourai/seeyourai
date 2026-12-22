@@ -82,7 +82,7 @@ function asksForPass(name: string, body: string): boolean {
 }
 
 /** Does the schedule fire again and again: a cron that is not one date, or a repeat rule? A one-time `at:` does not. */
-function recurs(text: string): boolean {
+export function recurs(text: string): boolean {
   const cron = parseCronFrontmatter(text)?.trim()
   if (cron) return triggerOf({ cron }).recurs()
   return triggerOf({ repeat: parseRepeatFrontmatter(text) }).recurs()

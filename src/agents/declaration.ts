@@ -2,7 +2,7 @@
 // scaffold, secret masking, the config transforms) is pure and tested alone; the commands
 // are thin IO around it.
 
-import { HEARTBEAT_KEY, heartbeatError } from '../schedules/names.ts'
+import { HEARTBEAT_KEY, heartbeatError, IDLE_CHECK_KEY, idleCheckError } from '../schedules/names.ts'
 import { NOTE_PICKER_KEY, notePickerError } from '../reminders/view.ts'
 import { BOT_ID_KEY, newBotId } from './id.ts'
 import { CONTEXT_WINDOW_KEY, parseContextWindow, CLAUDEAI_CONNECTORS_KEY, parseClaudeaiConnectors, DEFAULT_PERMISSION_ARGS } from '../agent-settings/launch.ts'
@@ -219,6 +219,7 @@ export async function configSet(botsDir: string, name: string, key: string, valu
   if (key === CLAUDEAI_CONNECTORS_KEY) parseClaudeaiConnectors(value) // throws unless on or off
   if (key === NOTE_PICKER_KEY) { const bad = notePickerError(value); if (bad) throw new Error(bad) } // nothing is written
   if (key === HEARTBEAT_KEY) { const bad = heartbeatError(value); if (bad) throw new Error(bad) } // nothing is written
+  if (key === IDLE_CHECK_KEY) { const bad = idleCheckError(value); if (bad) throw new Error(bad) } // nothing is written
   const f = botEnvPath(botsDir, name)
   let text = ''
   if (await Bun.file(f).exists()) {

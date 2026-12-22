@@ -9,8 +9,16 @@ export { MAX_PROMPT_BYTES_SAVED, WARN_PROMPT_BYTES } from './limits.ts'
 
 /** The name the built-in nightly memory pass goes by in the run list. A schedule file of this name is the owner's own. */
 export const DREAMING_NAME = 'built-in-dreaming'
+/** The name the built-in idle check goes by (idle-check.ts), and an agent's own switch for it in its .env. */
+export const IDLE_CHECK_NAME = 'built-in-idle-check'
+export const IDLE_CHECK_KEY = 'IDLE_CHECK'
+/** The message for a value that is refused, or null when it is fine. Blank is the default. */
+export const idleCheckError = (value: string): string | null =>
+  /^(on|off|)$/i.test(value.trim()) ? null : `${IDLE_CHECK_KEY} must be on or off (got "${value.trim()}")`
+/** A run with no schedule file: it brings its own prompt. */
+export const isBuiltIn = (name: string): boolean => name === DREAMING_NAME || name === IDLE_CHECK_NAME
 /** A schedule's name as it is shown on screen. Its file, id and commands keep the name itself. */
-export const scheduleLabel = (name: string): string => (name === DREAMING_NAME ? 'Nightly memory tidy-up' : name)
+export const scheduleLabel = (name: string): string => (name === DREAMING_NAME ? 'Nightly memory tidy-up' : name === IDLE_CHECK_NAME ? 'Idle check' : name)
 
 /** How a bot's due schedules reach it (SCHEDULE_DELIVERY). */
 export type Delivery = 'type' | 'tracked' | 'channel'

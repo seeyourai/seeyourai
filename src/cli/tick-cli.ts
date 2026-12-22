@@ -39,6 +39,12 @@ async function cmdTick(): Promise<void> {
         const { shortHostName } = await import('../lib/system/system-info.ts')
         return recordPlanMeter({ home: SEEYOURAI_HOME, computer: shortHostName })
       },
+      // The idle check starts no work on a plan that is nearly used up, as the work queue does not.
+      planUsed: async () => {
+        const { chosenWeekUsed } = await import('../ai-setup/index.ts')
+        const { findHarnessBin } = await import('../harness/index.ts')
+        return chosenWeekUsed({ home: SEEYOURAI_HOME, env: process.env, claude: () => findHarnessBin('claude', process.env.PATH), now: Date.now })
+      },
       // An update asked agents to restart onto the new code when idle (session/restart-after-update.ts).
       restart: async ctx => {
         const { restartService, freshly } = await import('../session/control.ts')
