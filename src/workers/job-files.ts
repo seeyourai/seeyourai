@@ -31,7 +31,9 @@ import { isLookup, lookupAgentOf, lookupLog, lookupRefusal, runLookup, type Brai
 import { computerTrustedFor, jobTrustedComputer, onOutsideInput } from './trusted-computers.ts'
 import { answerHoldsSecret, asksForSecret, SECRET_NOT_SENT, SecretTextError } from './secret-ask.ts'
 import { cloneMail, cloneMailRefusal, endsWithQuestion, MAIL_ONLY_CLONES, openQuestions, parseToolCall, proposalMail, questionMail, settledBy, TOOL_LIMITS, UNANSWERED_NOTE, type ToolResult } from './job-tools.ts'
-import { secretKinds } from '../lib/core/mask-secrets.ts'
+import { maskSecrets, secretKinds } from '../lib/core/mask-secrets.ts'
+import { maskTerminal } from './terminal-feed.ts'
+import { carriedVerdict, strictestCarried } from './job-verdict.ts'
 import { brainHead, CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, saveChange, teachExpired } from '../brain/brain-changes.ts'
 import { dropChange, quarantineChange } from '../brain/quarantine.ts'
 import { inQuietHours, LAND_UNKNOWN, noticeKind, noticeText, summaryText } from './job-notice.ts'
@@ -184,7 +186,7 @@ export interface JobService {
    * The worker's end. A job ended only by a lost connection (`job.lost`) takes it once more, late, from the same enrollment with the
    * same key within LATE_DELIVERY_MS (`enrollment`: the caller's token hash; without it nothing late is taken). So do putBundle and putFile.
    */
-  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; resultCut?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; claudeAccount?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown }, enrollment?: string): Promise<Step>
+  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; resultCut?: unknown; rawVerdict?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; claudeAccount?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown }, enrollment?: string): Promise<Step>
   /**
    * The worker refused the job's setup step and the router found it another computer: the job is queued there, once (job-store.ts movable).
    * Only with the job's own key. Returns the moved job, or the reason it was not moved (the caller then ends it as the worker said).
@@ -557,7 +559,8 @@ export function createJobService(o: JobServiceOpts): JobService {
     return { ...job, events: job.events + 1, eventBytes: job.eventBytes + n }
   }
 
-  const oneLine = (s: string, max = 600) => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > max ? `${t.slice(0, max)}…` : t }
+  // Masked whole, then cut: these lines are stored and shown.
+  const oneLine = (s: string, max = 600) => { const t = maskSecrets(s).replace(/\s+/g, ' ').trim(); return t.length > max ? `${t.slice(0, max)}…` : t }
 
   /** An answer by mail to the job's plus-address becomes the answer to its oldest open question. Inside serial. */
   const pullMail = async (job: Job): Promise<Job> => {
@@ -896,7 +899,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (call.tool === 'ask') {
         const alarm = asksForSecret(call.question)
         const qid = `q${(job.questions?.length ?? 0) + 1}`
-        const q = { id: qid, text: call.question, askedAt: now(), ...(alarm ? { alarm: true as const } : {}) }
+        const q = { id: qid, text: maskSecrets(call.question), askedAt: now(), ...(alarm ? { alarm: true as const } : {}) }
         job = { ...job, questions: [...(job.questions ?? []), q] }
         const text = alarm
           ? `ALARM: job ${job.id} asked for something that looks like a secret (a password, token, key or login). It was NOT sent to the agent and is not answered by itself; only the owner can answer it. Question ${qid}: ${oneLine(call.question, 300)}`
@@ -942,7 +945,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       }
       if (call.tool === 'note' || call.tool === 'link') {
         if (call.tool === 'note' && secretKinds(call.text).length) return refuse('the note looks like it holds a secret; it was not written to the card', 422)
-        job = await addEvent(job, call.tool === 'note' ? { type: 'note', text: call.text, ...(call.choices?.length ? { choices: call.choices } : {}) } : { type: 'link', url: call.url, ...(call.label ? { label: call.label } : {}) })
+        if (call.tool === 'link' && maskSecrets(call.url) !== call.url) return refuse('the link looks like it holds a secret; it was not written to the card', 422)
+        job = await addEvent(job, call.tool === 'note' ? { type: 'note', text: maskSecrets(call.text), ...(call.choices?.length ? { choices: call.choices.map(c => maskSecrets(c)) } : {}) } : { type: 'link', url: call.url, ...(call.label ? { label: maskSecrets(call.label) } : {}) })
         await save(job)
         wake()
         await toCard(job)
@@ -953,16 +957,18 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (job.land?.state === 'running') return refuse('your change is landing: wait for it with land {"wait":true}, then call done', 409)
       // A summary that ends on a question, with ask never called: nobody could answer it. Say so where the result is read.
       const lost = !call.blocked && !(job.questions?.length) && endsWithQuestion(call.summary)
-      const result = lost ? `${UNANSWERED_NOTE}\n${call.summary}` : call.summary
+      const summary = maskTerminal(call.summary, { head: TOOL_LIMITS.summaryBytes }).text
+      const result = lost ? `${UNANSWERED_NOTE}\n${summary}` : summary
+      const rawVerdict = carriedVerdict(call.summary, summary)
       // A job a worker (or this computer's runner) runs is ended by that runner's finish, after it has sent the commits: record the call, end nothing.
       if (!job.instance && dialsOf(job).lifetime !== 'open') {
-        const held: Job = { ...job, turnDone: true, doneCall: { summary: result, ...(call.blocked ? { blocked: true as const } : {}), ...(lost ? { lost: true as const } : {}), at: now() } }
+        const held: Job = { ...job, turnDone: true, doneCall: { summary: result, ...(call.blocked ? { blocked: true as const } : {}), ...(lost ? { lost: true as const } : {}), ...(rawVerdict ? { rawVerdict } : {}), at: now() } }
         await save(held)
         wake()
         await toCard(held)
         return { ok: true, ended: true, outcome: call.blocked ? 'blocked' : 'done' }
       }
-      const step = finish(job, worker, { status: 'done', result, exitCode: 0, ...(call.blocked ? { blocked: true } : {}) }, now())
+      const step = finish(job, worker, { status: 'done', result, rawVerdict, exitCode: 0, ...(call.blocked ? { blocked: true } : {}) }, now())
       if (!step.ok) return refuse(step.error, step.status)
       // Its worker's end report may still add the model's final words, once, with this key.
       const tail = job.jobKeyHash ? { tailKeyHash: job.jobKeyHash } : {}
@@ -1386,11 +1392,14 @@ export function createJobService(o: JobServiceOpts): JobService {
       // A job that ended itself with the done tool has only its summary as the result; the model's final words after it
       // arrive here, from the worker's stream. Keep them too (up to the cap), once.
       // Only with the job's own key, from the enrollment that claimed it, once, within LATE_DELIVERY_MS; never after a lost connection.
-      const tail = typeof body.result === 'string' ? body.result.trim() : ''
-      if (isFinal(job.status) && job.status === 'done' && body.status === 'done' && tail && !(job.result ?? '').includes(tail) && await tailOk(job, jobKey, enrollment)) {
+      const tail = typeof body.result === 'string' ? maskTerminal(body.result, { head: MAX_RESULT_BYTES }).text.trim() : ''
+      const rawVerdict = tail ? strictestCarried(job.rawVerdict, body.rawVerdict, carriedVerdict(body.result as string, tail)) : job.rawVerdict
+      // Words already there are not added twice, but what they said before masking still counts.
+      const news = !!tail && !(job.result ?? '').includes(tail)
+      if (isFinal(job.status) && job.status === 'done' && body.status === 'done' && (news || rawVerdict !== job.rawVerdict) && await tailOk(job, jobKey, enrollment)) {
         const { tailKeyHash: _t, ...rest } = job
-        const all = `${job.result ? `${job.result}\n\n` : ''}${tail}`
-        const merged: Job = { ...rest, result: all.slice(0, MAX_RESULT_BYTES), ...(body.resultCut === true || all.length > MAX_RESULT_BYTES ? { resultCut: true } : {}) }
+        const all = news ? `${job.result ? `${job.result}\n\n` : ''}${tail}` : job.result ?? ''
+        const merged: Job = { ...rest, result: all.slice(0, MAX_RESULT_BYTES), ...(rawVerdict ? { rawVerdict } : {}), ...(body.resultCut === true || all.length > MAX_RESULT_BYTES ? { resultCut: true } : {}) }
         await save(merged)
         return { ok: true, job: merged }
       }

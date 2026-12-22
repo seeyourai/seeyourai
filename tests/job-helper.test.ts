@@ -211,6 +211,22 @@ describe('a reviewer for the job\'s own commits', () => {
     }
   })
 
+  test('a verdict that masking took out, in the done summary or in the words after it, still counts', async () => {
+    const t = await copiesWorld()
+    await t.commit('second')
+    const hidden = ['it sends Authorization:', 'VERDICT: FIX FIRST'].join('\n')
+    for (const [summary, after] of [[`VERDICT: SHIP\n${hidden}`, 'Some more words.'], ['VERDICT: SHIP', hidden]] as const) {
+      const j = await t.start()
+      await t.pack(j)
+      const id = (await t.tool(j, ASK) as unknown as { job: string }).job
+      const h = await t.claim()
+      await t.tool(h, { tool: 'done', summary })
+      await t.finish(h, after)
+      expect(helperVerdict(await t.job(id))).toBe('fix')
+      await t.finish(j, 'over')
+    }
+  })
+
   test('one level: a helper starts no helper', async () => {
     const t = await copiesWorld()
     await t.commit('second')

@@ -1320,3 +1320,25 @@ describe('a new bundled skill or agent (fails closed on anything else)', () => {
     } finally { await rm(dir, { recursive: true, force: true }) }
   })
 })
+
+describe('what a job says through its tools is stored masked', () => {
+  // Made up, and put together here.
+  const body = 'Qz7'.repeat(12)
+  const token = ['gh', 'p_', body].join('')
+  const clean = (s: string) => { expect(s).not.toContain(token.slice(0, 10)); expect(s).not.toContain(body.slice(0, 8)) }
+  const across = (at: number) => `${'x '.repeat(at).slice(0, at - 11)} ${token} and more words`
+
+  test('a question, a note, a link, the mail line and the summary', async () => {
+    const t = await setup()
+    const j = await t.start()
+    await t.tool(j, { tool: 'ask', question: `Is this right? ${across(600)}` })
+    await t.tool(j, { tool: 'note', text: `cloned https://demo:${body}@example.com/repo` })
+    expect(await t.tool(j, { tool: 'link', url: `https://example.com/?token=${token}` })).toMatchObject({ ok: false, status: 422 })
+    await t.jobs.answer(j.id, { question: 'q1', text: 'yes', by: 'dashboard' })
+    await t.tool(j, { tool: 'done', summary: across(1500) })
+    await t.jobs.finish(j.id, LOCAL_WORKER, j.key, { status: 'done', result: `last words ${token}`, exitCode: 0 })
+    const job = (await t.jobs.get(j.id))!
+    expect(job.status).toBe('done')
+    clean(JSON.stringify([job, await t.jobs.events(j.id, 0, 0), await t.cardText(), await t.inbox('helperbot')]))
+  })
+})

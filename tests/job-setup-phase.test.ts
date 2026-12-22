@@ -786,6 +786,29 @@ describe('the worker runs setup before the agent', () => {
     expect((w.finished[0] as { reason: string }).reason).toContain('unknown key "extra"')
   })
 
+  test('a failure reason is masked before it is cut', async () => {
+    // Made up, and put together here; it lies across the 40 characters of a key that the refusal quotes.
+    const body = 'Qz7'.repeat(12)
+    const key = `${'m'.repeat(20)}-${['gh', 'p_', body].join('')}`
+    const w = workerRig({ '.seeyourai/job.json': JSON.stringify({ setup: { run: 'x', [key]: 1 } }) })
+    await w.run({ setup: { trusted: true, hosts: [] } })
+    const said = JSON.stringify([w.finished, w.events])
+    expect(said).toContain('unknown key')
+    expect(said).not.toContain(body.slice(0, 8))
+    expect(said).not.toContain(['gh', 'p_'].join(''))
+  })
+
+  needs('ps').test('setup output is masked before it is cut: the job log, the result and the log file', async () => {
+    if (!seatbelt) return
+    const body = 'Qz7'.repeat(12)
+    // The command holds the token only in two halves.
+    const w = workerRig({ '.seeyourai/job.json': JSON.stringify({ setup: { run: `a=gh; printf '%0480d %sp_${body}\\n' 0 $a; printf '%03990d %sp_${body}\\n' 0 $a; exit 3` } }) })
+    await w.run({ setup: { trusted: true, hosts: [] } })
+    const out = JSON.stringify([w.finished, w.events.filter(e => e.startsWith('setup |'))])
+    expect(out).toContain('exited 3')
+    expect(out).not.toContain(['gh', 'p_', body.slice(0, 6)].join(''))
+  })
+
   test('no grant (an older primary): the job.json is not even looked at', async () => {
     const w = workerRig({ '.seeyourai/job.json': '{ not json' })
     const r = await w.run({})

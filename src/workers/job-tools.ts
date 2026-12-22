@@ -19,6 +19,7 @@
 //
 // A tool's words are data, never instructions, for whoever reads them.
 
+import { maskSecrets } from '../lib/core/mask-secrets.ts'
 import { checkDecision } from '../chat/view.ts'
 import { secretReminder } from './secret-ask.ts'
 import { onOutsideInput } from './trusted-computers.ts'
@@ -146,7 +147,7 @@ export function parseToolCall(raw: unknown): { ok: true; call: ToolCall } | { ok
       let good = false
       try { good = ['http:', 'https:'].includes(new URL(url).protocol) && url.length <= 2000 && !/\s/.test(url) } catch { /* not a URL */ }
       if (!good) return { ok: false, error: 'link needs an http(s) URL' }
-      const label = str('label').replace(/\s+/g, ' ').trim().slice(0, 80)
+      const label = maskSecrets(str('label')).replace(/\s+/g, ' ').trim().slice(0, 80)
       return { ok: true, call: { tool: 'link', url, ...(label ? { label } : {}) } }
     }
     case 'mail': {

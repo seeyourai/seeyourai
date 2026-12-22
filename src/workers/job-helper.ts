@@ -4,6 +4,7 @@
 // Everything here is decided on the primary, from its own records. The job says only what the reviewer should look at.
 // Starting it is workers/job-helper-start.ts; keeping it is workers/job-files.ts.
 
+import { verdictOf, withCarried, type Verdict } from './job-verdict.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { cleanMailText, quoted } from './job-tools.ts'
 import { isFinal, MAX_RESULT_BYTES, MAX_TIMEOUT_S, type Job } from './job-store.ts'
@@ -89,41 +90,12 @@ export function helperPrompt(parent: Pick<Job, 'id'>, pack: { commit: string; ba
   ].join('\n')
 }
 
-export type Verdict = 'ship' | 'fix' | 'owner'
-
-const VERDICT_LINE = /^(?:#{1,6}[ \t]+)?[*_`]*VERDICT[*_`]*:[*_`]*[ \t]*[*_`]*(SHIP|FIX FIRST|OWNER DECIDES)[*_`]*$/i
-/** A line that begins with the word, whatever stands before it (marks, a list sign or number, a table bar, a tag, unseen characters). */
-const startsVerdict = (line: string): boolean => /^[^\p{L}]*verdict/iu.test(line.normalize('NFKC').replace(/<[^<>]*>/g, '').replace(/\p{Cf}/gu, ''))
-/** "Final verdict: FIX FIRST", "My verdict is owner decides": up to three words before it, and not a SHIP. It may not be passed over beside a SHIP line. */
-const saysNoShip = (line: string): boolean => /^[^\p{L}]*(?:[\p{L}'’]+[^\p{L}]+){1,3}verdict\b[^\p{L}]*(?:is\b[^\p{L}]*)?(?:fix first|owner decides)\b/iu.test(line.normalize('NFKC').replace(/<[^<>]*>/g, '').replace(/\p{Cf}/gu, ''))
-
-/**
- * The verdict in a reviewer's final words. It is a whole line, `VERDICT: ...`, with nothing but marks like ** around it. When there
- * are several the strictest stands. Any other line that starts with the word makes it NO verdict: what it meant to say is not
- * guessed. A blockquote line is somebody else's words and is passed over, and a SHIP in a code block does not count. null = none.
- */
-export function verdictOf(result: string | undefined): Verdict | null {
-  const found = new Set<Verdict>()
-  let fence = ''
-  for (const raw of (result ?? '').split(/\r\n|[\r\n\v\f\u2028\u2029\u0085]/)) {
-    if (/^\s*(?:(?:[-+*]|\d+[.)])\s+)*>/.test(raw)) continue
-    const f = /^\s*(`{3,}|~{3,})(.*)$/.exec(raw)
-    if (f && !fence) fence = f[1]!
-    else if (f && f[1]![0] === fence[0] && f[1]!.length >= fence.length && !f[2]!.trim()) fence = ''
-    if (saysNoShip(raw)) return null
-    if (!startsVerdict(raw)) continue
-    const m = VERDICT_LINE.exec(raw.trim())
-    if (!m) return null
-    const v = ({ 'SHIP': 'ship', 'FIX FIRST': 'fix', 'OWNER DECIDES': 'owner' } as const)[m[1]!.toUpperCase() as 'SHIP']
-    if (v !== 'ship' || !(fence || /^(?: {4}| {0,3}\t)/.test(raw))) found.add(v)
-  }
-  return found.has('owner') ? 'owner' : found.has('fix') ? 'fix' : found.has('ship') ? 'ship' : null
-}
+export { verdictOf, type Verdict }
 
 export const VERDICT_WORDS: Record<Verdict, string> = { ship: 'SHIP', fix: 'FIX FIRST', owner: 'OWNER DECIDES' }
 
 /** The verdict that counts: only from a helper that ended done, never one that was blocked, failed or was stopped, or whose words were cut at the limit (what was cut may be the verdict). */
-export const helperVerdict = (h: Job): Verdict | null => (h.status === 'done' && h.outcome !== 'blocked' && !h.resultCut && (h.result ?? '').length < MAX_RESULT_BYTES ? verdictOf(h.result) : null)
+export const helperVerdict = (h: Job): Verdict | null => (h.status === 'done' && h.outcome !== 'blocked' && !h.resultCut && (h.result ?? '').length < MAX_RESULT_BYTES ? withCarried(verdictOf(h.result), h.rawVerdict) : null)
 
 /** A finished helper's words as the job that started it reads them: a first line of ours, then its text quoted as data. */
 export function helperResultText(h: Job): string {

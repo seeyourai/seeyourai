@@ -82,7 +82,7 @@ export function plainTerminalText(s: string): string {
     .replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]?/g, '')
     // eslint-disable-next-line no-control-regex
     .replace(/\x1b[ -/]*[0-~]?/g, '')
-    .replace(/\r+\n/g, '\n')
+    .replace(/(?<!\r)\r+\n/g, '\n')
     .split('\n').map(l => (l.includes('\r') ? l.split('\r').filter(Boolean).at(-1) ?? '' : l)).join('\n')
     // eslint-disable-next-line no-control-regex
     .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, '')

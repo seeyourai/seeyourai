@@ -3,12 +3,13 @@
 // `progress` (they go on the card, joined and rate-limited); tool calls become `tool` (shown
 // in the stream, never on the card); the final `result` record is the job's answer.
 
+import { maskSecrets } from '../lib/core/mask-secrets.ts'
 import type { JobEvent } from './job-store.ts'
 import { toolLine } from './job-terminal-view.ts'
 import { usageOf, type JobTokens } from './job-runner.ts'
 
 export type StreamLine =
-  | { kind: 'events'; events: JobEvent[] }
+  | { kind: 'events'; events: JobEvent[]; /** The text as it came, when it is only a piece of what the model says: a secret may lie across two, so whoever shows it joins them first. */ piece?: string; /** The step a piece is from. */ step?: unknown }
   | { kind: 'result'; ok: boolean; text: string; events: JobEvent[]; costUsd?: number; tokens?: JobTokens; limit?: 'budget' | 'turns' }
   | { kind: 'none' }
 
@@ -24,7 +25,8 @@ export function linksIn(text: string): JobEvent[] {
   const out: JobEvent[] = []
   for (const m of text.matchAll(/https?:\/\/[^\s<>()"'`\]]+/g)) {
     const url = m[0].replace(/[.,;:!?]+$/, '')
-    if (!out.some(e => e.type === 'link' && e.url === url)) out.push({ type: 'link', url })
+    // An address that holds a secret is no link.
+    if (maskSecrets(url) === url && !out.some(e => e.type === 'link' && e.url === url)) out.push({ type: 'link', url })
     if (out.length >= 3) break
   }
   return out
@@ -61,8 +63,9 @@ export function parseStreamLine(line: string, before: BeforeCut = {}): StreamLin
   }
   if (o.event === 'step_update') {
     const s = o.step_update as Record<string, unknown> | undefined
-    if (s && typeof s === 'object' && s.step_type === 'agent_response' && typeof s.text_delta === 'string' && s.text_delta.trim()) {
-      return { kind: 'events', events: [{ type: 'progress', text: say(s.text_delta) }] }
+    if (s && typeof s === 'object' && s.step_type === 'agent_response' && typeof s.text_delta === 'string' && s.text_delta) {
+      // A piece that is only space matters too: it may be the line's end.
+      return { kind: 'events', events: s.text_delta.trim() ? [{ type: 'progress', text: say(s.text_delta) }] : [], piece: s.text_delta, step: s.step_index }
     }
     return { kind: 'none' }
   }

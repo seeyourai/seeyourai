@@ -2,6 +2,8 @@
 // Pure, no file system: the dashboard draws from it too, so the list of types shown as themselves is the same on both sides.
 
 /** The folder a job puts its files in, inside its working folder. Its `.gitignore` of `*` keeps it out of the job's commits. */
+import { maskSecrets } from '../lib/core/mask-secrets.ts'
+
 export const OUTPUT_DIR_NAME = '.seeyourai-files'
 
 /**
@@ -84,7 +86,7 @@ export function cleanLeftOut(v: unknown): OutputLeftOut[] | undefined {
     const r = x as { name?: unknown; why?: unknown } | null
     if (!r || typeof r.name !== 'string' || typeof r.why !== 'string') continue
     const name = r.name.replace(/[^\x21-\x7e]/g, '?').slice(0, 100)
-    const why = r.why.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200)
+    const why = maskSecrets(r.why.slice(0, 4_000)).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200)
     if (name && why) out.push({ name, why })
   }
   return out.length ? out : undefined

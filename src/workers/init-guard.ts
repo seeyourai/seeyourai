@@ -327,10 +327,10 @@ export function sandboxExceptionRefusal(state: 'unsupported' | 'missing' | 'stal
 }
 
 /** What a first event that is not the start-up report was: its type/subtype and a short error text when it has one. */
-export function describeFirstEvent(o: Record<string, unknown>): string {
+export function describeFirstEvent(o: Record<string, unknown>, mask: (text: string) => string = t => t): string {
   const kind = [o.type, o.subtype].filter((x): x is string => typeof x === 'string').map(x => x.slice(0, 40)).join('/') || 'unknown'
   const text = typeof o.result === 'string' ? o.result : typeof o.error === 'string' ? o.error : typeof (o.error as { message?: unknown } | undefined)?.message === 'string' ? (o.error as { message: string }).message : ''
-  const line = text.replace(/\r/g, '').split('\n').map(l => l.trim()).find(Boolean) ?? ''
+  const line = mask(text).replace(/\r/g, '').split('\n').map(l => l.trim()).find(Boolean) ?? ''
   const err = o.is_error === true || o.type === 'error' ? ' error' : ''
   return `the first event was ${kind}${err}${line ? `: ${line.length > 200 ? `${line.slice(0, 199)}…` : line}` : ''}, not the start-up report`
 }

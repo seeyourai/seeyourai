@@ -19,6 +19,7 @@ import { execCapture, execGroup } from '../lib/core/proc.ts'
 import { runSandboxed, sandboxKind } from './job-sandbox.ts'
 import { OWN_COMMONDIR } from './job-command.ts'
 import { cleanText, JOB_ID_RE } from './job-store.ts'
+import { maskSecrets } from '../lib/core/mask-secrets.ts'
 import { redactSecrets } from '../lib/core/redact-secrets.ts'
 import { parseNumstat, type DiffStat } from './diff-stat.ts'
 
@@ -77,7 +78,7 @@ export function sandboxedGit(o: { jobDir: string; outDir: string; readDeny: stri
   }
 }
 
-const lastLine = (s: string) => s.split('\n').map(l => l.trim()).filter(Boolean).slice(-2).join(' / ').slice(0, 300)
+const lastLine = (s: string) => maskSecrets(s).split('\n').map(l => l.trim()).filter(Boolean).slice(-2).join(' / ').slice(0, 300)
 
 // ---------------------------------------------------------------- what a bundle may hold
 
@@ -381,7 +382,8 @@ export async function applyStart(o: { jobDir: string; parent: string; commit: st
 /** Why a repo job's commits did not come back, in one plain sentence, or null when nothing was lost. */
 export function bundleLostWhy(made: MadeBundle, sent: { ok: true } | { ok: false; error: string } | null, secrets: string[] = [], kept?: KeptCheckout | null): string | null {
   const w = bundleLostRaw(made, sent)
-  return w ? redactSecrets(cleanText(`${w}. ${keptWords(kept)}${gitWarning(made, kept)}`, 500), secrets) : null
+  // Masked whole, then cut.
+  return w ? cleanText(redactSecrets(maskSecrets(`${w}. ${keptWords(kept)}${gitWarning(made, kept)}`), secrets), 500) : null
 }
 function bundleLostRaw(made: MadeBundle, sent: { ok: true } | { ok: false; error: string } | null): string | null {
   if (made.kind === 'failed') return `the worker could not pack the commits: ${made.why}`
