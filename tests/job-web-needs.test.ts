@@ -360,7 +360,7 @@ describe('browser sandbox preflight', () => {
     }
     const why = 'could not launch the reported browser inside the job sandbox: Permission denied'
     await runJob({ id: 'j-browser01', jobKey: 'fake', prompt: 'x', timeoutSec: 30, needs: ['browser'], trustedComputer: true }, link, {
-      home, userHome: home, env: {}, botDirs: [], bins: { claude: '/opt/claude' }, tailnet: {} as never,
+      home, userHome: home, env: {}, platform: 'linux', jobSandbox: async () => ({ ok: true }), botDirs: [], bins: { claude: '/opt/claude' }, tailnet: {} as never,
       setupBeat: () => () => {},
       onState: event => steps.push(event.state),
       findBrowser: async () => browser,
@@ -372,6 +372,18 @@ describe('browser sandbox preflight', () => {
     }, () => {})
     expect(steps).toEqual(['finished', 'cleaned'])
     expect(finished).toEqual([{ status: 'failed', exitCode: null, reason: `Browser preflight failed: ${why}`, result: `Browser preflight failed: ${why}. The agent did not start.` }])
+  })
+
+  test('on a Mac nothing is launched in the agent\'s sandbox, where no browser starts: without a repo check the job says so', async () => {
+    const home = await temp('no-check')
+    const finished: Parameters<JobLink['finish']>[0][] = []
+    let tried = false
+    await runJob({ id: 'j-browser03', jobKey: 'fake', prompt: 'x', timeoutSec: 30, needs: ['browser'], trustedComputer: true }, { report: async () => ({ cancel: false }), finish: async result => { finished.push(result) } }, {
+      home, userHome: home, env: {}, platform: 'darwin', botDirs: [], bins: { claude: '/opt/claude' }, tailnet: {} as never,
+      setupBeat: () => () => {}, findBrowser: async () => browser, browserPreflight: async () => { tried = true; return null },
+    }, () => {})
+    expect(tried).toBe(false)
+    expect(finished[0]!.reason).toContain('only through the repo\'s check')
   })
 
   test('on Linux the browser check starts Claude Code with the same sandbox program as the job itself', async () => {

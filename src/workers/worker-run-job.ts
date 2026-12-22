@@ -720,7 +720,15 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     const outputs = job.files === true && !persistent && !!link.sendFile
     if (outputs) await makeOutputDir(dir)
     // Only a trusted computer's browser job got anything widened, so only it is checked; elsewhere the job runs as before.
-    if (browser && job.trustedComputer === true) {
+    // On a Mac no browser can start in Claude Code's own sandbox (Chromium must register a system service, and no setting allows that): the
+    // repo's check starts it, in the check's sandbox. So there is nothing to try here, and without a check there is no browser to give.
+    if (browser && job.trustedComputer === true && os === 'darwin') {
+      if (!repoCheck) {
+        await failBrowser(`on a Mac a job uses a browser only through the repo's check, and ${JOB_JSON_PATH} names none this job may run`)
+        return 'ok'
+      }
+      setup.step(`Headless browser for the repo's check: ${browser.executable}`)
+    } else if (browser && job.trustedComputer === true) {
       await writeFileAtomic(settingsFile, JSON.stringify(settings, null, 2), { mode: 0o600 })
       let probeDir: string | undefined
       let why: string | null
@@ -752,7 +760,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     }
     // The key: a file in the run folder (the job's sandbox may not read it), named by the key helper, gone with the job.
     if (sdk) await writeFileAtomic(keyFile, `${secret}\n`, { mode: 0o600 })
-    if (!browser || sdk) await writeFileAtomic(settingsFile, JSON.stringify(sdk ? withKeyHelper(settings, keyFile, workspaceId) : settings, null, 2), { mode: 0o600 })
+    await writeFileAtomic(settingsFile, JSON.stringify(sdk ? withKeyHelper(settings, keyFile, workspaceId) : settings, null, 2), { mode: 0o600 })
     if (harness === 'ollama') await mkdir(ollamaConfigDir, { recursive: true, mode: 0o700 })
 
     // A Grok job gets its own Grok home (sign-in copy + its sandbox profile with the private places denied), gone with the job.
