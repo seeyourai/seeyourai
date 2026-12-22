@@ -15,7 +15,7 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 import { localOnlyPaths, localPathLine } from './local-paths.ts'
-import { callerInstance, countFlag, type Instance, INSTANCE_TOOL_LABEL, type InstanceCallerDeps, parseContextFrom, TASK_MAX } from '../workers/index.ts'
+import { callerInstance, countFlag, type Instance, INSTANCE_TOOL_LABEL, type InstanceCallerDeps, loadLocalJobs, parseContextFrom, TASK_MAX } from '../workers/index.ts'
 import { cloneTitle } from '../workers/view.ts'
 import { RECENT_CHAT } from '../link/package-names.ts'
 import { loadRecentChat, type ContextSpec } from './recent-chat-read.ts'
@@ -27,6 +27,8 @@ import { thisBot } from '../agents/index.ts'
 import { normalizeKind, WORK_KINDS } from '../lib/bot/work-kind.ts'
 import { limitWords } from './clone-limit-words.ts'
 import type { CloneActivity } from './clone-activity.ts'
+
+const KEPT_OUT = 'This computer is kept for jobs that name it, so the clone was not started here: run it with --here to start it here anyway.'
 
 export interface InstanceCliDeps {
   home: string
@@ -44,7 +46,7 @@ export interface InstanceCliDeps {
   /** The same, as the agent itself starting a copy of ITSELF (no sign-in: the dashboard checks it is that agent calling from this computer). */
   startRemoteAsAgent?: (body: { agent: string; task: string; title?: string; on: string; repo?: string; ref?: string; tool?: string; kind?: string; bot: string; context?: ContextSpec }) => Promise<{ ok: true; instance: Instance } | { ok: false; error: string }>
   /** Where a copy would go when --on is left out: the router's pick, or null when it could not say (then it starts here, as before). */
-  place?: () => Promise<{ computer: string; local: boolean; line: string } | null>
+  place?: () => Promise<{ computer: string; local: boolean; line: string } | { refused: string } | null>
   /** End one that runs on a worker, as the owner signed in at the terminal (through the dashboard service, which holds its job). */
   endRemoteAsOwner?: (id: string) => Promise<{ ok: true } | { ok: false; error: string }>
   now?: () => number
@@ -139,11 +141,20 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     // A clone that is to read a file that exists only here stays here (the router would otherwise put it on a worker).
     const here = on === undefined && !wantsRepo && !forcedHere ? localOnlyPaths(`${task}\n${contextText}`, d.homeDir ?? homedir(), d.exists) : []
     if (wantsRepo && (p.v['fork-session'] || p.v.tier || (p.v.tool && p.v.tool !== 'claude'))) { out('--repo is for an instance on a worker (Claude Code): it takes neither --tier, --fork-session nor another --tool'); return 2 }
+    // These never ask the router, so they would start here. An agent may not do that on a computer the owner keeps for jobs that name it.
+    const unrouted = !!(p.v['fork-session'] || p.v.tier || (p.v.tool && !wantsRepo) || here.length)
+    if (d.env.BOT_NAME && on === undefined && !forcedHere && unrouted && (await loadLocalJobs(d.home)).autoRoute === false) { out(KEPT_OUT); return 1 }
     if (on === undefined && !forcedHere && here.length && !p.v['fork-session'] && !p.v.tier && !p.v.tool) out(`${localPathLine(here)}.`)
     if (on === undefined && !forcedHere && !here.length && !p.v['fork-session'] && !p.v.tier && (!p.v.tool || wantsRepo) && d.place) {
       const pl = await d.place().catch(() => null)
-      if (pl && !pl.local) { on = pl.computer; sent = `${pl.line}.` }
-      else if (pl?.local && pl.line) out(`${pl.line}.`)
+      const picked = pl && !('refused' in pl) ? pl : null
+      // No pick normally means "here". Not on a computer the owner keeps for jobs that name it: only --here does that.
+      if (!picked && (await loadLocalJobs(d.home)).autoRoute === false) {
+        out(`${pl && 'refused' in pl ? pl.refused : 'The dashboard service did not say where this clone can run'}. ${KEPT_OUT}`)
+        return 1
+      }
+      if (picked && !picked.local) { on = picked.computer; sent = `${picked.line}.` }
+      else if (picked?.line) out(`${picked.line}.`)
     }
     if (wantsRepo && on === undefined) { out('--repo needs a worker computer: no worker could take it. Name one with --on (seeyourai worker list).'); return 1 }
     if (on !== undefined) {

@@ -35,6 +35,8 @@ export interface Worker {
   createdAt: number
   /** How many jobs it runs at once, set by the owner; absent = Auto (DEFAULT_CAPACITY). */
   capacity?: WorkerCapacity
+  /** The owner keeps it out of automatic routing: only a job that names it runs there. Absent = it takes jobs nobody placed. */
+  autoRoute?: false
 }
 
 /** The most jobs one worker may run at once. */
@@ -140,7 +142,7 @@ export function sanitizeWorkers(raw: unknown): WorkerFile {
     const publicKey = parseWorkerPublicKey(x.publicKey)
     if (!publicKey) continue
     seen.add(x.name)
-    workers.push({ name: x.name, tokenHash: x.tokenHash, nodeId: x.nodeId, publicKey, createdAt: typeof x.createdAt === 'number' ? x.createdAt : 0, ...(x.capacity && typeof x.capacity === 'object' ? { capacity: sanitizeCapacity(x.capacity) } : {}) })
+    workers.push({ name: x.name, tokenHash: x.tokenHash, nodeId: x.nodeId, publicKey, createdAt: typeof x.createdAt === 'number' ? x.createdAt : 0, ...(x.capacity && typeof x.capacity === 'object' ? { capacity: sanitizeCapacity(x.capacity) } : {}), ...(x.autoRoute === false ? { autoRoute: false as const } : {}) })
   }
   const invites: WorkerInvite[] = []
   for (const i of Array.isArray(r.invites) ? r.invites : []) {
@@ -323,6 +325,16 @@ export async function setWorkerCapacity(authDirPath: string, name: string, patch
     if (!w) return { file: null, out: null }
     const next = sanitizeCapacity({ ...workerCapacity(w), ...patch })
     return { file: { ...f, workers: f.workers.map(x => x === w ? { ...w, capacity: next } : x) }, out: next }
+  })
+}
+
+/** May jobs nobody placed go to this worker? False when no such worker. It goes with the enrollment: a computer that joins again starts at yes. */
+export async function setWorkerAutoRoute(authDirPath: string, name: string, on: boolean): Promise<boolean> {
+  return change(authDirPath, async f => {
+    const w = f.workers.find(x => x.name === name)
+    if (!w) return { file: null, out: false }
+    const { autoRoute: _was, ...rest } = w
+    return { file: { ...f, workers: f.workers.map(x => x === w ? { ...rest, ...(on ? {} : { autoRoute: false as const }) } : x) }, out: true }
   })
 }
 

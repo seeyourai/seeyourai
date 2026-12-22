@@ -11,6 +11,7 @@ import { repoRefused } from './repo-access.ts'
 import { placedWords } from './run-record.ts'
 import { placeJob } from './job-placement.ts'
 import { configOf, type JobRouteOpts } from './job-route-kit.ts'
+import { stillRunsHere } from './job-start.ts'
 import { homeOf } from '../commands/route-kit.ts'
 import { trustedForSetup } from './setup-phase.ts'
 import { jobTrustedThere } from './trusted-computers.ts'
@@ -21,12 +22,12 @@ export const refusedSetup = (b: { status?: unknown; reason?: unknown; result?: u
   b.status === 'failed' && [b.reason, b.result].some(t => typeof t === 'string' && (t.includes(SETUP_REFUSAL) || t.includes(OLD_SETUP_REFUSAL)))
 
 /** What the job's first placement asked of a computer, to ask again. */
-const asBefore = (job: Job) => ({
+export const asBefore = (job: Job) => ({
   ...(job.harness ? { harness: job.harness } : {}), ...(job.needs?.length ? { needs: job.needs } : {}), ...(job.repo ? { repo: job.repo } : {}),
 })
 
 /** May this job's own setup command (`--setup`) run there too? As at its start (job-start.ts): without it the agent would start with no setup and no word of it. */
-const setupGoesToo = async (o: JobRouteOpts, job: Job, computer: string): Promise<boolean> =>
+export const setupGoesToo = async (o: JobRouteOpts, job: Job, computer: string): Promise<boolean> =>
   !job.setupRun || await jobTrustedThere(homeOf(o), { ...job, worker: computer }) || trustedForSetup(await loadTrustedRepos(homeOf(o)), job.repo ?? '')
 
 /**
@@ -58,7 +59,9 @@ export async function moveOnSetupRefusal(o: JobRouteOpts, id: string, worker: st
   const job = await o.jobs.get(id)
   if (!job || movable(job, worker)) return { moved: false }
   const from = worker === 'local' ? 'this computer' : worker
-  const p = await placeJob(o, { setup: true, exclude: [worker], ...asBefore(job) }, configOf(o), job.askedBy)
+  // To this computer only if whoever started the job could have run it here.
+  const here = await stillRunsHere(o, job.localOk) ? {} : { localRefused: 'cannot take a moved job' }
+  const p = await placeJob(o, { setup: true, exclude: [worker], ...here, ...asBefore(job) }, configOf(o), job.askedBy)
   if (!p.ok || (job.harness && p.harness !== job.harness)) {
     return { moved: false, reason: `${from}: ${SETUP_SKIP_WORDS}, and no other computer can run it (${p.ok ? `${p.computer} has no ${job.harness}` : p.error})` }
   }

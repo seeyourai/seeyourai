@@ -65,6 +65,22 @@ export async function workerLines(home: string, workers: ReadonlyArray<{ name: s
   return out
 }
 
+/** The worker's machine as its last report has it, or null when the report does not say enough. */
+const sampleOf = (info: WorkerInfo | null) => info && (typeof info.load1 === 'number' || typeof info.cpuBusy === 'number') && info.cpuCores > 0 && info.memory.totalBytes > 0
+  ? { totalMemBytes: info.memory.totalBytes, availableMemBytes: info.memoryAvailableBytes ?? info.memory.freeBytes, cores: info.cpuCores, load1: info.load1 ?? 0, ...(typeof info.cpuBusy === 'number' ? { cpuBusy: info.cpuBusy } : {}) }
+  : null
+const lowDisk = (info: WorkerInfo | null, c: WorkerCapacity): boolean => !!info?.disk && info.disk.freeBytes < c.minFreeDiskGb * 1024 ** 3
+
+/** Would this worker take one more job now, by its setting and its last report? In Auto with jobs running and nothing reported: no (it runs one at a time). */
+export function workerHasRoom(o: { busy: number; capacity: WorkerCapacity; info: WorkerInfo | null }): boolean {
+  const { busy, capacity: c, info } = o
+  if (busy >= c.cap) return false
+  if (!c.auto) return true
+  if (lowDisk(info, c)) return false
+  const m = sampleOf(info)
+  return busy === 0 || (!!m && autoRoom(m, c, { running: busy }).room > 0)
+}
+
 /**
  * Why a job queued on a connected worker has not started while that worker still has free job slots (null when every slot is
  * taken: then it truly waits behind the jobs there). In Auto the worker itself asks for another job only while its memory,
@@ -79,12 +95,11 @@ export function workerHoldWords(o: { worker: string; busy: number; capacity: Wor
   const slots = `${busy} of up to ${c.cap} running`
   if (!c.auto) return `${worker} has a free slot (${slots}) but has not asked for this job yet`
   const age = info ? `its report ${ago(o.now - info.collectedAt)}` : 'no report from it yet'
-  const disk = info?.disk ? info.disk.freeBytes : null
-  if (disk !== null && disk < c.minFreeDiskGb * 1024 ** 3) {
-    return `waiting for room on ${worker} (disk: ${(disk / 1024 ** 3).toFixed(1)} GB free, under the ${c.minFreeDiskGb} GB kept free; ${slots}; ${age})`
+  if (lowDisk(info, c)) {
+    return `waiting for room on ${worker} (disk: ${(info!.disk!.freeBytes / 1024 ** 3).toFixed(1)} GB free, under the ${c.minFreeDiskGb} GB kept free; ${slots}; ${age})`
   }
-  if (info && (typeof info.load1 === 'number' || typeof info.cpuBusy === 'number') && info.cpuCores > 0 && info.memory.totalBytes > 0) {
-    const m = { totalMemBytes: info.memory.totalBytes, availableMemBytes: info.memoryAvailableBytes ?? info.memory.freeBytes, cores: info.cpuCores, load1: info.load1 ?? 0, ...(typeof info.cpuBusy === 'number' ? { cpuBusy: info.cpuBusy } : {}) }
+  const m = sampleOf(info)
+  if (m) {
     const r = autoRoom(m, c, { running: busy, where: worker })
     if (r.why) return `${r.why.replace(/\)$/, '')}; ${slots}; ${age})`
   }

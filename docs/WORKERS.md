@@ -322,8 +322,31 @@ and it prints and records why. Every choice is optional and independent, and wha
 `seeyourai job status <id>` lists which of these you gave and which were defaulted. A job that is not given a
 computer and has to run on this one is the owner's to start; an agent's request then comes back with that reason.
 
+**Keep a computer out.** A computer you never want used for such jobs can be left out, so nobody has to name the others each time:
+
+```sh
+seeyourai worker auto-route demo-mac no           # only a job that names it (--on demo-mac) goes there
+seeyourai worker auto-route --this-computer no    # the same for this computer
+seeyourai worker auto-route demo-mac              # show it (anyone may)
+```
+
+It is the switch **Send jobs here automatically** on the computer's card on the Computers page, on by default. Only the owner
+changes it. The line `job run` prints, the Run now box and a refusal all name the computer that was passed over and why. It also
+holds for a job's reviewer and for a job moved off a computer that could not run it. Jobs already there stay. A worker revoked and
+enrolled again starts at yes.
+
+**A waiting job moves when another computer has room.** A job the router placed is not tied to that computer while it waits. About
+every 15 seconds the primary looks: when the job's computer has no room (every slot taken, no room in Auto, not connected, or it
+has not taken the job for a minute) and another one has, the job goes there. The job's page, `job status` and its log say it moved
+and why. One job goes to each computer at a time, the oldest first, and a job moves at most 3 times.
+
+- **Only before it starts.** A job can move from when it is made until a worker takes it. Moving and handing out are steps of the same one-at-a-time queue, so a job is moved or taken, never both. A job a worker has had, even one it gave back, does not move this way.
+- **Never** a job that named its computer (`--on`, or its card's `on:` label), a copy of an agent, a job's reviewer, or a job billed to an API key.
+- **The new computer is chosen as at the start,** with the same tier or model, tool, needs, repo and setup, and never one you keep out. A job waiting on a trusted computer goes only to a trusted one.
+- **To this computer** only if whoever started the job could have run it here (you, or your agents when this computer is trusted), the Terminal switch is still on, and it has room. A worker with room comes first. To keep waiting jobs off it, use the switch above. A waiting job of yours may still move here after the device you started it from is removed.
+
 An agent can also start a copy of itself on a worker: `seeyourai instance start --task "..." [--on demo-linux]`
-(left out, it routes the same way; `--here` keeps it on this computer). It may start a copy of itself only, never another agent's, and never from inside
+(left out, it routes the same way; `--here` keeps it on this computer; on a computer you keep out, a copy no other computer takes is not started without it, nor is an agent's copy with `--tier`, `--tool`, `--fork-session` or a local file path, while your own such start still runs here). It may start a copy of itself only, never another agent's, and never from inside
 a job or a copy; the per-agent limit on running copies still applies.
 
 **Steering.** Only the agent that started a job or copy, or the owner, may steer, answer or cancel it; anyone else
@@ -755,7 +778,7 @@ with no setting is in **Auto**:
   memory and load runs one job at a time.
 - A **cap** (1 to 10, default 10 in Auto) is the most it ever takes at once. Choosing a plain number
   instead of Auto runs exactly that many, whatever the machine is doing; 1 is one job at a time.
-- A job waits ("queued") only when every slot is taken or Auto finds no room. The router counts a worker
+- A job waits ("queued") only when every slot is taken or Auto finds no room, and [moves to another computer](#hand-it-a-job) that has room. The router counts a worker
   with a free slot as free, and picks the one with the most room first.
 - Live instances keep their own separate limit (three per worker) beside these jobs.
 

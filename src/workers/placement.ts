@@ -2,6 +2,7 @@
 // needs and a snapshot of the computers (this one, and each worker), and answers with one computer plus the
 // tool and model to run, or the plain reason none fits. The rules, in order:
 //   - a named tool or model must be there on that computer, and so must everything the job needs (workers/needs.ts);
+//   - a computer the owner keeps out of automatic routing (`worker auto-route`) is never picked, only named, and the pick says so;
 //   - a computer that could not read the job's repo lately is passed over, and the pick says so (workers/repo-access.ts);
 //   - a tier means a model per tool (modelForTier); it is a MINIMUM: the asked tier first, a more capable one only
 //     when no computer can run the asked one, so the cheapest that satisfies the request wins;
@@ -68,6 +69,8 @@ export interface PlacementCandidate {
   localModel?: boolean
   /** It could not read the job's repo in the last 24 hours. */
   noRepoAccess?: true
+  /** The owner keeps it out of automatic routing: only a job that names it runs there. */
+  notAuto?: true
 }
 
 /** What a job may need of a computer besides its tool (`job run --needs`). */
@@ -104,7 +107,7 @@ export interface PlanSkip {
 }
 
 export type Placement = (
-  | { ok: true; setupSkipped?: string[]; /** The needs the job named; the picked computer meets every one. */ needs?: readonly JobNeed[]; repoSkipped?: string[]; computer: string; local: boolean; harness: JobHarness; model: string | null; tier: Tier | null; runner?: 'agent-sdk'; reason: string
+  | { ok: true; setupSkipped?: string[]; /** Computers the owner keeps out of automatic routing, each with why it was passed over. */ autoSkipped?: string[]; /** The needs the job named; the picked computer meets every one. */ needs?: readonly JobNeed[]; repoSkipped?: string[]; computer: string; local: boolean; harness: JobHarness; model: string | null; tier: Tier | null; runner?: 'agent-sdk'; reason: string
       fallback?: { planName?: string; waiting: boolean }
       /** Workers passed over because they cannot run jobs, each "demo-linux is paused (self-check failed)"; only when this computer was picked. */
       skipped?: string[] }
@@ -154,6 +157,9 @@ export function pickPlacement(req: PlacementRequest, everyone: readonly Placemen
   return { ...p, error: `${p.error}; this computer ${req.localRefused}` }
 }
 
+/** Why a computer kept out of automatic routing was passed over, in words that follow its name. */
+export const NOT_AUTO_WORDS = 'the owner keeps it for jobs that name it (--on)'
+
 const nameOf = (c: PlacementCandidate) => c.local ? 'this computer' : c.computer
 
 /** No computer meets every need: which need nobody meets, and the computer that comes closest. */
@@ -168,32 +174,38 @@ function needsRefusal(needs: readonly JobNeed[], pool: readonly PlacementCandida
 
 function pickNeeding(req: PlacementRequest, all: readonly PlacementCandidate[], routes: Readonly<TierRoutes>, auto?: AutoPlacement): Placement {
   let candidates = req.exclude?.length ? all.filter(c => !req.exclude!.includes(c.computer)) : all
+  // One the owner keeps for jobs that name it is never picked, not even as a last resort.
+  const autoSkipped = candidates.filter(c => c.notAuto).map(c => `skipped ${nameOf(c)}: ${NOT_AUTO_WORDS}`)
+  if (autoSkipped.length) {
+    candidates = candidates.filter(c => !c.notAuto)
+    if (!candidates.length) return { ok: false, error: `Every computer that could take the job is kept for jobs that name it, so it was not started (${autoSkipped.join('; ')}). Name one with --on, or let one take such jobs again: seeyourai worker auto-route <name> yes` }
+  }
   // A computer that could not read the repo is passed over, and the pick (or the refusal) says so.
   const repoSkipped = candidates.filter(c => c.noRepoAccess).map(c => `skipped ${nameOf(c)}: it could not download this repo in the last 24 hours`)
   if (repoSkipped.length) {
     candidates = candidates.filter(c => !c.noRepoAccess)
-    if (!candidates.length) return { ok: false, error: `No computer can download this repo, so the job was not started (${repoSkipped.join('; ')}). Give one access and name it with --on, which tries it again` }
+    if (!candidates.length) return { ok: false, error: `No computer can download this repo, so the job was not started (${[...autoSkipped, ...repoSkipped].join('; ')}). Give one access and name it with --on, which tries it again` }
   }
   // What the job needs of the computer: one that lacks any of it is never a candidate, whatever else it has.
   const needs = req.needs ?? []
   if (needs.length) {
     const able = candidates.filter(c => !missingNeeds(c, needs).length)
-    if (!able.length) return { ok: false, error: `${needsRefusal(needs, candidates)}${repoSkipped.length ? ` (${repoSkipped.join('; ')})` : ''}` }
+    if (!able.length) return { ok: false, error: `${needsRefusal(needs, candidates)}${autoSkipped.length + repoSkipped.length ? ` (${[...autoSkipped, ...repoSkipped].join('; ')})` : ''}` }
     candidates = able
   }
   // A setup step runs only where the sandbox can run it. The computers left out are named, in the pick or in the refusal.
   const setupSkipped = req.setup ? candidates.filter(c => c.platform !== undefined && !setupRunsOn(c.platform)).map(c => `skipped ${nameOf(c)}: ${SETUP_SKIP_WORDS}`) : []
   if (setupSkipped.length) {
     candidates = candidates.filter(c => c.platform === undefined || setupRunsOn(c.platform))
-    if (!candidates.length) return { ok: false, error: `No computer can run this repo's setup step, so the job was not started (${setupSkipped.join('; ')}). Run it on a macOS or Linux worker, or without --setup` }
+    if (!candidates.length) return { ok: false, error: `No computer can run this repo's setup step, so the job was not started (${[...autoSkipped, ...setupSkipped].join('; ')}). Run it on a macOS or Linux worker, or without --setup` }
   }
   const p = pickAmong(req, candidates, routes, auto)
   // Only the computers that have what it needs were looked at: a refusal says so.
-  if (!p.ok && !p.invalid && needs.length) return { ...p, error: `${p.error} (only computers with ${needs.map(n => NEED_WORDS[n]).join(' and ')} were looked at: the job needs it)` }
-  const left = [...repoSkipped, ...setupSkipped]
+  if (!p.ok && !p.invalid && needs.length) return { ...p, error: `${p.error} (only computers with ${needs.map(n => NEED_WORDS[n]).join(' and ')} were looked at: the job needs it${autoSkipped.map(s => `; ${s}`).join('')})` }
+  const left = [...autoSkipped, ...repoSkipped, ...setupSkipped]
   if (!p.ok && !p.invalid && left.length) return { ...p, error: `${p.error} (${left.join('; ')})` }
   if (!p.ok) return p
-  return { ...p, ...(needs.length ? { needs } : {}), ...(setupSkipped.length ? { setupSkipped } : {}), ...(repoSkipped.length ? { repoSkipped } : {}) }
+  return { ...p, ...(needs.length ? { needs } : {}), ...(setupSkipped.length ? { setupSkipped } : {}), ...(repoSkipped.length ? { repoSkipped } : {}), ...(autoSkipped.length ? { autoSkipped } : {}) }
 }
 
 type RatedPlan = { plan: Plan; standing: PlanStanding }
@@ -445,7 +457,7 @@ export function placementLine(p: Extract<Placement, { ok: true }>, label: (c: st
 
 /** The line `job run` prints when nobody named a computer: "sent to demo-linux: it is the least busy, has Claude Code". */
 export function sentLine(p: Extract<Placement, { ok: true }>, label: (c: string) => string = computerLabel): string {
-  const left = [...(p.repoSkipped ?? []), ...(p.setupSkipped ?? [])]
+  const left = [...(p.autoSkipped ?? []), ...(p.repoSkipped ?? []), ...(p.setupSkipped ?? [])]
   return `sent to ${label(p.computer)}: ${p.reason}, has ${named(p.harness)}${p.needs?.length ? `; matched needs: ${p.needs.join(', ')}` : ''}${left.length ? ` (${left.join('; ')})` : ''}`
 }
 

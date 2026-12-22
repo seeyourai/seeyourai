@@ -141,6 +141,10 @@ export interface Job {
   tier?: string
   /** Moved once, after its first computer refused its setup step (workers/setup-platform.ts): from where, and when. Never moved a second time. */
   moved?: { from: string; at: number }
+  /** Moved while it waited, never taken by any worker, to a computer with a free slot (workers/job-queue-move.ts): from where, when, and how many times in all. */
+  requeued?: { from: string; at: number; times: number }
+  /** Whoever started it could have run it on this computer: by the owner's own right (`owner`), or because this computer is trusted (`trusted`). Absent = it could not, or nobody asked. Only a job nobody placed has it. */
+  localOk?: LocalOk
   /** Why it is on this computer, when the placement chose it (workers/placement.ts); absent when someone named the computer. */
   placed?: string
   /** The agent that started this job (who may steer, answer and cancel it, with the owner), apart from `agent`, the brain it carries (--bot). Absent with `startedByOwner`: the owner. Neither (a job from before this was kept): `agent`. */
@@ -297,6 +301,8 @@ export interface Job {
   clone?: JobClone
 }
 
+export type LocalOk = 'owner' | 'trusted'
+
 /** The commits a helper looks at: `commit` on top of `base`, in the bundle with this hash. */
 export interface HelperOf { commit: string; base: string; commits: number; sha256: string }
 
@@ -362,6 +368,7 @@ export function newJob(
     model?: string
     tier?: string
     placed?: string
+    localOk?: LocalOk
     asked?: string[]
     startedBy?: string
     startedByOwner?: boolean
@@ -407,6 +414,7 @@ export function newJob(
     ...(o.model ? { model: o.model } : {}),
     ...(o.tier ? { tier: o.tier } : {}),
     ...(o.placed ? { placed: o.placed.slice(0, 240) } : {}),
+    ...(o.localOk ? { localOk: o.localOk } : {}),
     ...(o.asked ? { asked: o.asked } : {}),
     ...(o.startedBy ? { startedBy: o.startedBy } : {}),
     ...(o.startedByOwner ? { startedByOwner: true as const } : {}),
@@ -446,10 +454,39 @@ export function movable(job: Job, worker: string): string | null {
   if (job.status !== 'claimed' && job.status !== 'running') return `the job is ${job.status}`
   if (job.cancelRequested) return 'it was cancelled'
   if (job.moved) return 'it was moved once already'
+  return pinned(job)
+}
+
+/** Why a job stays on the computer it is on, whatever its state; null when the router chose it and may choose again. */
+function pinned(job: Job): string | null {
   if (job.instance || job.clone) return 'an instance or a clone is not moved'
   if (!job.placed || job.asked?.some(a => a.startsWith('host'))) return 'a computer was named for it'
   return null
 }
+
+/** How many times a waiting job may move in all. */
+export const MAX_QUEUE_MOVES = 3
+
+/**
+ * May this job, still waiting on `from`, move to another computer's queue? null when yes. The safe part of a job's life is
+ * from its creation until claim() turns `queued` into `claimed`: until then no worker was given it, its key or its package.
+ * A job that went back to the queue after a worker had it (`moved`) is out: "never taken" cannot be said of it.
+ * Asked again inside the job service's one-at-a-time chain, where claim() runs too, so a job is moved or claimed, never both.
+ */
+export function waitingMovable(job: Job, from: string): string | null {
+  if (job.worker !== from) return `the job is not on ${from}`
+  if (job.status !== 'queued') return `the job is ${job.status}`
+  if (job.moved || job.claimedAt || job.claimedBy || job.jobKeyHash || job.startedAt || job.seq > 0) return 'a worker has had it'
+  if (job.cancelRequested) return 'it was cancelled'
+  if (job.helper) return 'a reviewer is not moved'
+  if (job.runner === 'agent-sdk') return 'it is billed to an API key of the computer it was placed on'
+  if ((job.requeued?.times ?? 0) >= MAX_QUEUE_MOVES) return `it was moved ${MAX_QUEUE_MOVES} times already`
+  return pinned(job)
+}
+
+/** The waiting job in `to`'s queue. Its age, its package and everything asked of it stay. */
+export const requeueJob = (job: Job, to: string, placed: string, now: number): Job =>
+  ({ ...job, worker: to, placed: placed.slice(0, 240), requeued: { from: job.worker, at: now, times: (job.requeued?.times ?? 0) + 1 } })
 
 /** The job as it is when queued on `to`: nothing of its first attempt's claim is kept. */
 export function moveJob(job: Job, to: string, placed: string, now: number): Job {

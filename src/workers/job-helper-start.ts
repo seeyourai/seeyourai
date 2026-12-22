@@ -13,10 +13,10 @@ import { loadWorkers } from './worker-tokens.ts'
 import { NO_MEMORY } from '../link/agent-package.ts'
 import { isRestrictedBot } from '../lib/core/restricted.ts'
 
-/** A computer the owner trusts, with Claude Code and a free slot now, workers before this one. Never a queue: the parent holds a slot while it waits. */
+/** A computer the owner trusts, with Claude Code and a free slot now, and not kept for jobs that name it, workers before this one. Never a queue: the parent holds a slot while it waits. */
 async function roomFor(o: JobRouteOpts): Promise<string | null> {
   const enrolled = new Map((await loadWorkers(authDir(homeOf(o)))).workers.map(w => [w.name, w.tokenHash]))
-  const free = (await placementCandidates(o)).filter(c => c.available && c.harnesses.includes('claude') && !c.outOfCredit?.claude && !c.signedOut?.claude && (c.local || c.busy < (c.slots ?? 1)))
+  const free = (await placementCandidates(o)).filter(c => c.available && !c.notAuto && c.harnesses.includes('claude') && !c.outOfCredit?.claude && !c.signedOut?.claude && (c.local || c.busy < (c.slots ?? 1)))
   free.sort((a, b) => Number(!!a.local) - Number(!!b.local) || a.busy / (a.slots ?? 1) - b.busy / (b.slots ?? 1) || a.computer.localeCompare(b.computer))
   for (const c of free) if (await computerTrustedFor(homeOf(o), c.computer, enrolled.get(c.computer))) return c.computer
   return null

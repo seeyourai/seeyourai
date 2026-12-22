@@ -32,7 +32,7 @@ import { HARNESS_NAMES, placedNote, type Placement } from './placement.ts'
 import { missingNeeds, NEED_FIX, NEED_WORDS } from './needs.ts'
 import { answerHoldsSecret, SECRET_NOT_SENT } from './secret-ask.ts'
 import { newJobId, type JobService } from './job-files.ts'
-import { DEFAULT_TIMEOUT_S, JOB_BILLINGS, JOB_HARNESSES, type Job, type JobBilling, type HelperOf, type JobHarness, type JobNeed } from './job-store.ts'
+import { DEFAULT_TIMEOUT_S, JOB_BILLINGS, JOB_HARNESSES, type Job, type JobBilling, type HelperOf, type JobHarness, type JobNeed, type LocalOk } from './job-store.ts'
 import { validateRepoRef, validateRepoUrl } from './repo.ts'
 import { sendPlanNotices } from '../plan/app.ts'
 import type { CloneCaller } from './job-caller.ts'
@@ -97,6 +97,14 @@ export function allowsApiKeyPlacement(b: Record<string, unknown>, card: BoardTas
   return pick.ok && pick.from === 'default'
 }
 
+/** Does this caller run jobs here only because the owner trusts this computer (its own agents may start jobs on it)? */
+const agentsRunHere = async (ctx: RouteCtx, o: JobRouteOpts, clone: CloneCaller | undefined): Promise<boolean> =>
+  ctx.access === 'full' && (ctx.via === 'loopback' || (!!clone && fromThisComputer(ctx))) && await computerTrustedFor(homeOf(o), LOCAL_WORKER)
+
+/** Is what let a job's starter run it on this computer (`Job.localOk`) still so? Asked when a waiting job could move here, long after its caller is gone. */
+export const stillRunsHere = async (o: JobRouteOpts, ok: LocalOk | undefined): Promise<boolean> =>
+  !!ok && terminalOn(await loadAuth(authDir(homeOf(o)))) && (ok === 'owner' || await computerTrustedFor(homeOf(o), LOCAL_WORKER))
+
 /**
  * May this caller start a job on THIS computer? null when yes, else the refusal. The one rule for a named computer and for
  * placement (which never picks this computer for a caller who would then be refused).
@@ -109,9 +117,7 @@ export function allowsApiKeyPlacement(b: Record<string, unknown>, card: BoardTas
 async function localJobsRefusal(req: Request, ctx: RouteCtx, o: JobRouteOpts, grant: QueueGrant | undefined, clone: CloneCaller | undefined, labelRepo = false): Promise<Response | null> {
   if (grant && labelRepo && !await computerTrustedFor(homeOf(o), LOCAL_WORKER)) return no('the queue runs a card with a repo: label on this computer only when you marked this computer trusted: mark it (Computers), name another computer with an on: label, or press Run now', 403)
   if (grant) return terminalOn(await loadAuth(authDir(homeOf(o)))) ? null : terminalRefusalResponse({ ok: false, reason: 'instance-off', error: TERMINAL_REFUSAL_TEXT['instance-off'] })
-  const trustedHere = await computerTrustedFor(homeOf(o), LOCAL_WORKER)
-  const agentHere = trustedHere && ctx.access === 'full' && (ctx.via === 'loopback' || (!!clone && fromThisComputer(ctx)))
-  if (agentHere) {
+  if (await agentsRunHere(ctx, o, clone)) {
     return terminalOn(await loadAuth(authDir(homeOf(o)))) ? null : terminalRefusalResponse({ ok: false, reason: 'instance-off', error: TERMINAL_REFUSAL_TEXT['instance-off'] })
   }
   return requireOwnerTerminal(req, ctx, o)
@@ -224,6 +230,7 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
   // Still nothing said: the SERVER picks (workers/placement.ts): a connected worker with a free slot and the tool the job needs
   // (Claude Code unless told), the least busy first; this computer only when no worker can take it. Naming `on` still forces one.
   let placed: PlacedJob | undefined
+  let localOk: LocalOk | undefined
   const vn = needsOf(b.needs)
   if (!vn.ok) return no(vn.error, 400)
   const needs = vn.needs
@@ -257,6 +264,7 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
     // A caller who may not run jobs on this computer is never placed on it (it would be refused after being picked).
     const noLocal = await localJobsRefusedWords(req, ctx, o, grant, clone, labelRepo)
     if (noLocal) askedWhat.localRefused = noLocal
+    else localOk = (grant ? labelRepo : await agentsRunHere(ctx, o, clone)) ? 'trusted' : 'owner'
     const pk = await placeJob(o, askedWhat, config, askedBy)
     if (!pk.ok) {
       await tellPlanLimits(pk)
@@ -281,6 +289,7 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
       const why = await grant.planFull(start.worker)
       if (why) return no(why, 409, { reason: PLAN_FULL })
     }
+    if (localOk) start.localOk = localOk
     if (helperOf) { const { parent, ...helper } = helperOf; Object.assign(start, { parent, helper }) }
     if (!auto) return finish(await o.jobs.create(start))
     if (start.buildPackage) {
@@ -493,7 +502,7 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
   const agentRef = askedBy && packable ? await resolveBotRef(askedBy, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) })) : null
   if (!agentRef && memory.length) return no('--memory needs the asking agent: send {bot}', 400)
   const buildPackage = agentRef
-    ? async (jobId: string) => (o.buildPackage ?? buildAgentPackage)({ id: agentRef.name, name: agentRef.name, dir: agentRef.dir }, cardTask, memory, { jobId, brief: prompt, ...(await relatedCardsOf(agentRef.dir, agentRef.name, prompt, cardTask ? [cardTask.id] : [])), now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(agentRef.dir), 'shared', 'memory'), worker, primary: primaryName(), tools: JOB_TOOL_NAMES, ...(repo ? { repo: true } : {}), ...(web ? { web: true } : {}), ...(typeof b.state === 'string' && b.state.trim() ? { state: b.state } : {}), messages: await gatherRecentMessages(homeOf(o), agentRef.name, { now: (o.now ?? Date.now)() }) })
+    ? async (jobId: string) => (o.buildPackage ?? buildAgentPackage)({ id: agentRef.name, name: agentRef.name, dir: agentRef.dir }, cardTask, memory, { jobId, brief: prompt, ...(await relatedCardsOf(agentRef.dir, agentRef.name, prompt, cardTask ? [cardTask.id] : [])), now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(agentRef.dir), 'shared', 'memory'), worker, ...(placed ? { mayMove: true } : {}), primary: primaryName(), tools: JOB_TOOL_NAMES, ...(repo ? { repo: true } : {}), ...(web ? { web: true } : {}), ...(typeof b.state === 'string' && b.state.trim() ? { state: b.state } : {}), messages: await gatherRecentMessages(homeOf(o), agentRef.name, { now: (o.now ?? Date.now)() }) })
     : undefined
   // An API-key job the owner pressed Run now on: refused if its caps are now higher than the ones the page showed.
   const limits = pick.runner === 'agent-sdk' ? jobLimits({ ...(cardTask ? { card: cardTask } : {}), ...(agentDecl ? { decl: agentDecl } : {}), owner: await readOwnerLimits(homeOf(o)) }) : undefined

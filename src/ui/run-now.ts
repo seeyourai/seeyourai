@@ -48,12 +48,14 @@ export function runsOnWords(task: { labels?: readonly string[] }): string {
 }
 
 /** What the Run now box says about where the job goes: "Runs on demo-linux (Workhorse · sonnet) because …", or why nothing fits. */
-export function placementWords(p: { ok: true; computer: string; local?: boolean; label?: boolean; tier?: string | null; model?: string | null; harness?: string; reason: string } | { ok: false; why: string } | null, chosen: string, task: { labels?: readonly string[] }): string {
+export function placementWords(p: { ok: true; computer: string; local?: boolean; label?: boolean; tier?: string | null; model?: string | null; harness?: string; reason: string; autoSkipped?: string[] } | { ok: false; why: string } | null, chosen: string, task: { labels?: readonly string[] }): string {
   if (chosen) return `Runs on ${computerLabel(chosen)}, as you chose.`
   if (!p) return `Runs on ${runsOnWords(task)}.`
   if (!p.ok) return `${p.why}.`
   const what = [p.tier && p.tier in TIER_NAMES ? TIER_NAMES[p.tier as Tier] : null, p.model ?? (p.harness && p.harness !== 'claude' ? p.harness : null)].filter(Boolean).join(' · ')
+  // A computer the owner keeps for jobs that name it is said, so nobody wonders why it was not picked.
+  const left = p.autoSkipped?.length ? ` (${p.autoSkipped.join('; ')})` : ''
   // This computer is the usual answer: no reason to give. Anywhere else, say what pushed it there.
-  if (p.local || p.label) return `Runs on ${computerLabel(p.computer)}${what ? ` (${what})` : ''}${p.label ? ` (the card's label)` : ''}.`
-  return `Runs on ${computerLabel(p.computer)}${what ? ` (${what})` : ''} because ${p.reason}.`
+  if (p.local || p.label) return `Runs on ${computerLabel(p.computer)}${what ? ` (${what})` : ''}${p.label ? ` (the card's label)` : ''}${left}.`
+  return `Runs on ${computerLabel(p.computer)}${what ? ` (${what})` : ''} because ${p.reason}${left}.`
 }

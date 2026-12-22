@@ -1,6 +1,6 @@
 // `seeyourai worker <verb>` (docs/WORKERS.md). Two sides:
 //
-//   on the primary, by the owner:  invite [<name>] [--address <host>] | list | slots <name> [N] | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | approve <name> | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent>
+//   on the primary, by the owner:  invite [<name>] [--address <host>] | list | slots <name> [N] | auto-route <name>|--this-computer [yes|no] | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | approve <name> | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent>
 //   on the worker computer:        join [<primary> <code> | '<link>'] | status | start | stop | run | leave
 //
 // Management uses a signed-in dashboard session obtained at the local terminal.
@@ -195,7 +195,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
   const aDir = authDir(d.home)
   const now = d.now ?? Date.now
   const env = d.env ?? process.env
-  if (inAgentSession(env) && verb && (['invite', 'join', 'leave', 'approve', 'revoke', 'remove', 'rm', 'trust', 'untrust'].includes(verb) || (verb === 'slots' && rest.length > 1) || (verb === 'sandbox' && (rest[0] === 'install' || rest[0] === 'uninstall')) || (verb === 'local' && rest[0] !== undefined && rest[0] !== 'status') || (verb === 'auto-update' && (rest[0] === 'on' || rest[0] === 'off')))) {
+  if (inAgentSession(env) && verb && (['invite', 'join', 'leave', 'approve', 'revoke', 'remove', 'rm', 'trust', 'untrust'].includes(verb) || ((verb === 'slots' || verb === 'auto-route') && rest.length > 1) || (verb === 'sandbox' && (rest[0] === 'install' || rest[0] === 'uninstall')) || (verb === 'local' && rest[0] !== undefined && rest[0] !== 'status') || (verb === 'auto-update' && (rest[0] === 'on' || rest[0] === 'off')))) {
     d.write(`${cliOwnerRefusal(env, true, 'change worker enrollment')}\n`)
     return 1
   }
@@ -257,7 +257,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
           const l = live.get(w.name)
           const state = !l || l.lastSeen === null ? 'not heard from yet' : l.connected ? 'connected' : `last seen ${ago(now() - l.lastSeen)}`
           const slots = slotsWords(l?.busy ?? 0, workerCapacity(w))
-          const bits = [state, slots ? (l?.jobId ? `${slots} (job ${l.jobId})` : slots) : (l?.jobId ? `job ${l.jobId}` : 'no job'), l?.usage ?? null, l?.version ? `v${l.version}` : null, l?.harnesses.length ? `harnesses: ${l.harnesses.join(', ')}` : null, l?.needs.length ? `can: ${l.needs.join(', ')}` : null].filter(Boolean)
+          const bits = [state, slots ? (l?.jobId ? `${slots} (job ${l.jobId})` : slots) : (l?.jobId ? `job ${l.jobId}` : 'no job'), l?.usage ?? null, l?.version ? `v${l.version}` : null, l?.harnesses.length ? `harnesses: ${l.harnesses.join(', ')}` : null, l?.needs.length ? `can: ${l.needs.join(', ')}` : null, w.autoRoute === false ? 'only jobs that name it' : null].filter(Boolean)
           const a = auto[w.name]?.enrollment === w.tokenHash ? autoUpdateWords(auto[w.name], e => commandErrorWords(e, w.name)) : null
           return `  ${w.name}  ${bits.join(' · ')}  · since ${new Date(w.createdAt).toISOString().slice(0, 16).replace('T', ' ')}${a ? `  · auto-update: ${a}` : ''}${l?.selfCheck ? `  · ${l.selfCheck}` : ''}`
         }))
@@ -340,6 +340,28 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       const kept = await setWorkerCapacity(aDir, name, patch)
       if (!kept) { d.write(`seeyourai: no worker called '${name}' (seeyourai worker list)\n`); return 1 }
       d.write(`${name} takes jobs: ${capacityWords(kept)}. It takes effect on the worker's next poll.\n`)
+      return 0
+    }
+    case 'auto-route': {
+      // May jobs nobody placed go to this computer? No value: show it, for anyone here. A value: the owner, signed in at a terminal.
+      const name = normalizeComputerName(rest[0] === '--this-computer' ? LOCAL_WORKER : rest[0])
+      const say = rest[1]?.toLowerCase()
+      if (!name || rest.length > 2 || (say !== undefined && say !== 'yes' && say !== 'no')) { d.write('usage: seeyourai worker auto-route <worker> | --this-computer [yes | no]\n'); return 1 }
+      const label = name === LOCAL_WORKER ? 'this computer' : name
+      const words = (on: boolean) => on
+        ? `Use ${label} for jobs nobody placed: yes. A job with no --on may go there.\n`
+        : `Use ${label} for jobs nobody placed: no. Only a job that names it (--on ${name}) goes there; jobs already running or waiting there stay.\n`
+      const w = name === LOCAL_WORKER ? null : (await loadWorkers(aDir)).workers.find(x => x.name === name)
+      if (w === undefined) { d.write(`seeyourai: no worker called '${name}' (seeyourai worker list)\n`); return 1 }
+      if (say === undefined) { d.write(words((w ?? await loadLocalJobs(d.home)).autoRoute !== false)); return 0 }
+      const r = await asOwner(d, aDir, 'change which computers jobs are sent to', async call => {
+        const reply = await call(`/api/workers/${encodeURIComponent(name)}/auto-route`, { enabled: say === 'yes' })
+        const b = await reply.json().catch(() => null) as { autoRoute?: boolean; error?: string } | null
+        return reply.ok && typeof b?.autoRoute === 'boolean' ? { ok: true as const, on: b.autoRoute } : { ok: false as const, error: b?.error ?? `the dashboard answered ${reply.status}` }
+      })
+      const res = r.ok ? r.value : r
+      if (!res.ok) { d.write(`seeyourai: ${res.error}\n`); return 1 }
+      d.write(words(res.on))
       return 0
     }
     case 'approve': {

@@ -15,6 +15,7 @@
 // far above the real use on a Mac running agents.
 //
 //   <home>/local-jobs.json   { "enabled": true, "memoryPct": 80, "cpuPct": 80, "maxAtOnce": 16 }   (0600)
+//   "autoRoute": false is there when the owner keeps this computer for jobs that name it.
 //   A file from an older release may hold "max": it is ignored.
 
 import { execFile } from 'node:child_process'
@@ -22,6 +23,7 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { cpus, loadavg, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
+import { withMachineLock } from '../lib/core/machine-lock.ts'
 import { computerTrustedFor } from './trusted-computers.ts'
 
 import { LOCAL_WORKER, MAX_LOCAL_AT_ONCE } from '../lib/core/local-worker.ts'
@@ -43,6 +45,8 @@ export interface LocalJobsConfig {
   cpuPct: number
   /** At most this many jobs at once (1-16; 16 when not set), on top of the shares. */
   maxAtOnce: number
+  /** The owner keeps this computer for jobs that name it. Absent = jobs nobody placed may run here. */
+  autoRoute?: false
 }
 
 export const localJobsPath = (home: string): string => join(home, 'local-jobs.json')
@@ -68,21 +72,26 @@ export async function loadLocalJobs(home: string): Promise<LocalJobsConfig> {
     memoryPct: clampShare(r.memoryPct),
     cpuPct: clampShare(r.cpuPct),
     maxAtOnce: clampAtOnce(r.maxAtOnce),
+    ...(r.autoRoute === false ? { autoRoute: false as const } : {}),
   }
 }
 
-export async function saveLocalJobs(home: string, patch: { enabled?: boolean; memoryPct?: number; cpuPct?: number; maxAtOnce?: number }): Promise<LocalJobsConfig> {
-  const cur = await loadLocalJobs(home)
-  const enabledByOwner = patch.enabled !== undefined || cur.enabledByOwner
-  const next = {
-    ...(enabledByOwner ? { enabled: patch.enabled ?? cur.enabled } : {}),
-    memoryPct: patch.memoryPct === undefined ? cur.memoryPct : clampShare(patch.memoryPct),
-    cpuPct: patch.cpuPct === undefined ? cur.cpuPct : clampShare(patch.cpuPct),
-    maxAtOnce: patch.maxAtOnce === undefined ? cur.maxAtOnce : clampAtOnce(patch.maxAtOnce),
-  }
-  await mkdir(home, { recursive: true, mode: 0o700 })
-  await writeFileAtomic(localJobsPath(home), `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 })
-  return loadLocalJobs(home)
+export async function saveLocalJobs(home: string, patch: { enabled?: boolean; memoryPct?: number; cpuPct?: number; maxAtOnce?: number; autoRoute?: boolean }): Promise<LocalJobsConfig> {
+  // Read, change and write as one step: two settings saved at once would otherwise lose one.
+  return withMachineLock(`${localJobsPath(home)}.lock`, async () => {
+    const cur = await loadLocalJobs(home)
+    const enabledByOwner = patch.enabled !== undefined || cur.enabledByOwner
+    const next = {
+      ...(enabledByOwner ? { enabled: patch.enabled ?? cur.enabled } : {}),
+      memoryPct: patch.memoryPct === undefined ? cur.memoryPct : clampShare(patch.memoryPct),
+      cpuPct: patch.cpuPct === undefined ? cur.cpuPct : clampShare(patch.cpuPct),
+      maxAtOnce: patch.maxAtOnce === undefined ? cur.maxAtOnce : clampAtOnce(patch.maxAtOnce),
+      ...((patch.autoRoute ?? cur.autoRoute !== false) ? {} : { autoRoute: false }),
+    }
+    await mkdir(home, { recursive: true, mode: 0o700 })
+    await writeFileAtomic(localJobsPath(home), `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 })
+    return loadLocalJobs(home)
+  })
 }
 
 // ---------------------------------------------------------------- Auto: is there room for one more job?

@@ -235,14 +235,14 @@ export const JOB_SANDBOX_FILES_LINE = "> The checkout's skills folders (.agents/
  * `tools` is what the harness really gives this job; a tool is named only when it is there. With none
  * named (a package built for a harness that gives none), one line says to skip them if they are absent.
  */
-export function jobHeader(agent: string, o: { worker?: string; primary?: string; now: number; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean; /** The package carries the agent's memory: only then may the job look for more of it. */ memory?: boolean }): string {
+export function jobHeader(agent: string, o: { worker?: string; primary?: string; now: number; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean; /** The package carries the agent's memory: only then may the job look for more of it. */ memory?: boolean; /** The router picked the computer and may pick again while the job waits: none is named. */ mayMove?: boolean }): string {
   const local = !o.worker || computerLabel(o.worker) === 'this computer'
   const primary = o.primary?.trim()
-  const where = local ? 'on this computer' : `on ${o.worker}`
-  const home = local ? '' : primary ? ` on ${primary}` : ''
+  const where = o.mayMove ? '' : local ? ' on this computer' : ` on ${o.worker}`
+  const home = o.mayMove ? (primary ? `, which is on ${primary}` : '') : local ? '' : primary ? ` on ${primary}` : ''
   const has = (t: JobToolName) => o.tools?.includes(t) === true
   return [
-    `> You are a short-lived copy of ${agent}, running a one-off job ${where} for ${agent}${home}. Your files here are a read-only snapshot taken ${new Date(o.now).toISOString()}.`,
+    `> You are a short-lived copy of ${agent}, running a one-off job${where} for ${agent}${home}. Your files here are a read-only snapshot taken ${new Date(o.now).toISOString()}.`,
     ...(has('ask') && o.memory ? [`> Before you guess a rule, a name, a decision or how something is done here, look it up: \`find\` searches ${agent}'s brain as it is now, and \`read\` opens one result. If these tools are absent or refuse, use \`ask\`.`] : []),
     ...(has('ask') ? [
       `> If you need anything the snapshot does not have (a fact, a decision, more context), use the \`ask\` tool. Your question goes to ${agent} itself, which answers from its full memory.`,
@@ -708,7 +708,7 @@ export async function buildAgentPackage(
   agent: PackageAgent,
   card: BoardTask | undefined,
   memorySlugs: readonly string[],
-  o: { jobId: string; now: number; brief?: string; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean; brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[]; related?: readonly BoardTask[]; relatedMore?: number; /** The recent chat a clone starts with (workers/recent-chat.ts): goes in as context/recent-chat.md. */ context?: string; /** The agent's recent conversation (workers/recent-messages.ts): goes in as messages/<thread>.md. */ messages?: { files: readonly { path: string; text: string }[]; count: number; threads: number }; /** 5-15 lines of what is going on (what we are doing, decisions, what is open): goes in as state.md. */ state?: string },
+  o: { jobId: string; now: number; brief?: string; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean; mayMove?: boolean; brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[]; related?: readonly BoardTask[]; relatedMore?: number; /** The recent chat a clone starts with (workers/recent-chat.ts): goes in as context/recent-chat.md. */ context?: string; /** The agent's recent conversation (workers/recent-messages.ts): goes in as messages/<thread>.md. */ messages?: { files: readonly { path: string; text: string }[]; count: number; threads: number }; /** 5-15 lines of what is going on (what we are doing, decisions, what is open): goes in as state.md. */ state?: string },
 ): Promise<BuiltPackage> {
   const root = await realpath(agent.dir).catch(() => { throw new PackageError(`the agent folder of ${agent.name} is not there`) })
   const files: { path: string; part: PackagePart; data: Buffer }[] = []

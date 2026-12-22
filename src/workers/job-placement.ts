@@ -11,13 +11,13 @@ import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import type { AiSetup, AiToolId } from '../ai-setup/view.ts'
 import { pickPlacement, type AutoPlacement, type Placement, type PlacementCandidate, type PlacementRequest } from './placement.ts'
 import { ago, BRIEFLY_AWAY_MS } from './worker-list.ts'
-import { isFinal, JOB_HARNESSES, type JobHarness } from './job-store.ts'
+import { isFinal, JOB_HARNESSES, type Job, type JobHarness } from './job-store.ts'
 import { factsOfInfo, needsOf, osOf } from './needs.ts'
 import { hasGpu } from './gpu-check.ts'
 import { cannotRead } from './repo-access.ts'
 import { hasUsableBrowser } from './browser-check.ts'
 import { arch, homedir, platform } from 'node:os'
-import { LOCAL_HARNESSES, LOCAL_WORKER } from './local-jobs.ts'
+import { LOCAL_HARNESSES, LOCAL_WORKER, loadLocalJobs } from './local-jobs.ts'
 import { loadWorkers, workerSlots } from './worker-tokens.ts'
 import { homeOf } from '../commands/route-kit.ts'
 import { JobRouteOpts, configOf } from './job-route-kit.ts'
@@ -52,7 +52,41 @@ export async function placementCandidates(o: JobRouteOpts): Promise<PlacementCan
 }
 
 export async function placeJob(o: JobRouteOpts, request: PlacementRequest, config: Record<string, string>, agent?: string): Promise<Placement> {
-  const snapshot = await placementSnapshot(o, config, !!request.tier, request.allowApiKey ? { agent } : undefined)
+  return placeIn(o, request, config, await placementSnapshot(o, config, !!request.tier, request.allowApiKey ? { agent } : undefined))
+}
+
+/**
+ * One reading of the computers, to place many waiting jobs against (workers/job-queue-move.ts): reading it again for each
+ * costs a pass over every job and worker. `waiting` is the job being placed: it is not counted on the plan it holds, which
+ * would refuse it. Never for an API-key job. Take a new look after anything changed.
+ */
+export function placementLook(o: JobRouteOpts, config: Record<string, string>) {
+  const read = new Map<boolean, ReturnType<typeof placementSnapshot>>()
+  const snapshot = (tier: boolean) => read.get(tier) ?? read.set(tier, placementSnapshot(o, config, tier)).get(tier)!
+  return {
+    candidates: async () => (await snapshot(true)).candidates,
+    place: async (request: PlacementRequest, waiting: Job): Promise<Placement> => placeIn(o, request, config, without(await snapshot(!!request.tier), waiting)),
+  }
+}
+
+type Snapshot = Awaited<ReturnType<typeof placementSnapshot>>
+
+/** The key an open job counts under on a plan's computer. */
+const planKey = (c: PlacementCandidate | undefined, job: Job): string => {
+  const harness = job.harness ?? 'claude'
+  return c?.planIds?.[harness] ?? unmeteredPlanKey(job.worker, harness)
+}
+
+function without(snapshot: Snapshot, job: Job): Snapshot {
+  if (!snapshot.auto) return snapshot
+  const key = planKey(snapshot.candidates.find(c => c.computer === job.worker), job)
+  const openJobs = new Map(snapshot.auto.openJobs)
+  const n = openJobs.get(key)
+  if (n) openJobs.set(key, n - 1)
+  return { ...snapshot, auto: { ...snapshot.auto, openJobs } }
+}
+
+async function placeIn(o: JobRouteOpts, request: PlacementRequest, config: Record<string, string>, snapshot: Snapshot): Promise<Placement> {
   if (snapshot.error) return { ok: false, error: snapshot.error }
   let routes: TierRoutes
   try { routes = readTierRoutes(config) } catch { routes = TIER_ROUTES }
@@ -96,6 +130,7 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
   const localFacts = {
     browser: localBrowser, platform: platformOf((o.localPlatform ?? platform)()), ...(localGpu === undefined ? {} : { gpu: localGpu }),
     ...(localSetup ? { localModel: factsOfInfo({ aiSetup: localSetup }).localModel } : {}),
+    ...((await loadLocalJobs(homeOf(o))).autoRoute === false ? { notAuto: true as const } : {}),
   }
   const open = await o.jobs.list()
   // Job slots only: live instances and clones have their own limits (the same count claimNext uses).
@@ -141,6 +176,7 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
       ...(cached.info?.os?.platform ? { platform: platformOf(cached.info.os.platform) } : {}),
       available: cached.connected && !unfit,
       ...(onlyBehind ? { behind: true as const } : {}),
+      ...(w.autoRoute === false ? { notAuto: true as const } : {}),
       ...(unfit ? { unavailable: unfit, unfit: true as const } : away ? { unavailable: away } : {}), ...(queueable && !unfit ? { queueable: true } : {}),
     }, known ? creditOf(cached.info?.aiSetup, nowMs) : {}, known ? cached.info?.aiSetup : null))
     report(out[out.length - 1]!, cached.info?.aiSetup)
