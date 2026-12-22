@@ -11,10 +11,8 @@ import { repoVersion } from '../lib/core/release-version.ts'
 import { suggestWorkerNames } from './worker-name.ts'
 import { approvalFor, approveWorker, declineRequest, loadApprovals, openRequests, otherAccountWords, revokeApproval } from './worker-approvals.ts'
 import { resolveBotRef } from '../agents/index.ts'
-import { botEnvPath } from '../lib/core/declared.ts'
-import { open, readFile } from 'node:fs/promises'
+import { open } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { parseEnvFile } from '../lib/core/env-file.ts'
 import { readOwnerLimits } from './job-limits.ts'
 import { agentAllowsJobsFrom, findJobApiKey } from './job-key.ts'
 import { chooseRunner, isRunnerChoice, jobLimits, RUNNER_CHOICES } from './job-runner.ts'
@@ -699,7 +697,7 @@ async function sdkTerms(url: URL, o: JobRouteOpts): Promise<Response> {
     if ('error' in pick) return no(pick.error, 404)
     if (!pick.idea) cardTask = pick.card
   }
-  const decl = o.botsDir ? await readFile(botEnvPath(o.botsDir, ref.name), 'utf8').then(parseEnvFile, () => undefined) : undefined
+  const decl = await jobAgentDecl(o, ref.name)
   const askedRaw = url.searchParams.get('runner') ?? undefined
   if (askedRaw !== undefined && !isRunnerChoice(askedRaw)) return no(`runner must be one of ${RUNNER_CHOICES.join(', ')}`, 400)
   const pick = chooseRunner({ ...(askedRaw ? { asked: askedRaw } : {}), ...(cardTask ? { card: cardTask } : {}), ...(decl?.BOT_HARNESS ? { agentHarness: decl.BOT_HARNESS } : {}) })

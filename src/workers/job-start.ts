@@ -89,7 +89,7 @@ const refusePlacement = (p: Extract<Placement, { ok: false }>) =>
   no(p.error, p.invalid ? 400 : 409, p.invalid ? undefined : { reason: 'no-placement' })
 
 export const jobAgentDecl = (o: JobRouteOpts, agent: string | undefined) =>
-  agent && o.botsDir ? readFile(botEnvPath(o.botsDir, agent), 'utf8').then(parseEnvFile, () => undefined) : undefined
+  agent ? readFile(botEnvPath(o.botsDir ?? botsDirOf(homeOf(o)), agent), 'utf8').then(parseEnvFile, () => undefined) : undefined
 
 export function allowsApiKeyPlacement(b: Record<string, unknown>, card: BoardTask | undefined, agentHarness: string | undefined): boolean {
   if (b.runner !== undefined || b.web === true) return false
