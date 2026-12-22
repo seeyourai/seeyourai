@@ -435,8 +435,8 @@ describe('the owner switch (/api/local-jobs)', () => {
     })
     await runner.sweepLeftovers()
     expect(killed).toEqual([4242])
-    expect(await readdir(tmps)).toEqual([])
-    expect(await readdir(join(t.home, 'local-jobs', 'run-0'))).toEqual(['.tmp'])
+    // Gone with what was in it, the job's folder and the temp folders' own.
+    expect(await readdir(join(t.home, 'local-jobs', 'run-0'))).toEqual([])
     expect(await readdir(join(t.home, 'local-jobs', 'pids'))).toEqual([])
   })
 

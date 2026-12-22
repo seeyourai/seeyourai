@@ -177,7 +177,7 @@ export function jobEnv(ambient: Record<string, string | undefined>, o: { claudeL
 /**
  * The job's own temp folder: inside its folder, so the sandbox (which writes only there) already lets it write, and nothing
  * new is opened. A repo's tests that use os.tmpdir() (or $TMP / $TEMP on other tools) then run in the job. Claude Code replaces
- * TMPDIR for its sandboxed commands, so those get a folder of their own beside the job's (jobEnvFile, commandTmpRoot).
+ * TMPDIR for its sandboxed commands, so those get a folder of their own outside the job's (jobEnvFile, job-tmp.ts).
  * The worker makes it after the checkout (workspace.ts makeJobTmpDir), with a `.gitignore` of `*` so the job never commits it.
  */
 export const JOB_TMP_NAME = '.seeyourai-tmp'
@@ -191,13 +191,10 @@ export const TMP_ENV = ['TMPDIR', 'TMP', 'TEMP'] as const
  * says so, with no length), which every session and job of the user shares, so jobs overwrote each other's files.
  * The job's commands can read it but not write it (jobSettings).
  *
- * The folder it names is NOT in the job's checkout (commandTmpRoot): Claude Code's sandbox refuses writes to
+ * The folder it names is NOT in the job's checkout (job-tmp.ts): Claude Code's sandbox refuses writes to
  * `.git/hooks` anywhere under the working folder, so `git init` in a temp folder there fails, and with it many repos' tests.
  */
 export const jobEnvFile = (tmpDir: string): string => join(tmpDir, 'job-env.sh')
-
-/** Where the temp folders of jobs' commands are: `.tmp/<job id>` in the jobs root (a name no job id can have), closed to other jobs with the rest of it. */
-export const commandTmpRoot = (jobsRoot: string): string => join(jobsRoot, '.tmp')
 
 /** What the env file says, for the folder the commands get. TMPPREFIX is where zsh puts its own temp files (here-documents); Claude Code points it at the shared folder too. */
 export function jobEnvScript(tmpDir: string): string {
@@ -427,14 +424,14 @@ const exact = (p: string) => `/${p.replace(/\/+$/, '')}`
  * the job folder, and the worker's private places (privatePlaces) unreadable by every tool.
  *
  * `closedRoots`: folders closed WHOLE to the job's commands, the job's own folder and package opened again inside them
- * (`filesystem.allowRead`, which Claude Code applies over `denyRead`). These are the seeyourai home and the jobs folder, which
- * hold the job's own folder and so cannot be on the deny list itself (a permission deny always wins over an allow). Closing the
+ * (`filesystem.allowRead`, which Claude Code applies over `denyRead`). These are the seeyourai home, the jobs folder and the parent of
+ * every job's temp folder (job-tmp.ts), which hold the job's own folders and so cannot be on the deny list itself (a permission deny always wins over an allow). Closing the
  * whole folder also closes what appears in it AFTER the job started (a later job's checkout), which a list made at the start
  * cannot name. Claude Code's own tools (Read, Glob, Grep) have no such re-allow: for them a folder is readable only when an
  * allow rule names it (the job's folder and package), and in `dontAsk` mode everything else is refused. So Glob and Grep are
  * never allowed bare: a bare allow let Grep read a later job's checkout.
  */
-export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRoots?: string[]; /** Patterns (claudeSharedTmp's globs) closed like privateDirs. */ denyGlobs?: string[]; packageDir?: string; /** The temp folder of the job's commands (commandTmpRoot): the one other folder it reads and writes. */ commandTmp?: string; withTools?: boolean; allowHosts?: readonly string[]; /** A computer the owner marked trusted: the worker's any-host proxy on this loopback port carries the network (allowHosts is then not needed). */ openProxyPort?: number; /** The agent's skills are loaded as a plugin: the Skill tool may use them, and only them. */ skills?: boolean; /** `job run --web`: WebSearch is allowed (WEB_TOOLS). */ web?: boolean; trustedComputer?: boolean; /** The discovered browser, supplied only for a job with needs: browser. */ browser?: JobBrowser; platform?: string; /** The job's own Claude Code session folder (claudeProjectDir): readable, so its saved large outputs can be read back. Never writable here (Claude Code writes it itself, outside the Bash sandbox). */ ownReadDirs?: readonly string[]; /** What the command sandbox may not write of the checkout's git files (sandboxGitDeny). Default: all of gitWriteDeny. The file tools are always refused all of them. */ sandboxGitDeny?: readonly string[] }): Record<string, unknown> {
+export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRoots?: string[]; /** Patterns (claudeSharedTmp's globs) closed like privateDirs. */ denyGlobs?: string[]; packageDir?: string; /** The temp folder of the job's commands (job-tmp.ts): the one other folder it reads and writes. */ commandTmp?: string; withTools?: boolean; allowHosts?: readonly string[]; /** A computer the owner marked trusted: the worker's any-host proxy on this loopback port carries the network (allowHosts is then not needed). */ openProxyPort?: number; /** The agent's skills are loaded as a plugin: the Skill tool may use them, and only them. */ skills?: boolean; /** `job run --web`: WebSearch is allowed (WEB_TOOLS). */ web?: boolean; trustedComputer?: boolean; /** The discovered browser, supplied only for a job with needs: browser. */ browser?: JobBrowser; platform?: string; /** The job's own Claude Code session folder (claudeProjectDir): readable, so its saved large outputs can be read back. Never writable here (Claude Code writes it itself, outside the Bash sandbox). */ ownReadDirs?: readonly string[]; /** What the command sandbox may not write of the checkout's git files (sandboxGitDeny). Default: all of gitWriteDeny. The file tools are always refused all of them. */ sandboxGitDeny?: readonly string[] }): Record<string, unknown> {
   const browser = o.trustedComputer === true ? o.browser : undefined
   const browserRead = browser ? [browser.readPath, ...(browser.mediaChrome ? [browser.mediaChrome] : [])] : []
   // Never one inside a private place still on the list (its deny would win anyway) or the root.

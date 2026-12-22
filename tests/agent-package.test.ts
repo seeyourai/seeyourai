@@ -21,11 +21,12 @@ import {
 import { GENERATED_HEADER } from '../src/lib/core/agent-files.ts'
 import { withKeyHelper } from '../src/workers/job-sdk.ts'
 import { checkInit } from '../src/workers/init-guard.ts'
-import { buildJobCommand, gitWriteDeny, jobArgs, jobSettings } from '../src/workers/job-command.ts'
+import { inside, buildJobCommand, gitWriteDeny, jobArgs, jobSettings } from '../src/workers/job-command.ts'
 import { createJobService } from '../src/workers/job-files.ts'
 import { badPackagePath, readTarGz, TarError, writeTarGz } from '../src/link/package-tar.ts'
 import { loadLocalJobs, LOCAL_WORKER, saveLocalJobs } from '../src/workers/local-jobs.ts'
 import { createLocalJobRunner } from '../src/workers/local-jobs-service.ts'
+import { commandTmpParent, commandTmpRoot } from '../src/workers/job-tmp.ts'
 import { jobRoutes } from '../src/workers/job-routes.ts'
 import { runJobCli } from '../src/workers/job-cli.ts'
 import { packageLine } from '../src/ui/run-rows.ts'
@@ -528,7 +529,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     const states: string[] = []
     const runner = createLocalJobRunner({ machine: async () => null,
       home, jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [agent.dir],
-      deps: { claudeBin: await fakeClaude(scratch), userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, now: () => now, beat: () => () => {}, onState: s => { states.push(`${s.job}:${s.state}`) } },
+      deps: { claudeBin: await fakeClaude(scratch), userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, tmpBase: scratch, now: () => now, beat: () => () => {}, onState: s => { states.push(`${s.job}:${s.state}`) } },
     })
     await saveLocalJobs(home, { enabled: true })
     return { home, scratch, agent, cardId, jobs, runner, states, now }
@@ -553,18 +554,22 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     // Nothing in the job folder but its own temp folder and the folder for files it brings back: the job tools talk through the run folder.
     expect(seen).toMatch(/LS:\n\.\n\.\/\.seeyourai-files\n\.\/\.seeyourai-files\/\.gitignore\n\.\/\.seeyourai-tmp\n\.\/\.seeyourai-tmp\/\.gitignore\n\.\/\.seeyourai-tmp\/job-env\.sh\nPKG:/)
     expect(seen).toMatch(/\nENV:TMPDIR=\S+\/j-[a-z0-9]+\/\.seeyourai-tmp\nCOMMAND:/)
-    // A command (what the env file sets, run as Claude Code runs it) has a temp folder beside the job's folder, which the sandbox opens.
-    const own = /\nCOMMAND:TMPDIR=(\S+\/\.tmp\/j-[a-z0-9]+)\nLS:/.exec(seen)?.[1]
-    expect(own).toEndWith(`/run-0/.tmp/${id}`)
+    // A command (what the env file sets, run as Claude Code runs it) has a temp folder outside the seeyourai home, which the sandbox opens.
+    const own = /\nCOMMAND:TMPDIR=(\S+\/syai-job-\d+\/[0-9a-f]{8}\/j-[a-z0-9]+)\nLS:/.exec(seen)?.[1]
+    const jobDir = /\nPWD:(.+)\n/.exec(seen)![1]!
+    expect(own).toBe(join(commandTmpRoot(join(t.home, 'local-jobs', 'run-0'), await realpath(t.scratch)), id))
+    expect(inside(own!, await realpath(t.home))).toBe(false)
     const pkg = seen.slice(seen.indexOf('PKG:'), seen.indexOf('PROMPT-FILE:'))
     for (const f of ['./AGENTS.md', './card.md', './manifest.json', './memory/tomato-plan.md', './skills/garden-log/SKILL.md']) expect(pkg).toContain(`\n${f}\n`)
     expect(seen).toContain('Rule one: be kind.')
     expect(seen).toContain('garden-log: log the garden')
     expect(seen).toContain('PKG-READONLY')
     const settings = JSON.parse(await readFile(join(t.scratch, 'settings.json'), 'utf8')) as { sandbox: { filesystem: { allowWrite: string[]; allowRead: string[]; denyRead: string[]; denyWrite: string[] } }; permissions: { allow: string[] } }
-    expect(settings.sandbox.filesystem.allowWrite).toEqual([own!.replace('/.tmp/', '/'), own!])
+    expect(settings.sandbox.filesystem.allowWrite).toEqual([jobDir, own!])
     expect(settings.sandbox.filesystem.allowRead).toContain(own!)
     expect(settings.sandbox.filesystem.denyRead).not.toContain(own!)
+    // The whole parent is closed: the job's own folder in it is the only one opened again.
+    expect(settings.sandbox.filesystem.denyRead).toContain(commandTmpParent(t.scratch))
     expect(settings.sandbox.filesystem.denyWrite[0]).toMatch(/\/\.package\/j-[a-z0-9]+$/)
     expect(settings.permissions.allow.some(a => a.startsWith('Read(') && a.includes('/.package/'))).toBe(true)
     // Deleted: the folder (the existing safe removal) and the package file; the record keeps only the hash.

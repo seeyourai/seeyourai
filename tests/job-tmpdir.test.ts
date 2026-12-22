@@ -1,12 +1,14 @@
 // A job's own temp folder: TMPDIR, TMP and TEMP point inside the job's folder, which the sandbox already lets it write.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { mkdtempSync } from './tmp.ts'
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { buildJobCommand, commandTmpRoot, inside, JOB_TMP_NAME, jobEnvFile, jobEnvScript, jobSettings, jobTmpDir, withJobTmp } from '../src/workers/job-command.ts'
+import { basename, dirname, join } from 'node:path'
+import { buildJobCommand, inside, JOB_TMP_NAME, jobEnvFile, jobEnvScript, jobSettings, jobTmpDir, withJobTmp } from '../src/workers/job-command.ts'
+import { closedCommandTmp, commandTmpParent, commandTmpRoot, fallbackTmpRoot, keepCommandTmp, listCommandTmps, makeCommandTmp, removeCommandTmp } from '../src/workers/job-tmp.ts'
+import { grokClosedGlobs } from '../src/workers/grok-home.ts'
 import { sdkJobEnv } from '../src/workers/job-sdk.ts'
-import { makeJobDir, makeJobTmpDir, workerJobsRoot } from '../src/workers/workspace.ts'
+import { makeJobTmpDir, workerJobsRoot } from '../src/workers/workspace.ts'
 
 const ambient = { HOME: '/home/demo', PATH: '/usr/bin:/bin', TMPDIR: '/var/folders/demo/T/', TMP: '/tmp', TEMP: '/tmp', SECRET_TOKEN: 'x' }
 const JOB = '/w/jobs/j-demo1'
@@ -63,7 +65,7 @@ describe('job temp folder', () => {
       for (const id of ['j-demo1', 'j-demo2']) {
         const job = join(root, id)
         mkdirSync(job)
-        const tmp = join(commandTmpRoot(root), id)
+        const tmp = join(commandTmpRoot(join(root, 'jobs'), root), id)
         mkdirSync(tmp, { recursive: true })
         const file = jobEnvFile(await makeJobTmpDir(job, tmp))
         // What Claude Code's sandbox sets for a command, then the file's text and the command in one shell.
@@ -104,17 +106,14 @@ describe('job temp folder', () => {
     expect(st.sandbox.filesystem.denyRead).toEqual(['/w/bots', `${root}/j-demo2`, '/w/jobs'])
   })
 
-  test("the commands' temp folder is closed to other users, and short enough to hold a unix socket", async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'job-private-')))
-    try {
-      const dir = await makeJobDir(root, 'j-0123456789', commandTmpRoot(workerJobsRoot(root)))
-      expect([statSync(dir).mode & 0o777, statSync(join(dir, '..')).mode & 0o777]).toEqual([0o700, 0o700])
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-    // A socket path holds 104 bytes on macOS. With the longest user name macOS makes easily (20), half is left for what a test adds.
-    const longest = join(commandTmpRoot(workerJobsRoot(`/home/${'u'.repeat(20)}/.seeyourai`)), 'j-0123456789')
+  test("the commands' temp folder is outside the seeyourai home, and short enough to hold a unix socket", () => {
+    const home = `/home/${'u'.repeat(20)}/.seeyourai`
+    const longest = join(commandTmpRoot(workerJobsRoot(home)), 'j-0123456789')
+    expect(inside(longest, home)).toBe(false)
+    expect(inside(longest, process.platform === 'darwin' ? '/private/tmp' : '/tmp')).toBe(true)
+    // A socket path holds 104 bytes on macOS: most of it is left for what a test adds.
     expect(Buffer.byteLength(longest)).toBeLessThanOrEqual(70)
+    expect(commandTmpRoot(workerJobsRoot(home))).not.toBe(commandTmpRoot(join(home, 'local-jobs', 'run-0')))
   })
 
   test('the worker makes it fresh, git-ignored, and never follows a link the repo put there', async () => {
@@ -143,5 +142,113 @@ describe('job temp folder', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+})
+
+describe("the folders above a job's temp folder", () => {
+  const ID = 'j-0123456789'
+  function scene() {
+    const top = realpathSync(mkdtempSync(join(tmpdir(), 'jt-')))
+    const home = join(top, 'home'); const jobsRoot = join(home, 'jobs'); const base = join(top, 'b'); const elsewhere = join(top, 'elsewhere')
+    for (const d of [jobsRoot, base, elsewhere]) mkdirSync(d, { recursive: true })
+    const log: string[] = []
+    return { home, jobsRoot, base, elsewhere, log, o: { home, id: ID, jobsRoot, base, log: (l: string) => { log.push(l) } } }
+  }
+  const mode = (p: string) => statSync(p).mode & 0o7777
+
+  test('are made 0700 and the job folder new, and one jobs root has one folder under any name', async () => {
+    const t = scene()
+    const dir = await makeCommandTmp(t.o)
+    expect(dir).toBe(join(commandTmpRoot(t.jobsRoot, t.base), ID))
+    for (const d of [dir, dirname(dir), dirname(dirname(dir))]) expect(mode(d) & 0o777).toBe(0o700)
+    symlinkSync(t.home, join(t.elsewhere, 'link'))
+    expect(commandTmpRoot(join(t.elsewhere, 'link', 'jobs'), t.base)).toBe(dirname(dir))
+    await expect(makeCommandTmp(t.o)).rejects.toThrow() // never reused
+    expect(t.log).toEqual([])
+  })
+
+  for (const level of ['parent', 'root'] as const) for (const bad of ['link', 'wrong mode', 'file'] as const) test(`${level} is a ${bad}: the old place, one line, and nothing of it changed`, async () => {
+    const t = scene()
+    const at = level === 'parent' ? commandTmpParent(t.base) : commandTmpRoot(t.jobsRoot, t.base)
+    mkdirSync(dirname(at), { recursive: true, mode: 0o700 })
+    if (bad === 'link') symlinkSync(t.elsewhere, at)
+    else if (bad === 'file') writeFileSync(at, 'demo', { mode: 0o700 })
+    else { mkdirSync(at); chmodSync(at, 0o755) }
+    const before = lstatSync(at)
+    expect(await makeCommandTmp(t.o)).toBe(join(fallbackTmpRoot(t.jobsRoot), ID))
+    expect(t.log).toHaveLength(1)
+    expect([lstatSync(at).mode, lstatSync(at).ino]).toEqual([before.mode, before.ino])
+    expect(readdirSync(t.elsewhere)).toEqual([])
+    // Nothing behind it is listed or removed either.
+    if (bad === 'link') {
+      const planted = level === 'parent' ? join(t.elsewhere, basename(commandTmpRoot(t.jobsRoot, t.base)), 'j-aaaaaaaaaa') : join(t.elsewhere, 'j-aaaaaaaaaa')
+      mkdirSync(planted, { recursive: true, mode: 0o700 })
+      expect((await listCommandTmps(t.jobsRoot, t.base)).map(x => x.id)).toEqual([ID])
+      await removeCommandTmp({ ...t.o, id: 'j-aaaaaaaaaa', botDirs: [] })
+      expect(existsSync(planted)).toBe(true)
+    }
+  })
+
+  test("another user's parent is not used", async () => {
+    const t = scene()
+    const uid = spyOn(process, 'getuid').mockReturnValue(424242)
+    try {
+      mkdirSync(commandTmpParent(t.base), { mode: 0o700 }) // owned by whoever runs the test, not by 424242
+      expect(await makeCommandTmp(t.o)).toBe(join(fallbackTmpRoot(t.jobsRoot), ID))
+      expect(t.log.join()).toContain('belongs to another user')
+      expect(readdirSync(commandTmpParent(t.base))).toEqual([])
+    } finally {
+      uid.mockRestore()
+    }
+  })
+
+  test('a running job keeps its folder: new times, made again when gone, a link never followed', async () => {
+    const t = scene()
+    const dir = await makeCommandTmp(t.o)
+    const old = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000)
+    const until = async (ok: () => boolean) => { for (let i = 0; i < 500 && !ok(); i++) await Bun.sleep(5); expect(ok()).toBe(true) }
+    const stop = keepCommandTmp(dir, t.jobsRoot, { base: t.base, everyMs: 5 })
+    try {
+      utimesSync(dir, old, old)
+      await until(() => statSync(dir).mtimeMs > old.getTime() + 1000)
+      rmSync(commandTmpParent(t.base), { recursive: true })
+      await until(() => existsSync(dir))
+      expect(mode(dir) & 0o777).toBe(0o700)
+      const target = join(t.elsewhere, 'kept'); writeFileSync(target, 'demo'); utimesSync(target, old, old)
+      rmSync(dir, { recursive: true }); symlinkSync(target, dir)
+      await Bun.sleep(30)
+      expect(statSync(target).mtimeMs).toBe(old.getTime())
+    } finally {
+      stop()
+    }
+  })
+
+  test('the parent is there before it is closed to a job, whatever its tool, so nobody else can take the name later', async () => {
+    const t = scene()
+    const parent = commandTmpParent(t.base)
+    expect(await closedCommandTmp(t.jobsRoot, t.base)).toEqual([parent])
+    expect(lstatSync(parent).isDirectory()).toBe(true)
+    expect(mode(parent)).toBe(0o700)
+    expect(await makeCommandTmp(t.o)).toBe(join(commandTmpRoot(t.jobsRoot, t.base), ID))
+  })
+
+  test('a planted link is never closed: the sandbox would close what it leads to', async () => {
+    const t = scene()
+    symlinkSync('/', commandTmpParent(t.base))
+    expect(await closedCommandTmp(t.jobsRoot, t.base)).toEqual([])
+    const file = scene()
+    writeFileSync(commandTmpParent(file.base), 'demo')
+    expect(await closedCommandTmp(file.jobsRoot, file.base)).toEqual([commandTmpParent(file.base)])
+  })
+
+  test('are closed whole to a job of every tool that has a sandbox', () => {
+    const parent = commandTmpParent('/b')
+    const own = `${commandTmpRoot('/w/jobs', '/b')}/j-demo1`
+    const st = jobSettings({ jobDir: JOB, privateDirs: [], closedRoots: [parent], commandTmp: own }) as { sandbox: { filesystem: { denyRead: string[]; allowRead: string[]; allowWrite: string[] } } }
+    expect(st.sandbox.filesystem.denyRead).toEqual([parent])
+    expect(st.sandbox.filesystem.allowRead).toEqual([JOB, own])
+    expect(st.sandbox.filesystem.allowWrite).toEqual([JOB, own])
+    // A Grok job has no folder there: the parent and all in it.
+    expect(grokClosedGlobs({ closedRoots: [parent], own: [JOB] })).toEqual([parent, `${parent}/**`])
   })
 })
