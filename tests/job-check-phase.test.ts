@@ -318,7 +318,7 @@ describe('the log in bounded memory', () => {
     expect(log.lines()).toHaveLength(100)
     for (let i = 0; i < 50; i++) { log.add(`${i}`.padEnd(300, 'x')); expect(log.lines().reduce((n, l) => n + l.length + 1, 0)).toBeLessThanOrEqual(1000) }
     expect(log.lines().map(l => l.slice(0, 2))).toEqual(['47', '48', '49'])
-    log.add('y'.repeat(9000))
+    log.add('y '.repeat(4500))
     expect(log.lines()).toEqual([]) // a cut line of 4000 is over this limit by itself
   })
   test('one endless line is cut into pieces; whole lines in a big chunk stay lines', () => {

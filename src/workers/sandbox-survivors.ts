@@ -35,6 +35,8 @@ extern int proc_pidinfo(int pid, int flavor, unsigned long long arg, void *buffe
 static int pids[MAXP];
 static unsigned char neg[MAXP];
 static unsigned char dead[MAXP];
+/* One that takes a while to end is killed again (dead is cleared), and counted once. */
+static unsigned char counted[MAXP];
 static int self;
 extern unsigned int getuid(void);
 static unsigned int me;
@@ -63,7 +65,8 @@ static int pass(const char *dir, const char *above, int all, int *killed) {
     if (ours(pid, dir, above)) {
       kill(pid, 9);
       found++;
-      if (!dead[pid]) { dead[pid] = 1; (*killed)++; }
+      dead[pid] = 1;
+      if (!counted[pid]) { counted[pid] = 1; (*killed)++; }
     } else neg[pid] = 1;
   }
   return found;
@@ -72,7 +75,7 @@ int sya_sweep(const char *dir, const char *above, int cap, double sinceSec) {
   self = getpid();
   me = getuid();
   since = (unsigned long long)sinceSec;
-  for (int i = 0; i < MAXP; i++) { neg[i] = 0; dead[i] = 0; }
+  for (int i = 0; i < MAXP; i++) { neg[i] = 0; dead[i] = 0; counted[i] = 0; }
   int killed = 0, quiet = 0;
   for (int it = 0; it < cap; it++) {
     int f = pass(dir, above, 0, &killed);

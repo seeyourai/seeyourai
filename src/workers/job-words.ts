@@ -24,7 +24,8 @@ export const frameEnd = (j: Pick<Job, 'id' | 'worker' | 'status'>) => `--- end o
 export function eventLine(e: JobEvent): string {
   switch (e.type) {
     case 'link': return cleanText(`[link] ${e.url}${e.label ? ` (${e.label})` : ''}`)
-    case 'tool': return cleanText(`[tool] ${e.text}`)
+    // A command as it was typed; another tool (or an older worker's bare name) in brackets.
+    case 'tool': return cleanText(e.text.startsWith('$ ') ? e.text : `(${e.text})`)
     case 'error': return cleanText(`[error] ${e.text}`)
     case 'limit': return '[plan limit]'
     default: return cleanText(e.text)
@@ -118,7 +119,7 @@ export function withoutResultEcho(events: JobEvent[], job: Pick<Job, 'status' | 
   return events.filter(e => {
     if (e.type === 'error' || e.type === 'link' || !('text' in e)) return true
     const t = squash(e.text)
-    return !(t.length > 0 && (t === result || (e.type === 'tool' && t.includes(result))))
+    return !(t.length > 0 && (t === result || (e.type === 'tool' && !t.startsWith('$ ') && t.includes(result))))
   })
 }
 

@@ -97,6 +97,8 @@ export interface JobFull extends RunRecordJob {
   repo?: string
   result?: string
   steerable?: true
+  terminal?: true
+  stopCommand?: { id: string; at: number }
   turnDone?: true
   instance?: string
   /** A clone's job (an interactive session, not a task): its id and chat thread. It writes no event log; its record is its conversation. */

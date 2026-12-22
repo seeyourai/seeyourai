@@ -17,7 +17,7 @@ import type { QuietWatchInfo } from './quiet-watch-words.ts'
 // this file cannot be, as viewerUrl reads `location`. Re-exported so views import one module.
 export * from './format.ts'
 export * from '../lib/core/usage-words.ts'
-import type { WeekByWorker, QueueRun, QueueStatus, JobEventView, JobFull, RunRecordJob as Job } from '../workers/view.ts'
+import type { WeekByWorker, QueueRun, QueueStatus, JobEventView, JobFull, TerminalPage, RunRecordJob as Job } from '../workers/view.ts'
 export type { JobFull, JobEventView }
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
 import type { ChatReceipt, EveryAgentResult, ReactionSummary, SearchHit, Surface } from '../chat/view.ts'
@@ -1933,6 +1933,10 @@ export const api = {
   cancelJob: (id: string) => postJSON<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/cancel`, {}),
   /** One run with its result, commits and questions, and its events from `after` (GET /api/jobs/<id>/events). The job's key is never in it. */
   jobDetail: (id: string, after = 0) => getJSON<{ job: JobFull; events: JobEventView[]; next: number }>(`/api/jobs/${encodeURIComponent(id)}/events?after=${after}`),
+  /** What a job's terminal shows: the newest, or from entry `after` on (GET /api/jobs/<id>/terminal). */
+  jobTerminal: (id: string, after?: number) => getJSON<TerminalPage>(`/api/jobs/${encodeURIComponent(id)}/terminal${after === undefined ? '' : `?after=${after}`}`),
+  /** End one running command of a job, named by its id in the terminal; the job carries on. The owner's signed-in session only. */
+  stopJobCommand: (id: string, command: string) => postJSON<{ job: JobFull }>(`/api/jobs/${encodeURIComponent(id)}/stop-command`, { command }),
   /** The owner's answer to one open question of a job (POST /api/jobs/<id>/answer). */
   answerJob: (id: string, text: string, question?: string) => postJSON<{ job: JobFull }>(`/api/jobs/${encodeURIComponent(id)}/answer`, { text, ...(question ? { question } : {}) }),
   /** A message to a steerable job, read at its next turn (POST /api/jobs/<id>/say). */

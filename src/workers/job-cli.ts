@@ -14,7 +14,7 @@
 //    and the tool needed (least busy first), and this computer only when no worker can take it; the line "sent to X: why" says so)
 //   package <agent> [--card <id>] [--task "text"] [--memory a,b]   what would be sent with a job, without sending it
 //   package [<agent>] --check     a local self-test: builds the package for each agent (or one) and exits 1 when instructions, skills, reachable notes or recent messages are missing
-//   logs <id> [--follow]     status <id> [--json]     cancel <id>     list [--card <id>] [--worker <name>] [--limit N]   (newest first, 20 by default)
+//   logs <id> [--follow | --full]     status <id> [--json]     cancel <id>     list [--card <id>] [--worker <name>] [--limit N]   (newest first, 20 by default)
 //   key workspace <id>|--clear   this computer's workspace id for the jobs key (an organization-scoped key needs it); owner at the terminal, never an agent
 //   landing list | allow <url> --agent <name> --into <dir> | remove <url> --agent <name>   whose jobs may land reviewed changes where (workers/job-landing.ts)
 //   fetch <id> [--into <dir>]   a repo job's commits, as branch job/<id> in your own checkout (default: this folder, if its origin is the job's repo)
@@ -27,7 +27,8 @@ import { dirname, resolve } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { isWorkspaceId } from '../harness/index.ts'
 import { computerWorkspaceFile } from './job-key.ts'
-import { exitCodeFor, isFinal, MIN_QUEUE_TIMEOUT_S, QUEUE_TTL_MS, spanWords, type Job, type JobEvent } from './job-store.ts'
+import { terminalSpan, terminalText, type TerminalPage } from './job-terminal-view.ts'
+import { cleanText, exitCodeFor, isFinal, MIN_QUEUE_TIMEOUT_S, QUEUE_TTL_MS, spanWords, type Job, type JobEvent } from './job-store.ts'
 import { computerLabel, LOCAL_WORKER } from './local-jobs.ts'
 import { parseTier, unknownTierText } from './model-tiers.ts'
 import { sentLine, type Placement } from './placement.ts'
@@ -200,8 +201,13 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       return 0
     }
     case 'logs': {
-      const f = flags(rest, [], ['follow'])
+      const f = flags(rest, [], ['follow', 'full'])
       const id = await jobOfId(f.pos[0] ?? (() => { throw new Stop('which job? seeyourai job logs <id>') })())
+      if (f.b.has('full')) {
+        if (f.b.has('follow')) throw new Stop('--full prints what is there now: leave out --follow, or watch it on the job\'s page in the dashboard')
+        if (await fullLog(api, id, d)) return 0
+        ;(d.writeErr ?? d.write)('no command output was kept for this job (its worker is too old to send it, or it has not started): its log instead\n')
+      }
       if (f.b.has('follow')) return follow(api, id, d)
       const r = await api('GET', `/api/jobs/${encodeURIComponent(id)}/events?after=0`)
       const job = r.job as Job
@@ -367,6 +373,29 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
 }
 
 const timeOpts = (d: JobCliDeps): { tz?: string; now: number } => ({ ...(d.tz ? { tz: d.tz } : {}), now: (d.now ?? Date.now)() })
+
+/** `job logs --full`: what the job's terminal showed, commands with their output, framed as data. False = nothing was kept. */
+async function fullLog(api: Api, id: string, d: JobCliDeps): Promise<boolean> {
+  let after = 0
+  for (let first = true; ; first = false) {
+    const r = await api('GET', `/api/jobs/${encodeURIComponent(id)}/terminal?after=${after}`)
+    const job = r.job as Job
+    const page = r as unknown as TerminalPage
+    if (first) {
+      if (!page.entries.length) return false
+      d.write(`${frameStart(job)}\n`)
+      if (page.earlier) d.write('(the start was dropped: only the newest 2 MB of a job\'s terminal are kept)\n')
+    }
+    // Line by line: only the breaks between lines may reach the terminal of whoever reads this.
+    for (const e of page.entries) for (const l of terminalText(e).split('\n')) if (l || e.k !== 'done') d.write(`${cleanText(l.replace(/\t/g, '  '), 100_000)}\n`)
+    if (!page.more || page.next <= after) {
+      for (const t of page.running) d.write(`(running now, for ${terminalSpan(page.now - t.at)}: ${cleanText(t.text)})\n`)
+      d.write(`${frameEnd(job)}\n`)
+      return true
+    }
+    after = page.next
+  }
+}
 
 /** Print the job's events as they come, then its result; the exit code says how it ended. `attached`: Ctrl-C detaches (exit 130) and leaves the job running. */
 async function follow(api: Api, id: string, d: JobCliDeps, attached = false): Promise<number> {

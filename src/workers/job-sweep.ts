@@ -19,7 +19,7 @@ import { inside } from './job-command.ts'
 export const JOB_TAG_ENV = 'SEEYOURAI_JOB'
 const PASSES = 5
 
-interface Proc { pid: number; ppid: number; key: string; started: number }
+export interface Proc { pid: number; ppid: number; key: string; started: number }
 
 const run = (cmd: string, args: string[]): Promise<string> => new Promise(res => {
   // The same text on every computer: ps's start times are in the owner's language otherwise.
@@ -35,6 +35,16 @@ export async function processTable(): Promise<Proc[]> {
     if (m) procs.push({ pid: Number(m[1]), ppid: Number(m[2]), key: `${m[1]}:${m[3]!.trim()}`, started: Date.parse(`${m[3]!.trim()} UTC`) })
   }
   return procs
+}
+
+/** The arguments of some processes, whole. */
+async function argvOf(pids: number[]): Promise<Map<number, string>> {
+  const out = new Map<number, string>()
+  for (const l of (await run('ps', ['-ww', '-o', 'pid=,command=', '-p', pids.join(',')])).split('\n')) {
+    const m = l.trim().match(/^(\d+)\s([\s\S]*)$/)
+    if (m) out.set(Number(m[1]), m[2]!)
+  }
+  return out
 }
 
 /** Of `pids`, those with a working folder or an open file inside `dir` (by path, not by inode). */
@@ -91,27 +101,76 @@ function protectedPids(table: Proc[]): Set<number> {
   return keep
 }
 
+/** A process as it was first seen under the job's first process. Its line stays known when a parent ends and `ps` shows another. */
+export interface Seen { key: string; started: number; /** When it was first seen. */ at: number; /** The process that started it; null = the job's first process. */ up: Seen | null }
+
+/**
+ * The words of a command line, each between single spaces, so a command compares with the arguments of the shell that carries it:
+ * the shell's quoting is no word, and what ps writes for a byte it does not print (\012 for a line break) is a gap, as that byte is.
+ * Claude Code gives the first command of a pipe an empty input: that is not of the command either.
+ */
+const wordsOf = (s: string): string => ` ${s
+  .replace(/\\([0-3][0-7]{2})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8)))
+  .replace(/<[\s\\]*\/dev\/null/g, ' ')
+  .replace(/[^A-Za-z0-9]+/g, ' ').trim()} `
+
+/**
+ * Of a job's own processes, those of ONE command the agent started: `family` (descendants of the job's first process, never the
+ * first process itself) that began with the command or later, grouped by the first of their line that did. A line that goes through
+ * something an earlier command left running (a server) is never the command's; only what ran before the job's `first` command (its
+ * program) may stand above it. Of the groups, the one whose arguments carry the command's words. None or several: no choice.
+ */
+export async function commandTrees(o: { table: Proc[]; family: ReadonlyMap<number, Seen>; at: number; first: number; command: string; argv: (pids: number[]) => Promise<Map<number, string>> }): Promise<{ pids: number[] } | { why: string }> {
+  // ps shows start times to the second, and the command can begin just before its line in the stream is read.
+  const floor = Math.floor(o.at / 1000) * 1000 - 1000
+  const since = (s: Seen) => s.at >= o.at - 500 && s.started >= floor
+  const groups = new Map<Seen, number[]>()
+  for (const { pid } of o.table) {
+    let top = o.family.get(pid) ?? null
+    if (!top || !since(top)) continue
+    let up = top.up
+    while (up && since(up)) { top = up; up = up.up }
+    while (up && up.at < o.first - 500) up = up.up
+    if (!up) groups.set(top, [...(groups.get(top) ?? []), pid])
+  }
+  if (!groups.size) return { why: 'no process of it was found: it may have just ended' }
+  const words = wordsOf(o.command)
+  const argv = await o.argv([...groups.values()].flat()).catch(() => new Map<number, string>())
+  const named = words.trim().length >= 3 ? [...groups.values()].filter(pids => pids.some(pid => wordsOf(argv.get(pid) ?? '').includes(words))) : []
+  if (named.length !== 1) return { why: 'could not tell which of the job\'s processes are this command: stop the job instead' }
+  return { pids: named[0]! }
+}
+
 export interface JobSweeper {
+  /**
+   * End one running command of the job and nothing else: asked to stop, then killed. `at`: when it began; `first`: when the job's
+   * first one did. `onEnding` is called as soon as the first signals went.
+   */
+  stopCommand(o: { command: string; at: number; first: number; onEnding?: () => void }): Promise<{ ended: number } | { why: string }>
   /** Stop polling. */
   stop(): void
   /** Kill every process of the job that is still alive; returns how many were killed. */
   sweep(): Promise<number>
 }
 
-export function trackJob(o: { rootPid: number; dir: string; id: string; /** Count the job's processes from this time (ms) instead: when its setup step began. */ since?: number; pollMs?: number; log?: (line: string) => void; kill?: (pid: number) => void }): JobSweeper {
+export function trackJob(o: { rootPid: number; dir: string; id: string; /** Count the job's processes from this time (ms) instead: when its setup step began. */ since?: number; pollMs?: number; log?: (line: string) => void; kill?: (pid: number) => void; /** Tests: the process table, the arguments of processes, the first (gentle) signal, and the wait after it. */ table?: () => Promise<Proc[]>; argv?: (pids: number[]) => Promise<Map<number, string>>; ask?: (pid: number) => void; graceMs?: number }): JobSweeper {
   const kill = o.kill ?? ((pid: number) => { try { process.kill(pid, 'SIGKILL') } catch { /* gone */ } })
+  const ask = o.ask ?? ((pid: number) => { try { process.kill(pid, 'SIGTERM') } catch { /* gone */ } })
+  const readTable = o.table ?? processTable
   const seen = new Map<number, string>([]) // pid -> key, for every descendant seen of the job's first process
+  const firstSeen = new Map<number, Seen>() // for the pids in `seen`
   // Nothing that began before the job's first process is the job's. Until it is seen in the table: a second before this moment (the job was started just now).
   const sinceFloor = o.since !== undefined ? Math.floor(o.since / 1000) * 1000 - 1000 : undefined
   let rootStart = sinceFloor ?? Math.floor(Date.now() / 1000) * 1000 - 1000
   let rootKey: string | null = null
   let warned = false
-  const note = (table: Proc[]) => {
+  /** `at`: when the look was over, so a command that began while it was under way never counts as older than itself. */
+  const note = (table: Proc[], at = Date.now()) => {
     if (!table.length) return
     if (!warned && table.some(p => !Number.isFinite(p.started))) { warned = true; o.log?.(`job ${o.id}: could not read some process start times; processes that left the job's group may be missed`) }
     const live = new Map(table.map(p => [p.pid, p.key]))
     // A recorded pid counts only while it is still the same process (same start time).
-    for (const [pid, key] of [...seen]) if (live.get(pid) !== key) seen.delete(pid)
+    for (const [pid, key] of [...seen]) if (live.get(pid) !== key) { seen.delete(pid); firstSeen.delete(pid) }
     if (!rootKey) {
       const r = table.find(p => p.pid === o.rootPid)
       if (r) { rootKey = r.key; if (Number.isFinite(r.started)) rootStart = sinceFloor !== undefined ? Math.min(sinceFloor, r.started) : r.started }
@@ -121,7 +180,7 @@ export function trackJob(o: { rootPid: number; dir: string; id: string; /** Coun
     for (let changed = true; changed;) {
       changed = false
       for (const p of table) {
-        if (!family.has(p.pid) && family.has(p.ppid) && p.pid !== process.pid && p.started >= rootStart) { family.add(p.pid); seen.set(p.pid, p.key); changed = true }
+        if (!family.has(p.pid) && family.has(p.ppid) && p.pid !== process.pid && p.started >= rootStart) { family.add(p.pid); seen.set(p.pid, p.key); firstSeen.set(p.pid, { key: p.key, started: p.started, at, up: firstSeen.get(p.ppid) ?? null }); changed = true }
       }
     }
   }
@@ -129,7 +188,7 @@ export function trackJob(o: { rootPid: number; dir: string; id: string; /** Coun
   const poll = async () => {
     if (busy) return
     busy = true
-    try { note(await processTable()) } catch { /* next time */ } finally { busy = false }
+    try { note(await readTable()) } catch { /* next time */ } finally { busy = false }
   }
   void poll()
   const timer = setInterval(() => { void poll() }, o.pollMs ?? 1000)
@@ -137,13 +196,40 @@ export function trackJob(o: { rootPid: number; dir: string; id: string; /** Coun
 
   return {
     stop: () => clearInterval(timer),
+    async stopCommand(c) {
+      const table = await readTable().catch(() => [] as Proc[])
+      if (!table.length) return { why: 'this computer could not list its processes' }
+      note(table)
+      const picked = await commandTrees({ table, family: firstSeen, at: c.at, first: c.first, command: c.command, argv: o.argv ?? argvOf })
+      if ('why' in picked) return picked
+      const keep = protectedPids(table)
+      const key = new Map(table.map(p => [p.pid, p.key]))
+      // Never the job's own program, and only what this job started (`seen`).
+      const own = (pid: number) => pid !== o.rootPid && !keep.has(pid) && seen.has(pid)
+      const targets = picked.pids.filter(own)
+      if (!targets.length) return { why: 'no process of it was found: it may have just ended' }
+      for (const pid of targets) ask(pid)
+      c.onEnding?.()
+      await new Promise(r => setTimeout(r, o.graceMs ?? 2_000))
+      // What did not stop, and what those processes started meanwhile: the same processes (pid and start time), or their children.
+      const later = await readTable().catch(() => [] as Proc[])
+      note(later)
+      const ended = new Set(targets)
+      const left = new Set(later.filter(p => ended.has(p.pid) && key.get(p.pid) === p.key).map(p => p.pid))
+      for (let changed = true; changed;) {
+        changed = false
+        for (const p of later) if (!left.has(p.pid) && left.has(p.ppid) && own(p.pid)) { left.add(p.pid); ended.add(p.pid); changed = true }
+      }
+      for (const pid of left) kill(pid)
+      return { ended: ended.size }
+    },
     async sweep() {
       clearInterval(timer)
       let dir = o.dir
       try { dir = await realpath(o.dir) } catch { /* folder already gone: the open-file test finds nothing */ }
       const killed = new Set<number>()
       for (let pass = 0; pass < PASSES; pass++) {
-        const table = await processTable().catch(() => [] as Proc[])
+        const table = await readTable().catch(() => [] as Proc[])
         // No process table (ps failed): nothing is known, so nothing is killed this pass.
         if (!table.length) break
         note(table)

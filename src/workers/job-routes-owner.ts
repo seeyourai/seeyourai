@@ -32,6 +32,7 @@ import { readAutoMode } from './model-tiers.ts'
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import { typedMessage } from './instance.ts'
 import { isFinal, type Job, JOB_ID_RE } from './job-store.ts'
+import { TOOL_CALL_ID_RE, type TerminalPage } from './job-terminal-view.ts'
 import { selfCheckWords } from './worker-self-check.ts'
 import { planMeterAt } from '../plan/index.ts'
 import { autoUpdateWords, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from './worker-auto-update.ts'
@@ -511,7 +512,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     if (!job || !kept || !path) return no(job?.filesExpired ? 'its files were kept two weeks and have been removed' : 'no such file', 404)
     return outputResponse(path, name, req.headers.get('range'), url.searchParams.get('download') === '1')
   }
-  const m = /^\/api\/jobs\/([^/]+)(?:\/(events|cancel|answer|say|fetch))?$/.exec(p)
+  const m = /^\/api\/jobs\/([^/]+)(?:\/(events|terminal|stop-command|cancel|answer|say|fetch))?$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return no('no such job', 404)
   const id = m[1]!
   if (hostClosedTo(ctx)) { const j = await o.jobs.get(id); if (j && hiddenJob(j)) return no('no such job', 404) }
@@ -524,6 +525,23 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     if (req.method !== 'GET') return no('GET only', 405)
     const r = await o.jobs.events(id, Number(url.searchParams.get('after')) || 0, waitOf(url))
     return r ? Response.json({ job: jobView(r.job), events: r.events, next: r.next }, nostore) : no('no such job', 404)
+  }
+  if (m[2] === 'terminal') {
+    // The same reach as its log, above: read only, text only.
+    if (req.method !== 'GET') return no('GET only', 405)
+    const after = url.searchParams.get('after')
+    const r = await o.jobs.terminal(id, after === null ? 'end' : Number(after) || 0)
+    return r ? Response.json({ job: jobView(r.job), ...r.page, now: r.now, mayStop: ownerSessionRefusal(ctx) === null } satisfies TerminalPage & { job: unknown }, nostore) : no('no such job', 404)
+  }
+  if (m[2] === 'stop-command') {
+    // The owner's own hand only: not an agent, a program here, a lesser device, a member or another computer.
+    if (req.method !== 'POST') return no('POST only', 405)
+    const owner = requireOwnerSession(ctx)
+    if (owner) return owner
+    const command = (await body(req))?.command
+    if (command !== undefined && (typeof command !== 'string' || !TOOL_CALL_ID_RE.test(command))) return no('command must be the id of the running command, as GET /api/jobs/<id>/terminal names it', 400)
+    const r = await o.jobs.stopCommand(id, command, 'the owner')
+    return r.ok ? Response.json({ job: jobView(r.job) }, nostore) : no(r.error, r.status)
   }
   if (m[2] === 'fetch') {
     // The same function `seeyourai job fetch` runs, for the dashboard: the owner's signed-in session names the checkout (an absolute path on this computer).

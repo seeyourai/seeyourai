@@ -142,10 +142,11 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
   const linkFor = (id: string, jobKey: string): JobLink => ({
     report: async batch => {
       const r = await o.jobs.report(id, LOCAL_WORKER, jobKey, batch.seq, batch.events)
-      if (r.ok) return { cancel: r.job.cancel }
+      if (r.ok) return r.job
       // As over the wire: only "no such job" and "wrong key" end it; any other trouble is one missed report.
       return r.status === 404 || r.status === 403 ? 'gone' : { cancel: false }
     },
+    terminal: async batch => ((await o.jobs.putTerminal(id, LOCAL_WORKER, jobKey, { ...batch })).ok ? 'ok' : 'off'),
     finish: async body => { await o.jobs.finish(id, LOCAL_WORKER, jobKey, body) },
     fetchPackage: () => o.jobs.getPackage(id, LOCAL_WORKER, jobKey),
     sendBundle: async b => { const r = await o.jobs.putBundle(id, LOCAL_WORKER, jobKey, { file: b.file }, b.commits); return r.ok ? { ok: true as const } : { ok: false as const, error: r.error } },
@@ -261,6 +262,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
         ...(job.helper && job.parent ? { start: { parent: job.parent, commit: job.helper.commit } } : {}),
         // This computer keeps the files a job brings back (workers/job-outputs.ts).
         files: true,
+        ...(job.terminal ? { terminal: true as const } : {}),
       }, link, {
         tailnet: localTailnet, env: process.env, userHome: homedir(), localJobs: true,
         ...o.deps, home: o.home, signal, botDirs: await (o.botDirs ?? (() => defaultBotDirs(o.home)))(),
@@ -312,7 +314,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
       let got: Awaited<ReturnType<JobService['claimNext']>>
       try {
         // Stopping must not wait out a long poll: a claim that lands after it is ended, not run.
-        const claim = o.jobs.claimNext(LOCAL_WORKER, (o.waitS ?? 5) * 1000, running.size + 1)
+        const claim = o.jobs.claimNext(LOCAL_WORKER, (o.waitS ?? 5) * 1000, running.size + 1, { terminal: true })
         const stopped = new Promise<null>(res => signal.addEventListener('abort', () => res(null), { once: true }))
         got = await Promise.race([claim, stopped])
         // A sweep started while the claim was out removes every job folder it finds: start this job only after it.

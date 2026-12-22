@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { appendFile, lstat, mkdir, readFile, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { tryMachineLock } from '../lib/core/machine-lock.ts'
+import { maskSecrets } from '../lib/core/mask-secrets.ts'
 import { execCapture, execGroup } from '../lib/core/proc.ts'
 
 export type GitExec = (cmd: string[], opts?: { timeoutMs?: number; signal?: AbortSignal; /** Set over the environment for this command (checkoutGitEnv). */ env?: Record<string, string> }) => Promise<{ code: number; stdout: string; stderr: string }>
@@ -168,7 +169,7 @@ export async function prepareJobWorktree(o: {
   // A command on the job's checkout: none of the worker's own git settings (CHECKOUT_GIT_ENV).
   const jobGit = async (cmd: string[], bounded = false) => { stopped(); const r = await raw(cmd, { ...(bounded ? { timeoutMs: limit } : {}), ...(o.signal ? { signal: o.signal } : {}), env: { ...CHECKOUT_GIT_ENV } }); stopped(); return r }
   const gitFail = (what: string, r: { code: number; stdout: string; stderr: string }) => {
-    const out = gitErrorLines(hideUrlAuth((r.stderr || r.stdout).trim())).slice(-3).join(' / ').slice(-400) || `exit ${r.code}`
+    const out = maskSecrets(gitErrorLines(hideUrlAuth((r.stderr || r.stdout).trim())).slice(-3).join(' / ')).slice(-400) || `exit ${r.code}`
     const hint = /host key verification failed/i.test(out)
       ? ` (that computer does not trust the git host's key: ${sshHost(vUrl.url) ? `in a terminal there, run \`ssh -T git@${sshHost(vUrl.url)}\` once and check what it asks` : 'add the host to its known_hosts'})`
       : /permission denied|could not read username|terminal prompts disabled|authentication failed/i.test(out)

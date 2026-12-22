@@ -1,5 +1,6 @@
 // A worker's side of the conversation with its primary: where the primary is kept, the pinned identity, signed calls, the link a running job reports through.
 
+import { TOOL_CALL_ID_RE } from './job-terminal-view.ts'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { readFile } from 'node:fs/promises'
@@ -196,8 +197,16 @@ export function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick
       const res = await f(`${base}/events`, { method: 'POST', headers, body: JSON.stringify(batch), signal: AbortSignal.timeout(20_000) })
       if (res.status === 401) return await refusalOf(res) === 'refused' ? { cancel: false } : 'revoked'
       if (res.status === 404 || res.status === 403) return 'gone'
-      const b = (await res.json().catch(() => null)) as { cancel?: unknown } | null
-      return { cancel: b?.cancel === true }
+      const b = (await res.json().catch(() => null)) as { cancel?: unknown; stopCommand?: { id?: unknown; at?: unknown } } | null
+      const s = b?.stopCommand
+      return { cancel: b?.cancel === true, ...(typeof s?.id === 'string' && TOOL_CALL_ID_RE.test(s.id) && typeof s.at === 'number' ? { stopCommand: { id: s.id, at: s.at } } : {}) }
+    },
+    terminal: async batch => {
+      const res = await f(`${base}/terminal`, { method: 'POST', headers, body: JSON.stringify(batch), signal: AbortSignal.timeout(15_000) })
+      if (res.ok) return 'ok'
+      // It could not take them just now: again later. Any other no (the job is over there, an older primary) ends the feed, never the job.
+      if (res.status >= 500 || res.status === 408 || res.status === 429 || (res.status === 401 && await refusalOf(res) !== 'revoked')) throw new Error(`the primary answered ${res.status}`)
+      return 'off'
     },
     finish: async body => {
       const res = await f(`${base}/finish`, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) })

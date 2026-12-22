@@ -3,6 +3,7 @@
 
 import { userProcessCount } from './sandbox-survivors.ts'
 import { SETUP_BASH } from './setup-bwrap.ts'
+import { cutAtWord } from './terminal-feed.ts'
 
 /** More processes a step may start beyond what the user already has. */
 export const STEP_MAX_PROCS = 512
@@ -37,7 +38,7 @@ export async function limitedCommand(run: string, cpuSec: number, count: () => P
 
 /**
  * The end of an output, in bounded memory: at most `maxBytes` of text and `maxLines` lines (each line costs memory of its own),
- * a line cut at 4000 characters. The oldest lines go first.
+ * a line cut at 4000 characters, never through a word (it is masked later). The oldest lines go first.
  */
 export function tailLog(maxBytes: number, maxLines: number): { add(text: string): void; lines(): string[] } {
   let kept: { text: string; bytes: number }[] = []
@@ -46,7 +47,7 @@ export function tailLog(maxBytes: number, maxLines: number): { add(text: string)
   return {
     add: text => {
       // A cut line is copied: a part of a string keeps the whole string in memory.
-      const l = text.length > 4000 ? Buffer.from(text.slice(0, 4000)).toString() : text
+      const l = text.length > 4000 ? Buffer.from(cutAtWord(text, 4000)).toString() : text
       const bytes = Buffer.byteLength(l) + 1
       kept.push({ text: l, bytes })
       total += bytes
@@ -57,7 +58,7 @@ export function tailLog(maxBytes: number, maxLines: number): { add(text: string)
   }
 }
 
-/** Text in chunks to whole lines (a line with no end is cut at 64 KB). */
+/** Text in chunks to whole lines (a line with no end is cut at 64 KB, between two words when it has any). */
 export function lineSplitter(line: (text: string) => void): { push(chunk: string): void; end(): void } {
   let part = ''
   return {
@@ -66,7 +67,12 @@ export function lineSplitter(line: (text: string) => void): { push(chunk: string
       let from = 0
       for (let nl: number; (nl = part.indexOf('\n', from)) >= 0; from = nl + 1) line(part.slice(from, nl))
       part = part.slice(from)
-      if (part.length > 64 * 1024) { line(part); part = '' }
+      if (part.length > 64 * 1024) {
+        let i = part.length
+        while (i > 0 && !/\s/.test(part[i - 1]!)) i--
+        line(part.slice(0, i || part.length))
+        part = i ? part.slice(i) : ''
+      }
     },
     end: () => { if (part) line(part); part = '' },
   }

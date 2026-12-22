@@ -34,6 +34,7 @@ import { startEgressProxy, type Dial } from './egress-proxy.ts'
 import { JOB_TAG_ENV, trackJob } from './job-sweep.ts'
 import { endNamespace, killSandboxedWriters, watchNamespace } from './sandbox-survivors.ts'
 import { limitedCommand, lineSplitter } from './step-limits.ts'
+import { cutAtWord } from './terminal-feed.ts'
 import { sandboxedGit, untrustedConfig, untrustedGitDir } from './job-bundle.ts'
 
 /** What the computer that queued a repo job says about its setup. `hosts` is its allowed-hosts list (what setup may ask for). */
@@ -234,7 +235,7 @@ export async function runSetupStep(o: {
   }
   let logChain: Promise<void> = Promise.resolve()
   const line = (text: string) => {
-    const l = text.replace(/\r/g, '').slice(0, 4000)
+    const l = cutAtWord(text.replace(/\r/g, ''), 4000)
     keep(l)
     logChain = logChain.then(() => writeLog(l))
     o.onLine?.(l)

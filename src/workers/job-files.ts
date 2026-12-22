@@ -2,6 +2,7 @@
 //
 //   <home>/jobs/<id>.json          the job (job-store.ts)
 //   <home>/jobs/<id>.events.jsonl  its events, one per line, in order
+//   <home>/jobs/<id>.terminal.jsonl  what its terminal showed (terminal-store.ts)
 //
 // One service per daemon: it does one change at a time, wakes long polls when something changes,
 // and turns events into notes on the job's card (job-card.ts) with the board code that already
@@ -18,6 +19,7 @@ import { jobOutputPath, jobOutputsDir, OUTPUT_LIMITS, outputType, sameName, size
 import { loadWorkers } from './worker-tokens.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
 import { KEEP_MS } from './workspace.ts'
+import { createTerminalStore, terminalFile, type TerminalRead } from './terminal-store.ts'
 import { JobEventReader } from './job-events-read.ts'
 import type { TranscriptFs } from '../lib/claude/transcript-cache.ts'
 import { planCard, jobAuthor } from './job-card.ts'
@@ -131,7 +133,7 @@ export interface JobService {
   /** Stop it. A job that waits for its end after a lost connection (`job.lost`) declines that end instead. `by`: who, for its log. */
   cancel(id: string, reason?: string, by?: string): Promise<Job | null>
   /** The worker asks for work, waiting up to `waitMs`. `instance`: it runs live copies of an agent (an older worker does not say so, and is never given one). */
-  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string): Promise<{ job: Job; jobKey: string } | null>
+  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean; terminal?: boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string): Promise<{ job: Job; jobKey: string } | null>
   /** Put a message in an instance job's inbox (already framed by the caller). False = no such open instance job, or its inbox is full. */
   message(id: string, text: string, files?: InboxFile[]): Promise<boolean>
   /** An instance job's events below number `upTo` have been read by the primary: drop them, so a chatty copy never fills the log. */
@@ -155,7 +157,13 @@ export interface JobService {
    * and the job's count and total are checked here again; the type comes from the name. Kept with the record like the bundle.
    */
   putFile(id: string, worker: string, jobKey: string | null, name: string, data: Buffer | { file: string }, enrollment?: string): Promise<Step>
-  report(id: string, worker: string, jobKey: string | null, seq: number, events: unknown[]): Promise<Step<{ cancel: boolean }>>
+  report(id: string, worker: string, jobKey: string | null, seq: number, events: unknown[]): Promise<Step<{ cancel: boolean; stopCommand?: { id: string; at: number } }>>
+  /** A batch of what the job's terminal shows (workers/terminal-feed.ts), from its worker with the job's key while it runs. It changes nothing else. */
+  putTerminal(id: string, worker: string, jobKey: string | null, batch: { seq?: unknown; sentAt?: unknown; entries?: unknown; running?: unknown }): Promise<Step<null>>
+  /** The kept terminal from entry `after` on, or the newest with 'end'. Nothing runs in an ended job. Null = no such job. */
+  terminal(id: string, after: number | 'end'): Promise<{ job: Job; page: TerminalRead; now: number } | null>
+  /** Ask the job's worker to end the running command (`command`: its tool call's id; absent = the only one). The caller has checked it is the owner. */
+  stopCommand(id: string, command: string | undefined, by: string): Promise<Step>
   /**
    * The worker's end. A job ended only by a lost connection (`job.lost`) takes it once more, late, from the same enrollment with the
    * same key within LATE_DELIVERY_MS (`enrollment`: the caller's token hash; without it nothing late is taken). So do putBundle and putFile.
@@ -223,6 +231,7 @@ export function createJobService(o: JobServiceOpts): JobService {
   const archDir = jobsArchiveDir(o.home)
   /** Where to read a job's events: the jobs folder, or the archive once the job has moved there. */
   const evFileForRead = async (id: string) => ((await stat(evFile(id)).catch(() => null)) || !(await stat(join(archDir, `${id}.events.jsonl`)).catch(() => null)) ? evFile(id) : join(archDir, `${id}.events.jsonl`))
+  const terminals = createTerminalStore({ dir, archive: archDir, now })
   const pkgFile = (id: string) => join(dir, `${id}.package.tar.gz`)
   const inboxFile = (id: string) => join(dir, `${id}.inbox.jsonl`)
   /** What each worker said it can do on its last poll: an instance is refused up front for one that said it cannot. */
@@ -1041,6 +1050,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       const late: Job = features.late === true && !steered.instance ? { ...steered, lateOk: true } : steered
       // Who took it, and whether the owner trusted that computer then: only that enrollment may end it late or add to its end.
       const claimed: Job = enrollment ? { ...late, claimedBy: { enrollment, ...(await computerTrustedFor(o.home, worker, enrollment).catch(() => false) ? { trusted: true as const } : {}) } } : late
+      if (features.terminal === true) claimed.terminal = true
       await save(claimed)
       wake()
       return { job: await toCard(claimed), jobKey }
@@ -1211,7 +1221,37 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (next !== job) await save(next)
       next = await settle(next, await enrolledNow())
       if (take.length || next.status !== job.status) wake()
-      return { ok: true, job: { cancel: cancel || isFinal(next.status) || !!next.cancelRequested } }
+      return { ok: true, job: { cancel: cancel || isFinal(next.status) || !!next.cancelRequested, ...(next.stopCommand ? { stopCommand: { id: next.stopCommand.id, at: next.stopCommand.at } } : {}) } }
+    }),
+    putTerminal: async (id, worker, jobKey, batch) => {
+      // Outside the one-at-a-time chain: a chatty terminal never holds up the jobs. The store keeps its own order.
+      const job = await read(id)
+      if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
+      if (isFinal(job.status)) return { ok: false, error: `the job has ended (${job.status})`, status: 409 }
+      if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
+      if (!job.terminal) return { ok: false, error: 'this job was taken without a terminal', status: 409 }
+      const r = await terminals.add(id, batch)
+      return r.ok ? { ok: true, job: null } : { ok: false, error: r.error, status: 400 }
+    },
+    terminal: async (id, after) => {
+      const job = await svc.get(id)
+      if (!job) return null
+      const page = await terminals.read(id, after)
+      return { job, page: isFinal(job.status) ? { ...page, running: [] } : page, now: now() }
+    },
+    stopCommand: (id, command, by) => serial(async () => {
+      const job = await read(id)
+      if (!job) return { ok: false, error: 'no such job', status: 404 }
+      if (isFinal(job.status) || job.cancelRequested) return { ok: false, error: `${id} has ended`, status: 409 }
+      if (!job.terminal) return { ok: false, error: `${job.worker} is too old to stop one command (update it): stop the whole job instead`, status: 409 }
+      const can = (await terminals.running(id)).filter(r => r.stop)
+      const target = command === undefined ? (can.length === 1 ? can[0] : undefined) : can.find(r => r.id === command)
+      if (!target) return { ok: false, error: command === undefined && can.length > 1 ? 'several commands run now: say which' : 'that command is not running any more', status: 409 }
+      let next: Job = { ...job, stopCommand: { id: target.id, at: now(), by } }
+      next = await addEvent(next, { type: 'note', text: `${by[0]!.toUpperCase()}${by.slice(1)} asked to stop the running command: ${oneLine(target.text, 200)}` })
+      await save(next)
+      wake()
+      return { ok: true, job: await toCard(next) }
     }),
     finish: (id, worker, jobKey, body, enrollment) => serial(async () => {
       const job = await read(id)
@@ -1264,6 +1304,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       const noted = await addEvent(job, { type: 'progress', text: note })
       const moved = moveJob(noted, to.computer, to.placed, now())
       await save(moved)
+      await terminals.reset(id).catch(() => {})
       log(`job ${id}: moved from ${worker} to ${to.computer} (its setup step cannot run there)`)
       wake()
       return { ok: true, job: moved }
@@ -1372,6 +1413,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if ((j.card && !j.card.closed) || j.notice?.state === 'due' || j.bundle || j.files) continue
       await mkdir(archDir, { recursive: true, mode: 0o700 })
       await rename(evFile(j.id), join(archDir, `${j.id}.events.jsonl`)).catch(() => {})
+      await rename(terminalFile(dir, j.id), terminalFile(archDir, j.id)).catch(() => {})
       records.delete(file(j.id))
       const moved = await rename(file(j.id), join(archDir, `${j.id}.json`)).then(() => true, e => { log(`job ${j.id}: could not archive: ${e instanceof Error ? e.message : String(e)}`); return false })
       if (moved) log(`job ${j.id}: archived (ended more than 30 days ago)`)

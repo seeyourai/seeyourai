@@ -151,6 +151,10 @@ export interface Job {
   land?: { state: 'running' | 'landed' | 'stopped' | 'unknown'; commit: string; tip?: string; title: string; attempt: number; file: string; pid: number; pidStart?: number | null; proc?: { pid: number; start: number | null }; at: number; endedAt?: number; url?: string; why?: string; output?: string }
   /** The worker said it reads this job's inbox (a Claude Code job): `job say` reaches it at its next turn. */
   steerable?: true
+  /** Its worker sends what the job's terminal shows (workers/terminal-feed.ts), kept beside its events. */
+  terminal?: true
+  /** The owner asked to end this one running command (the id of its tool call); its worker hears it with each heartbeat's answer. */
+  stopCommand?: { id: string; at: number; by: string }
   /** The job's turn is over (its result came; its input is closed): a message now would be lost. */
   turnDone?: true
   /** The job called its done tool; its worker has not reported the end yet. The worker's finish (or the lost-worker sweep) ends the job with this summary, so its commits can still arrive. */
@@ -424,7 +428,7 @@ export function movable(job: Job, worker: string): string | null {
 
 /** The job as it is when queued on `to`: nothing of its first attempt's claim is kept. */
 export function moveJob(job: Job, to: string, placed: string, now: number): Job {
-  const { jobKeyHash: _k, claimedBy: _c, claimedAt: _a, startedAt: _s, beatAt: _b, steerable: _st, lateOk: _l, heldAt: _h, ...rest } = job
+  const { jobKeyHash: _k, claimedBy: _c, claimedAt: _a, startedAt: _s, beatAt: _b, steerable: _st, lateOk: _l, heldAt: _h, terminal: _te, stopCommand: _sc, ...rest } = job
   return { ...rest, worker: to, status: 'queued', seq: 0, placed: placed.slice(0, 240), moved: { from: job.worker, at: now } }
 }
 

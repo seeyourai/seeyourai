@@ -27,6 +27,7 @@ import { CAP_MAX_BUDGET_USD, CAP_MAX_TURNS, DEFAULT_MAX_BUDGET_USD, DEFAULT_MAX_
 import { findJobApiKey, KeyFileError, WorkspaceIdError, KeyRuleError, noKeyMessage } from './job-key.ts'
 import { sdkJobArgs, sdkJobEnv, withKeyHelper } from './job-sdk.ts'
 import { redactSecrets } from '../lib/core/redact-secrets.ts'
+import { maskSecrets } from '../lib/core/mask-secrets.ts'
 import { NEEDS_COMMITS, withToolReminder, type ToolResult } from './job-tools.ts'
 import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness } from './job-store.ts'
 import { PackageError, unlockForRemoval, unpackPackage, WEB_UNTRUSTED_LINE } from '../link/agent-package.ts'
@@ -36,6 +37,8 @@ import { applyStart, bundleLostWhy, bundleNote, headOf, KEEP_DAYS, makeJobBundle
 import type { DiffStat } from './diff-stat.ts'
 import { prepareJobWorktree, pruneJobWorktree } from './repo.ts'
 import { parseStreamLine } from './stream-events.ts'
+import { createTerminalFeed, maskTerminal, NO_FEED } from './terminal-feed.ts'
+import { typedMessage } from './instance.ts'
 import { GROK_GIT_DENY, GROK_JOB_PROFILE, grokClosedGlobs, grokGlobOk, grokDenyEntries, makeGrokHome, realGrokDirs, removeGrokHome } from './grok-home.ts'
 import { saveInboxFiles } from './inbox-files.ts'
 import { findUnsavedWork, unsavedWorkWords } from './unsaved-work.ts'
@@ -179,6 +182,14 @@ export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Prom
   }
 }
 
+/** A tool's answer with the words waiting for the job, when the job will read them there (not the rounds of a wait, nor its last call). */
+async function withTold(result: Promise<ToolResult>, call: unknown, waiting: string[]): Promise<ToolResult> {
+  const r = await result
+  const tool = call && typeof call === 'object' ? (call as { tool?: unknown }).tool : undefined
+  if (!r.ok || !waiting.length || (tool !== 'note' && tool !== 'link' && tool !== 'propose')) return r
+  return { ...r, told: waiting.splice(0) }
+}
+
 /** Run one job in its own folder, sandboxed, and report through `link`. Returns 'revoked' when the link says the worker is no longer accepted. */
 /** The caps an Agent SDK job runs under here: what the primary sent, never above the caps, else the defaults. */
 const clampBudget = (v: number | undefined): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(CAP_MAX_BUDGET_USD, v) : DEFAULT_MAX_BUDGET_USD)
@@ -293,8 +304,18 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
   try { return await runJobInner(job, link, d, log, setup) } finally { await setup.stop() }
 }
 
+/** How long the end of a job waits for the last lines of its terminal to be sent. */
+const TERMINAL_END_MS = 3_000
+
 async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void, setup: Setup): Promise<'ok' | 'revoked'> {
   const now = d.now ?? Date.now
+  /** What the job's terminal shows, for whoever looks (workers/terminal-feed.ts): apart from the job's events, and nothing waits for it. */
+  const feedDirs: string[] = []
+  const feed = job.terminal && link.terminal
+    ? createTerminalFeed({ send: link.terminal, secrets: () => [secret, job.jobKey], dirs: () => feedDirs, check: () => repoCheck?.run, now, log: l => log(`job ${job.id}: ${l}`) })
+    : NO_FEED
+  const logStep = setup.step
+  setup.step = text => { logStep(text); feed.note(text) }
   const settingsFile = join(runDir(d.home), `${job.id}.settings.json`)
   const ollamaConfigDir = join(runDir(d.home), `${job.id}.claude`)
   const grokRoot = d.jobsRoot ?? workerJobsRoot(d.home)
@@ -311,6 +332,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   const failEarly = async (msg: string, reason?: string) => {
     log(`job ${job.id}: failed — ${oneLine(msg, 160)}`)
     if (setup.stopped === 'gone' || setup.stopped === 'revoked') { d.onState?.({ job: job.id, state: 'finished', detail: setup.stopped }); return }
+    feed.note(msg)
+    await feed.end(TERMINAL_END_MS)
     await link.finish({ status: 'failed', result: msg, ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: null }).catch(() => {})
     d.onState?.({ job: job.id, state: 'finished', detail: 'failed' })
   }
@@ -406,11 +429,14 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   let dir: string
   try {
     dir = await makeJobDir(d.home, job.id, d.jobsRoot)
+    feedDirs.push(...new Set([await realpath(dir).catch(() => dir), dir]))
   } catch (e) {
     await failEarly(`the worker could not make the job's folder: ${e instanceof Error ? e.message : String(e)}`)
     return 'ok'
   }
 
+  /** Words for the job that ride on its next tool result (a job with no inbox of its own hears of a stopped command this way). */
+  const toTell: string[] = []
   let cloneDir: string | null = null
   /** When a setup step began (wall clock): the agent's own sweep counts the job's processes from there. */
   let setupStartedAt: number | undefined
@@ -470,7 +496,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       } else if (plan.kind === 'run') {
         for (const n of plan.notes) setup.step(n)
         // The owner's own command is not repeated where agents read the log; the repo's is the repo's.
-        setup.step(`Setup: ${plan.from === 'owner' ? 'the owner\'s command (--setup)' : `${plan.run.slice(0, 300)} (${JOB_JSON_PATH})`}; network: ${plan.open ? 'any public host over HTTPS (trusted computer)' : plan.hosts.length ? plan.hosts.join(', ') : 'none'}; limit ${Math.round(plan.timeoutSec / 60) || 1} min`)
+        setup.step(`Setup: ${plan.from === 'owner' ? 'the owner\'s command (--setup)' : `${maskTerminal(plan.run, { head: 300 }).text} (${JOB_JSON_PATH})`}; network: ${plan.open ? 'any public host over HTTPS (trusted computer)' : plan.hosts.length ? plan.hosts.join(', ') : 'none'}; limit ${Math.round(plan.timeoutSec / 60) || 1} min`)
         // This job's agent package is unpacked only after setup and its leftovers are gone.
         const setupDeny = await stepReadDeny(d, dir, job.id, pkgRoot)
         let shown = 0
@@ -513,7 +539,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       }
       const cp = planCheck({ jobJson, trustedComputer: job.trustedComputer === true, platform: d.platform ?? platform(), browser: browser !== null && !!link.tool && d.toolServer !== null, instance: persistent })
       if (cp.kind === 'skip') setup.step(cp.note)
-      if (cp.kind === 'run') { repoCheck = cp.check; setup.step(`The agent may run the repo's check: ${cp.check.run.slice(0, 300)} (${JOB_JSON_PATH})`) }
+      if (cp.kind === 'run') { repoCheck = cp.check; setup.step(`The agent may run the repo's check: ${maskTerminal(cp.check.run, { head: 300 }).text} (${JOB_JSON_PATH})`) }
     }
     const browserNote = browserJobNote({ browser, trusted: job.trustedComputer === true, platform: platform(), ...(repoCheck ? { check: repoCheck.run } : {}) })
 
@@ -574,7 +600,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         })
       }
       // A check is this computer's to run: its calls are answered here, whether the job has one or not, and never sent on.
-      bridge = bridgeRunner(bdir, call => !isCheckCall(call) ? callWithCommits(call) : checks ? checks.tool(call) : Promise.resolve({ ok: false, error: 'this job has no check to run', status: 404 }))
+      bridge = bridgeRunner(bdir, call => !isCheckCall(call) ? withTold(callWithCommits(call), call, toTell) : checks ? checks.tool(call) : Promise.resolve({ ok: false, error: 'this job has no check to run', status: 404 }))
     }
 
     /** What git may not read when it packs a job that still runs: everything the job may not. Set before the job starts. */
@@ -769,9 +795,36 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       d.onState?.({ job: job.id, state: 'killed', detail: why })
     }
 
+    /** The stops already acted on: the primary repeats one with every heartbeat until it is replaced. */
+    const stops = new Set<string>()
+    /** The owner asked to end the one command that runs now: its processes end, the job is told and goes on. */
+    const stopCommand = async (s: { id: string; at: number }): Promise<void> => {
+      const which = `${s.id}:${s.at}`
+      if (stops.has(which) || killedFor) return
+      stops.add(which)
+      const c = feed.command(s.id)
+      if (!c) return // it ended by itself meanwhile
+      const words = oneLine(redactSecrets(maskSecrets(c.text), [secret, job.jobKey]), 200)
+      const told = () => {
+        say(`The owner stopped this command: ${words}`)
+        const tell = `The owner stopped this command, it looked stuck: ${words} . That it failed is no mistake of yours. Do not run it again the same way: go on with the task, another way or with a time limit.`
+        if (persistent || steer) { try { child.stdin.write(userTurn(typedMessage('the owner', tell))) } catch { /* it is going away */ } } else toTell.push(tell)
+      }
+      try {
+        if (c.check) {
+          if (checks?.stopCurrent()) told()
+          else feed.notStopped(s.id, 'the check had just ended')
+          return
+        }
+        const r = await (sweeper?.stopCommand({ command: c.text, at: c.at, first: c.first, onEnding: told }) ?? { why: 'the job has no process' })
+        if ('why' in r) { log(`job ${job.id}: a command was not stopped: ${r.why}`); feed.notStopped(s.id, r.why) }
+        else log(`job ${job.id}: ${r.ended} process${r.ended === 1 ? '' : 'es'} of a stopped command ended`)
+      } catch (e) { feed.notStopped(s.id, e instanceof Error ? e.message : String(e)) }
+    }
+
     // Events go back in numbered batches; a batch that did not get through is sent again as it was.
     const queue: JobEvent[] = []
-    say = text => { log(`job ${job.id}: ${oneLine(text, 200)}`); queue.push({ type: 'progress', text: text.slice(0, 500) }) }
+    say = text => { log(`job ${job.id}: ${oneLine(text, 200)}`); feed.note(text); queue.push({ type: 'progress', text: text.slice(0, 500) }) }
     // An instance that has not heard from the primary for this long ends itself: never a copy left running with no one to answer to.
     let lastHeard = now()
     let batch: { seq: number; events: JobEvent[] } | null = null
@@ -787,6 +840,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         batch = null
         d.onState?.({ job: job.id, state: 'reported' })
         if (res.cancel) kill('cancel')
+        else if (res.stopCommand) void stopCommand(res.stopCommand)
       } catch (e) {
         log(`job ${job.id}: could not report (${e instanceof Error ? e.message : String(e)}); will send again`)
       }
@@ -856,8 +910,18 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           }
         }
       }
-      const p = parseStreamLine(line)
+      const claude = harness === 'claude' || harness === 'ollama'
+      if (claude) feed.line(line)
+      // Whatever the job printed loses its secrets before it is cut, queued, logged or sent anywhere: a cut first could leave part of one.
+      // A tool's line carries what it was called with (a command, a path): masked as a command line is, paths from the job's folder.
+      const p = parseStreamLine(line, {
+        text: t => redactSecrets(t, [secret]),
+        tool: t => maskTerminal(feedDirs.reduce((s, at) => s.split(`${at}/`).join(''), t), { head: 200, secrets: [secret, job.jobKey] }).text,
+      })
       if (p.kind !== 'none') {
+        // The feed masks more than the events do (by shape too), so it gets the words whole and cuts them itself.
+        const whole = claude ? null : parseStreamLine(line, { whole: true })
+        if (whole && whole.kind !== 'none') for (const ev of whole.events) if (ev.type === 'progress' || ev.type === 'error') feed.say(ev.text)
         // A steerable job is done when its turn is: closing its input lets Claude Code exit (a message after this is too late, and says so by the job ending).
         if (steer && p.kind === 'result') {
           try { child.stdin.end() } catch { /* gone */ }
@@ -869,16 +933,15 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           if (ev.type === 'progress') log(`job ${job.id}: ${oneLine(redactSecrets(ev.text, [secret]), 200)}`)
           else if (ev.type === 'error') log(`job ${job.id}: error: ${oneLine(redactSecrets(ev.text, [secret]), 200)}`)
         }
-        // Whatever the job printed goes through the key's redaction before it is queued, logged or sent anywhere.
-        const redacted = secret ? p.events.map(ev => ('text' in ev && typeof ev.text === 'string' ? { ...ev, text: redactSecrets(ev.text, [secret]) } : ev)) : p.events
         // A live instance's own words are its answer to the owner: sent as `text` events, which the primary posts to the
         // instance's thread as the clone's messages. As `progress` they became compact note rows the owner did not see.
-        const safe = persistent ? redacted.map((ev): JobEvent => (ev.type === 'progress' ? { type: 'text', text: ev.text } : ev)) : redacted
+        const safe = persistent ? p.events.map((ev): JobEvent => (ev.type === 'progress' ? { type: 'text', text: ev.text } : ev)) : p.events
         queue.push(...safe)
         return safe.length > 0
       }
       if (harness !== 'claude' && harness !== 'ollama' && line.trim() && !line.trimStart().startsWith('{')) {
         plainOut.push(line)
+        feed.say(line)
         log(`job ${job.id}: ${oneLine(line, 200)}`)
         queue.push({ type: 'progress', text: line.slice(0, 6000) })
         return true
@@ -889,7 +952,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => {
       partial += chunk
-      if (partial.length > 4 * 1024 * 1024) partial = partial.slice(-1024 * 1024)
+      if (partial.length > 4 * 1024 * 1024) partial = partial.slice(-1024 * 1024).replace(/^\S+/, '') // not half a word: it could be half a secret
       let nl: number
       let got = false
       while ((nl = partial.indexOf('\n')) >= 0) {
@@ -954,6 +1017,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       handleLine(partial)
       partial = ''
     }
+    // Sent beside the commits and files below; the end waits for it a moment at most.
+    const feedEnd = feed.end(TERMINAL_END_MS)
     await initNotice
     if (inFlight) await inFlight
     if (!revoked && (queue.length || batch)) await flush()
@@ -1072,6 +1137,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           d.lateKept?.()
         } catch (e) { log(`job ${job.id}: could not keep its end to send later (${e instanceof Error ? e.message : String(e)})`) }
       }
+      await feedEnd
       if (lateBundle) await keepLate('its commits did not get through')
       else await link.finish(endBody).catch(async e => {
         const why = e instanceof Error ? e.message : String(e)
