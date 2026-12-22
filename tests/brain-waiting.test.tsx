@@ -1,8 +1,10 @@
 // The waiting screen of the Brain page (src/ui/brain/Waiting.tsx), and a note being edited (NotePage.tsx), run for real: React on a page of plain objects, a given clock
-// and a made-up server, so what a press does is tested with its timing. All names and notes are invented.
+// and a made-up server, so what a press does is tested with its timing, and what becomes of typed words when the page is left (leave-guard.ts). All names and notes are invented.
 
 import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test'
 import type { NoteView, Proposal } from '../src/brain-api/owner/types.ts'
+import { navigate } from '../src/ui/hooks.ts'
+import { answerLeave, holdWords, mayLeave, onPop, unsavedWords } from '../src/ui/leave-guard.ts'
 
 /** As much of a page as React and these screens use. */
 class Node_ extends EventTarget {
@@ -33,7 +35,7 @@ class Node_ extends EventTarget {
 }
 const text = (v: string): Node_ => { const n = new Node_(3, '#text'); n.data = v; return n }
 
-const NAMES = ['document', 'window', 'Element', 'HTMLElement', 'HTMLIFrameElement', 'Node', 'matchMedia', 'addEventListener', 'removeEventListener', 'fetch', 'IS_REACT_ACT_ENVIRONMENT', 'location', 'history'] as const
+const NAMES = ['document', 'window', 'Element', 'HTMLElement', 'HTMLIFrameElement', 'Node', 'matchMedia', 'addEventListener', 'removeEventListener', 'fetch', 'IS_REACT_ACT_ENVIRONMENT', 'location', 'history', 'PopStateEvent'] as const
 const g = globalThis as unknown as Record<string, unknown>
 const before = new Map(NAMES.map(n => [n, Object.getOwnPropertyDescriptor(globalThis, n)]))
 let body: Node_
@@ -47,6 +49,19 @@ let note: NoteView = {
   hidden_characters: 0, can_edit: true, version: '1', outdated_since: null, written_by: { note: null, git: null }, made: null, links_out: [], links_in: [],
 }
 let answers: { id: string; yes: boolean; text?: string }[] = []
+/** The browser's address and its history: Back is heard a moment after it is asked for, as in a browser. */
+const where = { pathname: '/brain', search: '', origin: 'http://127.0.0.1' }
+let entries: { url: string; state: unknown }[] = []
+let at = 0
+const show = (): void => { const u = new URL(entries[at]!.url, where.origin); where.pathname = u.pathname; where.search = u.search }
+const startAt = (...urls: string[]): void => { entries = urls.map(url => ({ url, state: null })); at = entries.length - 1; show() }
+const past = {
+  get state() { return entries[at]?.state ?? null },
+  pushState(state: unknown, _: string, url: string) { entries.splice(++at, Infinity, { url, state }); show() },
+  replaceState(state: unknown, _: string, url: string) { entries[at] = { url, state }; show() },
+  back() { setTimeout(() => { if (at > 0) { at--; show(); page.dispatchEvent(new Event('popstate')) } }) },
+}
+const here = (): string => where.pathname + where.search
 const settle = (): void => { now += 600 }
 
 beforeAll(async () => {
@@ -56,10 +71,10 @@ beforeAll(async () => {
     querySelector: () => null, querySelectorAll: () => [], activeElement: null, visibilityState: 'visible', hidden: false, defaultView: page, documentElement: new Node_(1, 'HTML'),
   })
   body = new Node_(1, 'BODY')
-  const win = Object.assign(page, { document: doc, HTMLIFrameElement: class {}, location: { pathname: '/brain', search: '', origin: 'http://127.0.0.1' }, history: {}, matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }), getSelection: () => null, setTimeout, clearTimeout })
+  const win = Object.assign(page, { document: doc, HTMLIFrameElement: class {}, location: where, history: past, matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }), getSelection: () => null, setTimeout, clearTimeout })
   const put: Record<(typeof NAMES)[number], unknown> = {
     document: Object.assign(doc, { body }), window: win, Element: Node_, HTMLElement: Node_, HTMLIFrameElement: win.HTMLIFrameElement, Node: Node_, matchMedia: win.matchMedia, location: win.location, history: win.history,
-    addEventListener: page.addEventListener.bind(page), removeEventListener: page.removeEventListener.bind(page), IS_REACT_ACT_ENVIRONMENT: true,
+    addEventListener: page.addEventListener.bind(page), removeEventListener: page.removeEventListener.bind(page), IS_REACT_ACT_ENVIRONMENT: true, PopStateEvent: class extends Event {},
     fetch: async (url: string | URL | Request, init?: RequestInit) => {
       const to = String(url instanceof Request ? url.url : url)
       if (to.includes('/proposals')) return Response.json({ items })
@@ -79,6 +94,7 @@ beforeAll(async () => {
     },
   }
   for (const n of NAMES) Object.defineProperty(globalThis, n, { value: put[n], configurable: true, writable: true })
+  page.addEventListener('popstate', onPop) // first, as when the dashboard loads: a browser calls the window's listeners in the order they came
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { Waiting } = await import('../src/ui/brain/Waiting.tsx')
@@ -107,7 +123,7 @@ const card = (id: string, o: Partial<Proposal> = {}): Proposal => ({
   id, agent: 'gardenbot', kind: 'note', action: 'add', title: `note-${id}`, text: `Text of ${id}.`, before: null, why: '', from: 'the agent', chat: null, links: [], can_change: true, held: false,
   made: '2026-12-02T12:53:00Z', hidden_characters: 0, expired: false, version: 'v', saves: { summary: `Summary of ${id}`, type: 'project', topic: null, computer: 'local', private: false, loses_private: false }, ...o,
 })
-beforeEach(() => { items = [card('one'), card('two'), card('three')]; answers = []; now += 10_000 })
+beforeEach(() => { items = [card('one'), card('two'), card('three')]; answers = []; now += 10_000; startAt('/brain', '/brain/gardenbot/frost') })
 
 test('two quick presses of A answer one card; held down, and too soon after it appeared, none', async () => {
   const { html, done } = await mount()
@@ -181,4 +197,82 @@ test('a note that changed while it was edited: nothing is written over, and the 
   await tap(html, 'Save')
   expect(note).toMatchObject({ text: 'My own words', version: '2+' })
   await done()
+})
+
+const type = async (html: Node_, value: string): Promise<void> => { await act(async () => props(html.all().find(n => n.nodeName === 'TEXTAREA')!).onChange!({ target: { value } })) }
+const go = async (url: string): Promise<void> => { await act(async () => navigate(url)); await wait() }
+const answer = async (leave: boolean): Promise<void> => { await act(async () => answerLeave(leave)); await wait() }
+/** Whether closing or reloading the tab would get the browser's question. */
+const closingAsks = (): boolean => { const e = new Event('beforeunload', { cancelable: true }); page.dispatchEvent(e); return e.defaultPrevented }
+
+test('nothing typed, or typed and put back: leaving never asks', async () => {
+  const { html, done } = await mount('note')
+  await tap(html, 'Edit')
+  expect(closingAsks()).toBe(false)
+  await type(html, 'Half a thought'); await type(html, note.text)
+  expect([unsavedWords(), closingAsks()]).toEqual([false, false])
+  await go('/brain?view=search')
+  expect(here()).toBe('/brain?view=search')
+  await done()
+})
+
+test('words in a note: a link waits for an answer, keeping stays with them, leaving goes', async () => {
+  const { html, done } = await mount('note')
+  await tap(html, 'Edit'); await type(html, 'Half a thought')
+  expect(closingAsks()).toBe(true)
+  await go('/brain/gardenbot/beans')
+  expect([here(), entries.length]).toEqual(['/brain/gardenbot/frost', 2])
+  await answer(false)
+  expect([here(), unsavedWords(), props(html.all().find(n => n.nodeName === 'TEXTAREA')!).value as unknown]).toEqual(['/brain/gardenbot/frost', true, 'Half a thought'])
+  await go('/brain/gardenbot/beans'); await answer(true)
+  expect([here(), entries.length, closingAsks()]).toEqual(['/brain/gardenbot/beans', 3, false])
+  await done()
+})
+
+test('Back with words typed: nothing else hears it, the page stays, and leaving goes back', async () => {
+  let heard = 0
+  const hear = (): void => { heard++ }
+  // Listening before the edit began, as the app's own reader of the address does.
+  page.addEventListener('popstate', hear)
+  const { html, done } = await mount('note')
+  await tap(html, 'Edit'); await type(html, 'Half a thought')
+  past.back(); await wait()
+  expect([here(), heard, entries.length]).toEqual(['/brain/gardenbot/frost', 0, 2])
+  await answer(false)
+  expect(here()).toBe('/brain/gardenbot/frost')
+  past.back(); await wait(); await answer(true)
+  expect([here(), heard]).toEqual(['/brain', 1])
+  page.removeEventListener('popstate', hear)
+  await done()
+})
+
+test('a changed proposal, and words kept after it left the list, are asked about; Cancel lets them go', async () => {
+  startAt('/brain?view=waiting')
+  const { html, done } = await mount()
+  settle(); await key('e')
+  expect(closingAsks()).toBe(false)
+  await type(html, 'Half a thought')
+  await go('/brain?view=waiting&agent=gardenbot')
+  expect(here()).toBe('/brain?view=waiting')
+  await answer(false)
+  items = [card('two')]
+  await again()
+  expect(html.textContent).toContain('This is no longer waiting')
+  await go('/brain')
+  expect(here()).toBe('/brain?view=waiting')
+  await answer(false); await tap(html, 'Throw it away')
+  settle(); await key('e'); await type(html, 'Other words'); await tap(html, 'Cancel')
+  await go('/brain')
+  expect(here()).toBe('/brain')
+  await done()
+})
+
+test('the same address is no leaving, and each holder of words counts', () => {
+  const [one, two] = [holdWords(), holdWords()]
+  expect(mayLeave(here(), () => {})).toBe(true)
+  one()
+  expect(mayLeave('/brain', () => {})).toBe(false)
+  answerLeave(false)
+  two()
+  expect([unsavedWords(), closingAsks(), mayLeave('/brain', () => {})]).toEqual([false, false, true])
 })

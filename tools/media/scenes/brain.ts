@@ -127,6 +127,15 @@ export const scenes: Scene[] = [
   ...pair('brain-note', 'One note: its text, who wrote it and how often it changed, the notes it links and that link to it, and one change of its history open', 'reports', {
     ...base, path: '/brain/gardenbot/last-frost', ready: has('history-change', 4), act: click('[data-testid="history-change"] button', 'One more week'), then: has('before-after'), fullPage: true,
   }),
+  ...pair('brain-leave', 'One note being changed, and a tap on another note: it asks before the typed words are left behind, with Keep editing first', 'reports', {
+    ...base, path: '/brain/gardenbot/last-frost', ready: has('history-change', 4),
+    act: async page => {
+      await page.getByRole('button', { name: 'Edit', exact: true }).click()
+      await page.getByRole('textbox', { name: 'Text of Last frost' }).fill('Plant tender things out after 20 May this year.\n')
+      await page.getByRole('link', { name: /^Tomatoes/ }).first().click()
+    },
+    then: has('leave-ask'),
+  }),
   ...pair('brain-waiting', 'Brain, waiting for you: one change to a note, before and after, why and from which chat, with Accept, Change and Reject', 'reports', {
     ...base, path: '/brain?view=waiting', ready: `${has('proposal')} && ${text('1 of 4')}`,
   }),

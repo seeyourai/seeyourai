@@ -22,7 +22,7 @@ describe('bun run media: the scenes', () => {
   test('every scene and every skip names a file that is there', () => {
     const files = new Set(readdirSync(MEDIA))
     // These scenes were requested without generating screenshots.
-    const pending = new Set(['clone-row-states-desktop.webp', 'home-clone-waiting-desktop.webp', 'clone-waiting-chat-phone.webp', 'note-picker-off-phone.webp', 'note-picker-on-phone.webp', 'note-picker-restart-phone.webp', 'note-picker-unavailable-phone.webp'])
+    const pending = new Set(['clone-row-states-desktop.webp', 'home-clone-waiting-desktop.webp', 'clone-waiting-chat-phone.webp', 'note-picker-off-phone.webp', 'note-picker-on-phone.webp', 'note-picker-restart-phone.webp', 'note-picker-unavailable-phone.webp', 'brain-leave-desktop.webp', 'brain-leave-phone.webp'])
     expect(scenes.map(s => s.file).filter(f => !files.has(f) && !pending.has(f))).toEqual([])
     expect(Object.keys(SKIPPED).filter(f => !files.has(f))).toEqual([])
   })
