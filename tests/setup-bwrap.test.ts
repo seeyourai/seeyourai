@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { mkdtemp } from './tmp.ts'
 import { can, mustHave, needs } from './helpers/capabilities.ts'
 import { startEgressProxy } from '../src/workers/egress-proxy.ts'
-import { homeToolDirs } from '../src/workers/job-command.ts'
+import { homeToolDirs, linuxbrewToolDirs } from '../src/workers/job-command.ts'
 import { endNamespace, infoChildPid, procStat, watchNamespace } from '../src/workers/sandbox-survivors.ts'
 import { refusedSetup } from '../src/workers/job-setup-move.ts'
 import { runSetupStep, setupDenyExtras } from '../src/workers/setup-phase.ts'
@@ -153,6 +153,12 @@ describe('the arguments', () => {
     expect(setupBwrapArgs({ ...base, disableUserns: true })).toContain('--disable-userns')
     expect(bwrapDisablesUserns('    --unshare-user               Create a user namespace\n    --disable-userns             Disable further use of user namespaces\n')).toBe(true)
     expect(bwrapDisablesUserns('    --unshare-user               Create a user namespace\n    --assert-userns-disabled     Fail unless disabled\n')).toBe(false)
+  })
+
+  test('Homebrew on Linux: its programs and libraries, never its var, its settings or the folder above', () => {
+    const d = linuxbrewToolDirs()
+    expect(d).toContain('/home/linuxbrew/.linuxbrew/bin')
+    for (const x of ['', '/var', '/etc', '/Homebrew', '/etc/openssl@3', '/etc/openssl@4']) expect(d).not.toContain(`/home/linuxbrew/.linuxbrew${x}`)
   })
 
   test.skipIf(process.getuid?.() === 0)('a toolchain folder that cannot be looked into is closed; a link in one is not followed; a closed place is not searched', async () => {
@@ -391,6 +397,26 @@ live.describe('live: a setup step on Linux', () => {
     expect(await readFile(join(r.jobDir, 'installed.txt'), 'utf8')).toBe('ok\n')
     const bad = await setup('exit 7')
     expect(bad.out).toMatchObject({ ok: false, reason: 'setup exited 7' })
+  }, 30_000)
+
+  test('Homebrew on Linux: its programs run through their links; its var and its settings are closed, and nothing in it can be changed', async () => {
+    const brew = join(await temp('b', '/tmp'), 'brew')
+    const bin = join(brew, 'Cellar', 'demo', '1.0', 'bin')
+    for (const d of [bin, join(brew, 'bin'), join(brew, 'var', 'db'), join(brew, 'etc', 'ca-certificates'), join(brew, 'etc', 'openssl@3', 'private')]) await mkdir(d, { recursive: true })
+    await writeFile(join(bin, 'demo-tool'), '#!/bin/sh\necho TOOL-RAN\n')
+    await chmod(join(bin, 'demo-tool'), 0o755)
+    await symlink('../Cellar/demo/1.0/bin/demo-tool', join(brew, 'bin', 'demo-tool'))
+    await writeFile(join(brew, 'etc', 'ca-certificates', 'cert.pem'), 'CERT\n')
+    await symlink('../ca-certificates/cert.pem', join(brew, 'etc', 'openssl@3', 'cert.pem'))
+    const shut = [join(brew, 'var', 'db', 'data'), join(brew, 'etc', 'demo.conf'), join(brew, 'etc', 'openssl@3', 'private', 'demo.key')]
+    for (const f of shut) await writeFile(f, 'DEMO-SECRET\n')
+    const toolDirs = linuxbrewToolDirs(brew)
+    const r = await setup(`demo-tool; cat ${brew}/etc/openssl@3/cert.pem ${shut.join(' ')}; { echo x > ${brew}/bin/new; } 2>/dev/null; echo "write=$?"`, { toolDirs, path: `${brew}/bin:/usr/bin:/bin` })
+    expect(r.out).toMatchObject({ ok: true })
+    for (const l of ['TOOL-RAN', 'CERT']) expect(r.lines).toContain(l)
+    expect(r.lines).not.toContain('write=0')
+    expect(r.all).not.toContain('DEMO-SECRET')
+    expect(existsSync(join(brew, 'bin', 'new'))).toBe(false)
   }, 30_000)
 
   test('a linked home and linked toolchains: the tools run, and what is closed in them is closed under every name', async () => {

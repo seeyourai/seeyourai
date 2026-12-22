@@ -11,7 +11,7 @@ import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { compiledBinary } from '../lib/core/assets.ts'
 import { sameOllamaModel } from '../harness/view.ts'
 import {
-  buildJobCommand, commandTmpRoot, withJobTmp, homeDenyEntries, homeToolDirs, inside, privatePlaces, tmuxSocketDirs, claudeSharedTmp, claudeProjectDir, openOwnDirs, jobSettings, makeGitDenyReal, sandboxGitDeny, REPO_HARNESSES, repoHarnessRefusal,
+  buildJobCommand, commandTmpRoot, withJobTmp, homeDenyEntries, homeToolDirs, linuxbrewToolDirs, inside, privatePlaces, tmuxSocketDirs, claudeSharedTmp, claudeProjectDir, openOwnDirs, jobSettings, makeGitDenyReal, sandboxGitDeny, REPO_HARNESSES, repoHarnessRefusal,
   toolServerCommand, type JobToolServer,
 } from './job-command.ts'
 import { findHarnessBin, parseOllamaTags, runOllamaTags } from '../harness/index.ts'
@@ -555,7 +555,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         const setupDeny = await stepReadDeny(d, dir, job.id, pkgRoot)
         let shown = 0
         const out = await runSetupStep({
-          jobId: job.id, jobDir: dir, run: plan.run, hosts: plan.hosts, ...(plan.open ? { open: true } : {}), timeoutSec: plan.timeoutSec, readDeny: setupDeny, toolDirs: homeToolDirs(d.userHome),
+          jobId: job.id, jobDir: dir, run: plan.run, hosts: plan.hosts, ...(plan.open ? { open: true } : {}), timeoutSec: plan.timeoutSec, readDeny: setupDeny, toolDirs: [...homeToolDirs(d.userHome), ...linuxbrewToolDirs()],
           path: d.env.PATH ?? '/usr/bin:/bin', signal: setup.signal, now, log,
           // Its process group is recorded as a job's, as the agent's is (local jobs: the daemon refuses a call from inside a job).
           onStarted: pid => d.onState?.({ job: job.id, state: 'setup-started', pid }),
