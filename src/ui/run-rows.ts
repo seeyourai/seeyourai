@@ -83,8 +83,9 @@ export function runWhatParts(j: Job, hide: RunHide): { text: string[]; computer?
   return hide === 'computer' ? { text } : { text, computer: { name: j.worker, label: computerLabel(j.worker) } }
 }
 
-/** Why a queued run has not started: its worker is not connected. Null when that is not the reason (or not known). */
+/** Why a queued run has not started: its worker is being updated or not connected. Null when that is not the reason (or not known). */
 export function awayLine(j: Job, now = Date.now()): string | null {
+  if (j.status === 'queued' && j.updating) return `${j.updating[0]!.toUpperCase()}${j.updating.slice(1)}`
   // This computer, Auto: no room on the machine yet, and why.
   if (j.status === 'queued' && j.waiting) return `${j.waiting[0]!.toUpperCase()}${j.waiting.slice(1)}; it starts when there is`
   if (j.status !== 'queued' || !j.workerAway) return null

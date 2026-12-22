@@ -94,6 +94,8 @@ export interface RunRecordJob {
   workerAway?: { lastSeen: number | null }
   /** A job queued on this computer: why it has not started yet (no room on the machine). */
   waiting?: string
+  /** Its worker's update is on its way: what the job waits for and what ends the wait, one line (derived when listed). */
+  updating?: string
 }
 
 /** A job as GET /api/jobs/<id> sends it: the run record and what the detail view shows (workers/job-store.ts has the whole record). */
@@ -191,5 +193,6 @@ export function placedWords(placed: string): string {
   return placed
     .replace(/\s*\(last seen [^)]*\)/g, '')
     .replace(/\bit is not connected( right now)?/g, 'it was not connected when the job was placed')
+    .replace(/\bit is being updated\b/g, 'it was being updated when the job was placed')
     .replace(/\bit has not connected yet\b/g, 'it had not connected yet when the job was placed')
 }
