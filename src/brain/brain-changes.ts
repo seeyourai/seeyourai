@@ -13,6 +13,7 @@ import { join, sep } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
+import { answerHoldsSecret, SECRET_NOT_SENT } from '../lib/core/secret-text.ts'
 import { agentDataDir } from '../lib/core/data-dir.ts'
 
 export const CHANGE_ID_RE = /^c-[0-9a-f]{8}$/
@@ -425,7 +426,7 @@ export async function declineChange(home: string, rec: ChangeRecord, reason: str
   const why = oneLine(reason)
   if (!why) return { ok: false, error: 'say why: --reason "..."', status: 400 }
   if (why.length > 1000) return { ok: false, error: 'the reason is over 1000 characters', status: 400 }
-  if (secretKinds(why).length) return { ok: false, error: 'the reason looks like it holds a secret; a job is never sent one', status: 422 }
+  if (answerHoldsSecret(why)) return { ok: false, error: SECRET_NOT_SENT, status: 422 }
   const next: ChangeRecord = { ...rec, state: 'declined', decidedAt: now, reason: why }
   await saveChange(home, next)
   return { ok: true, rec: next }

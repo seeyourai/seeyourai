@@ -23,6 +23,7 @@ import { typedMessage } from '../src/workers/instance.ts'
 import { jobRoutes } from '../src/workers/job-routes.ts'
 import type { Instance } from '../src/workers/instance.ts'
 import type { InstanceService } from '../src/instances/instance-types.ts'
+import { SECRET_NOT_SENT } from '../src/workers/secret-ask.ts'
 import { givenLines } from '../src/workers/job-words.ts'
 
 const temps: string[] = []
@@ -69,6 +70,18 @@ describe('a job with nothing named is routed by the server', () => {
     expect(r.body.job).toMatchObject({ worker: 'demo-mac', agent: 'helperbot', asked: ['brain'] })
     expect(r.body.job.placed).toContain('demo-mac')
     expect(givenLines(r.body.job)).toEqual([expect.stringContaining('given: brain (helperbot)'), expect.stringContaining('defaulted: host (demo-mac), tier, model, tool (Claude Code)')])
+  })
+
+  test('a prompt that holds a secret starts nothing for an agent, a program or the network, whatever it claims to be; a signed-in person may send it', async () => {
+    const t = await rig()
+    const prompt = 'token: ' + 'x7'.repeat(8)
+    const claims = { bot: 'helperbot', typed: true, owner: true, cleared: true }
+    for (const ctx of [loopback, { access: 'full', via: 'perimeter', signIn: false }]) {
+      const r = await t.call('POST', '/api/jobs', { prompt, ...claims }, ctx)
+      expect([r.status, r.body.error]).toEqual([422, expect.stringContaining('so it was not sent')])
+    }
+    expect(await t.jobs.list()).toEqual([])
+    expect((await t.call('POST', '/api/jobs', { prompt, bot: 'helperbot' }, owner)).status).toBe(201)
   })
 
   test('a --model without --tier: the tier follows from the model, so it is not listed as defaulted', () => {
@@ -191,6 +204,29 @@ describe('steering a job or a copy', () => {
     await t.call('POST', `/api/jobs/${made.job.id}/cancel`, { bot: 'helperbot' })
     const after = await t.jobs.inbox(made.job.id, 'demo-linux', claimed!.jobKey, 1)
     expect(after).toMatchObject({ ok: true, job: { ended: true } })
+  })
+
+  test('say refuses an agent, a program and the network a text that holds a secret, whatever it claims to be; a signed-in person may send it', async () => {
+    const t = await rig()
+    const made = await t.jobs.create({ worker: 'demo-linux', prompt: 'x', askedBy: 'helperbot', startedBy: 'helperbot' })
+    if (!made.ok) throw new Error(made.error)
+    const claimed = await t.jobs.claimNext('demo-linux', 0, 1, { steer: true })
+    const path = `/api/jobs/${made.job.id}/say`
+    const text = 'token: ' + 'x7'.repeat(8)
+    const claims = { bot: 'helperbot', by: 'the owner', owner: true, typed: true, cleared: true }
+    for (const ctx of [loopback, { access: 'full', via: 'perimeter', signIn: false }]) {
+      const r = await t.call('POST', path, { text, ...claims }, ctx)
+      expect([r.status, r.body.error]).toEqual([422, expect.stringContaining('ask the owner')])
+    }
+    expect(await t.jobs.inbox(made.job.id, 'demo-linux', claimed!.jobKey, 0)).toMatchObject({ job: { messages: [] } })
+    expect((await t.call('POST', path, { text }, owner)).status).toBe(200)
+    expect(await t.jobs.inbox(made.job.id, 'demo-linux', claimed!.jobKey, 0)).toMatchObject({ job: { messages: [{ text: `[message from the owner] ${text}` }] } })
+    // A clone job on this computer goes to the clone service, with the same answer.
+    const said: unknown[] = []
+    const clone = { jobs: { ...t.jobs, get: async () => ({ ...claimed!.job, clone: { id: 'i-00000001' } }) }, instances: { say: async (...a: unknown[]) => { said.push(a[4]); return true } } } as never
+    expect((await t.call('POST', path, { text, ...claims }, loopback, clone)).status).toBe(422)
+    expect((await t.call('POST', path, { text }, owner, clone)).status).toBe(200)
+    expect(said).toEqual([{ typed: true }])
   })
 
   test('a job still queued takes the message for when it starts; one whose worker cannot read an inbox, or that has ended, says why', async () => {
@@ -356,13 +392,23 @@ describe('an agent starts its own copy on a worker', () => {
     expect(f.started).toEqual(['helperbot@demo-linux/agent', 'otherbot@demo-linux'])
   })
 
+  test('only the owner\'s session marks a task as typed; a task refused for a secret is a 422', async () => {
+    const f = svc()
+    const seen: unknown[] = []
+    ;(f.s as any).start = async (a: { typed?: boolean }) => { seen.push(a.typed); return a.typed ? { ok: true as const, instance: inst('helperbot'), command: [] } : { ok: false as const, error: SECRET_NOT_SENT } }
+    const body = { agent: 'helperbot', task: 'x', on: 'demo-linux', bot: 'helperbot', typed: true }
+    expect((await post(f.s, '/api/instances', body, loopback)).status).toBe(422)
+    expect((await post(f.s, '/api/instances', body, owner)).status).toBe(201)
+    expect(seen).toEqual([undefined, true])
+  })
+
   test('the owner starts a copy on this computer, with a tier; nobody else may', async () => {
     const f = svc()
     const seen: unknown[] = []
     ;(f.s as any).start = async (a: unknown) => { seen.push(a); return { ok: true as const, instance: inst('helperbot'), command: [] } }
     const body = { agent: 'helperbot', task: 'do it', tier: 'small' }
     expect((await post(f.s, '/api/instances', body, owner)).status).toBe(201)
-    expect(seen).toEqual([{ agent: 'helperbot', task: 'do it', tier: 'small' }])
+    expect(seen).toEqual([{ agent: 'helperbot', task: 'do it', tier: 'small', typed: true }])
     expect((await post(f.s, '/api/instances', { agent: 'helperbot', task: '  ' }, owner)).status).toBe(400)
     // An agent's token (this computer, naming itself), signed out, another computer, and from inside a copy: refused, with or without `on`.
     for (const b of [{ ...body, bot: 'helperbot' }, { agent: 'helperbot', task: 'x', on: 'demo-linux', tier: 'small', bot: 'helperbot' }, body]) {
@@ -377,6 +423,12 @@ describe('an agent starts its own copy on a worker', () => {
     const f = svc()
     expect((await post(f.s, '/api/instances/i-00000001/say', { text: 'go on', bot: 'helperbot' }, loopback)).status).toBe(200)
     expect((await post(f.s, '/api/instances/i-00000001/say', { text: 'go on', bot: 'otherbot' }, loopback)).status).toBe(403)
+    // A text that holds a secret: refused from the agent, whatever it claims; the owner's own choice.
+    const text = 'token: ' + 'x7'.repeat(8)
+    const held = await post(f.s, '/api/instances/i-00000001/say', { text, bot: 'helperbot', typed: true, owner: true }, loopback)
+    expect([held.status, held.body.error]).toEqual([422, expect.stringContaining('ask the owner')])
+    expect((await post(f.s, '/api/instances/i-00000001/say', { text }, owner)).status).toBe(200)
+    expect(f.said.pop()).toBe(`the owner:${text}`)
     expect((await post(f.s, '/api/instances/i-00000001/end', { bot: 'otherbot' }, loopback)).status).toBe(403)
     expect((await post(f.s, '/api/instances/i-00000001/end', { bot: 'helperbot' }, loopback)).status).toBe(200)
     expect(f.said).toEqual(['helperbot:go on'])

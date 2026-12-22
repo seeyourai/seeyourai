@@ -91,7 +91,7 @@ export interface JobRouteOpts {
   /** This computer's release version, to leave out workers behind it; tests pass a fake. Absent = read the build. */
   localVersion?: () => string | null
   /** This computer's clones (instances/instances.ts): `job say` on a clone job types into its pane, as the dashboard thread does. */
-  instances?: { say(id: string, from: string, text: string): Promise<boolean> }
+  instances?: { say(id: string, from: string, text: string, files?: undefined, o?: { typed?: boolean }): Promise<boolean> }
   /** Builds the agent package for a job start. Tests can pause the build. */
   buildPackage?: typeof buildAgentPackage
 }

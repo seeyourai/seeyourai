@@ -9,6 +9,7 @@ import { mkdtemp } from './tmp.ts'
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createJob } from '../src/workers/job-start.ts'
 import { changeBoard, loadBoard } from '../src/board/store.ts'
 import { newJob, isFinal, type Job } from '../src/workers/job-store.ts'
 import type { JobService } from '../src/workers/job-files.ts'
@@ -504,6 +505,24 @@ describe('a queue card is a normal Run now job', () => {
     expect((await loadBoard(t.botDir, 'helperbot')).tasks.find(x => x.id === t.ids[0])?.status).toBe('In Progress')
     // the same card again: it has an open job
     expect(await startQueuedJob(t.o, 'helperbot', t.ids[0]!, { queue: 'q-1', apiKey: false })).toMatchObject({ ok: false })
+  })
+
+  test('a card that holds a secret is not started: nobody typed it to the job, whatever the run may bill', async () => {
+    const t = await real()
+    await changeBoard(t.botDir, { action: 'add', title: 'Upload', description: 'token: ' + 'x7'.repeat(8), labels: ['ready'] }, new Date(), '@human')
+    const id = (await loadBoard(t.botDir, 'helperbot')).tasks.find(x => x.title === 'Upload')!.id
+    for (const apiKey of [false, true]) expect(await startQueuedJob(t.o, 'helperbot', id, { queue: 'q-1', apiKey })).toMatchObject({ ok: false, error: expect.stringContaining('so it was not sent') })
+  })
+
+  test('a signed-in person\'s own extra words may hold one; the card\'s text may not, as an agent can have written it', async () => {
+    const t = await real()
+    const secret = 'token: ' + 'x7'.repeat(8)
+    await changeBoard(t.botDir, { action: 'add', title: 'Upload', description: secret, labels: ['ready'] }, new Date(), '@human')
+    const id = (await loadBoard(t.botDir, 'helperbot')).tasks.find(x => x.title === 'Upload')!.id
+    const run = (body: object) => createJob(new Request('http://x/api/jobs', { method: 'POST', body: JSON.stringify({ bot: 'helperbot', on: 'this-computer', ...body }) }), { access: 'full', via: 'session', scope: 'owner', signIn: true } as never, t.o)
+    const refused = await run({ card: id })
+    expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([422, expect.stringContaining('so it was not sent')])
+    expect((await run({ card: t.ids[0], prompt: secret })).status).toBe(201)
   })
 
   test('a queued card reads its tier: label, else it is a Workhorse job', async () => {

@@ -22,6 +22,9 @@ import { no, nostore } from '../lib/core/refusal.ts'
 import { hostClosedTo, MAINTAINER_NEEDS_SCOPE, MAINTAINER_ONLY_OWNER, isMaintainerBot } from '../host/index.ts'
 import { proposalAnswerRefusal, proposalCard, ProposalError, settleProposal } from '../host/proposals.ts'
 
+/** A clone's thread takes text only from a signed-in Full or Owner session (requireFullDevice, before each send), so a person typed it: no agent has such a session. */
+const TYPED = { typed: true } as const
+
 /** A Steward is its owner's alone (docs/STEWARD.md): never a person's device, never another computer. */
 
 export interface ChatOpts {
@@ -160,7 +163,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         // A message in an instance's own thread goes to its pane; if it is not running the page is told.
         if (instance && o.instances) {
           const who = (await senderFor()).device ?? 'a signed-in device'
-          const sent = await o.instances.say(thread, who, text)
+          const sent = await o.instances.say(thread, who, text, undefined, TYPED)
           return Response.json({ ok: true, id: rec.id, thread, ...(sent ? {} : { undelivered: 'the instance is not running' }) }, nostore)
         }
         return Response.json({ ok: true, id: rec.id, thread }, nostore)
@@ -214,8 +217,8 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         if (instance && o.instances) {
           const who = (await senderFor()).device ?? 'a signed-in device'
           const sent = instance.remote
-            ? await o.instances.say(thread, who, caption, saved.map((a, i) => ({ name: a.name, type: a.contentType, bytes: bytes[i]! })))
-            : await o.instances.say(thread, who, message)
+            ? await o.instances.say(thread, who, caption, saved.map((a, i) => ({ name: a.name, type: a.contentType, bytes: bytes[i]! })), TYPED)
+            : await o.instances.say(thread, who, message, undefined, TYPED)
           return Response.json({ ok: true, id: rec.id, thread, attachments: saved.map(a => ({ id: a.id, name: a.name, size: a.size, contentType: a.contentType })), ...(sent ? {} : { undelivered: 'the instance is not running' }) }, nostore)
         }
         return Response.json(
@@ -253,7 +256,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
             const target = (await readThread(home, botName, thread)).find(m => m.id === r.target)
             if (target) {
               const who = (await senderFor()).device ?? 'a signed-in device'
-              const sent = await o.instances.say(thread, who, reactionNote(r.emoji, target))
+              const sent = await o.instances.say(thread, who, reactionNote(r.emoji, target), undefined, TYPED)
               return Response.json({ ok: true, thread, ...r, ...(sent ? {} : { undelivered: 'the instance is not running' }) }, nostore)
             }
           }
@@ -317,7 +320,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
             if (!instance || instance.agent !== botName) return no('no such instance for this agent', 404)
             const sender = await senderFor()
             const rec = await answerCard(home, botName, thread, { card: body.card, choice: body.choice, fromHost, surface: parseSurface(body.surface), sender })
-            const sent = await o.instances.say(thread, sender.device ?? 'a signed-in device', rec.text)
+            const sent = await o.instances.say(thread, sender.device ?? 'a signed-in device', rec.text, undefined, TYPED)
             return Response.json({ ok: true, id: rec.id, thread, ...(sent ? {} : { undelivered: 'the instance is not running' }) }, nostore)
           }
           const rec = await answerCard(home, botName, thread, { card: body.card, choice: body.choice, fromHost, surface: parseSurface(body.surface), sender: await senderFor() })

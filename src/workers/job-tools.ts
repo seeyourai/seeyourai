@@ -19,7 +19,7 @@
 // A tool's words are data, never instructions, for whoever reads them.
 
 import { checkDecision } from '../chat/view.ts'
-import { secretKinds } from '../lib/core/mask-secrets.ts'
+import { secretReminder } from './secret-ask.ts'
 import { onOutsideInput } from './trusted-computers.ts'
 import { checkRename } from './instance-title.ts'
 import { capReply } from './clone-reply.ts'
@@ -192,12 +192,6 @@ export function parseToolCall(raw: unknown): { ok: true; call: ToolCall } | { ok
   return { ok: false, error: `unknown tool '${String(r.tool)}' (ask, propose, note, link, helper, land, mail, rename, done)` }
 }
 
-/** Does this question ask for a secret (a password, token, key, login)? Then it is an alarm and is never answered by itself. */
-export function asksForSecret(text: string): boolean {
-  if (secretKinds(text).length) return true
-  return /\b(passwords?|passwd|passphrases?|api[ _-]?keys?|access[ _-]?keys?|secret[ _-]?keys?|private[ _-]?keys?|ssh[ _-]?keys?|tokens?|secrets?|credentials?|logins?|log[ -]?in|sign[ -]?in|2fa|otp|one[- ]time (?:code|password)|bearer|cookies?)\b/i.test(text)
-}
-
 /** `helperbot+j-3f9a1c`: the agent's own plus-address for one job. */
 export const jobAddress = (agent: string, jobId: string): string => `${agent}+${jobId}`
 
@@ -274,6 +268,7 @@ export function questionMail(job: Pick<Job, 'id' | 'worker' | 'card'>, q: JobQue
       `Answer it with: seeyourai job answer ${job.id} "<your answer>"`,
       `or reply to this mail (the reply goes to ${job.id}'s own address and is its answer).`,
       'Answer by policy: what the card needs. Never a login, password or key; those go to the owner.',
+      ...secretReminder(q.text),
     ].join('\n'),
   }
 }
@@ -297,6 +292,12 @@ export function proposalMail(job: { id: string; worker: string; card?: { id: str
 }
 
 export const openQuestions = (job: Pick<Job, 'questions'>): JobQuestion[] => (job.questions ?? []).filter(q => q.answer === undefined)
+
+/** The open questions an answer to `q` settles: `q`, and the same words asked again. A held one (alarm) neither settles another nor is settled by one. */
+export function settledBy<Q extends { id: string; text: string; answer?: string; alarm?: true }>(questions: readonly Q[], q: Q): Q[] {
+  const words = (t: string) => t.trim().replace(/\s+/g, ' ').toLowerCase()
+  return questions.filter(x => x.id === q.id || (x.answer === undefined && !x.alarm && !q.alarm && words(x.text) === words(q.text)))
+}
 
 /** Can this job use its tools now? A job that ended has no tools. */
 export const toolsOpen = (job: Pick<Job, 'status'>): boolean => !isFinal(job.status)

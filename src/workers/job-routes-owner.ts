@@ -2,7 +2,7 @@
 
 import { weekByWorker } from './job-week.ts'
 import { hasLegacyPrimary } from './worker-primary.ts'
-import { authDir, fromThisComputer, isOwnerSession, localTailnet, ownerSessionRefusal, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from '../access/index.ts'
+import { authDir, fromThisComputer, isFullSession, isOwnerSession, localTailnet, ownerSessionRefusal, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from '../access/index.ts'
 import { hiddenFrom, hostClosedTo } from '../host/index.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 import { dirname, join } from 'node:path'
@@ -32,6 +32,7 @@ import { computerTrustedFor, forgetTrustedComputer, saveTrustedComputers, truste
 import { readAutoMode } from './model-tiers.ts'
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import { typedMessage } from './instance.ts'
+import { answerHoldsSecret, SECRET_NOT_SENT } from './secret-ask.ts'
 import { isFinal, type Job, JOB_ID_RE } from './job-store.ts'
 import { TOOL_CALL_ID_RE, type TerminalPage } from './job-terminal-view.ts'
 import { selfCheckWords } from './worker-self-check.ts'
@@ -574,17 +575,22 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
       // copy of an agent). A question the job is waiting on is answered through the same plumbing as `job answer`.
       const open = (job.questions ?? []).some(q => q.answer === undefined)
       if (isFinal(job.status) || job.cancelRequested) return no(`${job.id} has ended`, 409)
+      // Typed by a person at a signed-in Full or Owner session: their own choice. Anyone else (an agent, a program, the network) passes the secret check.
+      const typed = isFullSession(ctx)
+      const refused = !typed && answerHoldsSecret(text)
       // A clone on this computer: typed into its pane when it is free, held until it is (the same path as its thread).
       if (job.clone && o.instances) {
         if (job.turnDone) return no(`${job.id} has finished its turn: it reads no more messages (it ends in a moment)`, 409)
-        const sent = await o.instances.say(job.clone.id, who.by, text)
+        if (refused) return no(SECRET_NOT_SENT, 422)
+        const sent = await o.instances.say(job.clone.id, who.by, text, undefined, { typed })
         return sent ? Response.json({ job: jobView(job), delivered: true }, nostore) : no('the clone is not running or its terminal could not be typed into: try again in a moment', 409)
       }
       const canTake = job.instance || job.steerable || (job.status === 'queued' && job.worker !== LOCAL_WORKER && (job.harness ?? 'claude') === 'claude' && job.runner !== 'agent-sdk')
       if (!canTake && !open) return no(`${job.id} cannot take a message while it runs: ${job.worker === LOCAL_WORKER ? 'jobs on this computer have no inbox' : job.runner === 'agent-sdk' ? 'the Agent SDK runner has no inbox' : (job.harness ?? 'claude') !== 'claude' ? `${job.harness} jobs have no inbox` : 'its worker is too old to read one (update it)'}. Cancel it and run it again with the new words (seeyourai job cancel ${job.id})`, 409)
       if (canTake) {
         if (job.turnDone) return no(`${job.id} has finished its turn: it reads no more messages (it ends in a moment)`, 409)
-        const sent = await o.jobs.message(id, typedMessage(who.by, text))
+        if (refused) return no(SECRET_NOT_SENT, 422)
+        const sent = await o.jobs.message(id, typedMessage(who.by, text), undefined, { cleared: typed })
         // A job still waiting for its worker has no reader yet: say it is queued, not delivered.
         if (sent && job.status === 'queued' && !job.instance) return Response.json({ job: jobView(job), delivered: false, queued: true, note: 'queued: delivered when it starts, if its worker can read messages' }, nostore)
         return sent ? Response.json({ job: jobView(job), delivered: true }, nostore) : no('its inbox is full or it has ended: try again in a moment', 409)

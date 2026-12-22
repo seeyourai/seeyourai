@@ -23,7 +23,7 @@ import { createJobService } from '../src/workers/job-files.ts'
 import { LOCAL_WORKER, saveLocalJobs } from '../src/workers/local-jobs.ts'
 import type { Job } from '../src/workers/job-store.ts'
 import { withRunRecord as withRecord, type RunRecordJob } from '../src/workers/run-record.ts'
-import { ASK_REMINDER, asksForSecret, endsWithQuestion, jobAddress, parseJobAddress, parseToolCall, TOOL_LIMITS, withToolReminder } from '../src/workers/job-tools.ts'
+import { ASK_REMINDER, endsWithQuestion, jobAddress, parseJobAddress, parseToolCall, TOOL_LIMITS, withToolReminder } from '../src/workers/job-tools.ts'
 import { bridgeRunner } from '../src/workers/tool-bridge.ts'
 import { checkInit, localExtensionNames, localScanPlaces, noticeNewCommands, MAX_NEW_COMMANDS, MAX_SEEN_NAMES } from '../src/workers/init-guard.ts'
 import { buildJobCommand, jobSettings, toolServerCommand } from '../src/workers/job-command.ts'
@@ -115,11 +115,6 @@ describe('the pieces', () => {
     expect(jobAddress('helperbot', 'j-3f9a1c2b4d')).toBe('helperbot+j-3f9a1c2b4d')
     expect(parseJobAddress('helperbot+j-3f9a1c2b4d')).toEqual({ agent: 'helperbot', jobId: 'j-3f9a1c2b4d' })
     for (const bad of ['helperbot', '+j-3f9a1c2b4d', 'helperbot+x-3f9a1c2b4d', 'helperbot+j-', 'helperbot+j-../../x']) expect(parseJobAddress(bad)).toBeNull()
-  })
-
-  test('secret-looking questions are told from ordinary ones', () => {
-    for (const q of ['What is the password for the staging server?', 'give me the API key', 'I need a login for the demo site', 'paste your token here', 'use the ssh key?']) expect([q, asksForSecret(q)]).toEqual([q, true])
-    for (const q of ['Should the button be blue or green?', 'Which branch should the fix go on?', 'The tests fail in ./app: delete the cache folder?']) expect([q, asksForSecret(q)]).toEqual([q, false])
   })
 
   test('tool calls are checked: bad shapes say what to fix', () => {
@@ -330,6 +325,53 @@ describe('a question that asks for a secret', () => {
     await t.tool(j2, { tool: 'ask', question: 'Which color?' })
     const fake = 'gh' + 'p_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'
     expect(await t.jobs.answer(j2.id, { text: `use ${fake}`, by: 'helperbot' })).toMatchObject({ ok: false, status: 422 })
+  })
+})
+
+describe('a question that only mentions a secret', () => {
+  const wall = 'Twelve titles sit behind a free-account sign-in wall. List them, or leave them out?'
+
+  test('reaches the agent with a reminder, and the agent answers it; an answer naming a flag passes only when the question names it', async () => {
+    const t = await setup()
+    const j = await t.start()
+    expect(await t.tool(j, { tool: 'ask', question: wall })).toEqual({ ok: true, question: 'q1' })
+    expect((await t.inbox('helperbot'))[0]!.body).toContain('It mentions something secret. Never put a password, key, token or code in your answer.')
+    expect(await t.jobs.answer(j.id, { text: 'token: --allow-local', by: 'helperbot' })).toMatchObject({ ok: false, status: 422 })
+    await t.tool(j, { tool: 'ask', question: 'Which flag: --allow-local or --allow-net?' })
+    expect(await t.jobs.answer(j.id, { question: 'q2', text: 'The first. token: --allow-local', by: 'helperbot' })).toMatchObject({ ok: true, question: 'q2' })
+    await t.tool(j, { tool: 'ask', question: 'Which color?' })
+    expect((await t.inbox('helperbot'))[2]!.body).not.toContain('It mentions something secret')
+  })
+
+  test('asked again in the same words, one answer settles both; another question stays open', async () => {
+    const t = await setup()
+    const j = await t.start()
+    for (const question of [wall, 'Which color?', ` ${wall.toUpperCase()} `]) await t.tool(j, { tool: 'ask', question })
+    expect(await t.jobs.answer(j.id, { question: 'q3', text: 'Leave them out.', by: 'helperbot' })).toMatchObject({ ok: true })
+    expect((await t.jobs.get(j.id))!.questions!.map(q => q.answer)).toEqual(['Leave them out.', undefined, 'Leave them out.'])
+    expect(withRunRecord((await t.jobs.get(j.id))!).blocked).toBe(true)
+    await t.jobs.answer(j.id, { text: 'Blue.', by: 'helperbot' })
+    expect(withRunRecord((await t.jobs.get(j.id))!).blocked).toBeUndefined()
+  })
+
+  test('a held question asked twice is never cleared by the answer to the other', async () => {
+    const t = await setup()
+    const j = await t.start()
+    for (let i = 0; i < 2; i++) await t.tool(j, { tool: 'ask', question: 'What is the staging password?' })
+    expect(await t.jobs.answer(j.id, { question: 'q2', text: 'Skip it.', by: 'the owner', force: true })).toMatchObject({ ok: true })
+    expect((await t.jobs.get(j.id))!.questions!.map(q => q.answer)).toEqual([undefined, 'Skip it.'])
+  })
+
+  test('a mailed answer that carries a secret is not passed on, and the card says so', async () => {
+    const t = await setup()
+    const j = await t.start()
+    await t.tool(j, { tool: 'ask', question: wall })
+    const fake = 'gh' + 'p_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'
+    await messageBot(t.home, join(t.home, 'bots'), jobAddress('helperbot', j.id), `Sign in with ${fake}`, { from: 'helperbot' })
+    expect(await t.tool(j, { tool: 'wait', question: 'q1', waitS: 0 })).toEqual({ ok: true, answered: false })
+    const card = await t.cardText()
+    expect(card).toContain('The answer to q1 was refused. This looks like it holds a secret')
+    expect(card).not.toContain(fake)
   })
 })
 

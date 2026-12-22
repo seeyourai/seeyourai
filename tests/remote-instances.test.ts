@@ -84,6 +84,19 @@ describe('the job service', () => {
     expect((await f.jobs.claimNext('worker-box', 0, 1, NEW))?.job.instance).toBeUndefined()
   })
 
+  test('the inbox refuses text that holds a secret, unless a person typed it signed in', async () => {
+    const f = await jobsFixture()
+    const made = await f.mk()
+    if (!made.ok) throw new Error(made.error)
+    const c = (await f.jobs.claimNext('worker-box', 0, 1, NEW))!
+    const secret = 'token: ' + 'x7'.repeat(8)
+    await expect(f.jobs.message(c.job.id, secret)).rejects.toThrow('so it was not sent')
+    // A refusal does not stop the jobs behind it.
+    expect(await f.jobs.message(c.job.id, 'first')).toBe(true)
+    expect(await f.jobs.message(c.job.id, secret, undefined, { cleared: true })).toBe(true)
+    expect(await f.jobs.inbox(c.job.id, 'worker-box', c.jobKey, 0)).toMatchObject({ ok: true, job: { messages: [{ n: 1, text: 'first' }, { n: 2, text: secret }] } })
+  })
+
   test('the inbox: in order, only for its worker and key, and the end of the job ends the poll', async () => {
     const f = await jobsFixture()
     const made = await f.mk()
