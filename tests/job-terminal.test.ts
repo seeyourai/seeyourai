@@ -533,7 +533,7 @@ describe('which processes are the command\'s', () => {
     expect([alive(root.pid), alive(old), ending]).toEqual([true, true, 1])
   })
   test('the repo\'s check is stopped alone, its result says who did it, and another may run', async () => {
-    const checks = createJobChecks({ run: signal => new Promise(r => { signal.addEventListener('abort', () => r({ ok: false, reason: 'stopped: the job is ending', seconds: 1, tail: [], files: [], left: [] })) }) })
+    const checks = createJobChecks({ repo: { run: 'x', timeoutSec: 60 }, run: signal => new Promise(r => { signal.addEventListener('abort', () => r({ ok: false, reason: 'stopped: the job is ending', seconds: 1, tail: [], files: [], left: [] })) }) })
     expect(checks.stopCurrent()).toBe(false)
     expect(await checks.tool({ tool: 'check' })).toMatchObject({ ok: true, check: 1 })
     expect(checks.stopCurrent()).toBe(true)

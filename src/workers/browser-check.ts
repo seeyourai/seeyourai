@@ -3,7 +3,7 @@
 
 import { constants } from 'node:fs'
 import { access, readdir, realpath, stat } from 'node:fs/promises'
-import { isAbsolute, join, normalize, resolve, sep } from 'node:path'
+import { basename, isAbsolute, join, normalize, resolve, sep } from 'node:path'
 import { absolutePath } from './job-command.ts'
 
 export function playwrightBrowserDirs(o: { env: Record<string, string | undefined>; userHome: string; platform: string }): string[] {
@@ -82,21 +82,28 @@ export async function findJobBrowser(o: BrowserCheck): Promise<JobBrowser | null
   return executable ? found(executable, executable) : null
 }
 
+/** Can it start in a check's sandbox? A full Chromium wants a Unix socket, which is closed there. */
+export const isHeadlessShell = (b: JobBrowser): boolean => /^chrome-headless-shell(\.exe)?$/.test(basename(b.executable))
+
 export async function hasUsableBrowser(o: BrowserCheck): Promise<boolean> {
   return (await findJobBrowser(o)) !== null
 }
 
 /** The browser paragraph a job gets in its instructions; undefined when the job has no browser. */
-export function browserJobNote(o: { browser: JobBrowser | null | undefined; trusted: boolean; platform: string; /** The repo's check command, when the job may run it (check-phase.ts). */ check?: string }): string | undefined {
+export function browserJobNote(o: { browser: JobBrowser | null | undefined; trusted: boolean; platform: string; /** The job has the check tool (check-phase.ts): `run` is the repo's own check. */ check?: { run?: string } }): string | undefined {
   const browser = o.browser
   if (!browser) return undefined
+  const media = o.trusted && browser.mediaChrome ? ` For media commands, SEEYOURAI_MEDIA_CHROME can be set to ${JSON.stringify(browser.mediaChrome)}.` : ''
+  if (o.check) {
+    return 'Look at what you changed on a page before you call done: the mcp__job__check tool opens it in a real headless browser and gives you pictures, console errors and failed requests, for example {"look": {"serve": "dist", "pages": [{"path": "/"}]}}.' +
+      (o.check.run ? ` With no arguments it runs the repo's own check (${JSON.stringify(o.check.run.slice(0, 200))}).` : '') +
+      ' Your own commands cannot start a browser or listen on a port here (EPERM, which Bun reports as EADDRINUSE).' + media
+  }
   const canBind = o.trusted && o.platform === 'linux'
   return `Use ${JSON.stringify(browser.executable)} as the headless browser executable (Playwright's executablePath).` +
     (canBind
       ? ' Bind test servers to 127.0.0.1.'
-      : o.check
-      ? ` To run a local server and look at it in a real browser, call the mcp__job__check tool: it runs the repo's check (${JSON.stringify(o.check.slice(0, 200))}) on a copy of your working folder, with ports of its own, and gives you its output and its files in .seeyourai-check/. Change what that command runs to test what you built. Your own commands cannot listen on a port (it fails with EPERM, which Bun reports as EADDRINUSE); in them, launch the browser with its debugging pipe, not a port.`
       : ' This job cannot start a local server (no port binding here; trying fails with EPERM, which Bun reports as EADDRINUSE), so never start a dev or preview server; launch the browser with its debugging pipe, not a port.' +
         ' To look at a UI build, build it to static files, then in Playwright intercept a made-up origin: page.route(\'http://preview.invalid/**\', route => route.fulfill({ path: <the file under the build folder for that URL path, index.html for /> })), then page.goto(\'http://preview.invalid/\') and take a screenshot.') +
-    (o.trusted && browser.mediaChrome ? ` For media commands, SEEYOURAI_MEDIA_CHROME can be set to ${JSON.stringify(browser.mediaChrome)}.` : '')
+    media
 }

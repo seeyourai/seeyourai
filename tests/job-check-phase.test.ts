@@ -9,12 +9,13 @@ import { existsSync, readdirSync } from 'node:fs'
 import { chmod, lstat, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir, networkInterfaces, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { browserJobNote, findJobBrowser } from '../src/workers/browser-check.ts'
+import { browserJobNote, findJobBrowser, isHeadlessShell } from '../src/workers/browser-check.ts'
 import { blockLockPort, blockPorts, CHECK_POOL, claimCheckPorts, loopbackOnly, parseListeners, watchListeners, WATCH_MISSES, type Listener } from '../src/workers/check-ports.ts'
-import { CHECK_DIR_NAME, CHECK_LIMITS, checkEnv, checkResultText, createJobChecks, noCheckReason, planCheck, runCheck, type CheckOutcome, type CheckParts, type CheckRun } from '../src/workers/check-phase.ts'
+import { CHECK_DIR_NAME, CHECK_LIMITS, checkEnv, checkAsked, checkResultText, createJobChecks, planCheck, runCheck, type CheckOutcome, type CheckParts, type CheckRun } from '../src/workers/check-phase.ts'
 import { sweepChecks } from '../src/workers/check-cleanup.ts'
 import { CHECK_SHIM } from '../src/workers/check-shim.ts'
 import { toolServerCommand } from '../src/workers/job-command.ts'
+import { parseLook, type LookAsk } from '../src/workers/look.ts'
 import { OUTPUT_DIR_NAME } from '../src/workers/job-outputs.ts'
 import { BROWSER_RULES, guardedCheckArgv, sandboxKind, seatbeltProfile } from '../src/workers/job-sandbox.ts'
 import { createJobToolsServer } from '../src/workers/job-tools-server.ts'
@@ -31,37 +32,46 @@ const temp = async (tag: string) => { const d = await realpath(await mkdtemp(joi
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
 
 const BROWSER = { executable: '/usr/bin/true', readPath: '/usr/bin/true' }
+const SHELL = { executable: '/opt/demo/chrome-headless-shell', readPath: '/opt/demo' }
 const json = (o: unknown): JobJsonRead => ({ kind: 'text', text: JSON.stringify(o) })
 
 describe('planCheck: who gets the check tool', () => {
-  const good = { jobJson: json({ check: { run: 'node e2e.mjs' } }), trustedComputer: true, platform: 'darwin', browser: true, instance: false }
-  test('a repo that names one, a trusted Mac, a browser job', () => {
-    expect(planCheck(good)).toEqual({ kind: 'run', check: { run: 'node e2e.mjs', timeoutSec: 300 } })
+  const REPO = { run: 'node e2e.mjs', timeoutSec: 300 }
+  const good = { jobJson: json({ check: { run: 'node e2e.mjs' } }) as JobJsonRead, repo: true, trustedComputer: true, platform: 'darwin', browser: true, wanted: false, tools: true, instance: false }
+  const none = { kind: 'none' } as const
+  test('every repo job on a trusted Mac with a browser, with nothing declared and nothing asked for', () => {
+    expect(planCheck({ ...good, jobJson: none })).toEqual({ kind: 'run', noRepo: '.seeyourai/job.json names no check' })
+    expect(planCheck({ ...good, wanted: true })).toMatchObject({ kind: 'run', repo: REPO })
+    expect(planCheck(good)).toMatchObject({ kind: 'run', repo: REPO })
   })
-  test('anything missing: no tool, and the job log says why', () => {
-    const note = (o: Partial<typeof good>) => (planCheck({ ...good, ...o }) as { note: string }).note
-    expect(note({ trustedComputer: false })).toContain('trusted')
-    expect(note({ platform: 'linux' })).toContain('macOS only')
-    expect(note({ browser: false })).toContain('--needs browser')
-    expect(note({ instance: true })).toContain('instance')
+  test('a file that cannot be read takes only the repo\'s own check away, and says why', () => {
+    expect(planCheck({ ...good, jobJson: { kind: 'bad', error: 'x' } })).toEqual({ kind: 'run', noRepo: 'x' })
+    expect(planCheck({ ...good, jobJson: json({ check: 1 }) })).toMatchObject({ kind: 'run', noRepo: expect.stringContaining('"check" must be an object') })
   })
-  test('no check in the file, no file, or a bad one: nothing to say', () => {
-    for (const jobJson of [json({ setup: { run: 'x' } }), { kind: 'none' } as const, { kind: 'bad', error: 'x' } as const, json({ check: 1 })]) expect(planCheck({ ...good, jobJson })).toEqual({ kind: 'none' })
+  test('every other rule stays: no tool, and the job log says why where it was declared or asked for', () => {
+    const gates = [[{ trustedComputer: false }, 'trusted'], [{ platform: 'linux' }, 'macOS only'], [{ browser: false }, 'no usable headless browser'], [{ instance: true }, 'instance'], [{ repo: false }, 'no --repo'], [{ tools: false }, 'no tools of its own']] as const
+    for (const [o, why] of gates) expect(planCheck({ ...good, ...o })).toMatchObject({ kind: 'skip', note: expect.stringContaining(why) })
+    // Nothing declared, nothing asked for: only a missing browser is worth a word.
+    expect(gates.map(([o]) => planCheck({ ...good, jobJson: none, ...o }).kind)).toEqual(['none', 'none', 'skip', 'none', 'none', 'none'])
+    expect(gates.map(([o]) => planCheck({ ...good, jobJson: none, wanted: true, ...o }).kind)).toEqual(['skip', 'none', 'skip', 'skip', 'skip', 'skip'])
   })
 })
 
-describe('noCheckReason: a check this job may not run', () => {
-  const jobJson = json({ check: { run: 'node e2e.mjs' } })
-  const ask = (o: { instance?: boolean; trustedComputer?: boolean }) => {
-    const i = { jobJson, trustedComputer: true, platform: 'darwin', browser: true, instance: false, ...o }
-    return noCheckReason({ repo: 'https://github.com/example-org/demo-app', jobJson, instance: i.instance, plan: planCheck(i) })
-  }
-  test('an instance never gets it, so it is not told to edit the file', () => {
-    expect(ask({ instance: true }).why).toContain('an instance does not get')
-    expect(ask({ instance: true }).todo).not.toContain('job.json')
+describe('checkAsked: one of nothing, run and look', () => {
+  const repo = { run: 'node e2e.mjs', timeoutSec: 60 }
+  test('each', () => {
+    expect(checkAsked({ tool: 'check' }, { repo })).toEqual({ ok: true, work: { check: repo }, words: 'node e2e.mjs' })
+    expect(checkAsked({ run: 'bun e2e.ts' }, { repo })).toEqual({ ok: true, work: { check: { run: 'bun e2e.ts', timeoutSec: 300 } }, words: 'bun e2e.ts' })
+    expect(checkAsked({ look: { serve: 'dist', pages: [{ path: '/' }, { path: '/b' }] } }, {})).toMatchObject({ ok: true, work: { check: { timeoutSec: 600 }, look: { serve: 'dist' } }, words: 'look at dist: / /b' })
   })
-  test('any other rule that keeps it from the job is given as planCheck says it', () => {
-    expect(ask({ trustedComputer: false })).toEqual({ why: expect.stringContaining('marked trusted'), todo: '' })
+  test('refused: both, none where the repo names none, and what check.run would refuse', () => {
+    const no = (c: object) => (checkAsked(c, { noRepo: 'it names no check' }) as { error: string }).error
+    expect(no({ run: 'x', look: {} })).toBe('look or run, not both')
+    expect(no({})).toContain('the repo has no check of its own (it names no check). Call check with look')
+    expect(no({ run: 'a\nb' })).toBe('run must be a single line')
+    expect(no({ run: 'x'.repeat(1001) })).toContain('longer than 1000')
+    expect(no({ run: '' })).toContain('non-empty')
+    expect(no({ look: { serve: 'dist', pages: [{ path: '/', steps: [{ clik: 1 }] }] } })).toContain('page 1 (/): step 1: unknown step')
   })
 })
 
@@ -206,6 +216,8 @@ async function rig(parts?: Partial<CheckParts>) {
   return { jobs, jobDir, run, result }
 }
 
+const look = (v: unknown): LookAsk => { const l = parseLook(v); if (!l.ok) throw new Error(l.error); return l.look }
+
 /** No sandbox and no ports: what a run does around them. */
 const standIns = (o: Partial<CheckParts> = {}): Partial<CheckParts> => ({
   claim: async () => ({ ok: true, ports: blockPorts(0), release: async () => {} }),
@@ -284,6 +296,19 @@ mac('a run, with stand-ins for the sandbox', () => {
     expect(existsSync(mark)).toBe(false)
     expect(await r.run('true', { parts: standIns({ killWriters: async () => null }) })).toMatchObject({ ok: false, stuck: true })
   })
+})
+
+mac('the built-in check, with stand-ins for the sandbox', () => {
+  test('its program starts beside the copy, reads the request, and its report is the end of the output', async () => {
+    const r = await rig(standIns())
+    const out = await r.run('', { look: look({ serve: 'cat src/app.txt; ls ../look; exit 3', pages: [{ path: '/' }] }), check: { run: '', timeoutSec: 60 } })
+    expect(out).toMatchObject({ ok: false, reason: 'exited 1', files: ['check.log'] })
+    expect(out.tail).toContain('uncommitted work')
+    expect(out.tail).toContain('request.json')
+    expect(out.tail.join('\n')).toContain('it exited 3 before it answered on port 41000')
+    expect(out.tail.at(-2)).toBe('0 of 1 page opened and did every step')
+    expect(await readdir(join(r.jobs, '.checks'))).toEqual([])
+  }, 30_000)
 })
 
 mac('a check that attacks the worker, with nothing to hold it (stand-ins for the sandbox)', () => {
@@ -398,6 +423,7 @@ describe('a worker that dies', () => {
 
 // ------------------------------------------------------------------ the tool
 
+const REPO_CHECK = { run: 'node e2e.mjs', timeoutSec: 60 }
 const passed: CheckOutcome = { ok: true, seconds: 4, tail: ['all good'], files: ['check.log', 'home.png'], left: [] }
 
 describe('the check tool', () => {
@@ -405,7 +431,7 @@ describe('the check tool', () => {
     const said: string[] = []
     let finish: (r: CheckOutcome) => void = () => {}
     let aborted = false
-    const c = createJobChecks({ say: t => { said.push(t) }, run: signal => new Promise(res => { finish = res; signal.addEventListener('abort', () => { aborted = true; res({ ...passed, ok: false, reason: 'stopped' }) }) }) })
+    const c = createJobChecks({ repo: REPO_CHECK, say: t => { said.push(t) }, run: signal => new Promise(res => { finish = res; signal.addEventListener('abort', () => { aborted = true; res({ ...passed, ok: false, reason: 'stopped' }) }) }) })
     expect(await c.tool({ tool: 'check-wait', check: 1, waitS: 0 })).toMatchObject({ ok: false, status: 404 })
     expect(await c.tool({ tool: 'check' })).toEqual({ ok: true, check: 1 })
     expect(await c.tool({ tool: 'check' })).toMatchObject({ ok: false, status: 409 })
@@ -416,13 +442,13 @@ describe('the check tool', () => {
     await c.stop()
     expect(aborted).toBe(true)
     expect(await c.tool({ tool: 'check' })).toMatchObject({ ok: false })
-    expect(said).toEqual(['Check 1 started', 'Check 1 passed (4s)', 'Check 2 started', 'Check 2 did not pass: stopped (4s)'])
+    expect(said).toEqual(['Check 1 started: node e2e.mjs', 'Check 1 passed (4s)', 'Check 2 started: node e2e.mjs', 'Check 2 did not pass: stopped (4s)'])
   })
   test('a stuck check is the job\'s last, and there is a limit', async () => {
-    const stuck = createJobChecks({ run: async () => ({ ...passed, ok: false, reason: 'x', stuck: true }) })
+    const stuck = createJobChecks({ repo: REPO_CHECK, run: async () => ({ ...passed, ok: false, reason: 'x', stuck: true }) })
     await stuck.tool({ tool: 'check' }); await stuck.tool({ tool: 'check-wait', check: 1 })
     expect((await stuck.tool({ tool: 'check' }) as { error: string }).error).toContain('no further check')
-    const many = createJobChecks({ run: async () => passed })
+    const many = createJobChecks({ repo: REPO_CHECK, run: async () => passed })
     for (let i = 1; i <= CHECK_LIMITS.perJob; i++) { expect((await many.tool({ tool: 'check' })).ok).toBe(true); await many.tool({ tool: 'check-wait', check: i }) }
     expect(await many.tool({ tool: 'check' })).toMatchObject({ ok: false, status: 429 })
   })
@@ -449,7 +475,8 @@ describe('the check tool', () => {
   test('listed only for a job that may use it; the call waits for the end and reads as a result', async () => {
     const plain = await server(false, async () => { throw new Error('not asked') })
     try { expect(namesOf(await plain.call('tools/list'))).not.toContain('check') } finally { plain.stop() }
-    const c = createJobChecks({ run: async () => { await new Promise(r => setTimeout(r, 40)); return passed } })
+    const works: unknown[] = []
+    const c = createJobChecks({ repo: REPO_CHECK, run: async (_signal, work) => { works.push(work); await new Promise(r => setTimeout(r, 40)); return passed } })
     const s = await server(true, call => c.tool(call) as Promise<never>)
     try {
       expect(namesOf(await s.call('tools/list'))).toContain('check')
@@ -458,6 +485,12 @@ describe('the check tool', () => {
       expect(words).toContain('The check passed in 4s')
       expect(words).toContain('home.png')
       expect(words).toContain('all good')
+      const look = { serve: 'dist', pages: [{ path: '/' }] }
+      await s.call('tools/call', { name: 'check', arguments: { look } })
+      await s.call('tools/call', { name: 'check', arguments: { run: 'bun e2e.ts' } })
+      expect(works).toEqual([{ check: REPO_CHECK }, { check: expect.anything(), look: expect.objectContaining({ serve: 'dist' }) }, { check: { run: 'bun e2e.ts', timeoutSec: 300 } }])
+      const refused = await s.call('tools/call', { name: 'check', arguments: { look: { ...look, page: 1 } } })
+      expect(refused.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('unknown key "page"') }] })
     } finally { s.stop() }
   })
   test('its words when it did not pass, and the flag that offers it', () => {
@@ -470,7 +503,10 @@ describe('the check tool', () => {
     expect(toolServerCommand({ runDir: '/r', argv: ['x'], bridgeDir: '/b' }).args.at(-1)).toBe('/b')
   })
   test('the browser note sends the job to the tool only when it has one', () => {
-    expect(browserJobNote({ browser: BROWSER, trusted: true, platform: 'darwin', check: 'node e2e.mjs' })).toContain('mcp__job__check')
+    const note = (check: { run?: string }) => browserJobNote({ browser: BROWSER, trusted: true, platform: 'darwin', check })!
+    expect(note({})).toContain('before you call done: the mcp__job__check tool')
+    expect(note({})).not.toContain('the repo\'s own check')
+    expect(note({ run: 'node e2e.mjs' })).toContain('the repo\'s own check ("node e2e.mjs")')
     expect(browserJobNote({ browser: BROWSER, trusted: true, platform: 'darwin' })).not.toContain('mcp__job__check')
   })
 })
@@ -479,7 +515,8 @@ describe('the check tool', () => {
 
 describe('the worker', () => {
   /** Run one repo job whose agent (a stand-in) lives until its checks were asked for. */
-  async function work(extra: Partial<WorkerJobPayload>, calls: unknown[], file: string | null = JSON.stringify({ check: { run: 'node e2e.mjs' } })) {
+  async function work(extra: Partial<WorkerJobPayload>, calls: unknown[], file: string | null = JSON.stringify({ check: { run: 'node e2e.mjs' } }), found: typeof BROWSER | null = SHELL) {
+    let looked = 0
     const home = await temp('home')
     const scratch = await temp('scratch')
     const stop = join(scratch, 'stop')
@@ -510,7 +547,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","to
     const d = {
       home, tailnet: {} as never, claudeBin: '/bin/true', userHome: scratch, botDirs: [], toolServer: ['/usr/bin/true'], platform: 'darwin',
       env: { PATH: '/usr/bin:/bin', HOME: scratch }, jobSdk: [child], apiKey: async () => ({ key: 'sk-ant-fake-example-key-0001', from: 'this computer' }),
-      setupBeat: () => () => {}, gitExec, log: () => {}, resolveHost: async () => ['203.0.113.10'], findBrowser: async () => BROWSER, browserPreflight: async () => 'no browser starts in the agent\'s sandbox on a Mac',
+      setupBeat: () => () => {}, gitExec, log: () => {}, resolveHost: async () => ['203.0.113.10'], findBrowser: async () => { looked++; return found }, browserPreflight: async () => 'no browser starts in the agent\'s sandbox on a Mac',
       runCheck: async (o: CheckRun) => { runs.push(o); return passed },
       onState: (s: { state: string }) => {
         if (s.state !== 'started') return
@@ -519,7 +556,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","to
     } as unknown as RunDeps
     const job: WorkerJobPayload = { id: 'j-checkw01', prompt: 'x', timeoutSec: 600, jobKey: 'k', runner: 'agent-sdk', agent: 'helperbot', repo: 'https://github.com/example-org/demo-app', needs: ['browser'], trustedComputer: true, setup: { trusted: true, open: true, hosts: [] }, ...extra }
     expect(await runJob(job, link, d, () => {})).toBe('ok')
-    return { home, events, forwarded, runs, answers, finished }
+    return { home, events, forwarded, runs, answers, finished, looked }
   }
 
   test('answers the check itself, with the read limits of setup; other calls go on to the primary', async () => {
@@ -540,30 +577,31 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","to
     expect(w.runs).toEqual([])
     expect(w.events.some(e => e.includes('check is not available'))).toBe(true)
   })
-  // A browser job on a Mac with no check to use ends before the agent: it says which case this is and what to do.
-  const UNTRUSTED_SETUP = { setup: { trusted: false, hosts: [] } } // setup, which also reads the file, does not end the job first
+  // setup, which also reads the file, does not end the job first
+  const UNTRUSTED_SETUP = { setup: { trusted: false, hosts: [] } }
   test.each([
-    ['no file on the ref asked for', null, { ref: 'try-ui' }, 'there is no .seeyourai/job.json on ref try-ui'],
-    ['no file on the default branch', null, {}, 'there is no .seeyourai/job.json on the repo\'s default branch'],
-    ['not JSON', '{nope', UNTRUSTED_SETUP, '.seeyourai/job.json: not valid JSON ('],
-    ['an unknown key', '{"chekc":{"run":"x"}}', UNTRUSTED_SETUP, '.seeyourai/job.json: top level: unknown key "chekc"'],
-    ['too large', `{"check":{"run":"x"}}${' '.repeat(9000)}`, UNTRUSTED_SETUP, '.seeyourai/job.json: larger than 8 KB'],
-    ['no "check"', '{"setup":{"run":"true"}}', UNTRUSTED_SETUP, '.seeyourai/job.json on the repo\'s default branch has no "check"'],
-  ] as const)('a browser job with no check says why and what to do: %s', async (_name, file, extra, why) => {
+    ['no file at all', null, {}],
+    ['no --needs browser', null, { needs: undefined }],
+    ['a file with no "check"', '{"setup":{"run":"true"}}', UNTRUSTED_SETUP],
+    ['a file that is not JSON', '{nope', UNTRUSTED_SETUP],
+  ] as const)('nothing declared, and the job may look at pages: %s', async (_name, file, extra) => {
     const w = await work(extra as Partial<WorkerJobPayload>, [], file)
-    const [end] = w.finished
-    expect(end!.status).toBe('failed')
-    expect(end!.result).toContain(why)
-    expect(end!.result).toContain('{"check": {"run": "node your-check.mjs"}}')
-    expect(end!.result).toContain('commit and push it on')
-    expect(end!.result).toContain('the owner has nothing to allow')
-    expect(end!.result).toContain('docs/WORKERS-CHECK.md, "A repo\'s check"')
-    expect(end!.reason).toContain('only through the repo\'s check')
-    expect(w.runs).toEqual([])
+    expect(w.events.some(e => e.startsWith('The agent may look at pages in a headless browser ('))).toBe(true)
+    expect(w.finished[0]!.result).not.toContain('Browser preflight failed')
   })
-  test('a job with no repo is told to give one', async () => {
+  test('a job that did not ask for a browser: none found, or a full Chromium only, and it runs without', async () => {
+    for (const [found, said] of [[null, true], [{ executable: '/usr/bin/true', readPath: '/usr/bin/true' }, true]] as const) {
+      const w = await work({ needs: undefined }, [], null, found)
+      expect(w.events.some(e => e.includes('no usable headless browser'))).toBe(said)
+      expect(w.finished[0]!.result).not.toContain('Browser preflight failed')
+    }
+  })
+  test('no browser is looked for where the job may not use one', async () => {
+    for (const extra of [{ trustedComputer: undefined, ...UNTRUSTED_SETUP }, { repo: undefined }]) expect((await work({ needs: undefined, ...extra } as Partial<WorkerJobPayload>, [], null)).looked).toBe(0)
+  })
+  test('--needs browser is a promise: what still keeps it from a job ends the job, with the reason and what to do', async () => {
     const w = await work({ repo: undefined }, [])
-    expect(w.finished[0]!.result).toContain('the job has no --repo')
+    expect(w.finished[0]).toMatchObject({ status: 'failed', reason: expect.stringContaining('the job has no --repo') })
     expect(w.finished[0]!.result).toContain('Start it again with --repo URL')
   })
   test('copies a stopped worker left are removed at the next start', async () => {
@@ -717,6 +755,49 @@ live.describe('live: the check\'s sandbox', () => {
     if (!out.ok || !out.files.includes('page.png')) console.log(out.reason, out.tail.join('\n'))
     expect(out.files).toContain('page.png')
   }, 90_000)
+
+  // Every step against a real page, in the real sandbox: what the page saw is in its title.
+  const GAME = `<!doctype html><meta name="viewport" content="width=device-width"><title>game</title><style>body{margin:0}canvas{display:block;touch-action:none}</style>
+    <canvas id="c" width="300" height="200"></canvas><button aria-label="Start the game" onclick="see('go');setTimeout(()=>{b.hidden=false},400)">&gt;</button><p id="b" hidden>Your turn</p><input id="name"><div id="low" style="margin-top:3000px" onclick="see('low')">Far down</div>
+    <script>const seen=[localStorage.getItem('level')];const see=x=>{seen.push(x);document.title=seen.join(' ')};see('up')
+      for (const t of ['mousedown','mouseup','touchstart','touchend']) c.addEventListener(t,e=>{const p=(e.changedTouches||[e])[0];see(t+Math.round(p.clientX)+','+Math.round(p.clientY))})
+      document.addEventListener('keydown',e=>see(e.code));document.getElementById('name').addEventListener('input',e=>see(e.target.value))
+      const g=document.createElement('canvas').getContext('webgl');see(g?'webgl':'no-webgl')
+      if(location.search==='?bad'){console.error('no sound');fetch('/none.json');document.body.append(Object.assign(document.createElement('div'),{id:'wide',style:'width:2000px;height:9px'}))}</script>`
+  const realLook = async (r: Awaited<ReturnType<typeof rig>>, ask: unknown, readDeny: string[] = []) => {
+    const browser = await findJobBrowser({ env: process.env, userHome: homedir(), platform: process.platform })
+    if (!browser || !isHeadlessShell(browser)) { console.log('no chrome-headless-shell here: not checked'); return null }
+    const out = await r.run('', { look: look(ask), check: { run: '', timeoutSec: 240 }, browser, readDeny: [...await setupDenyExtras(homedir()), join(homedir(), 'Library'), ...readDeny] })
+    const text = await r.result('check.log')
+    if (!out.ok) console.log(out.reason, text)
+    return { out, text }
+  }
+  test('the built-in check: a folder, no package, every kind of step, a mouse and a finger', async () => {
+    const r = await rig()
+    await mkdir(join(r.jobDir, 'dist'))
+    await writeFile(join(r.jobDir, 'dist', 'index.html'), GAME)
+    const steps = [{ click: 'Start the game' }, { wait: 'Your turn' }, { type: ['#name', 'Ann'] }, { tap: [30, 40] }, { drag: [[10, 20], [110, 120]], hold: 50 }, { press: 'KeyW' }, { shot: 'board' }, { click: 'Far down' }]
+    const got = await realLook(r, { serve: 'dist', pages: [{ path: '/', name: 'desk', storage: { level: '7' }, steps }, { path: '/', name: 'phone', touch: true, steps }, { path: '/?bad', name: 'bad' }] }, [dirname(process.execPath)]) // where the program was copied from stays closed
+    if (!got) return
+    expect(got.out).toMatchObject({ ok: true, left: [] })
+    expect([...got.out.files].sort()).toEqual(['bad.png', 'check.log', 'desk-board.png', 'phone-board.png'])
+    const [desk, phone, bad] = got.text.split(/^(?=ok |FAILED )/m).slice(-3) as [string, string, string]
+    expect(desk).toContain('title: 7 up webgl go Ann mousedown30,40 mouseup30,40 mousedown10,20 mouseup110,120 KeyW low')
+    expect(phone).toContain(' go Ann touchstart30,40 touchend30,40')
+    expect(phone).toContain('touchstart10,20 touchend110,120')
+    expect(desk).toContain('no console errors, no failed requests, nothing wider than the page')
+    for (const x of ['no sound', 'GET /none.json: 404', 'WIDER THAN THE PAGE: 2000 of 1280 pixels (div#wide)']) expect(bad).toContain(x)
+  }, 260_000)
+  test('the built-in check: the job\'s own server, on its port', async () => {
+    const r = await rig()
+    await writeFile(join(r.jobDir, 'serve.ts'), `Bun.serve({ hostname: '127.0.0.1', port: Number(process.env.PORT), fetch: q => new URL(q.url).pathname === '/' ? new Response(Bun.file('index.html')) : new Response('', { status: 404 }) })`)
+    await writeFile(join(r.jobDir, 'index.html'), '<title>served</title>hello')
+    const got = await realLook(r, { serve: `${bun} serve.ts`, pages: [{ path: '/' }, { path: '/none' }] })
+    if (!got) return
+    expect(got.text).toContain('title: served')
+    expect(got.text).toContain('the server answered 404')
+    expect(got.out.files).toContain('home.png')
+  }, 260_000)
 })
 
 needs('sandbox-exec').test('live: the hunt leaves another program\'s loose sandbox alone, and still finds the check\'s own', async () => {

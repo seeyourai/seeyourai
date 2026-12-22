@@ -1,52 +1,83 @@
-# A repo's check: local servers and a browser
+# Look at what a job built: local servers and a browser
 
 *[Workers](WORKERS.md) is the reference; this page is one part of it.*
 
-A job on a Mac cannot listen on a port, so it cannot start a server and look at what it built. A repo can name one command that does, beside `setup` or on its own: `{"check": {"run": "node test/e2e.mjs", "timeout": "5m"}}` (one line; 5 minutes by default, 15 at most). The job's agent then has one more tool, `check`: the worker runs the command and the agent gets the end of its output and its files. The tool is there only when all of these hold: the job has `--repo` and `--needs browser`; it runs on a Mac the owner marked trusted, and not on outside input; it is a Claude Code or Ollama job, not an instance; and the file named the command when the job started. Otherwise the job log says why. (A worker on an older release refuses a `job.json` with a `check` in it, and the job fails: update the workers first.)
+**Nothing to set up.** Every repo job of a Claude Code or Ollama agent on a Mac you marked trusted can open what it built in a real headless browser, where the Mac has one (`bunx playwright install chromium-headless-shell`). The repo declares nothing and you have nothing to allow. The agent has one more tool, `check`, and is told to use it before it says it is done. It is not there for a job on outside input, on a computer you did not mark trusted, for an instance, or on Linux (there a job with `--needs browser` runs its servers and the browser in one script).
 
-## A worked example
+A job on a Mac cannot listen on a port or start a browser itself. So the worker runs the check for it, in a sandbox of its own, and the agent gets the end of its output and its files.
 
-`.seeyourai/job.json`, committed and pushed on the ref the job starts on (on a trusted computer the owner has nothing to allow):
+`--needs browser` is not needed for this. It places a job on a computer that has a browser, and it is a promise: when the job cannot have one after all, it ends with the reason before the agent starts.
+
+## Look at pages
 
 ```json
-{"check": {"run": "node your-check.mjs"}}
+{"look": {"serve": "dist", "pages": [
+  {"path": "/"},
+  {"path": "/play", "name": "phone", "touch": true, "storage": {"level": "3"},
+   "steps": [{"click": "Start"}, {"wait": "Your turn"}, {"shot": "start"}, {"drag": [[80, 400], [300, 400]], "hold": 200}, {"shot": "moved"}]}
+]}}
 ```
 
-`your-check.mjs`, at the root of the repo. It serves the folder `public/`, opens each page listed in `check-pages.json` and saves a picture of it. It needs the `playwright` package in the repo's `node_modules`.
+That gives `home.png`, `phone-start.png` and `phone-moved.png`, and for each page its title, console errors, failed requests and whether anything is wider than the page. The report is the end of the output, and is kept in `check.log`. The repo needs no package for it.
+
+- **`serve`**: a folder of the job's working folder with a built site (`/about` finds `about.html` or `about/index.html`), or a one-line command that starts a server on `127.0.0.1` and `$PORT`, such as `npm run dev -- --port $PORT`. It has 90 seconds to answer.
+- **`pages`**: up to 20, each opened once, with nothing kept from the page before.
+
+| Of a page | |
+|---|---|
+| `path` | Starts with `/` |
+| `width`, `height` | 1280 by 800, or 390 by 844 with `touch`. The picture is this big |
+| `touch` | `true`: a mobile page, and every click, tap, drag and hold is a real touch, never a mouse |
+| `name` | What its pictures are called |
+| `storage` | `localStorage` values, set before its first load |
+| `wait` | As the step, before the steps |
+| `limit` | Milliseconds for the whole page: 120000, at most 600000 |
+| `steps` | Up to 60, in order |
+
+| Step | |
+|---|---|
+| `{"click": TARGET}` | Waits until the target shows and nothing covers it |
+| `{"type": [TARGET, "text"]}` | Clicks it, then types at the end of what it holds |
+| `{"wait": TARGET}` | Until it shows. Better than a time |
+| `{"wait": 500}` | Milliseconds |
+| `{"press": "Enter"}` | A key: a name (`ArrowLeft`, `Escape`), a place (`KeyW`, `Space`) or a character |
+| `{"tap": [x, y]}` | A point of the page: for a canvas, which has nothing to click on |
+| `{"drag": [[x, y], [x, y]], "hold": 200}` | `hold`: milliseconds at its end, before it lets go |
+| `{"hold": "KeyW", "ms": 800}` | A key or a point `[x, y]`, held down |
+| `{"shot": "name"}` | A picture now. A page with none gets one at its end. At most 20 in a check |
+
+A TARGET is a CSS selector, or else words that show on the page or an `aria-label`: exactly these first, then one that holds them. A word that is also a tag needs a capital or `text=` (`"text=menu"`). `click`, `type` and `wait` take a `limit` in milliseconds (30000).
+
+A wrong step or value is refused before anything runs, naming the page and the step. A step that fails is named in the report, with a picture of that moment, and the other pages go on; the check then has not passed. Console errors and failed requests are reported and do not fail it.
+
+The built-in check may take 10 minutes in all. WebGL works without a graphics card and is slow: a 3D page can take most of a minute.
+
+## Your own command
+
+`{"run": "node test/e2e.mjs"}` runs one line of the job's choosing, for at most 5 minutes, with the same sandbox and the same rules. It starts its own servers and browser.
+
+A repo that wants a fixed check of its own names it in `.seeyourai/job.json`, beside `setup` or alone: `{"check": {"run": "node test/e2e.mjs", "timeout": "5m"}}` (one line; 5 minutes by default, 15 at most). `check` with no arguments runs it. The command is the one in the file when the job started. (A worker on an older release refuses a `job.json` with a `check` in it: update the workers first.)
+
+An example, for a repo with the `playwright` package:
 
 ```js
-import { createServer } from 'node:http'
-import { readFile } from 'node:fs/promises'
-import { extname, join } from 'node:path'
 import { chromium } from 'playwright'
+import { join } from 'node:path'
+import { startServer } from './server.mjs' // yours: listens on 127.0.0.1 and the port it is given
 
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' }
-const base = `http://127.0.0.1:${process.env.PORT}`
-const server = createServer(async (req, res) => {
-  const path = new URL(req.url, base).pathname
-  const file = join('public', path.endsWith('/') ? `${path}index.html` : path)
-  try { res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' }).end(await readFile(file)) } catch { res.writeHead(404).end() }
-}).listen(Number(process.env.PORT), '127.0.0.1')
+const server = await startServer(Number(process.env.PORT))
 const browser = await chromium.launch({ executablePath: process.env.CHECK_BROWSER })
 const page = await browser.newPage()
-for (const [i, path] of JSON.parse(await readFile('check-pages.json', 'utf8')).entries()) {
-  await page.goto(base + path)
-  await page.screenshot({ path: join(process.env.CHECK_FILES, `page-${i + 1}.png`) })
-}
+await page.goto(`http://127.0.0.1:${process.env.PORT}/`)
+await page.screenshot({ path: join(process.env.CHECK_FILES, 'home.png') })
 await browser.close()
 server.close()
 ```
 
-The command is the one `job.json` named when the job started, but the check runs in a copy of the job's folder with its uncommitted files. So a job tells a fixed command what to look at by writing a file, here `check-pages.json`, before it calls `check`:
-
-```json
-["/", "/settings.html"]
-```
-
-## The rules
+## The rules, for all three
 
 - **Where:** a throwaway copy of the job's folder as it is at that moment, uncommitted files and `node_modules` included, `.git` left out. What the command changes there is thrown away.
-- **What it is given:** `PORT` and `CHECK_PORTS` (four ports to name), `CHECK_BROWSER` (the browser's executable; `PLAYWRIGHT_BROWSERS_PATH` is set too when it is Playwright's) and `CHECK_FILES` (the folder for what it gives back). Its other twelve ports are for tools that ask for "any free port": Node programs, and the `workerd` that wrangler starts, get one of them by themselves. Bun and other programs do not, so give them a port from `CHECK_PORTS`. Launch the browser with `--no-sandbox` (Playwright's default), as one sandbox cannot start inside another. Use `chrome-headless-shell`, which Playwright picks for headless runs; a full Chromium wants a Unix socket, which is closed.
+- **What a command is given:** `PORT` and `CHECK_PORTS` (four ports to name), `CHECK_BROWSER` (the browser's executable; `PLAYWRIGHT_BROWSERS_PATH` is set too when it is Playwright's) and `CHECK_FILES` (the folder for what it gives back). Its other twelve ports are for tools that ask for "any free port": Node programs, and the `workerd` that wrangler starts, get one of them by themselves. Bun and other programs do not, so give them a port from `CHECK_PORTS`. Launch the browser with `--no-sandbox` (Playwright's default), as one sandbox cannot start inside another. Use `chrome-headless-shell`, which Playwright picks for headless runs; a full Chromium wants a Unix socket, which is closed.
 - **What comes back:** pictures, short videos and text (`.png .jpg .jpeg .webp .gif .webm .mp4 .txt .log .json`), at most 20 files, 10 MB each and 30 MB in all, with the whole output in `check.log` (its last 2 MB or 100,000 lines, long lines cut), in `.seeyourai-check/` in the job's folder (git-ignored, replaced by each check).
 - **Network:** listen on and connect to its own 16 ports (from 41000 to 41127, a block for each running check on the computer), and nothing else: no internet, no proxy, no dashboard, no other local service, no Unix socket.
 - **The rest is setup's sandbox:** the same closed files, plus the one browser it may read; a fresh `HOME`, none of the worker's environment; writes in its copy only; the same process limit; and at its end, at its time limit or when the job ends, everything it started is killed. It cannot move, remove or mount over the folders the worker reads afterwards, and its results are gathered in a folder it never could write. If the worker itself is killed, a small guard process ends the check's process group at once; what had left that group is killed when the worker next starts. One check at a time in a job, 40 in all.

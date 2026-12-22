@@ -17,11 +17,10 @@ import {
 import { findHarnessBin, parseOllamaTags, runOllamaTags } from '../harness/index.ts'
 import { refusedHosts } from './allow-hosts.ts'
 import { startEgressProxy, type EgressProxy } from './egress-proxy.ts'
-import { JOB_JSON_PATH, MAX_SETUP_EVENT_LINES, planSetup, readJobJson, runSetupStep, SETUP_DIR_NAME, SETUP_LOG_NAME, setupDenyExtras, type JobJsonRead } from './setup-phase.ts'
+import { JOB_JSON_PATH, MAX_SETUP_EVENT_LINES, planSetup, readJobJson, runSetupStep, SETUP_DIR_NAME, SETUP_LOG_NAME, setupDenyExtras } from './setup-phase.ts'
 import { bridgeRunner } from './tool-bridge.ts'
 import { sweepChecks } from './check-cleanup.ts'
-import { CHECKS_ROOT_NAME, createJobChecks, isCheckCall, noCheckReason, planCheck, runCheck, type CheckPlan, type JobChecks } from './check-phase.ts'
-import type { JobCheck } from './job-setup.ts'
+import { CHECKS_ROOT_NAME, checkAsked, createJobChecks, isCheckCall, planCheck, runCheck, type CheckPlan, type JobChecks } from './check-phase.ts'
 import { linkIntoGuarded } from '../lib/system/guarded-places.ts'
 import { checkInit, describeFirstEvent, missingSandboxTool, sandboxExceptionRefusal, noticeNewCommands, localExtensionNames, localScanPlaces } from './init-guard.ts'
 import { CAP_MAX_BUDGET_USD, CAP_MAX_TURNS, DEFAULT_MAX_BUDGET_USD, DEFAULT_MAX_TURNS, type JobTokens } from './job-runner.ts'
@@ -32,7 +31,7 @@ import { carriedVerdict, strictestCarried, type CarriedVerdict } from './job-ver
 import { NEEDS_COMMITS, withToolReminder, type ToolResult } from './job-tools.ts'
 import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness } from './job-store.ts'
 import { PackageError, unlockForRemoval, unpackPackage, WEB_UNTRUSTED_LINE } from '../link/agent-package.ts'
-import { browserJobNote, findJobBrowser } from './browser-check.ts'
+import { browserJobNote, findJobBrowser, isHeadlessShell } from './browser-check.ts'
 import { browserPreflight } from './browser-preflight.ts'
 import { applyStart, bundleLostWhy, bundleNote, headOf, KEEP_DAYS, makeJobBundle, sandboxedGit, untrustedConfig, untrustedGitDir, type KeptCheckout, type MadeBundle } from './job-bundle.ts'
 import type { DiffStat } from './diff-stat.ts'
@@ -367,7 +366,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   /** What the job's terminal shows, for whoever looks (workers/terminal-feed.ts): apart from the job's events, and nothing waits for it. */
   const feedDirs: string[] = []
   const feed = job.terminal && link.terminal
-    ? createTerminalFeed({ send: link.terminal, secrets: () => [secret, job.jobKey], dirs: () => feedDirs, check: () => repoCheck?.run, now, log: l => log(`job ${job.id}: ${l}`) })
+    ? createTerminalFeed({ send: link.terminal, secrets: () => [secret, job.jobKey], dirs: () => feedDirs, check: input => { const a = checkPlan.kind === 'run' ? checkAsked(input, checkPlan) : null; return a?.ok ? a.words : undefined }, now, log: l => log(`job ${job.id}: ${l}`) })
     : NO_FEED
   const logStep = setup.step
   setup.step = text => { logStep(text); feed.note(text) }
@@ -449,8 +448,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     await failBrowser('the headless browser reported by this computer is no longer available')
     return 'ok'
   }
-  /** The repo's own check, when this job may run it: read before the agent starts. */
-  let repoCheck: JobCheck | undefined
+  /** Whether this job gets the check tool, and the repo's own check. Known once the repo is there, before the agent starts. */
+  let checkPlan: CheckPlan = { kind: 'none' }
   let checks: JobChecks | undefined
   const resolved = await resolveJobHarness(harness, d, job.model)
   if (!resolved.ok) {
@@ -534,10 +533,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   let session: JobSession | null = null
   /** A trusted computer's agent network: the worker's own any-host proxy, for the job's life. */
   let openProxy: EgressProxy | null = null
-  // The repo's file as it was before the agent started, and what that gives this job; kept for the refusal of a browser job with no check.
-  let jobJson: JobJsonRead = { kind: 'none' }
-  let checkPlan: CheckPlan = { kind: 'none' }
   try {
+    // The repo's file as it was before the agent started.
+    let jobJson: Awaited<ReturnType<typeof readJobJson>> = { kind: 'none' }
     if (job.repo) {
       try {
         const wt = await prepareJobWorktree({ home: d.home, jobDir: dir, repo: job.repo, ref: job.ref, allowLocal: d.allowLocalRepo, exec: d.gitExec, onStep: setup.step, signal: setup.signal, now, ...(d.checkoutTimeoutMs ? { checkoutTimeoutMs: d.checkoutTimeoutMs } : {}) })
@@ -602,11 +600,21 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         baseSha = job.start.commit
         setup.step(`At commit ${job.start.commit.slice(0, 12)} of job ${job.start.parent}, to review`)
       }
-      const cp = checkPlan = planCheck({ jobJson, trustedComputer: job.trustedComputer === true, platform: d.platform ?? platform(), browser: browser !== null && !!link.tool && d.toolServer !== null, instance: persistent })
-      if (cp.kind === 'skip') setup.step(cp.note)
-      if (cp.kind === 'run') { repoCheck = cp.check; setup.step(`The agent may run the repo's check: ${maskTerminal(cp.check.run, { head: 300 }).text} (${JOB_JSON_PATH})`) }
     }
-    const browserNote = browserJobNote({ browser, trusted: job.trustedComputer === true, platform: platform(), ...(repoCheck ? { check: repoCheck.run } : {}) })
+    // The check tool: also for a job that did not say --needs browser, which gets nothing else from the browser found here. Looking
+    // for one reads a folder or two; nothing is started.
+    const os = d.platform ?? platform()
+    let checkBrowser = browser
+    if (!browser && job.repo && !persistent && job.trustedComputer === true && os === 'darwin' && (harness === 'claude' || harness === 'ollama')) {
+      const found = await (d.findBrowser ?? findJobBrowser)({ env: d.env, userHome: d.userHome, platform: os })
+      if (found && isHeadlessShell(found)) checkBrowser = { executable: found.executable, readPath: found.readPath }
+    }
+    if (harness === 'claude' || harness === 'ollama') {
+      checkPlan = planCheck({ jobJson, repo: !!job.repo, trustedComputer: job.trustedComputer === true, platform: os, browser: checkBrowser !== null, wanted: needsBrowser, tools: !!link.tool && d.toolServer !== null, instance: persistent })
+    }
+    if (checkPlan.kind === 'skip') setup.step(checkPlan.note)
+    if (checkPlan.kind === 'run') setup.step(`The agent may look at pages in a headless browser (${checkBrowser!.executable})${checkPlan.repo ? `, or run the repo's check: ${maskTerminal(checkPlan.repo.run, { head: 300 }).text} (${JOB_JSON_PATH})` : ''}`)
+    const browserNote = browserJobNote({ browser: checkBrowser, trusted: job.trustedComputer === true, platform: platform(), ...(checkPlan.kind === 'run' ? { check: { run: checkPlan.repo?.run } } : {}) })
 
     // The agent package: fetched over the same link, its hash checked, then written into a
     // READ-ONLY folder outside the job's own and given to Claude Code as extra system prompt.
@@ -654,14 +662,14 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       const bdir = join(runDir(d.home), `${job.id}.bridge`)
       await rm(bdir, { recursive: true, force: true }).catch(() => {})
       await mkdir(bdir, { recursive: true, mode: 0o700 })
-      toolServer = toolServerCommand({ runDir: runDir(d.home), argv, bridgeDir: bdir, ...(d.toolServer ? {} : { emptyConfig: '/dev/null' }), ...(repoCheck ? { check: true } : {}) })
-      if (repoCheck && browser) {
-        const check = repoCheck
+      toolServer = toolServerCommand({ runDir: runDir(d.home), argv, bridgeDir: bdir, ...(d.toolServer ? {} : { emptyConfig: '/dev/null' }), ...(checkPlan.kind === 'run' ? { check: true } : {}) })
+      if (checkPlan.kind === 'run' && checkBrowser) {
+        const browser = checkBrowser
         const checksRoot = join(await realpath(d.jobsRoot ?? workerJobsRoot(d.home)), CHECKS_ROOT_NAME)
         checks = createJobChecks({
-          say: text => say(text),
+          say: text => say(text), repo: checkPlan.repo, noRepo: checkPlan.noRepo,
           // The list of what it may not read is made for each check: other jobs come and go while this one runs.
-          run: async signal => (d.runCheck ?? runCheck)({ jobId: job.id, jobDir: dir, root: checksRoot, check, browser, readDeny: await stepReadDeny(d, dir, job.id, pkgRoot), path: d.env.PATH ?? '/usr/bin:/bin', signal, log }),
+          run: async (signal, work) => (d.runCheck ?? runCheck)({ jobId: job.id, jobDir: dir, root: checksRoot, ...work, browser, readDeny: await stepReadDeny(d, dir, job.id, pkgRoot), path: d.env.PATH ?? '/usr/bin:/bin', signal, log }),
         })
       }
       // A check is this computer's to run: its calls are answered here, whether the job has one or not, and never sent on.
@@ -725,7 +733,6 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       stopKeepingTmp = keepCommandTmp(commandTmp, jobsRoot, { base: d.tmpBase })
     }
     // Linux: the git files the job may not write are made real first, or the sandbox's placeholders for them stop its git (makeGitDenyReal).
-    const os = d.platform ?? platform()
     if (job.repo && claudeSandbox && os === 'linux') await makeGitDenyReal(dir)
     const settings = jobSettings({ jobDir: dir, sandboxGitDeny: await sandboxGitDeny(dir, os), ...(commandTmp ? { commandTmp } : {}), privateDirs, closedRoots, denyGlobs, ...(openProxy ? { openProxyPort: openProxy.port } : allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}), ...(web ? { web: true } : {}), trustedComputer: job.trustedComputer, browser: browser ?? undefined, ownReadDirs })
     // The job's own temp folder lives in the checkout (Claude Code's own files, package caches, the env file). The probe uses the job sandbox settings,
@@ -736,14 +743,13 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     if (outputs) await makeOutputDir(dir)
     // Only a trusted computer's browser job got anything widened, so only it is checked; elsewhere the job runs as before.
     // On a Mac no browser can start in Claude Code's own sandbox (Chromium must register a system service, and no setting allows that): the
-    // repo's check starts it, in the check's sandbox. So there is nothing to try here, and without a check there is no browser to give.
+    // check tool starts it, in the check's sandbox. So there is nothing to try here, and without the tool there is no browser to give.
     if (browser && job.trustedComputer === true && os === 'darwin') {
-      if (!repoCheck) {
-        const no = noCheckReason({ repo: job.repo, ref: job.ref, jobJson, instance: persistent, plan: checkPlan })
-        await failBrowser(`on a Mac a job uses a browser only through the repo's check, and ${no.why}`, no.todo)
+      if (checkPlan.kind !== 'run') {
+        const no = checkPlan.kind === 'skip' ? checkPlan : { note: 'the browser check is not available to this job', todo: '' }
+        await failBrowser(no.note, no.todo)
         return 'ok'
       }
-      setup.step(`Headless browser for the repo's check: ${browser.executable}`)
     } else if (browser && job.trustedComputer === true) {
       await writeFileAtomic(settingsFile, JSON.stringify(settings, null, 2), { mode: 0o600 })
       let probeDir: string | undefined

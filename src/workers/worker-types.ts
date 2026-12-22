@@ -104,7 +104,7 @@ export interface RunDeps {
   /** Tests: which bwrap Claude Code gets on Linux (default: the real check, docs/WORKERS.md#linux-ubuntus-user-namespace-restriction). */
   jobSandbox?: () => Promise<JobSandboxChoice>
   browserPreflight?: typeof browserPreflight
-  /** Tests: a stand-in for running the repo's check. */
+  /** Tests: a stand-in for running a check. */
   runCheck?: typeof runCheck
   /** Bots' folders on this computer: a job may not read them, and cleanup never touches them. */
   botDirs: string[]
