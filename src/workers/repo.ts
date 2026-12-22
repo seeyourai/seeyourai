@@ -24,6 +24,15 @@ export type GitExec = (cmd: string[], opts?: { timeoutMs?: number; signal?: Abor
  */
 export const CHECKOUT_GIT_ENV: Readonly<Record<string, string>> = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_LFS_SKIP_SMUDGE: '1' }
 
+/**
+ * For the fetch of the shared copy: git would start its maintenance in the background after it (`maintenance run --auto
+ * --detach`), and that adds and removes files (objects/maintenance.lock, packs) while a job's clone copies them, which fails
+ * the clone. The copy is maintained on purpose instead, in the foreground (MAINTAIN_NOW), while its lock is held.
+ */
+const NO_AUTO_MAINTENANCE = ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0'] as const
+/** `git maintenance run --auto`, finished before git returns: it does something only past git's own limits of loose objects or packs. */
+const MAINTAIN_NOW = ['-c', 'maintenance.autoDetach=false', '-c', 'gc.autoDetach=false', 'maintenance', 'run', '--auto', '--quiet'] as const
+
 /** Git here never asks anyone anything: no password prompt, no ssh question (an unknown host key or a passphrase fails at once). StrictHostKeyChecking is left as the worker set it. */
 export function gitEnv(base: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
   const ssh = base.GIT_SSH_COMMAND?.trim() || 'ssh'
@@ -177,8 +186,9 @@ export async function prepareJobWorktree(o: {
     return new Error(r.code === 124 ? `${what} timed out after ${Math.round(limit / 60_000)} min: ${out}` : `${what} failed: ${out}${hint}`)
   }
   const cloneDir = repoCloneDir(o.home, vUrl.url)
-  // One job at a time clones or fetches the shared copy, across job processes (a second one waits, then finds it current).
-  await withCloneLock(cloneDir, { ...(o.signal ? { signal: o.signal } : {}), onWait: () => step('Waiting for another job to update the same repo') }, async () => {
+  // One job at a time changes or copies the shared copy, across job processes (a second one waits, then finds it current).
+  const locked = <T>(fn: () => Promise<T>) => withCloneLock(cloneDir, { ...(o.signal ? { signal: o.signal } : {}), onWait: () => step('Waiting for another job to update the same repo') }, fn)
+  await locked(async () => {
     const hasRepo = await exists(join(cloneDir, 'HEAD'))
     let justCloned = false
     if (!hasRepo) {
@@ -198,12 +208,14 @@ export async function prepareJobWorktree(o: {
     // under refs/heads and the job's checkout reads them as refs/remotes/origin.
     if (!justCloned) step(`Updating ${vUrl.url}`)
     const t1 = now()
-    const fetchShared = () => git(['git', '-C', cloneDir, 'fetch', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*'], true)
+    const fetchShared = () => git(['git', '-C', cloneDir, ...NO_AUTO_MAINTENANCE, 'fetch', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*'], true)
     let ft = await fetchShared()
     // A ref lock lost to another git process: once more, after a short wait.
     if (ft.code !== 0 && isLockError(`${ft.stderr}\n${ft.stdout}`)) { await sleep(500 + Math.floor(Math.random() * 500)); ft = await fetchShared() }
     if (ft.code !== 0) throw gitFail('git fetch', ft)
     if (!justCloned) step(`Updated in ${Math.round((now() - t1) / 1000)} s`)
+    // The copy would grow without end otherwise. A failure here costs the job nothing.
+    await git(['git', '-C', cloneDir, ...MAINTAIN_NOW], true)
   })
 
   // What to check out: the --ref (a fetched branch, else a tag or commit), or the default branch's fresh remote copy.
@@ -234,7 +246,8 @@ export async function prepareJobWorktree(o: {
   // read (so git failed inside the job), and a shared-objects clone would point there too. `--no-hardlinks`
   // copies the objects: a hardlink would let a job that rewrites an object file damage the shared clone
   // (and every later job). The job's git then reads and writes only its own folder.
-  const cl = await jobGit(['git', 'clone', '--no-hardlinks', '--no-checkout', '--', cloneDir, o.jobDir], true)
+  // Under the lock: another job's fetch or maintenance would change the files this clone is copying.
+  const cl = await locked(() => jobGit(['git', 'clone', '--no-hardlinks', '--no-checkout', '--', cloneDir, o.jobDir], true))
   if (cl.code !== 0) throw gitFail('git clone (job checkout)', cl)
   // No detached auto-gc/maintenance in the job's checkout: it daemonizes (setsid), outlives the job's process group, and
   // creates and removes lock files in .git while the worker walks it to bundle the commits.

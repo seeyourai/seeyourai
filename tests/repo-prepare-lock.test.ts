@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
-import { mkdir, rm } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { tryMachineLock } from '../src/lib/core/machine-lock.ts'
 import { gitErrorLines, isLockError, prepareJobWorktree, repoCloneDir, withCloneLock, type GitExec } from '../src/workers/repo.ts'
 
 let dir = ''
@@ -17,7 +18,8 @@ beforeAll(async () => {
   src = join(dir, 'origin')
   await mkdir(src)
   await sh('git', '-C', src, 'init', '-q', '-b', 'main')
-  await sh('git', '-C', src, '-c', 'user.name=demo', '-c', 'user.email=demo@example.com', 'commit', '-q', '--allow-empty', '-m', 'first')
+  // No maintenance left running behind the commit: the clones below copy this folder's files.
+  await sh('git', '-C', src, '-c', 'maintenance.auto=false', '-c', 'user.name=demo', '-c', 'user.email=demo@example.com', 'commit', '-q', '--allow-empty', '-m', 'first')
   // Forty branches and tags in one git call: one call each was 80 processes, past the hook's time limit on a busy computer.
   const refs = Array.from({ length: 40 }, (_, i) => `create refs/heads/topic-${i} HEAD\ncreate refs/tags/v${i} HEAD\n`).join('')
   expect(await Bun.spawn(['git', '-C', src, 'update-ref', '--stdin'], { stdin: new Blob([refs]) }).exited).toBe(0)
@@ -88,6 +90,49 @@ describe('jobs that start together on one repo', () => {
     await prepareJobWorktree({ home, jobDir: join(home, 'jobs', 'j1'), repo: src, allowLocal: true, exec })
     await prepareJobWorktree({ home, jobDir: join(home, 'jobs', 'j2'), repo: src, allowLocal: true, exec })
     expect(fetches).toBe(3)
+  })
+
+  test('the fetch of the shared copy starts no maintenance in the background', async () => {
+    const home = join(dir, 'home-trace')
+    const trace = join(dir, 'trace.log')
+    const exec: GitExec = async (cmd, opts = {}) => {
+      const p = Bun.spawn(cmd, { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, ...opts.env, GIT_TRACE: trace } })
+      const [stdout, stderr] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()])
+      return { code: await p.exited, stdout, stderr }
+    }
+    await prepareJobWorktree({ home, jobDir: join(home, 'jobs', 'j1'), repo: src, allowLocal: true, exec })
+    await sh('git', '-C', src, 'branch', 'traced')
+    await prepareJobWorktree({ home, jobDir: join(home, 'jobs', 'j2'), repo: src, allowLocal: true, exec })
+    const log = await readFile(trace, 'utf8')
+    expect(log).toContain('built-in: git fetch')
+    expect(log.split('\n').filter(l => /maintenance run .*--detach|gc --auto .*--detach/.test(l) && !l.includes('--no-detach'))).toEqual([])
+  })
+
+  test('the shared copy is tidied, and copied for a job, only while its lock is held', async () => {
+    const home = join(dir, 'home-tidy')
+    const copy = repoCloneDir(home, src)
+    const unlocked: string[] = []
+    const exec: GitExec = async (cmd, opts = {}) => {
+      if (cmd.includes(copy) && (cmd.includes('clone') || cmd.includes('maintenance'))) {
+        const free = tryMachineLock(`${copy}.lock`)
+        if (free) { free(); unlocked.push(cmd.join(' ')) }
+      }
+      const p = Bun.spawn(cmd, { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, ...opts.env } })
+      const [stdout, stderr] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()])
+      return { code: await p.exited, stdout, stderr }
+    }
+    const packs = async () => (await readdir(join(copy, 'objects', 'pack'))).filter(f => f.endsWith('.pack')).length
+    const commit = (m: string) => sh('git', '-C', src, '-c', 'maintenance.auto=false', '-c', 'user.name=demo', '-c', 'user.email=demo@example.com', 'commit', '-q', '--allow-empty', '-m', m)
+    await prepareJobWorktree({ home, jobDir: join(home, 'jobs', 'j1'), repo: src, allowLocal: true, exec })
+    // Each fetch now keeps a pack of its own, and two packs are already more than git wants.
+    await sh('git', '-C', copy, 'config', 'fetch.unpackLimit', '1')
+    await sh('git', '-C', copy, 'config', 'gc.autoPackLimit', '1')
+    for (const n of [2, 3]) {
+      await commit(`more ${n}`)
+      await prepareJobWorktree({ home, jobDir: join(home, 'jobs', `j${n}`), repo: src, allowLocal: true, exec })
+    }
+    expect(await packs()).toBe(1)
+    expect(unlocked).toEqual([])
   })
 
   test('a failing fetch reports git\'s error line, not its new-branch output', async () => {
