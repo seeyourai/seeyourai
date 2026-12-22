@@ -6,6 +6,7 @@
 // ends at once; a claimed or running one is told on its next heartbeat reply and ends when the
 // worker reports back (or is lost). The files and the waiting are in job-files.ts.
 
+import { mainNoteOf } from './main-note.ts'
 import { maskSecrets } from '../lib/core/mask-secrets.ts'
 import { carriedVerdict, strictestCarried, type CarriedVerdict } from './job-verdict.ts'
 import { maskTerminal } from './terminal-feed.ts'
@@ -85,7 +86,7 @@ export const JOB_ID_RE = /^j-[a-z0-9]{6,32}$/
 export type JobEvent =
   | { type: 'text'; text: string }
   | { type: 'tool'; text: string }
-  | { type: 'progress'; text: string }
+  | { type: 'progress'; text: string; /** `--with-main`: the line saying main was not merged in. */ mainNote?: true }
   | { type: 'note'; text: string; /** A clone's note call with choices: the owner's thread shows it as a tap decision card. */ choices?: string[] }
   | { type: 'link'; url: string; label?: string }
   | { type: 'error'; text: string }
@@ -133,6 +134,10 @@ export interface Job {
   prompt: string
   repo?: string
   ref?: string
+  /** `job run --with-main`: the worker merges the default branch into `ref` first. */
+  withMain?: true
+  /** It could not: the one line that says so (main-note.ts). */
+  mainNote?: string
   /** Hosts the job's sandbox may reach (none by default). */
   allowHosts?: string[]
   /** The owner's `job run --setup` command for a repo on the trusted list (workers/setup-phase.ts). */
@@ -170,7 +175,7 @@ export interface Job {
   /** A HELPER (workers/job-helper.ts): the job `parent` started it to review these commits of its own, and is waiting for its words. `told`: that job has read its end. */
   helper?: HelperOf & { told?: true }
   /** The commits this job last sent up while it runs, for its helper (`<id>.pack.bundle`); `n`: how many times it has. Read from the bundle, not from what the job says. */
-  pack?: { commit: string; base: string; commits: number; sha256: string; bytes: number; at: number; n: number }
+  pack?: { commit: string; base: string; /** `base` is a merge commit only the job has (`--with-main`): the commit it was made on, which the remote has. */ from?: string; commits: number; sha256: string; bytes: number; at: number; n: number }
   /** Its landing (workers/job-landing.ts): the last try, its `attempt` number, the hash of the landing file it ran, and how it ended (`unknown`: nobody saw the end, it may be merged). `commit`: what was reviewed. `tip`: the one commit made of it, which is what lands. `pid`: the program that runs it; `proc`: the landing file's own process, written down before it runs. Starts are in seconds since the epoch, null when they could not be read. */
   land?: { state: 'running' | 'landed' | 'stopped' | 'unknown'; commit: string; tip?: string; title: string; attempt: number; file: string; pid: number; pidStart?: number | null; proc?: { pid: number; start: number | null }; at: number; endedAt?: number; url?: string; why?: string; output?: string }
   /** What it was told before landing (workers/land-news.ts): when, the default branch's commit then, how many comments its card had and messages it was sent, and how often changed notes held it back. */
@@ -377,6 +382,7 @@ export function newJob(
     prompt: string
     repo?: string
     ref?: string
+    withMain?: true
     allowHosts?: string[]
     setupRun?: string
     setupAllowed?: boolean
@@ -424,6 +430,7 @@ export function newJob(
     ...(typeof o.queueTimeoutSec === 'number' && Number.isFinite(o.queueTimeoutSec) ? { queueTimeoutSec: Math.min(MAX_QUEUE_TTL_MS / 1000, Math.max(MIN_QUEUE_TIMEOUT_S, Math.round(o.queueTimeoutSec))) } : {}),
     ...(o.repo ? { repo: o.repo } : {}),
     ...(o.ref ? { ref: o.ref } : {}),
+    ...(o.withMain ? { withMain: true as const } : {}),
     ...(o.allowHosts?.length ? { allowHosts: o.allowHosts } : {}),
     ...(o.repo && o.setupRun ? { setupRun: o.setupRun } : {}),
     ...(o.repo && o.setupAllowed ? { setupAllowed: true as const } : {}),
@@ -462,7 +469,9 @@ export function newJob(
 export function claim(job: Job, worker: string, jobKeyHash: string, now: number): Step {
   if (job.worker !== worker) return bad('not your job', 404)
   if (job.status !== 'queued') return bad(`the job is ${job.status}`)
-  return { ok: true, job: { ...job, status: 'claimed', claimedAt: now, beatAt: now, jobKeyHash } }
+  // A job queued again merges again: what its earlier start said about main no longer stands.
+  const { mainNote: _mn, ...rest } = job
+  return { ok: true, job: { ...rest, status: 'claimed', claimedAt: now, beatAt: now, jobKeyHash } }
 }
 
 /**
@@ -511,7 +520,7 @@ export const requeueJob = (job: Job, to: string, placed: string, now: number): J
 
 /** The job as it is when queued on `to`: nothing of its first attempt's claim is kept. */
 export function moveJob(job: Job, to: string, placed: string, now: number): Job {
-  const { jobKeyHash: _k, claimedBy: _c, claimedAt: _a, startedAt: _s, beatAt: _b, steerable: _st, lateOk: _l, heldAt: _h, terminal: _te, stopCommand: _sc, takeable: _ta, takeOver: _to, pausedMs: _p, ...rest } = job
+  const { mainNote: _mn, jobKeyHash: _k, claimedBy: _c, claimedAt: _a, startedAt: _s, beatAt: _b, steerable: _st, lateOk: _l, heldAt: _h, terminal: _te, stopCommand: _sc, takeable: _ta, takeOver: _to, pausedMs: _p, ...rest } = job
   return { ...rest, worker: to, status: 'queued', seq: 0, placed: placed.slice(0, 240), moved: { from: job.worker, at: now } }
 }
 
@@ -539,6 +548,7 @@ export function cleanEvent(raw: unknown): JobEvent | null {
     const text = typeof r.text === 'string' && r.text.length <= MAX_EVENT_BYTES ? maskTerminal(r.text, { head: MAX_EVENT_BYTES }).text : ''
     if (!text.trim()) return null
     ev = { type: type as Exclude<JobEvent['type'], 'link' | 'limit'>, text } as JobEvent
+    if (ev.type === 'progress' && r.mainNote === true && mainNoteOf(text)) ev.mainNote = true
   }
   if (!ev) return null
   return Buffer.byteLength(JSON.stringify(ev)) > MAX_EVENT_BYTES ? null : ev
@@ -574,8 +584,10 @@ export function takeEvents(job: Job, worker: string, seq: number, raw: unknown[]
     bytes += n
     take.push(ev)
   }
+  const said = job.withMain ? take.find(e => e.type === 'progress' && e.mainNote) : undefined
   const next: Job = {
     ...beat, seq, events: job.events + take.length, eventBytes: bytes,
+    ...(said?.type === 'progress' ? { mainNote: mainNoteOf(said.text)! } : {}),
     ...(truncated ? { truncated: true } : {}),
     ...(job.status === 'claimed' ? { status: 'running' as const, startedAt: now } : {}),
   }
@@ -621,7 +633,7 @@ function equivCost(model: string, t: JobTokens, at: number): number | undefined 
   return priced && Number.isFinite(v) && v > 0 ? Math.round(v * 1e6) / 1e6 : undefined
 }
 
-export function finish(job: Job, worker: string, o0: { status?: unknown; result?: unknown; resultCut?: unknown; rawVerdict?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; claudeAccount?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown }, now: number): Step {
+export function finish(job: Job, worker: string, o0: { status?: unknown; result?: unknown; resultCut?: unknown; rawVerdict?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; claudeAccount?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown; mainNote?: unknown }, now: number): Step {
   if (job.worker !== worker) return bad('not your job', 404)
   if (isFinal(job.status)) return bad(`the job is already ${job.status}: this report (a result or commits) came too late and was refused`)
   if (job.status === 'queued') return bad('the job was not claimed')
@@ -652,9 +664,10 @@ export function finish(job: Job, worker: string, o0: { status?: unknown; result?
   const diffStat = job.repo && job.bundle ? cleanDiffStat(o.diffStat) : undefined
   // The files the worker could not send, by name with why (workers/job-outputs.ts); data from the wire, cleaned and capped.
   const filesLeft = cleanLeftOut(o.filesLeft)
+  const mainNote = job.withMain ? mainNoteOf(o.mainNote) : undefined
   // No done tool, and the plain result ends on a question with nothing asked through the ask tool: nobody could answer it.
   const plainQuestion = status === 'done' && !dc && o.blocked !== true && !job.questions?.length && endsWithQuestion(result)
-  const more: Partial<Job> = { result, ...(resultCut ? { resultCut } : {}), ...(rawVerdict ? { rawVerdict } : {}), exitCode, ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(billing ? { billing } : {}), ...(claudeAccount ? { claudeAccount } : {}), ...(equivCostUsd !== undefined ? { equivCostUsd } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}), ...(dc?.lost || plainQuestion ? { unansweredQuestion: true } : {}) }
+  const more: Partial<Job> = { result, ...(resultCut ? { resultCut } : {}), ...(rawVerdict ? { rawVerdict } : {}), exitCode, ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(mainNote ? { mainNote } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(billing ? { billing } : {}), ...(claudeAccount ? { claudeAccount } : {}), ...(equivCostUsd !== undefined ? { equivCostUsd } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}), ...(dc?.lost || plainQuestion ? { unansweredQuestion: true } : {}) }
   return { ok: true, job: end(job, status, now, status === 'done' ? undefined : (job.reason ?? cleanReason(o.reason) ?? (said === 'failed' ? 'the job failed' : 'cancelled')), more) }
 }
 

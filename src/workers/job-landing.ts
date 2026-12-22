@@ -145,7 +145,7 @@ export async function runLanding(o: LandInput): Promise<LandResult> {
     const main = await (o.remoteTip ?? remoteDefaultTip)(o.into, o.job.id, o.signal)
     if (o.signal.aborted) return { ok: false, why: 'it was cancelled' }
     if (!main.ok) return { ok: false, why: `the repo's default branch could not be fetched: ${main.error}` }
-    if (!await isAncestor(o.into, o.base, main.sha)) return { ok: false, why: `the commit this change builds on (${o.base.slice(0, 12)}) is not in the repo's default branch, so commits nobody reviewed here would land with it. Land that work first, or start again from the default branch` }
+    if (!await isAncestor(o.into, o.base, main.sha)) return { ok: false, why: `the commit this change builds on (${o.base.slice(0, 12)}) is not in the repo's default branch, so commits nobody reviewed here would land with it. Land that work first, or start again from the default branch (a job started with --with-main on a branch with work of its own cannot land by itself)` }
     const got = await fetchJobBundle({ bundleFile: join(dir, 'commits.bundle'), jobId: o.job.id, repoDir: o.into, expectRepo: o.job.repo! })
     if (!got.ok) return { ok: false, why: `the commits could not be brought into the checkout: ${got.error}` }
     if (got.branches.length !== 1 || got.branches[0]!.sha !== o.commit) return { ok: false, why: 'the commits are not the ones that were reviewed' }

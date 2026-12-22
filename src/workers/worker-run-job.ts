@@ -35,7 +35,8 @@ import { browserJobNote, findJobBrowser, isHeadlessShell } from './browser-check
 import { browserPreflight } from './browser-preflight.ts'
 import { applyStart, bundleLostWhy, bundleNote, headOf, KEEP_DAYS, makeJobBundle, sandboxedGit, untrustedConfig, untrustedGitDir, type KeptCheckout, type MadeBundle } from './job-bundle.ts'
 import type { DiffStat } from './diff-stat.ts'
-import { prepareJobWorktree, pruneJobWorktree } from './repo.ts'
+import { mainTaskNote } from './main-note.ts'
+import { prepareJobWorktree, pruneJobWorktree, type Upstream } from './repo.ts'
 import { parseStreamLine } from './stream-events.ts'
 import { createLineMask, createTerminalFeed, maskTerminal, NO_FEED } from './terminal-feed.ts'
 import { typedMessage } from './instance.ts'
@@ -219,6 +220,8 @@ interface Setup {
    *  numbers itself when it is sent, and the primary drops a batch numbered below one it already has. */
   nextSeq(): number
   step(text: string): void
+  /** The one line a `--with-main` job says when main was not merged in (main-note.ts). */
+  note(text: string): void
   stopped: null | 'gone' | 'revoked' | 'cancel'
   signal: AbortSignal
   stop(): Promise<void>
@@ -228,7 +231,7 @@ function startSetup(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: s
   let seq = 0
   let chain: Promise<void> = Promise.resolve()
   const ac = new AbortController()
-  const st: Setup = { nextSeq: () => ++seq, step: () => {}, stopped: null, signal: ac.signal, stop: async () => {} }
+  const st: Setup = { nextSeq: () => ++seq, step: () => {}, note: () => {}, stopped: null, signal: ac.signal, stop: async () => {} }
   const send = (events: JobEvent[]) => {
     chain = chain.then(async () => {
       if (st.stopped) return
@@ -248,6 +251,8 @@ function startSetup(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: s
     log(`job ${job.id}: ${oneLine(text, 200)}`)
     send([{ type: 'progress', text: text.slice(0, 500) }])
   }
+  // The step already says it in the log; this puts it on the job while it runs (`job status`).
+  st.note = mainNote => send([{ type: 'progress', text: mainNote, mainNote: true }])
   const stopBeat = (d.setupBeat ?? ((fn: () => void) => { const t = setInterval(fn, HEARTBEAT_MS); return () => clearInterval(t) }))(() => send([]))
   // The claim itself is the first beat; the first report would also mark the job running before its child exists.
   // Every caller waits for the reports already queued: the run numbers its batches after them (see nextSeq).
@@ -418,6 +423,11 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     await failEarly(`${harness} jobs require a worker computer (only ${d.onlyHarnesses.join(' or ')} run here)`)
     return 'ok'
   }
+  // Checked again here, as the primary does: there is nothing to merge main into without a repo and a branch.
+  if (job.withMain && (!job.repo || !job.ref)) {
+    await failEarly('--with-main needs a repo and a --ref (the branch main is merged into)')
+    return 'ok'
+  }
   // Checked again here (the primary refuses it too): a repo is untrusted content, never run by a tool with its sandbox off.
   if (job.repo && !REPO_HARNESSES.includes(harness)) {
     await failEarly(repoHarnessRefusal(harness))
@@ -514,6 +524,10 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   let setupStartedAt: number | undefined
   /** The commit a repo job was given: what its own commits are counted from. */
   let baseSha: string | null = null
+  /** `--with-main`: the two commits of the merge commit that is the base, and the line said when there was none to be had. */
+  let upstream: Upstream | undefined
+  let mainNote: string | undefined
+  let conflicts: string[] | undefined
   /** What the job could not read (set once known): the sandbox the folder's git work is looked at in hides the same places. */
   let scanDeny: string[] = []
   /** A live instance's folder has been looked through for git work, and kept when it held some (never twice). */
@@ -565,8 +579,16 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     let jobJson: Awaited<ReturnType<typeof readJobJson>> = { kind: 'none' }
     if (job.repo) {
       try {
-        const wt = await prepareJobWorktree({ home: d.home, jobDir: dir, repo: job.repo, ref: job.ref, allowLocal: d.allowLocalRepo, exec: d.gitExec, onStep: setup.step, signal: setup.signal, now, ...(d.checkoutTimeoutMs ? { checkoutTimeoutMs: d.checkoutTimeoutMs } : {}) })
+        const wt = await prepareJobWorktree({ home: d.home, jobDir: dir, repo: job.repo, ref: job.ref, ...(job.withMain ? { withMain: true } : {}), allowLocal: d.allowLocalRepo, exec: d.gitExec, onStep: setup.step, signal: setup.signal, now, ...(d.checkoutTimeoutMs ? { checkoutTimeoutMs: d.checkoutTimeoutMs } : {}) })
         cloneDir = wt.cloneDir
+        upstream = wt.upstream
+        mainNote = wt.mainNote
+        conflicts = wt.conflicts
+        if (mainNote) {
+          setup.note(mainNote)
+          const finish = link.finish
+          link = { ...link, finish: body => finish({ ...body, mainNote }) }
+        }
         baseSha = await headOf(dir)
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e)
@@ -720,13 +742,15 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       const file = join(runDir(d.home), `${job.id}.pack.bundle`)
       const pack = packing.then(async (): Promise<ToolResult | null> => {
         try {
-          const made = await makeJobBundle({ jobDir: dir, ...(commandTmp ? { tmpDir: commandTmp } : {}), jobId: job.id, baseSha: base, outFile: file, readDeny: packDeny, ...(d.scanGit ? { git: d.scanGit } : {}) })
+          const made = await makeJobBundle({ jobDir: dir, ...(commandTmp ? { tmpDir: commandTmp } : {}), jobId: job.id, baseSha: base, ...(upstream ? { upstream } : {}), outFile: file, readDeny: packDeny, ...(d.scanGit ? { git: d.scanGit } : {}) })
           if (made.kind === 'none') return { ok: false, error: 'there is no commit of yours yet: commit your work first', status: 409 }
           // The job still runs and could have swapped a folder for a link while its .git was read here, outside the sandbox: why it failed may name
           // what it cannot see itself, so it is told one fixed sentence and the detail stays in this computer's log.
           if (made.kind === 'failed') log(`job ${job.id}: its commits could not be packed while it ran: ${mask(made.why)}`)
           if (made.kind !== 'ok') return { ok: false, error: made.kind === 'toobig' ? 'your commits are too big to send' : NOT_PACKED, status: 422 }
-          const sent = await link.sendPack!({ file, commits: made.commits, base })
+          // A reviewer reads the change from the merge it started on, which only travels under commits made on top of it.
+          if (made.baseGone) return { ok: false, error: 'your commits no longer hold the merge you started from (an amend, a rebase or a squash took it out), so nobody could review them: put your changes in commits on top of it', status: 422 }
+          const sent = await link.sendPack!({ file, commits: made.commits, base, ...(upstream ? { from: upstream.from } : {}) })
           return sent.ok ? null : { ok: false, error: sent.error, status: sent.status ?? 502 }
         } catch (e) { log(`job ${job.id}: its commits could not be sent: ${e instanceof Error ? e.message : String(e)}`); return { ok: false, error: 'your commits could not be sent: try once more', status: 502 } } finally { await rm(file, { force: true }).catch(() => {}) }
       })
@@ -845,7 +869,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // The job has the ask tool: its task ends with one line saying a question written in the reply is lost (an instance keeps its own header).
     // A web job with no agent package (whose instructions say it) is told in its task that what the web returns is data.
     // So is a clone that has web search from its computer's trust: its package was built without --web, so it does not say it.
-    const prompt = [web && (!pkgDir || job.web !== true) ? WEB_UNTRUSTED_LINE : undefined, !pkgDir ? browserNote : undefined, outputs ? outputsTaskLine() : undefined, job.prompt]
+    const prompt = [web && (!pkgDir || job.web !== true) ? WEB_UNTRUSTED_LINE : undefined, !pkgDir ? browserNote : undefined, outputs ? outputsTaskLine() : undefined, mainNote ? mainTaskNote(mainNote, conflicts) : undefined, job.prompt]
       .filter((part): part is string => part !== undefined).join('\n\n')
     const taskText = toolServer && !persistent ? withToolReminder(prompt) : prompt
     if (sdk && pluginDir) setup.step('The API-key runner reads skills as text (the Agent SDK is not given the skills plugin): they stay listed in the prompt')
@@ -1366,7 +1390,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         let sent: { ok: true } | { ok: false; error: string; retry?: true } | null = null
         try {
           await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
-          made = await makeJobBundle({ jobDir: dir, ...(commandTmp ? { tmpDir: commandTmp } : {}), jobId: job.id, baseSha, outFile: file, readDeny: packDeny })
+          made = await makeJobBundle({ jobDir: dir, ...(commandTmp ? { tmpDir: commandTmp } : {}), jobId: job.id, baseSha, ...(upstream ? { upstream } : {}), outFile: file, readDeny: packDeny })
           if (made.kind === 'ok') {
             sent = link.sendBundle ? await link.sendBundle({ file, commits: made.commits }).catch(e => ({ ok: false as const, error: e instanceof Error ? e.message : String(e), retry: true as const })) : { ok: false, error: 'this link cannot carry them' }
             log(`job ${job.id}: ${made.commits} commit(s), bundle ${made.bytes} bytes: ${sent.ok ? 'sent' : `not sent (${mask(sent.error)})`}`)

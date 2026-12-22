@@ -92,7 +92,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
   if (p === `${WORKER_API}next`) {
     if (req.method !== 'GET') return no('GET only', 405)
     const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())
-    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight'), late: said.includes('late-delivery'), start: said.includes('helper-start'), terminal: said.includes('terminal'), takeOver: said.includes('take-over') }
+    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight'), late: said.includes('late-delivery'), start: said.includes('helper-start'), terminal: said.includes('terminal'), takeOver: said.includes('take-over'), withMain: said.includes('with-main') }
     // The owner's job-slot setting for this worker: how many jobs it may have open at once (default: Auto, up to 10). It is also told to the worker.
     const capacity = workerCapacity((await loadWorkers(aDir)).workers.find(w => w.tokenHash === enrollment))
     const slots = capacity.cap
@@ -110,6 +110,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
         id: got.job.id, prompt: got.job.prompt, timeoutSec: got.job.timeoutSec, jobKey: got.jobKey,
         ...(got.job.repo ? { repo: got.job.repo } : {}),
         ...(got.job.ref ? { ref: got.job.ref } : {}),
+        ...(got.job.withMain ? { withMain: true } : {}),
         ...(got.job.allowHosts?.length ? { allowHosts: got.job.allowHosts } : {}),
         ...(got.job.web ? { web: true } : {}),
         ...(got.job.needs?.length ? { needs: got.job.needs } : {}),
@@ -229,7 +230,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
     if (got.length > BUNDLE_MAX_BYTES) return no(`a bundle is 1 byte to ${BUNDLE_MAX_BYTES / 1024 / 1024} MB`, 413)
     const data = Buffer.from(got.buffer, got.byteOffset, got.length)
     if (m[2] === 'pack') {
-      const r = await o.jobs.putPack(m[1]!, worker, req.headers.get('x-job-key'), data, Number(req.headers.get('x-commits')), req.headers.get('x-base') ?? '')
+      const r = await o.jobs.putPack(m[1]!, worker, req.headers.get('x-job-key'), data, Number(req.headers.get('x-commits')), req.headers.get('x-base') ?? '', req.headers.get('x-from') ?? undefined)
       return r.ok ? Response.json({ ok: true }, nostore) : no(r.error, r.status)
     }
     const r = await o.jobs.putBundle(m[1]!, worker, req.headers.get('x-job-key'), data, Number(req.headers.get('x-commits')), enrollment)
@@ -271,6 +272,6 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
   // The worker's sandbox cannot run this repo's setup step (read from its job.json there, after placement): once, the job goes to a computer that can.
   const mv = await moveOnSetupRefusal(o, m[1]!, worker, key, b)
   if (mv.moved) return Response.json({ ok: true, status: mv.job.status }, nostore)
-  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, resultCut: b.resultCut, rawVerdict: b.rawVerdict, exitCode: b.exitCode, costUsd: b.costUsd, billing: b.billing, claudeAccount: b.claudeAccount, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, reason: mv.reason ?? b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat, filesLeft: b.filesLeft }, enrollment)
+  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, resultCut: b.resultCut, rawVerdict: b.rawVerdict, exitCode: b.exitCode, costUsd: b.costUsd, billing: b.billing, claudeAccount: b.claudeAccount, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, reason: mv.reason ?? b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat, filesLeft: b.filesLeft, mainNote: b.mainNote }, enrollment)
   return r.ok ? Response.json({ ok: true, status: r.job.status }, nostore) : no(r.error, r.status)
 }

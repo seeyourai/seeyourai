@@ -219,13 +219,13 @@ export interface JobLink {
   report(batch: { seq: number; events: JobEvent[]; /** How a take over stands here (workers/take-over.ts). */ takeOver?: TakeOverReport }): Promise<{ cancel: boolean; /** The owner has taken the job over: what they want of it. */ takeOver?: TakeOverOrder; /** The owner asked to end this one running command (its tool call's id), at that time. */ stopCommand?: { id: string; at: number } } | 'revoked' | 'gone'>
   /** A batch of what the job's terminal shows (workers/terminal-feed.ts), apart from its events; only used when the job came with `terminal`. */
   terminal?: SendTerminal
-  finish(body: { status: string; result: string; resultCut?: true; /** job-verdict.ts */ rawVerdict?: CarriedVerdict; billing?: 'plan' | 'api-key'; /** The name of the Claude account it ran on (ai-setup/claude-accounts.ts), when that computer has more than one. */ claudeAccount?: string; reason?: string; commitsLost?: string; diffStat?: DiffStat; filesLeft?: OutputLeftOut[]; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
+  finish(body: { status: string; result: string; resultCut?: true; /** job-verdict.ts */ rawVerdict?: CarriedVerdict; billing?: 'plan' | 'api-key'; /** The name of the Claude account it ran on (ai-setup/claude-accounts.ts), when that computer has more than one. */ claudeAccount?: string; reason?: string; commitsLost?: string; diffStat?: DiffStat; filesLeft?: OutputLeftOut[]; /** `--with-main`: why main is not in the job's branch (main-note.ts). */ mainNote?: string; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
   /** The job's agent package, fetched with the job's key; null when the primary has none for it. Only asked when the job names one. */
   fetchPackage?(): Promise<Buffer | null>
   /** A repo job's commits (a git bundle file, workers/job-bundle.ts) sent before the end; the primary checks them and keeps them with the job. */
   sendBundle?(b: { file: string; commits: number }): Promise<{ ok: true } | { ok: false; error: string; /** Not refused: the primary could not take them now. */ retry?: true }>
   /** The commits a running job has so far, sent before a call that needs them (workers/job-helper.ts): `base` is the commit it was given. */
-  sendPack?(b: { file: string; commits: number; base: string }): Promise<{ ok: true } | { ok: false; error: string; status?: number }>
+  sendPack?(b: { file: string; commits: number; base: string; /** `base` is a merge commit only this job has: the branch's own commit it was made on. */ from?: string }): Promise<{ ok: true } | { ok: false; error: string; status?: number }>
   /** A helper's commits to review, fetched with its own key; null when there are none. Only asked when the job has `start`. */
   fetchStart?(): Promise<Buffer | null>
   /** One file the job brings back (workers/job-outputs.ts), sent before the end; the primary checks it again and keeps it with the job. */
@@ -243,6 +243,8 @@ export interface WorkerJobPayload {
   jobKey: string
   repo?: string
   ref?: string
+  /** `job run --with-main`: the default branch is merged into `ref` before anything of the job runs (workers/repo.ts). */
+  withMain?: true
   /** Hosts the job's sandbox may reach; none when absent. */
   allowHosts?: string[]
   /** The owner's `job run --web`: the job has web search (WEB_TOOLS), a Claude Code job only. */

@@ -101,7 +101,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       }
       const hv = validateAllowHosts(allowHosts)
       if (!hv.ok) throw new Stop(hv.error)
-      const f = flags(restArgs, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner', 'queue-timeout', 'setup', 'needs', 'kind', 'state'], ['detach', 'outside', 'web', 'web-fetch'])
+      const f = flags(restArgs, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner', 'queue-timeout', 'setup', 'needs', 'kind', 'state'], ['detach', 'outside', 'web', 'web-fetch', 'with-main'])
       const web = f.b.has('web')
       const needs = !!(f.v.tier || f.v.model || f.v.harness || f.v.needs || notArgs.length)
       // Said here before any sign-in is asked for; the daemon checks the names and this again.
@@ -113,6 +113,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       if (f.v.kind !== undefined && !normalizeKind(f.v.kind)) throw new Stop(`'${f.v.kind}' is not a kind of work: use ${WORK_KINDS.join(', ')}`)
       if (f.v.tier && !parseTier(f.v.tier)) throw new Stop(unknownTierText(f.v.tier))
       if (f.v.ref && !f.v.repo && !f.v.card) throw new Stop('--ref requires --repo <url>, or a card with a repo: label')
+      if (f.b.has('with-main') && (!f.v.repo || !f.v.ref) && !f.v.card) throw new Stop('--with-main needs --repo <url> and --ref <branch>: the branch main is merged into')
       if (f.v.setup !== undefined && !f.v.repo) throw new Stop('--setup requires --repo <url>: setup runs in the repo checkout')
       // A setup command runs on the worker with network: the owner's hand only (an agent is refused by the daemon, with the reason).
       if (f.v.setup !== undefined && (f.v.bot || d.env.BOT_NAME)) throw new Stop('only the owner can give a job a setup command (--setup): it runs on the worker with network, before the agent. Ask the owner, or put the command in the repo\'s .seeyourai/job.json (it runs for repos on the trusted list). No job was started.')
@@ -158,6 +159,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         ...(queueTimeoutSec !== undefined ? { queueTimeoutSec } : {}),
         ...(f.v.repo ? { repo: f.v.repo } : {}),
         ...(f.v.ref ? { ref: f.v.ref } : {}),
+        ...(f.b.has('with-main') ? { withMain: true } : {}),
         ...(hv.hosts.length ? { allowHosts: hv.hosts } : {}),
         ...(f.v.setup !== undefined ? { setup: f.v.setup } : {}),
         ...(web ? { web: true } : {}),
@@ -196,6 +198,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       } else if (hostsNote) {
         throw new Stop(hostsNote)
       } else job = (await api('POST', '/api/jobs', body)).job as Job
+      if (f.b.has('with-main') && !job.withMain) (d.writeErr ?? d.write)('note: this dashboard is too old for --with-main: the job starts from the branch as it is (seeyourai update)\n')
       // A worker that is not connected cannot take it now: say so before following, with when it was last seen and when the job gives up.
       const away = awayWarning(job, (d.now ?? Date.now)())
       if (away) (f.b.has('detach') ? (d.writeErr ?? d.write) : d.write)(`${away}\n`)
@@ -242,6 +245,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       const lastError = isFinal(job.status) && job.status !== 'done' ? ((await api('GET', `/api/jobs/${encodeURIComponent(id)}/events?after=0`).catch(() => null))?.events as JobEvent[] | undefined)?.filter(e => e.type === 'error').at(-1) : undefined
       const ahead = job.status === 'queued' ? aheadOf(job, ((await api('GET', `/api/jobs?worker=${encodeURIComponent(job.worker)}`).catch(() => null))?.jobs as Job[] | undefined) ?? []) : undefined
       d.write(`${statusLine(job, { ...timeOpts(d), ...(lastError && 'text' in lastError ? { lastError: lastError.text } : {}), ...(ahead ? { ahead } : {}) })}\n`)
+      if (job.mainNote) d.write(`  ${job.mainNote}\n`)
       for (const l of givenLines(job)) d.write(`  ${l}\n`)
       for (const l of manifestLines(job.package)) d.write(`  ${l}\n`)
       if (sf.b.has('json') && job.package?.manifest) d.write(`${JSON.stringify(job.package.manifest, null, 2)}\n`)

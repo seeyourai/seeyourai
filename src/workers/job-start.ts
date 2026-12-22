@@ -390,6 +390,8 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
     if (!vf.ok) return no(vf.error, 400)
     ref = vf.ref
   }
+  if (b.withMain !== undefined && typeof b.withMain !== 'boolean') return no('withMain must be true or false', 400)
+  if (b.withMain && !ref) return no('--with-main needs --repo and --ref: the branch main is merged into', 400)
   const va = validateAllowHosts(b.allowHosts)
   if (!va.ok) return no(va.error, 400)
   const allowHosts = va.hosts
@@ -527,6 +529,7 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
     ...(limits ? { runner: 'agent-sdk' as const, ...limits } : {}),
     ...(repo ? { repo } : {}),
     ...(ref ? { ref } : {}),
+    ...(b.withMain === true ? { withMain: true as const } : {}),
     ...(allowHosts.length ? { allowHosts } : {}),
     ...(setupRun ? { setupRun } : {}),
     ...(web ? { web: true } : {}),
