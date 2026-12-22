@@ -39,6 +39,7 @@ function currentLabel(route: Route): string {
   if (route.kind === 'bot') return route.bot ?? 'Agent'
   if (route.kind === 'task') return route.task ?? 'Card'
   if (route.kind === 'schedule') return route.schedule ? scheduleLabel(route.schedule) : 'Schedule'
+  if (route.kind === 'job') return 'Job'
   if (route.kind === 'computer') return route.computer ? computerLabel(route.computer) : 'Computer'
   return pageOf(route.tab).label
 }
@@ -46,7 +47,7 @@ function currentLabel(route: Route): string {
 const TITLED_TABS: readonly string[] = ['home', 'unread', 'reports', 'brain', 'notifications', 'links', 'appearance', 'exposure', 'agent-settings', 'about-you', 'boards', 'machines', 'activity', 'schedules', 'usage', 'access']
 export function hasOwnTitle(route: Route): boolean {
   if (route.unknown) return false
-  if (route.kind === 'new' || route.kind === 'task' || route.kind === 'schedule' || route.kind === 'computer') return true
+  if (route.kind === 'new' || route.kind === 'task' || route.kind === 'schedule' || route.kind === 'computer' || route.kind === 'job') return true
   return route.kind !== 'bot' && TITLED_TABS.includes(route.tab)
 }
 /** Above a page: a schedule says which bot it is on. (The way back to Bots is the Menu
@@ -91,8 +92,8 @@ function ReplyAlert({ route }: { route: Route }) {
   return null
 }
 
-/** A bot's Chat tab, or a clone's chat, is the window's height, not a page: header and tabs on top, the composer at the foot, only the list scrolls (.chat-shell). */
-export const isChatShell = (route: Route): boolean => (route.kind === 'bot' && !!route.bot && (route.botTab ?? 'chat') === 'chat') || (route.kind === 'clone' && !!route.bot && !!route.clone)
+/** A bot's Chat tab, a clone's chat, or a job, is the window's height, not a page: header and tabs on top, the composer at the foot, only the list scrolls (.chat-shell). */
+export const isChatShell = (route: Route): boolean => (route.kind === 'bot' && !!route.bot && (route.botTab ?? 'chat') === 'chat') || (route.kind === 'clone' && !!route.bot && !!route.clone) || (route.kind === 'job' && !!route.job)
 
 /** Keeps `--vvh`, `--vv-top`, and `html.vv-keyboard` synced with the visual viewport for every screen,
  *  and locks document scroll when a fixed-viewport shell (`chat-shell` or mobile `talk-shell`) is active. */

@@ -32,6 +32,8 @@ import { useBotState } from '../components/bot-parts.tsx'
 import { botTabHref, type BotTab } from '../../lib/core/bot-tabs.ts'
 import { ActivityView } from './ActivityView.tsx'
 import { BotBackToChat, BotChatTab } from '../components/BotTabs.tsx'
+import { usePageView, ViewSwitch } from '../components/ViewSwitch.tsx'
+import { AgentPageTerminal } from './TerminalView.tsx'
 import { ConnectedBotPageMenu, useProvideBotMenu, type BotMenuConfig } from '../components/BotPageMenu.tsx'
 import { BoardTab } from '../components/BoardTab.tsx'
 import { BotHistory } from '../components/BotHistory.tsx'
@@ -110,13 +112,17 @@ function LocalBotPage({ bot, tab, initialPath, openedView, found }: BotPageProps
     ...(may('POST', '/api/instances') ? { onStartClone: () => setCloning(true) } : {}),
     ...(may('GET', '/api/instances') ? { onArchivedClones: () => setArchiveFor(bot) } : {}),
     tab,
-    terminalAllowed: !terminalAccess.error && terminalAccess.data?.allowed === true,
+    // The last answer stands while one read fails: an open terminal, and a line half typed in it, stay. The server asks again for every terminal.
+    terminalAllowed: terminalAccess.data?.allowed === true,
     chatSearch,
     chatShared,
     channels,
     sidePanel: { open: !sideCollapsed, toggle: toggleSidePanel, available: wideOn },
   }
   useProvideBotMenu(embed ? null : menuConfig)
+  // Chat / Terminal, where the menu's Terminal link shows too: only on a device that may see this computer's terminals.
+  const [view, setView] = usePageView()
+  const inTerminal = menuConfig.terminalAllowed && view === 'terminal'
   const [removed, setRemoved] = useState<{ bot: string; did: string[] } | null>(null)
   const held = useHeldMemory(bot, tab === 'memory')
   if (removed?.bot === bot) return <Removed bot={bot} did={removed.did} />
@@ -141,7 +147,16 @@ function LocalBotPage({ bot, tab, initialPath, openedView, found }: BotPageProps
         </>
       )}
       {cloning && <StartCloneDialog bot={bot} open onOpenChange={o => { if (!o) setCloning(false) }} />}
-      {tab === 'chat' && <BotChatTab bot={bot} found={found} channels={channels} chatSearch={chatSearch} chatShared={chatShared} filterHere={embed} rightNow={!embed} fill={!embed} sidePanel={{ collapsed: sideCollapsed, onToggle: toggleSidePanel }} />}
+      {tab === 'chat' && (
+        // One box round both views, also with no switch, so the chat (a half-written message, its place) stays as it was.
+        <div className={embed ? 'contents' : 'flex min-h-0 min-w-0 flex-1 flex-col gap-1.5'}>
+          {menuConfig.terminalAllowed && <ViewSwitch name="agent" view={view} onView={setView} />}
+          {inTerminal && <AgentPageTerminal key={bot} name={bot} />}
+          <div className={inTerminal ? 'hidden' : embed ? 'contents' : 'flex min-h-0 min-w-0 flex-1 flex-col'}>
+            <BotChatTab bot={bot} shown={!inTerminal} found={found} channels={channels} chatSearch={chatSearch} chatShared={chatShared} filterHere={embed} rightNow={!embed} fill={!embed} sidePanel={{ collapsed: sideCollapsed, onToggle: toggleSidePanel }} />
+          </div>
+        </div>
+      )}
       {tab === 'board' && <BoardTab bot={bot} />}
       {tab === 'activity' && <ActivityView bot={bot} />}
       {tab === 'history' && <BotHistory key={bot} bot={bot} />}

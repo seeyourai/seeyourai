@@ -14,7 +14,9 @@ import { runState } from '../run-rows.ts'
 import { isHuman, type BoardTask } from '../../lib/core/board-model.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { jobHref } from '../job-detail.ts'
 import { ErrorBox } from './basics.tsx'
+import { Link } from './bot-parts.tsx'
 import { Choice } from './BotSettings.tsx'
 import { MODEL_CHOICES } from '../../harness/view.ts'
 
@@ -127,7 +129,7 @@ export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
           <div className="flex min-w-0 flex-wrap items-center gap-2" data-testid="run-now-job">
             <Badge variant={st.tone}>{st.text}</Badge>
             <span className="min-w-0 text-sm [overflow-wrap:anywhere]" data-testid="run-now-words">{jobWords(job, Date.now())}</span>
-            <a className="text-sm underline underline-offset-2" href={`#run-${job.id}`} data-testid="run-now-record">The run</a>
+            <Link className="text-sm underline underline-offset-2" to={jobHref(job.id)} data-testid="run-now-record">Open the job</Link>
             {open && (
               <Button variant="outline" className="min-h-11" disabled={busy !== null || job.cancelRequested} onClick={() => cancel(job.id)} data-testid="run-now-cancel">
                 {busy === 'cancel' || job.cancelRequested ? 'Cancelling…' : 'Cancel'}

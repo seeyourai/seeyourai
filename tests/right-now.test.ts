@@ -185,12 +185,13 @@ describe('Running now: the live list', () => {
     expect(items.map(rn.openJobId)).toEqual([null, 'job-7'])
     expect(rn.openJobId({ id: 'job:x', kind: 'job', label: 'Job', who: 'on demo-linux', since: 0 })).toBeNull()
   })
-  test('open: a job row is a labelled button for its run; a helper row is no button', () => {
+  test('open: a job row is a labelled link to its page; a helper row is no link', () => {
     const h = panel(rn.rightNowOf('helperbot', BUSY, NOW, { items: rn.runningOf([helper('a1', 'Check the soil sensors', 'general-purpose', 12)], [job({ id: 'job-7', card: { bot: 'helperbot', id: 'task-2' }, startedAt: NOW - 5 * MIN })]) }), false, true)
-    const buttons = h.match(/<button[^>]*data-testid="right-now-running-item"[^>]*>/g) ?? []
-    expect(buttons.length).toBe(1)
-    expect(buttons[0]).toContain('data-job="job-7"')
-    expect(buttons[0]).toContain('aria-label="Open the run: Job for task-2, on demo-linux"')
+    const links = h.match(/<a[^>]*data-testid="right-now-running-item"[^>]*>/g) ?? []
+    expect(links.length).toBe(1)
+    expect(links[0]).toContain('href="/job/job-7"')
+    expect(links[0]).toContain('data-job="job-7"')
+    expect(links[0]).toContain('aria-label="Open the job: Job for task-2, on demo-linux"')
     expect(h).toMatch(/<div[^>]*data-testid="right-now-running-item"[^>]*data-kind="helper"/)
   })
   test('nothing running: "Nothing running", no button', () => {

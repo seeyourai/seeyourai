@@ -107,14 +107,15 @@ export function MessageBody({ bot, text, onOpen, onLoad, onBroken, links = false
   /** Draw the text as Markdown (a bot's message). Off: plain text (the person's own). */
   markdown?: boolean
 }) {
-  const blocks = groupParts(splitMarkers(bot, text))
+  const own = useChatCaps().media
+  const blocks = groupParts(own ? splitMarkers(bot, text) : [{ kind: 'text', text }])
   const media = { onOpen, onLoad, onBroken }
   return (
     <>
       {blocks.map((b, i) => {
         if (b.kind === 'album') return <Album key={i} images={b.images} {...media} />
         const p = b.part
-        if (p.kind === 'text' && markdown) return <Markdown key={i} text={p.text} bot={bot} compact />
+        if (p.kind === 'text' && markdown) return <Markdown key={i} text={p.text} compact {...(own ? { bot } : { ownBot: '', remoteImages: 'tap' })} />
         if (p.kind === 'text') {
           return splitCode(p.text).map((c, j) => c.kind === 'code'
             ? <CodeBlock key={`${i}.${j}`} code={c.code} copy={c.copy} lang={c.lang} />
@@ -239,6 +240,10 @@ export interface ChatThreadProps {
   onJumpTo?: (id: string) => Promise<boolean>
   /** Something small under a line's bubble (Talk: how fast a spoken turn was answered, under the bot's line). */
   lineFooter?: (line: ChatLine) => ReactNode
+  /** A row of its own after a line's row, over the whole width (a job: what it did next, the box that answers its question). */
+  rowAfter?: (line: ChatLine) => ReactNode
+  /** Who wrote this line, when it is neither of the two labels (a job's task comes from its agent, not from you). */
+  whoOf?: (line: ChatLine) => string | undefined
   /** What this chat may ask the dashboard for beyond its own thread (chat-caps.ts). Default: all of it. A member's page turns the admin reads off. */
   caps?: Partial<ChatCaps>
   /** Edit and Delete in the menu of your own messages. Default true; false where the thread is kept elsewhere and cannot be changed from here. */
@@ -1285,7 +1290,7 @@ export function ChatThread({ caps, fixedStatus, ...props }: ChatThreadProps) {
 function ChatThreadBody({
   bot, thread, lines, live, composer = false, attach = false, noFiles, readOnly = false,
   formatText, youLabel = 'you', botLabel: givenLabel, clone, turns: turnsProp, interrupt, onSent, sender, composerMic, composerNote, tail, tailShown = false, viewerOver, emptyText = 'No messages yet.', className, fit = false, fitMinShare,
-  reactions: reactionsOn = false, reactor, links = false, others, filter, showSchedules, history, focus, replies = false, onJumpTo, lineFooter, ownEdits = true,
+  reactions: reactionsOn = false, reactor, links = false, others, filter, showSchedules, history, focus, replies = false, onJumpTo, lineFooter, rowAfter, whoOf, ownEdits = true,
 }: Omit<ChatThreadProps, 'caps' | 'fixedStatus'>) {
   const caps = useChatCaps()
   // The bot's display name (BOT_DISPLAY_NAME) unless the page names it itself; else its address.
@@ -1771,7 +1776,7 @@ function ChatThreadBody({
     return () => ro.disconnect()
   }, [fit])
 
-  const dayRows = withDayLines(placeNotes(rows, bot, r => (r.kind === 'bubble' ? r.ts : r.kind === 'event' ? r.item.ts : r.items[0]?.ts)), r => (isNote(r) ? r.note.ts : r.kind === 'bubble' ? r.ts : r.kind === 'event' ? r.item.ts : r.items[0]?.ts), new Date())
+  const dayRows = withDayLines(placeNotes(rows, caps.botStatus ? bot : '', r => (r.kind === 'bubble' ? r.ts : r.kind === 'event' ? r.item.ts : r.items[0]?.ts)), r => (isNote(r) ? r.note.ts : r.kind === 'bubble' ? r.ts : r.kind === 'event' ? r.item.ts : r.items[0]?.ts), new Date())
   // The turns whose block is drawn (the working one's replaces the row at the end).
   const placedTurns = new Set<string>()
   /**
@@ -1889,17 +1894,19 @@ function ChatThreadBody({
           if (note) return <TapRow key={r.key} source={`Note ${note.n}`} text={note.text} ts={l.ts} whole />
           if (l.direction === 'in' && isRefreshMessage(lineText(l))) return <TapRow key={r.key} text="Asked for a refresh" ts={l.ts} />
           const canOwn = l.direction === 'in' && !readOnly && !pendingOf(l.id) && composer && ownEdits
-          return (
+          const after = rowAfter?.(l)
+          const message = (
             <MessageRow key={r.key} bot={bot} line={l} text={lineText(l)}
               reactions={shownReactions(l)} canReact={reactionsOn && !pendingOf(l.id)} picking={picker === l.id} links={links}
               canReply={replies && !readOnly && !pendingOf(l.id) && !!(composer || attach)} onReply={() => { setEditing(null); setReplyingTo(l); setReplyFocus(n => n + 1) }}
               canEdit={canOwn} onEdit={() => { setReplyingTo(null); setEditing({ id: l.id, text: lineText(l) }); setReplyFocus(n => n + 1) }}
               canDelete={canOwn} onDelete={() => setConfirmDelete(l)}
               quote={quoteOf(l)} onQuote={l.replyTo && onJumpTo ? () => goToQuote(l.replyTo!) : undefined}
-              youLabel={youLabel} botLabel={botLabel} tags={others ? r.channels : undefined}
+              youLabel={whoOf?.(l) ?? youLabel} botLabel={botLabel} tags={others ? r.channels : undefined}
               pending={pendingOf(l.id)} found={focus?.id === l.id} onRetry={() => retry(l.id)} onDiscard={() => dropPending(l.id)} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad}
               onReact={e => react(l, e)} onPicker={open => setPicker(open ? l.id : null)} footer={lineFooter?.(l)} cloneBadge={!!clone} />
           )
+          return after ? <Fragment key={r.key}>{message}{after}</Fragment> : message
           })()
           if (!unread) return row
           return (

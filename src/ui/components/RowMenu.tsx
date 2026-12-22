@@ -1,6 +1,6 @@
 // The right-click menu (a long press on a touch screen, the Menu key or Shift+F10 on a keyboard) on a clone row or a job
 // row under an agent in the sidebar. Built like BotRowMenu on shadcn's ContextMenu; the items are row-menu.ts's.
-// End clone and Cancel job ask first, with the words the clone page and the job sheet use, and call the same routes.
+// End clone and Cancel job ask first, with the words the clone page and the job's page use, and call the same routes.
 
 import { useState, type ReactNode } from 'react'
 import { api, type InstanceBrief } from '../api.ts'
@@ -16,10 +16,10 @@ import { Button } from './ui/button.tsx'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from './ui/context-menu.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog.tsx'
 
-type Ask = { kind: 'end' | 'cancel' } | { kind: 'error'; text: string } | null
+export type Ask = { kind: 'end' | 'cancel' } | { kind: 'error'; text: string } | null
 
-/** The confirm and the error dialog both rows share. */
-function AskDialog({ ask, busy, title, text, yes, yesLabel, close, testid }: {
+/** The confirm and the error dialog both rows share (and a job's page). */
+export function AskDialog({ ask, busy, title, text, yes, yesLabel, close, testid }: {
   ask: Ask; busy: boolean; title: string; text: string; yes: () => void; yesLabel: string; close: () => void; testid: string
 }) {
   return (
@@ -80,7 +80,7 @@ export function CloneRowMenu({ c, isOwner, onPick, children }: { c: InstanceBrie
   )
 }
 
-/** A job row's menu around `children` (the row's list item). `open` shows the job's sheet. */
+/** A job row's menu around `children` (the row's list item). `open` goes to the job's page. */
 export function JobRowMenu({ j, agent, isOwner, open, onPick, children }: { j: AgentJob; agent: string; isOwner: boolean; open: () => void; onPick: () => void; children: ReactNode }) {
   const [ask, setAsk] = useState<Ask>(null)
   const [busy, setBusy] = useState(false)

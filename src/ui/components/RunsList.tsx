@@ -3,13 +3,12 @@
 // is the same everywhere; `hide` leaves out the one fact the page already names.
 
 import { api, relative } from '../api.ts'
-import { usePoll } from '../hooks.ts'
+import { navigate, usePoll } from '../hooks.ts'
+import { jobHref } from '../job-detail.ts'
 import { awayLine, packageLine, runLine, runsOf, runState, runWhatParts, type RunHide } from '../run-rows.ts'
 import { Badge } from '@/components/ui/badge'
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '@/components/ui/item'
 import { Section } from './Section.tsx'
-import { JobDetail } from './JobDetail.tsx'
-import { useState } from 'react'
 import { Link } from './bot-parts.tsx'
 import { computerHref } from '../computer-page.ts'
 import { placedWords } from '../../workers/view.ts'
@@ -18,7 +17,6 @@ const SHOWN = 20
 export type RunsFilter = { agent: string; card?: string } | { worker: string }
 
 export function RunsList({ filter, hide, title = 'Runs', testid = 'runs' }: { filter: RunsFilter; hide: RunHide; title?: string; testid?: string }) {
-  const [open, setOpen] = useState<string | null>(null)
   const poll = usePoll(() => api.jobs({ ...filter, limit: `${SHOWN}` }), 15_000, [JSON.stringify(filter)])
   // Not allowed (a limited device) or not answered: no list, and no error shouted at the page.
   if (!poll.data) return null
@@ -37,8 +35,8 @@ export function RunsList({ filter, hide, title = 'Runs', testid = 'runs' }: { fi
             const st = runState(j)
             const what = runWhatParts(j, hide)
             return (
-              <Item key={j.id} id={`run-${j.id}`} role="listitem" variant="muted" size="sm" data-testid={`run-${j.id}`} className="cursor-pointer hover:bg-muted/70" onClick={() => setOpen(j.id)}
-                tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(j.id) } }}>
+              <Item key={j.id} id={`run-${j.id}`} role="listitem" variant="muted" size="sm" data-testid={`run-${j.id}`} className="cursor-pointer hover:bg-muted/70" onClick={() => navigate(jobHref(j.id))}
+                tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(jobHref(j.id)) } }}>
                 <ItemContent>
                   <ItemTitle className="flex-wrap">
                     <Badge variant={st.tone}>{st.text}</Badge>
@@ -60,7 +58,6 @@ export function RunsList({ filter, hide, title = 'Runs', testid = 'runs' }: { fi
           })}
         </ItemGroup>
       )}
-      <JobDetail id={open} onClose={() => setOpen(null)} />
     </Section>
   )
 }

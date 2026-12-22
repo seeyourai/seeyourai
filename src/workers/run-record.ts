@@ -154,6 +154,12 @@ export function harnessBillingLabel(j: Pick<RunRecordJob, 'runner' | 'harness' |
   return parts.join(' · ')
 }
 
+/** The result without the trailing "[N commits came back…]" note: the "N commits ready" line says it once. */
+export function resultWithoutCommitsNote(j: { result?: string; bundle?: unknown }): string {
+  const r = j.result ?? ''
+  return j.bundle ? r.replace(/\n*\[\d+ commits? came back with this job: [^\]]*\]\s*$/, '') : r
+}
+
 /** Does this final summary end on a question? A trailing quote, bracket or emphasis mark does not hide it. */
 export const endsWithQuestion = (summary: string): boolean => /\?[\s"'`)\]*_]*$/.test(summary.trimEnd())
 

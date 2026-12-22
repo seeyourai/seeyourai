@@ -84,14 +84,16 @@ function ThreadPeek({ bot, thread, hitId, nudge }: { bot: string; thread: string
  * the chat on a wide screen and nothing elsewhere (components/RightNow.tsx). `fill`: the page is the window's
  * height (AppLayout), the list is the only thing that scrolls.
  */
-export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere = false, rightNow = false, fill = false, sidePanel, found }: {
+export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere = false, rightNow = false, fill = false, sidePanel, found, shown = true }: {
   bot: string; channels: ChatChannels; chatSearch: BotChatSearch; chatShared?: BotChatShared
   /** A message the search on Home found: shown when the chat opens. */
   found?: FoundMessage
+  /** False while the agent's Terminal shows in its place: what arrives then is not read yet. */
+  shown?: boolean
   filterHere?: boolean; rightNow?: boolean; fill?: boolean; sidePanel?: { collapsed: boolean; onToggle: () => void }
 }) {
   useCanvasNavigation(bot)
-  const { sdk, state, avail, lines, live, chatHistory, loadUntil, refreshThread, threadError } = usePageSDK({ profile: 'owner', bot })
+  const { sdk, state, avail, lines, live, chatHistory, loadUntil, refreshThread, threadError } = usePageSDK({ profile: 'owner', bot, viewing: shown })
   const label = useBotLabel(bot)
   const inCall = useLiveCallBot() !== null
   const { mic, note } = useChatVoice(sdk, state, avail)

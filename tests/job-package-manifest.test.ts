@@ -114,23 +114,20 @@ describe('job status', () => {
   })
 })
 
-describe('the run detail', () => {
-  const { JobDetailView } = require('../src/ui/components/JobDetail.tsx') as { JobDetailView: (p: Record<string, unknown>) => ReactElement }
-  const actions = { answer: async () => {}, say: async () => {}, cancel: async () => {}, copy: async () => {} }
+describe('on the job\'s page', () => {
+  const { JobPageView } = require('../src/ui/components/JobPage.tsx') as { JobPageView: (p: Record<string, unknown>) => ReactElement }
   const base: JobFull = { id: 'j-aa11bb', worker: 'demo-linux', status: 'done', outcome: 'done', createdAt: NOW - 600_000, endedAt: NOW - 1000, agent: 'helperbot', runner: 'claude-code', billing: 'plan' }
-  const draw = (job: JobFull) => renderToStaticMarkup(h(JobDetailView, { job, events: [], actions, now: NOW }))
-  test('shows the recorded files through the Package components, and no text to open', () => {
-    const m = jobManifestOf({ parts: [{ path: 'AGENTS.md', part: 'instructions', bytes: 2048 }, { path: 'skills/garden-log/SKILL.md', part: 'skills', bytes: 100 }, { path: 'memory/tomato-plan.md', part: 'memory', bytes: 300 }], warnings: ["skill 'big-one' was left out: over the size limit"], mcpServers: ['weather'], record: { bytes: 2448 } })
-    const html = draw({ ...base, package: { sha256: 'a'.repeat(64), files: 4, bytes: 2448, manifest: m } })
-    expect(html).toContain('data-testid="job-package"')
-    expect(html).toContain('data-testid="bot-package"')
-    expect(html).toContain('memory/tomato-plan.md')
-    expect(html).toContain('big-one')
-    expect(html).toContain('weather')
-    expect(html).not.toContain('package-file-text')
+  const manifest = jobManifestOf({ parts: [{ path: 'AGENTS.md', part: 'instructions', bytes: 2048 }, { path: 'skills/garden-log/SKILL.md', part: 'skills', bytes: 100 }, { path: 'memory/tomato-plan.md', part: 'memory', bytes: 300 }], warnings: ["skill 'big-one' was left out: over the size limit"], mcpServers: ['weather'], record: { bytes: 2448 } })
+  test('one closed line: no names, no warnings, no counts until it is opened', () => {
+    const html = renderToStaticMarkup(h(JobPageView, { job: { ...base, package: { sha256: 'a'.repeat(64), files: 4, bytes: 2448, manifest } }, events: [], actions: {}, view: 'chat', onView: () => {}, now: NOW }))
+    expect(html).toContain('What it was given')
+    for (const no of ['tomato-plan', 'AGENTS.md', 'big-one', 'weather', '1 skill', 'bot-package']) expect(html).not.toContain(no)
   })
-  test('an old record says the details were not recorded; a job with no package shows nothing', () => {
-    expect(draw({ ...base, package: { sha256: 'b'.repeat(64), files: 3, bytes: 900 } })).toContain('Package details weren&#x27;t recorded for this job.')
-    expect(draw(base)).not.toContain('job-package')
+  test('the list behind the second tap is the Package components, with no text to open and no command to type', () => {
+    const { PackageBody } = require('../src/ui/components/BotPackage.tsx') as { PackageBody: (p: Record<string, unknown>) => ReactElement }
+    const { manifestView } = require('../src/workers/view.ts') as { manifestView: (p: object) => object }
+    const html = renderToStaticMarkup(h(PackageBody, { v: manifestView({ sha256: 'a'.repeat(64), files: 4, bytes: 2448, manifest }), title: 'What this job was given' }))
+    for (const has of ['memory/tomato-plan.md', 'big-one', 'weather']) expect(html).toContain(has)
+    for (const no of ['package-file-text', '--memory']) expect(html).not.toContain(no)
   })
 })

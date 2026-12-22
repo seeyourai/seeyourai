@@ -5,11 +5,13 @@ import { copyFile, mkdir, realpath, stat } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { resolve } from 'node:path'
 import { cleanText, isFinal, QUEUE_TTL_MS, seenWords, spanWords, type Job, type JobEvent } from './job-store.ts'
-import { displayStatus, placedWords, statusWords } from './run-record.ts'
+import { displayStatus, placedWords, resultWithoutCommitsNote, statusWords } from './run-record.ts'
 import { notWords } from './placement.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
 import { filesFetchCommand, filesWords, jobOutputPath, outputLines } from './job-outputs.ts'
 import { packageWords } from '../link/agent-package.ts'
+
+export { resultWithoutCommitsNote }
 
 /** The plain refusal for hosts the owner has not allowed. */
 export function offListText(extra: string[], listed: string[]): string {
@@ -105,12 +107,6 @@ export function blockedLines(j: Job): string[] {
   return [agent
     ? `blocked: ${agent} started this job and was told. It answers with: ${cmd}`
     : `blocked: no agent started this job, so only the owner can answer, from the dashboard or a signed-in terminal: ${cmd}`]
-}
-
-/** The result without the trailing "[N commits came back…]" note: the "N commits ready" line says it once. */
-export function resultWithoutCommitsNote(j: Pick<Job, 'result' | 'bundle'>): string {
-  const r = j.result ?? ''
-  return j.bundle ? r.replace(/\n*\[\d+ commits? came back with this job: [^\]]*\]\s*$/, '') : r
 }
 
 /** The events without the ones that only say the final result again (the agent's last words, the done tool's echo): the result block says it once. */

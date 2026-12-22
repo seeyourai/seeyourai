@@ -40,7 +40,7 @@ export interface RunningItem {
   who: string
   /** When it started (ms). */
   since: number
-  /** A job's id: tapping its row opens the run (components/JobDetail.tsx). Helpers have none. */
+  /** A job's id: tapping its row opens its page (components/JobPage.tsx). Helpers have none. */
   jobId?: string
 }
 

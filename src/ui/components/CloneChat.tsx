@@ -18,6 +18,7 @@ import { cloneLiveLine } from '../clone-live.ts'
 import type { ChatSender } from './ChatThread.tsx'
 import { ChatThread } from './ChatThread.tsx'
 import { CloneTerminal } from './CloneTerminal.tsx'
+import { usePageView, ViewSwitch } from './ViewSwitch.tsx'
 import { ErrorBox } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { WaitingOnOriginal } from './CloneSideRow.tsx'
@@ -48,7 +49,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
   const computer = clone?.on ? workers.data?.workers.find(w => w.name === clone.on) : undefined
   const live = clone && owner ? cloneLiveLine({ clone, lines, now: q.data?.now ?? Date.now(), ...(computer ? { computer } : {}) }) : null
   const waiting = clone ? waitingOnOriginal(lines, bot) : null
-  const [view, setView] = useState<'chat' | 'terminal'>(() => new URLSearchParams(window.location.search).get('view') === 'terminal' ? 'terminal' : 'chat')
+  const [view, setView] = usePageView()
   const [ending, setEnding] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -150,13 +151,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      {owner && clone && (
-        <div role="tablist" aria-label="Clone view" className="flex gap-1" data-testid="clone-tabs">
-          {(['chat', 'terminal'] as const).map(v => (
-            <Button key={v} type="button" role="tab" aria-selected={view === v} size="sm" variant={view === v ? 'secondary' : 'ghost'} className="min-h-9 capitalize" onClick={() => setView(v)} data-testid={`clone-tab-${v}`}>{v}</Button>
-          ))}
-        </div>
-      )}
+      {owner && clone && <ViewSwitch name="clone" view={view} onView={setView} />}
       {composerState === 'ended' && <p className="m-0 text-sm text-muted-foreground" role="status" data-testid="clone-gone">{CLONE_ENDED_NOTE}</p>}
       {composerState === 'ended' && archived?.continuedAs && (
         <p className="m-0 text-sm text-muted-foreground" data-testid="clone-continued">Continued as <Link to={cloneHref(bot, archived.continuedAs)}>{cloneName({ agent: bot, id: archived.continuedAs })}</Link>, a new clone that read this chat.</p>

@@ -577,7 +577,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
   if (m[2] === 'events') {
     if (req.method !== 'GET') return no('GET only', 405)
     const r = await o.jobs.events(id, Number(url.searchParams.get('after')) || 0, waitOf(url))
-    return r ? Response.json({ job: jobView(r.job), events: r.events, next: r.next }, nostore) : no('no such job', 404)
+    return r ? Response.json({ job: (await withWorkerAway([jobView(r.job)], o))[0], events: r.events, next: r.next }, nostore) : no('no such job', 404)
   }
   if (m[2] === 'terminal') {
     // The same reach as its log, above: read only, text only.
