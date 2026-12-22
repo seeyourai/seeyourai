@@ -126,6 +126,8 @@ export interface Job {
   allowHosts?: string[]
   /** The owner's `job run --setup` command for a repo on the trusted list (workers/setup-phase.ts). */
   setupRun?: string
+  /** A repo job that could have had a setup step when it was made: if it no longer may when it starts, it says so (workers/setup-phase.ts). */
+  setupAllowed?: true
   /** The owner's `job run --web`: the job has web search (workers/job-command.ts WEB_TOOLS). Absent = no web tools. */
   web?: true
   /** What the computer it runs on must have (`job run --needs browser`): it was placed only on one that reports it (workers/placement.ts). */
@@ -348,6 +350,7 @@ export function newJob(
     ref?: string
     allowHosts?: string[]
     setupRun?: string
+    setupAllowed?: boolean
     web?: boolean
     needs?: JobNeed[]
     harness?: JobHarness
@@ -392,6 +395,7 @@ export function newJob(
     ...(o.ref ? { ref: o.ref } : {}),
     ...(o.allowHosts?.length ? { allowHosts: o.allowHosts } : {}),
     ...(o.repo && o.setupRun ? { setupRun: o.setupRun } : {}),
+    ...(o.repo && o.setupAllowed ? { setupAllowed: true as const } : {}),
     ...(o.web ? { web: true as const } : {}),
     ...(o.needs?.length ? { needs: [...o.needs] } : {}),
     ...(o.harness ? { harness: o.harness } : {}),

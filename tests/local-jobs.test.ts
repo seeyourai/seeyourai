@@ -815,6 +815,38 @@ describe('a trusted this-computer: what each job is handed', () => {
   }, 30_000)
 })
 
+describe('a setup allowed when a job on this computer was made, and not when it starts', () => {
+  test('the job fails with the reason before the model starts', async () => {
+    const home = await temp('setup-lost')
+    await saveLocalJobs(home, { enabled: true })
+    await saveTrustedComputers(home, [LOCAL_WORKER])
+    const jobs = createJobService({ home, authDirPath: authDir(home), botDir: async () => null, localEnabled: async () => true })
+    const made = await jobs.create({ worker: LOCAL_WORKER, prompt: 'example task', repo: 'https://github.com/example-org/demo-app', setupRun: 'make deps' })
+    if (!made.ok) throw new Error(made.error)
+    await saveTrustedComputers(home, [])
+    const states: string[] = []
+    const runner = createLocalJobRunner({
+      home, jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [], machine: async () => ROOMY,
+      deps: {
+        userHome: await temp('setup-lost-user'), env: { PATH: '/usr/bin:/bin' }, claudeBin: '/bin/false', onState: s => { states.push(s.state) },
+        gitExec: async cmd => {
+          const sub = cmd[1] === '-C' ? cmd[3] : cmd[1]
+          if (sub === 'clone' && cmd.includes('--bare')) { await mkdir(cmd.at(-1)!, { recursive: true }); await writeFile(join(cmd.at(-1)!, 'HEAD'), 'ref: refs/heads/main\n') }
+          if (sub === 'checkout') Bun.spawnSync(['git', 'init', '-q', cmd[2]!])
+          return { code: sub === 'symbolic-ref' ? 1 : 0, stdout: sub === 'rev-parse' ? 'abc1234def' : '', stderr: '' }
+        },
+      },
+    })
+    try {
+      await runner.startIfReady()
+      await until(async () => (await jobs.get(made.job.id))!.status === 'failed', 'the job to fail')
+      expect((await jobs.get(made.job.id))!.reason).toContain('allowed when this job was made, not now')
+      expect(states).not.toContain('setup-started')
+      expect(states).not.toContain('started')
+    } finally { await runner.stop() }
+  }, 30_000)
+})
+
 describe('the leftover sweep never touches a job that runs', () => {
   /** A runner whose jobs make their folder and record their group, then wait for `release`; the sweep's group lookup waits for `lookup`. */
   async function gated(o: { lookupGate?: Promise<void> } = {}) {
