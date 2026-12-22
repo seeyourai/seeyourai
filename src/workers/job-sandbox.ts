@@ -14,10 +14,11 @@
 //           A job's setup step gets a stricter one, built from an empty disk (setup-bwrap.ts).
 
 import { bwrapDisablesUserns, closedInTools, noSandboxError, setupBwrapArgs, setupBwrapRefusal, trySetupBwrap, withForwarder, SETUP_INFO_FD } from './setup-bwrap.ts'
-import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs'
-import { basename, dirname, join, parse } from 'node:path'
+import { existsSync, realpathSync, statSync } from 'node:fs'
+import { dirname, join, parse } from 'node:path'
 import { CONTAINER_DIRS } from '../lib/bot/app-guard.ts'
 import { execCapture, type ExecResult } from '../lib/core/proc.ts'
+import { realPathUnopened } from '../lib/system/guarded-places.ts'
 
 export interface SandboxSpec {
   cwd: string
@@ -65,19 +66,12 @@ export function sandboxKind(): SandboxKind | null {
 }
 
 /**
- * The real path, resolving only the links on the way: each folder above is resolved first, and the place itself only when it
- * is a link. Never realpath() a place that is not a link: on macOS that opens it, and opening a protected folder of the home
- * (Desktop, Documents, Downloads...), which the deny-read list names, asks the owner for permission and waits.
+ * The real path, worked out without opening a place macOS guards (a folder like Desktop, another drive), also when a link in
+ * the home folder leads there: opening one asks the owner on the screen, and the whole dashboard waits for the answer.
  */
 const real = (p: string): string => {
   if (!p.startsWith('/')) { try { return realpathSync(p) } catch { return p } }
-  const up = dirname(p)
-  if (up === p) return p
-  const here = join(real(up), basename(p))
-  let link = false
-  try { link = lstatSync(here).isSymbolicLink() } catch { return here }
-  if (!link) return here
-  try { return realpathSync(here) } catch { return here }
+  return realPathUnopened(p)
 }
 const isDir = (p: string): boolean => { try { return statSync(p).isDirectory() } catch { return false } }
 const q = (p: string): string => JSON.stringify(real(p))
