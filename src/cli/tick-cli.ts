@@ -19,7 +19,9 @@ async function cmdTick(): Promise<void> {
   // An update this tick starts must not wait for this tick's stamp. The tick's pid, not a flag: an agent started here
   // keeps the variable for its whole life, long after the tick ended.
   process.env.SEEYOURAI_IN_TICK = String(process.pid)
-  if (!(await pathIsDir(BOTS_DIR))) return
+  const source = process.env.SEEYOURAI_TICK_SOURCE === 'daemon' ? 'daemon' : 'job'
+  // A computer with no agents yet has nothing to run, but it did tick: without the stamp Home warns that schedules never started.
+  if (!(await pathIsDir(BOTS_DIR))) { await stampTick(SEEYOURAI_HOME, source).catch(() => {}); return }
   const log = makeLogger(join(SEEYOURAI_HOME, '.watchdog', 'tick.log'), false)
   // The background job is the fallback: while the daemon ticked in the last 90 s, only say it ran. That keeps
   // the two from firing the same minute twice and from running autosync, the plan meter and checks twice a minute.
@@ -53,7 +55,7 @@ async function cmdTick(): Promise<void> {
     throw err
   } finally {
     // Stamp even on failure: the gap check is about the runtime being alive.
-    await stampTick(SEEYOURAI_HOME, process.env.SEEYOURAI_TICK_SOURCE === 'daemon' ? 'daemon' : 'job').catch(() => {})
+    await stampTick(SEEYOURAI_HOME, source).catch(() => {})
   }
 }
 
