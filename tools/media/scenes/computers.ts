@@ -194,6 +194,20 @@ const differentVersion: Omit<Shot, 'size'> = {
   ready: `document.body.innerText.includes('runs v2026.12.1, this computer v2026.12.2') && !!document.querySelector('[data-testid="trusted-computer-row-laptop-worker"]')`,
 }
 
+// A computer that is online but has not listed this one: its card says so, and what to run there.
+const notSharing: Omit<Shot, 'size'> = {
+  ...still, path: '/machines', init: OWNER,
+  answer: {
+    '**/api/peers*': { self: 'demo-host', peers: [
+      { name: 'demo-host', hostname: 'demo-host', ip: '192.0.2.1', os: 'macOS', port: 4300, online: true, reachable: true, self: true, version: '2026.12.2', rttMs: 1, bots: [{ name: 'helperbot', status: 'RUNNING' }] },
+      { name: 'demo-mac', hostname: 'demo-mac', ip: '192.0.2.2', os: 'macOS', port: 4300, online: true, reachable: true, version: '2026.12.2', rttMs: 9, notSharing: 'not-listed' },
+    ] },
+    '**/api/workers': { isOwner: true, workers: [], invites: [] },
+  },
+  ready: `!!document.querySelector('[data-testid="computer-not-sharing"]')`,
+  clip: '[data-testid="computers"]',
+}
+
 // "Tell me if it goes quiet" on another computer's page, as the owner sees it on this computer's dashboard: on for demo-mac,
 // with who tells them (this computer, by Telegram), after how long, and that it is meant for a computer that is always on.
 // `reach` stands in for how this computer can reach the owner; with none, the row says this computer cannot send a message yet.
@@ -222,6 +236,7 @@ export const scenes: Scene[] = [
   ...pair('machines-computer-page', 'One computer\'s page: what runs there now (jobs and clones), its card with version, trust and harnesses, and its recent runs', 'worker-busy', computerPage),
   // Needs a worker that is not also a listed computer: on 'worker-busy' demo-linux is remembered as a computer too, so its page
   // (rightly) offers a dashboard link. The overview stage has demo-linux as a worker only.
+  shot('machines-not-sharing-phone', 'The Computers list on a phone: a computer that is online but does not share its agents says so, with the command to run on it', 'one-machine', { ...notSharing, size: [390, 844] }),
   shot('machines-version-differs-phone', 'A computer on another version than this one, on a phone: its status line names both versions, and the Trusted switch sits under its text', 'one-machine', { ...differentVersion, size: [390, 1120] }),
   shot('machines-version-differs-desktop', 'A computer on another version than this one, on desktop: its status line names both versions, and the Trusted switch sits beside its text', 'one-machine', { ...differentVersion, size: [1280, 880] }),
   shot('machines-quiet-watch-phone', 'Another computer\'s page on a phone: "Tell me if it goes quiet" on, saying this computer tells you by Telegram after 15 minutes, that it is meant for a computer that is always on, and that the switch is kept on this computer', 'one-machine', { ...quietWatch(QUIET_TOLD, true), size: [390, 844] }),

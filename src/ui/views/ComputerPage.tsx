@@ -109,7 +109,7 @@ export function ComputerPage({ name }: { name: string }) {
           )}
           {section === 'computer' && <Now jobWorker={ref.worker?.name ?? LOCAL_WORKER} names={ref.names} />}
           {section === 'computer' && (ref.peer ? (
-            <ComputerCard here peer={ref.peer} localSetup={localSetup} onChanged={peers.reload} worker={ref.worker} isOwner={isOwner} newest={newest} ownVersion={peerList.find(p => p.self)?.version} onWorkerChanged={workers.reload} />
+            <ComputerCard here peer={ref.peer} localSetup={localSetup} onChanged={peers.reload} worker={ref.worker} isOwner={isOwner} newest={newest} ownVersion={peerList.find(p => p.self)?.version} selfName={peerList.find(p => p.self)?.name} onWorkerChanged={workers.reload} />
           ) : ref.worker ? (
             <WorkerCard here worker={ref.worker} isOwner={isOwner} newest={newest} onChanged={workers.reload} />
           ) : null)}

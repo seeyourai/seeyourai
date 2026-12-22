@@ -280,6 +280,8 @@ export interface Peer {
   /** ISO time it last answered. An offline computer (seen before, not answering now) has
    *  reachable and online false, and its last-known bots with status 'offline'. */
   lastSeen?: string
+  /** It answers but gave no identity, so no agents: why (commands/discover.ts NotSharing). Absent when it shares. */
+  notSharing?: 'not-listed' | 'other-account' | 'tagged' | 'no-answer'
 }
 
 /** A computer hidden here: kept on the list, never contacted, until it is un-hidden. */

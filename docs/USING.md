@@ -326,6 +326,8 @@ schedules. Adding/removing agents never touches it.
 
 Install seeyourai on each computer on your tailnet; each dashboard finds the others by itself and remembers every computer it has seen (`~/.seeyourai/computers.json`), so one that is switched off is shown as **Offline · last seen 3h ago** with its last-known agents greyed on Home. `seeyourai discover` lists the offline ones too.
 
+A computer that requires sign-in shares its agents only with computers on its list. Until this one is on it, its card on the Computers page says so: run `seeyourai auth hosts add <this computer's name>` on that computer. A computer on another person's Tailscale account cannot be listed: sharing agents between two people's accounts is not possible yet, though it can still work as a worker.
+
 An agent on another computer has its own page here too (`/bot/<bot>@<computer>`, or **Agent page** in Talk's ⋮ menu): its picture, Call, and its web chat beside what it did on Telegram, mail and schedules, all read through this computer. Its **Board**, **Activity** and **Schedules** views are in the **⋯** menu, read-only ("Read-only here. Open <computer>'s dashboard to change it."). Memory and Settings stay on that computer.
 
 That computer must let this one read them (`seeyourai auth hosts add <this one> --chat` there, when it requires sign-in; see [SECURITY](SECURITY.md#sign-in)). If it doesn't, the Chat tab shows the web chat only, with one line saying why, and the other tabs say "<computer> does not let this computer read this." An older computer says "<computer> needs an update to show this.", and one that is not answering says "<computer> is not answering."
