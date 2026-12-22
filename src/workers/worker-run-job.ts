@@ -11,7 +11,7 @@ import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { compiledBinary } from '../lib/core/assets.ts'
 import { sameOllamaModel } from '../harness/view.ts'
 import {
-  buildJobCommand, commandTmpRoot, withJobTmp, homeDenyEntries, homeToolDirs, inside, privatePlaces, tmuxSocketDirs, claudeSharedTmp, claudeProjectDir, openOwnDirs, jobSettings, REPO_HARNESSES, repoHarnessRefusal,
+  buildJobCommand, commandTmpRoot, withJobTmp, homeDenyEntries, homeToolDirs, inside, privatePlaces, tmuxSocketDirs, claudeSharedTmp, claudeProjectDir, openOwnDirs, jobSettings, makeGitDenyReal, sandboxGitDeny, REPO_HARNESSES, repoHarnessRefusal,
   toolServerCommand, type JobToolServer,
 } from './job-command.ts'
 import { findHarnessBin, parseOllamaTags, runOllamaTags } from '../harness/index.ts'
@@ -572,8 +572,12 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     if (allowHosts.length && !openProxy) setup.step(`Network allowed for this job: ${allowHosts.join(', ')}`)
     if (web) setup.step('Web search allowed for this job (it runs on Anthropic\'s side: no network is opened on this computer)')
     // Claude Code's commands get a temp folder beside the job's (jobEnvFile says why not in it). Another program's sandbox knows only the job's folder.
-    if (harness === 'claude' || harness === 'ollama') commandTmp = await makeJobDir(d.home, job.id, commandTmpRoot(d.jobsRoot ?? workerJobsRoot(d.home)))
-    const settings = jobSettings({ jobDir: dir, ...(commandTmp ? { commandTmp } : {}), privateDirs, closedRoots, denyGlobs, ...(openProxy ? { openProxyPort: openProxy.port } : allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}), ...(web ? { web: true } : {}), trustedComputer: job.trustedComputer, browser: browser ?? undefined, ownReadDirs })
+    const claudeSandbox = harness === 'claude' || harness === 'ollama'
+    if (claudeSandbox) commandTmp = await makeJobDir(d.home, job.id, commandTmpRoot(d.jobsRoot ?? workerJobsRoot(d.home)))
+    // Linux: the git files the job may not write are made real first, or the sandbox's placeholders for them stop its git (makeGitDenyReal).
+    const os = d.platform ?? platform()
+    if (job.repo && claudeSandbox && os === 'linux') await makeGitDenyReal(dir)
+    const settings = jobSettings({ jobDir: dir, sandboxGitDeny: await sandboxGitDeny(dir, os), ...(commandTmp ? { commandTmp } : {}), privateDirs, closedRoots, denyGlobs, ...(openProxy ? { openProxyPort: openProxy.port } : allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}), ...(web ? { web: true } : {}), trustedComputer: job.trustedComputer, browser: browser ?? undefined, ownReadDirs })
     // The job's own temp folder lives in the checkout (Claude Code's own files, package caches, the env file). The probe uses the job sandbox settings,
     // before adding the SDK's API-key helper.
     const tmpDir = await makeJobTmpDir(dir, commandTmp)
@@ -914,6 +918,11 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           ? `${harness} printed nothing: ${tail}`
           : `${harness} printed nothing; is it signed in / installed?`
       const limitWhy = limitHit === 'budget' ? `stopped at its spending cap of $${clampBudget(job.maxBudgetUsd)}` : limitHit === 'turns' ? `stopped at its cap of ${clampTurns(job.maxTurns)} turns` : ''
+      // The files it left in its files folder: read here (outside the sandbox, the job is over). Read before the commits are packed:
+      // packing that is refused moves the checkout away (keepCheckout), and the files must not be lost with it. Sent after the
+      // commits: a stopped job has little time left, and its commits matter most.
+      let filesLeft: OutputLeftOut[] | undefined
+      const outFiles = outputs ? await collectOutputs(dir).catch(e => ({ files: [], left: [{ name: OUTPUT_DIR_NAME, why: `it could not be read (${e instanceof Error ? e.message : String(e)})` }] })) : null
       // A repo job's commits die with its checkout: pack them here (outside the sandbox, the job is over) and send them first, so the result can say where they are.
       let commitsNote = ''
       let commitsLost: string | undefined
@@ -969,14 +978,10 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         // What the commits changed, only for commits that came back (workers/diff-stat.ts).
         if (made.kind === 'ok' && sent?.ok && made.stat) diffStat = made.stat
       }
-      if (commitsLost) { log(`job ${job.id}: ${commitsLost}`); queue.push({ type: 'progress', text: commitsLost.slice(0, 500) }); await flush() }
-      // The files it left in its files folder: read here (outside the sandbox, the job is over), each sent before the end.
-      let filesLeft: OutputLeftOut[] | undefined
-      if (outputs) {
-        const got = await collectOutputs(dir).catch(e => ({ files: [], left: [{ name: OUTPUT_DIR_NAME, why: `it could not be read (${e instanceof Error ? e.message : String(e)})` }] }))
-        const left = [...got.left]
+      if (outFiles) {
+        const left = [...outFiles.left]
         let sent = 0
-        for (const f of got.files) {
+        for (const f of outFiles.files) {
           const r = await link.sendFile!({ name: f.name, data: f.data }).catch(e => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }))
           if (r.ok) sent++
           else left.push({ name: f.name, why: `the primary did not take it: ${r.error}` })
@@ -984,6 +989,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         if (sent || left.length) log(`job ${job.id}: ${sent} file(s) sent${left.length ? `, ${left.length} left out` : ''}`)
         if (left.length) filesLeft = left.slice(0, MAX_LEFT_OUT).map(l => ({ name: l.name, why: redactSecrets(l.why, [secret]).slice(0, 200) }))
       }
+      if (commitsLost) { log(`job ${job.id}: ${commitsLost}`); queue.push({ type: 'progress', text: commitsLost.slice(0, 500) }); await flush() }
       const result = redactSecrets((persistent ? resultText : killedFor === 'guard' ? guardWhy : limitWhy && !hasOutput ? limitWhy : hasOutput ? text : (status === 'failed' && !killedFor ? failMsg : '')) + commitsNote, [secret])
       // The reason shown on the run row: only our own words (never what the model wrote), one short line.
       const stderrLine = oneLine(redactSecrets(tail.split('\n').filter(l => l.trim()).at(-1) ?? '', [secret]), 100)

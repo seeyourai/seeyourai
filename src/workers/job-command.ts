@@ -1,11 +1,12 @@
 // How a worker runs one job: the exact `claude` command line, its environment and its settings
-// file. Pure, so every line of it is tested (tests/workers.test.ts).
+// file. Pure (but for the two git-file helpers), so every line of it is tested (tests/workers.test.ts).
 //
 // Modelled on lib/claude/claude-oneshot.ts, which does the same for untrusted text, with tools:
 // a fresh one-off session in the job's own folder, no CLAUDE.md/AGENTS.md, skills, plugins (so
 // no Telegram plugin), hooks or MCP servers, no saved session, nobody to answer a permission
 // prompt, and Claude Code's own Bash sandbox with writes only in the job folder.
 
+import { lstat, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { userInfo } from 'node:os'
 import { harnessNamed } from '../harness/index.ts'
@@ -264,6 +265,40 @@ export function claudeSharedTmp(o: { uid: number; platform: string; user?: strin
 export const GIT_WRITE_DENY = ['.git/config', '.git/config.worktree', '.git/hooks', '.git/commondir', '.git/objects/info/alternates', '.gitmodules'] as const
 export const gitWriteDeny = (jobDir: string): string[] => GIT_WRITE_DENY.map(f => join(jobDir, f))
 
+/** What `.git/commondir` holds when the worker makes it (makeGitDenyReal): "the shared git folder is this one", what git assumes without the file. */
+export const OWN_COMMONDIR = '.\n'
+
+/**
+ * Make the git files a job may never write REAL in its checkout, holding what git assumes when they are missing. For Linux, where
+ * Claude Code's sandbox (bubblewrap) can only refuse writes to a missing file by mounting a placeholder at its name: git finds a
+ * `commondir` it cannot read and stops at every command. A real file is mounted read-only instead: git reads it and works, and the
+ * job still cannot write it. Run by the worker on its own fresh clone, before anything of the job ran. Not for Grok jobs: their
+ * profile closes these files to reading too, so there git must not find them. Without a plain `.git` folder nothing is made.
+ */
+export async function makeGitDenyReal(jobDir: string): Promise<void> {
+  const git = join(jobDir, '.git')
+  if (!(await lstat(git).catch(() => null))?.isDirectory()) return
+  await mkdir(join(git, 'hooks'), { recursive: true })
+  await mkdir(join(git, 'objects', 'info'), { recursive: true })
+  for (const [name, text] of [['commondir', OWN_COMMONDIR], ['config.worktree', ''], ['objects/info/alternates', '']] as const) {
+    await writeFile(join(git, name), text, { flag: 'wx', mode: 0o444 }).catch(e => { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e })
+  }
+}
+
+/**
+ * The entries of gitWriteDeny the job's command sandbox is given. macOS: all of them, there or not (a rule on a name puts nothing
+ * on disk). Linux: only those that exist, never a placeholder. After makeGitDenyReal only `.gitmodules` can be missing in a repo
+ * job, and one the job then makes is a file of its work like any other: git runs nothing it names, and the worker's git never reads
+ * submodules. A job without a repo has no `.git` to protect; one it makes is its own, like a clone in a subfolder on any platform.
+ * Either way the worker trusts no `.git` after a job: untrustedGitDir and untrustedConfig (job-bundle.ts) come before its git uses it.
+ */
+export async function sandboxGitDeny(jobDir: string, platform: string = process.platform): Promise<string[]> {
+  const all = gitWriteDeny(jobDir)
+  if (platform !== 'linux') return all
+  const there = await Promise.all(all.map(f => lstat(f).then(() => true, () => false)))
+  return all.filter((_, i) => there[i])
+}
+
 /**
  * The worker's private places a job must not touch: everything in the seeyourai home but the
  * jobs folder (its tokens, its bots' declarations and channels), the default home too, the
@@ -393,7 +428,7 @@ const exact = (p: string) => `/${p.replace(/\/+$/, '')}`
  * allow rule names it (the job's folder and package), and in `dontAsk` mode everything else is refused. So Glob and Grep are
  * never allowed bare: a bare allow let Grep read a later job's checkout.
  */
-export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRoots?: string[]; /** Patterns (claudeSharedTmp's globs) closed like privateDirs. */ denyGlobs?: string[]; packageDir?: string; /** The temp folder of the job's commands (commandTmpRoot): the one other folder it reads and writes. */ commandTmp?: string; withTools?: boolean; allowHosts?: readonly string[]; /** A computer the owner marked trusted: the worker's any-host proxy on this loopback port carries the network (allowHosts is then not needed). */ openProxyPort?: number; /** The agent's skills are loaded as a plugin: the Skill tool may use them, and only them. */ skills?: boolean; /** `job run --web`: WebSearch is allowed (WEB_TOOLS). */ web?: boolean; trustedComputer?: boolean; /** The discovered browser, supplied only for a job with needs: browser. */ browser?: JobBrowser; platform?: string; /** The job's own Claude Code session folder (claudeProjectDir): readable, so its saved large outputs can be read back. Never writable here (Claude Code writes it itself, outside the Bash sandbox). */ ownReadDirs?: readonly string[] }): Record<string, unknown> {
+export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRoots?: string[]; /** Patterns (claudeSharedTmp's globs) closed like privateDirs. */ denyGlobs?: string[]; packageDir?: string; /** The temp folder of the job's commands (commandTmpRoot): the one other folder it reads and writes. */ commandTmp?: string; withTools?: boolean; allowHosts?: readonly string[]; /** A computer the owner marked trusted: the worker's any-host proxy on this loopback port carries the network (allowHosts is then not needed). */ openProxyPort?: number; /** The agent's skills are loaded as a plugin: the Skill tool may use them, and only them. */ skills?: boolean; /** `job run --web`: WebSearch is allowed (WEB_TOOLS). */ web?: boolean; trustedComputer?: boolean; /** The discovered browser, supplied only for a job with needs: browser. */ browser?: JobBrowser; platform?: string; /** The job's own Claude Code session folder (claudeProjectDir): readable, so its saved large outputs can be read back. Never writable here (Claude Code writes it itself, outside the Bash sandbox). */ ownReadDirs?: readonly string[]; /** What the command sandbox may not write of the checkout's git files (sandboxGitDeny). Default: all of gitWriteDeny. The file tools are always refused all of them. */ sandboxGitDeny?: readonly string[] }): Record<string, unknown> {
   const browser = o.trustedComputer === true ? o.browser : undefined
   const browserRead = browser ? [browser.readPath, ...(browser.mediaChrome ? [browser.mediaChrome] : [])] : []
   // Never one inside a private place still on the list (its deny would win anyway) or the root.
@@ -434,7 +469,7 @@ export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRo
       ...(Object.keys(network).length ? { network } : {}),
       filesystem: {
         allowWrite: [o.jobDir, ...(o.commandTmp ? [o.commandTmp] : [])],
-        denyWrite: [...(o.packageDir ? [o.packageDir] : []), ...ownDeny, ...globs],
+        denyWrite: [...(o.packageDir ? [o.packageDir] : []), ...(o.sandboxGitDeny ?? gitWriteDeny(o.jobDir)), jobEnvFile(jobTmpDir(o.jobDir)), ...globs],
         denyRead: [...new Set([...o.privateDirs, ...closed, ...globs])],
         ...(closed.length || browserRead.length || ownRead.length ? { allowRead: [...new Set([
           ...(closed.length ? [o.jobDir, ...(o.packageDir ? [o.packageDir] : []), ...(o.commandTmp ? [o.commandTmp] : [])] : []), ...ownRead, ...browserRead,

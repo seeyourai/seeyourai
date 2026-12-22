@@ -11,7 +11,7 @@
 import { lstat, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { keptWords, sandboxedGit, untrustedConfig, untrustedGitDir, type BundleGit, type KeptCheckout } from './job-bundle.ts'
+import { dropEmptyCommondir, keptWords, sandboxedGit, untrustedConfig, untrustedGitDir, type BundleGit, type KeptCheckout } from './job-bundle.ts'
 import { sandboxKind } from './job-sandbox.ts'
 
 /** How many folders down a repository may sit (the folder itself is 0). */
@@ -69,6 +69,7 @@ async function judgeRepo(repo: string, git: BundleGit, name: string): Promise<st
   if (!l.isDirectory()) return `${name} has a .git that is not a plain folder, so it was not looked at`
   const bad = await untrustedGitDir(gd)
   if (bad) return `${name} was not looked at (${bad})`
+  await dropEmptyCommondir(gd)
   const cfg = await untrustedConfig(git, repo)
   if (cfg) return `${name} was not looked at (${cfg})`
   const g = (args: string[]) => git(args, { cwd: repo, isolate: true })

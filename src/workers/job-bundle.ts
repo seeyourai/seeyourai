@@ -11,11 +11,12 @@
 //   primary : checkBundleRefs() / listBundleRefs() on arrival (nothing else about the bundle is trusted)
 //   starter : fetchJobBundle()  <bundle>  ->  refs/heads/job/<id>[-<branch>] in its own checkout; never main, never the current branch
 
-import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, rmdir, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { execCapture } from '../lib/core/proc.ts'
 import { runSandboxed, sandboxKind } from './job-sandbox.ts'
+import { OWN_COMMONDIR } from './job-command.ts'
 import { cleanText, JOB_ID_RE } from './job-store.ts'
 import { redactSecrets } from '../lib/core/redact-secrets.ts'
 import { parseNumstat, type DiffStat } from './diff-stat.ts'
@@ -138,9 +139,29 @@ const REDIRECTS = new Set(['commondir', 'gitdir', 'alternates', 'http-alternates
 const MAX_GIT_ENTRIES = 500_000
 
 /**
+ * Is this redirecting name one that points nowhere? Either empty (a file with no bytes or a folder with no entries: what a Linux
+ * sandbox can leave where it blocked a missing file), or the `.git/commondir` the worker itself made, which names this same `.git`
+ * (job-command.ts makeGitDenyReal). Judged by what it holds, not by who made it: any other byte, or a second hard link, refuses.
+ */
+async function pointsNowhere(path: string, here: string, st: { isFile(): boolean; isDirectory(): boolean; nlink: number; size: number }): Promise<boolean> {
+  if (st.isDirectory()) return (await readdir(path).catch(() => ['unreadable'])).length === 0
+  if (!st.isFile() || st.nlink > 1) return false
+  if (st.size === 0) return true
+  return here === 'commondir' && st.size === OWN_COMMONDIR.length && await readFile(path, 'utf8').catch(() => '') === OWN_COMMONDIR
+}
+
+/** Remove an empty `.git/commondir`: git stops at one it can read nothing from. Only after untrustedGitDir passed; anything not empty stays. */
+export async function dropEmptyCommondir(gitDir: string): Promise<void> {
+  const path = join(gitDir, 'commondir')
+  const st = await lstat(path).catch(() => null)
+  if (st?.isDirectory()) await rmdir(path).catch(() => {})
+  else if (st?.isFile() && st.size === 0) await rm(path, { force: true }).catch(() => {})
+}
+
+/**
  * Why a job's `.git` cannot be trusted to be only itself, or null. The job could write there, and git here runs OUTSIDE its sandbox,
  * so a link it planted (objects/pack or packed-refs to a folder the sandbox hid from it, commondir, alternates) would be followed
- * and could bring another repository's branches back as the job's own. Any symlink, any redirecting file, and any file with a second
+ * and could bring another repository's branches back as the job's own. Any symlink, any redirecting file (but one that points nowhere, pointsNowhere), and any file with a second
  * hard link refuses the job's commits. Run only once nothing of the job is running (its whole process group is gone by then); a vanished entry restarts the walk (3 attempts).
  */
 const GIT_WALK_ATTEMPTS = 3
@@ -169,7 +190,10 @@ export async function untrustedGitDir(gitDir: string, dep: { sleep?: (ms: number
         const st = await stat1(path).catch(() => null)
         if (!st) { lost = `${here} vanished while it was checked`; return VANISHED }
         if (st.isSymbolicLink()) return `${here} is a symbolic link`
-        if (REDIRECTS.has(name)) return `${here} points git elsewhere`
+        if (REDIRECTS.has(name.toLowerCase())) { // a Mac's disk reads COMMONDIR as commondir
+          if (await pointsNowhere(path, here, st)) continue
+          return `${here} points git elsewhere`
+        }
         if (st.isDirectory()) { const why = await walk(path, here); if (why) return why } else if (st.isFile() && st.nlink > 1) {
           if (!here.startsWith('objects/')) return `${here} is a hard link`
           linked.set(`${st.dev}:${st.ino}`, { nlink: st.nlink, found: 0, where: here })
@@ -251,6 +275,7 @@ export async function makeJobBundle(o: { jobDir: string; jobId: string; baseSha:
   if (!o.git && !sandboxKind()) return { kind: 'failed', why: 'refused, this computer has no sandbox to pack them in' }
   const why = await untrustedGitDir(gitDir)
   if (why) return { kind: 'failed', why: `refused, ${why}` }
+  await dropEmptyCommondir(gitDir)
   // Git runs in a sandbox that may write only the job's folder and this one fresh folder (the bundle is made there, then moved out).
   await mkdir(dirname(o.outFile), { recursive: true, mode: 0o700 })
   const outDir = await mkdtemp(join(dirname(o.outFile), '.pack-'))
@@ -300,7 +325,7 @@ export async function makeJobBundle(o: { jobDir: string; jobId: string; baseSha:
 /** Why a repo job's commits did not come back, in one plain sentence, or null when nothing was lost. */
 export function bundleLostWhy(made: MadeBundle, sent: { ok: true } | { ok: false; error: string } | null, secrets: string[] = [], kept?: KeptCheckout | null): string | null {
   const w = bundleLostRaw(made, sent)
-  return w ? redactSecrets(cleanText(`${w}. ${keptWords(kept)}`, 500), secrets) : null
+  return w ? redactSecrets(cleanText(`${w}. ${keptWords(kept)}${gitWarning(made, kept)}`, 500), secrets) : null
 }
 function bundleLostRaw(made: MadeBundle, sent: { ok: true } | { ok: false; error: string } | null): string | null {
   if (made.kind === 'failed') return `the worker could not pack the commits: ${made.why}`
@@ -316,12 +341,15 @@ export const keptWords = (k?: KeptCheckout | null): string => k
   ? `The checkout was kept on ${k.computer} at ${k.dir} for ${k.days} days.`
   : 'The checkout could not be kept, so the commits are lost.'
 
+/** Commits that were not packed may come from a `.git` that was refused: a person must not run git there either. */
+const gitWarning = (made: MadeBundle, kept?: KeptCheckout | null): string => made.kind === 'failed' && kept ? " Do not run git in it: its settings and hooks are the job's." : ''
+
 /** What the result text says about the commits of a job that had a repo (empty when it added none). */
 export function bundleNote(made: MadeBundle, sent: { ok: true } | { ok: false; error: string } | null, jobId: string, kept?: KeptCheckout | null): string {
   if (made.kind === 'none') return ''
   const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`
   if (made.kind === 'toobig') return `\n\n[The job made ${commitsWords(made.commits)}, but the bundle is ${mb(made.bytes)}, over the ${mb(BUNDLE_MAX_BYTES)} limit, so they were NOT sent. ${keptWords(kept)} Run it again with a smaller change.]`
-  if (made.kind === 'failed') return `\n\n[The job may have made commits, but they could not be packed (${made.why}). ${keptWords(kept)}]`
+  if (made.kind === 'failed') return `\n\n[The job may have made commits, but they could not be packed (${made.why}). ${keptWords(kept)}${gitWarning(made, kept)}]`
   if (sent && !sent.ok) return `\n\n[The job made ${commitsWords(made.commits)}, but the primary did not take them (${sent.error}). ${keptWords(kept)}]`
   return `\n\n[${commitsWords(made.commits)} came back with this job: ${fetchCommand(jobId)}]`
 }
