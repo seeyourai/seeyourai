@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSyn
 import { mkdir } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { autoAcceptStartupPrompts } from '../screen/index.ts'
+import { autoAcceptStartupPrompts, notSetUpScreen } from '../screen/index.ts'
 import { readClaudeVersion } from '../lib/claude/claude-version.ts'
 import { claudeCacheRoot, cwdSlugs, launchLogs } from '../lib/claude/mcp-logs.ts'
 import { execCapture, sleep } from '../lib/core/proc.ts'
@@ -102,6 +102,7 @@ async function tmuxProbe(o: { claude: string; harnessDir: string; seeyouraiHome:
     const started = await tmux('new-session', '-d', '-s', 'p', '-x', '120', '-y', '40', '-c', work, selfKilling(cmd, PROBE_SELF_KILL_S))
     if (started.code !== 0) return { kind: 'crashed', detail: started.stderr || 'tmux would not start' }
     let lines: string[] | null = null
+    let notSetUp = false
     let alive = true
     const end = performance.now() + PROBE_TIMEOUT_MS
     const answers = autoAcceptStartupPrompts(
@@ -123,10 +124,14 @@ async function tmuxProbe(o: { claude: string; harnessDir: string; seeyouraiHome:
       const logs = launchLogs({ cacheRoot, botDir: work, channels: [{ kind: 'server', name: PROBE_SERVER }], since })
       const mine = logs.find(l => l.server === PROBE_SERVER)?.lines ?? []
       if (mine.some(l => /Channel notifications (registered|skipped)/.test(l))) { lines = mine; break }
+      // A theme or sign-in screen is the owner's to answer: no point waiting out the time.
+      const screen = await tmux('capture-pane', '-p', '-t', 'p')
+      if (screen.code === 0 && notSetUpScreen(screen.stdout)) { notSetUp = true; break }
       if ((await tmux('has-session', '-t', 'p')).code !== 0) break // Claude Code ended by itself
     }
     alive = false
     await answers
+    if (notSetUp) return { kind: 'not-set-up' }
     return lines ? { kind: 'lines', lines } : (await tmux('has-session', '-t', 'p')).code !== 0 ? { kind: 'crashed', detail: 'Claude Code ended before it said anything about channels' } : { kind: 'timeout' }
   } finally {
     process.off('SIGINT', handlers.SIGINT)

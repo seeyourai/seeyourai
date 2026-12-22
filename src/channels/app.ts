@@ -3,4 +3,4 @@
 
 export { channelsCheckRoute } from './routes.ts'
 export { checkChannels, type ProbeDeps } from './probe.ts'
-export { checkText } from './check.ts'
+export { afterUpdateText, checkText } from './check.ts'

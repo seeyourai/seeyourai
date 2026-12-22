@@ -328,11 +328,14 @@ describe('seeyourai update, binary install', () => {
   })
 
   test('already on it: says so and downloads nothing; --force reinstalls', async () => {
-    expect(await run({ current: '2026.12.2' })).toBe(EXIT.ok)
+    const told: unknown[] = []
+    const recorded = (outcome: unknown) => { told.push(outcome) }
+    expect(await run({ current: '2026.12.2' }, { recorded })).toBe(EXIT.ok)
     expect(text()).toContain('already v2026.12.2')
     expect(assetDownloads()).toEqual([])
     expect(readUpdateState(home)?.outcome).toBe('up-to-date')
-    expect(await run({ current: '2026.12.2', force: true })).toBe(EXIT.ok)
+    expect(await run({ current: '2026.12.2', force: true }, { recorded })).toBe(EXIT.ok)
+    expect(told).toEqual(['up-to-date', 'updated'])
     expect(text()).toContain('Reinstalled: 2026.12.2.')
     expect(readFileSync(binary, 'utf8')).toBe(script('2026.12.2'))
   })
