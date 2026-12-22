@@ -15,7 +15,7 @@ import { lstat, readdir, readFile, realpath, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { localTailnet } from '../access/index.ts'
-import { normalizeJobHarness } from './job-command.ts'
+import { commandTmpRoot, normalizeJobHarness } from './job-command.ts'
 import type { JobService } from './job-files.ts'
 import { pruneKept, removeJobDir } from './workspace.ts'
 import { JOB_ID_RE } from './job-store.ts'
@@ -206,6 +206,13 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
         if (!JOB_ID_RE.test(id)) continue
         const r = await removeJobDir(o.home, id, botDirs, root)
         if (!r.removed && r.why !== 'not there') log(`left ${id} in place: ${r.why}`)
+      }
+      // The temp folders of their commands.
+      const tmps = commandTmpRoot(root)
+      for (const id of await readdir(tmps).catch(() => [] as string[])) {
+        if (!JOB_ID_RE.test(id)) continue
+        const r = await removeJobDir(o.home, id, botDirs, tmps)
+        if (!r.removed && r.why !== 'not there') log(`left the temp folder of ${id} in place: ${r.why}`)
       }
       // And the read-only agent packages beside them.
       const pk = join(root, '.package')

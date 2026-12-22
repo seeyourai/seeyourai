@@ -175,8 +175,8 @@ export function jobEnv(ambient: Record<string, string | undefined>, o: { claudeL
 
 /**
  * The job's own temp folder: inside its folder, so the sandbox (which writes only there) already lets it write, and nothing
- * new is opened. A repo's tests that use os.tmpdir() (or $TMP / $TEMP on other tools) then run in the job. On macOS Claude Code
- * overrides TMPDIR inside its Bash sandbox with /tmp/claude-<uid>; TMP and TEMP still reach the job there.
+ * new is opened. A repo's tests that use os.tmpdir() (or $TMP / $TEMP on other tools) then run in the job. Claude Code replaces
+ * TMPDIR for its sandboxed commands, so those get a folder of their own beside the job's (jobEnvFile, commandTmpRoot).
  * The worker makes it after the checkout (workspace.ts makeJobTmpDir), with a `.gitignore` of `*` so the job never commits it.
  */
 export const JOB_TMP_NAME = '.seeyourai-tmp'
@@ -184,15 +184,38 @@ export const jobTmpDir = (jobDir: string): string => join(jobDir, JOB_TMP_NAME)
 export const TMP_ENV = ['TMPDIR', 'TMP', 'TEMP'] as const
 
 /**
+ * The job's env file, in its temp folder: a shell script Claude Code runs before each Bash command, in the same shell
+ * (CLAUDE_ENV_FILE). It is what gives a job's commands their own TMPDIR. CLAUDE_CODE_TMPDIR alone does not: when that is a long
+ * path, as a job's folder is, Claude Code gives its sandboxed commands the short `/tmp/claude-<uid>` instead (its env-vars page
+ * says so, with no length), which every session and job of the user shares, so jobs overwrote each other's files.
+ * The job's commands can read it but not write it (jobSettings).
+ *
+ * The folder it names is NOT in the job's checkout (commandTmpRoot): Claude Code's sandbox refuses writes to
+ * `.git/hooks` anywhere under the working folder, so `git init` in a temp folder there fails, and with it many repos' tests.
+ */
+export const jobEnvFile = (tmpDir: string): string => join(tmpDir, 'job-env.sh')
+
+/** Where the temp folders of jobs' commands are: `.tmp/<job id>` in the jobs root (a name no job id can have), closed to other jobs with the rest of it. */
+export const commandTmpRoot = (jobsRoot: string): string => join(jobsRoot, '.tmp')
+
+/** What the env file says, for the folder the commands get. TMPPREFIX is where zsh puts its own temp files (here-documents); Claude Code points it at the shared folder too. */
+export function jobEnvScript(tmpDir: string): string {
+  const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
+  return [...TMP_ENV.map(k => `export ${k}=${q(tmpDir)}`), `export TMPPREFIX=${q(join(tmpDir, 'zsh'))}`].join('\n') + '\n'
+}
+
+/**
  * The environment with every temp variable pointing at the job's own temp folder (unchanged without one). Claude Code's own
  * temp folder moves there too (CLAUDE_CODE_TMPDIR): left alone it is the computer-wide `/tmp/claude-<uid>`, which holds every
  * other Claude Code session's scratch files and tool output and which a job may neither read nor write (claudeSharedTmp).
+ * CLAUDE_ENV_FILE names the script that sets TMPDIR for the commands themselves (jobEnvFile; workspace.ts makeJobTmpDir writes it).
  */
 export function withJobTmp(env: Record<string, string>, tmpDir?: string): Record<string, string> {
   if (!tmpDir) return env
   const out = { ...env }
   for (const k of TMP_ENV) out[k] = tmpDir
   out.CLAUDE_CODE_TMPDIR = tmpDir
+  out.CLAUDE_ENV_FILE = jobEnvFile(tmpDir)
   // The package managers' default caches (~/.bun/install/cache, ~/.npm/_cacache) are read-only in the sandbox, so an install there
   // fails with EPERM. Each job gets its own, in its temp folder: nothing is opened, jobs share no cache, and it goes with the job.
   out.BUN_INSTALL_CACHE_DIR = join(tmpDir, 'bun-install-cache')
@@ -217,9 +240,10 @@ export function tmuxSocketDirs(o: { uid: number; platform: string; tmuxTmpdir?: 
  * logs, file history), the scratchpads (`s`) and the staging folders; beside it, the sessions' sockets (`cc-socks`), their
  * snapshots of git and certificate settings (`claude-host-<uid>`) and the browser bridge's socket.
  *
- * Not the whole `/tmp/claude-<uid>`: Claude Code's sandbox gives every command that folder as its TMPDIR and writes its own
- * working-folder record there, whatever CLAUDE_CODE_TMPDIR says (probed with Claude Code 2.1.346: closed, every command
- * failed). A job's own Claude Code keeps its folders in the job's temp folder instead (withJobTmp), so none of these is its own.
+ * Not the whole `/tmp/claude-<uid>`: Claude Code's sandbox writes its own working-folder record there after every command when
+ * CLAUDE_CODE_TMPDIR is a long path, as a job's is (probed with Claude Code 2.1.346: closed, every command failed). A job's
+ * commands are not sent there (jobEnvFile), but one that names the folder itself can still write loose files in it.
+ * A job's own Claude Code keeps its folders in the job's temp folder instead (withJobTmp), so none of these is its own.
  * `dirs` are plain paths (every harness); `globs` are patterns for the places only a pattern can name, for Claude Code's sandbox.
  */
 export function claudeSharedTmp(o: { uid: number; platform: string; user?: string }): { dirs: string[]; globs: string[] } {
@@ -364,7 +388,7 @@ const exact = (p: string) => `/${p.replace(/\/+$/, '')}`
  * allow rule names it (the job's folder and package), and in `dontAsk` mode everything else is refused. So Glob and Grep are
  * never allowed bare: a bare allow let Grep read a later job's checkout.
  */
-export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRoots?: string[]; /** Patterns (claudeSharedTmp's globs) closed like privateDirs. */ denyGlobs?: string[]; packageDir?: string; withTools?: boolean; allowHosts?: readonly string[]; /** A computer the owner marked trusted: the worker's any-host proxy on this loopback port carries the network (allowHosts is then not needed). */ openProxyPort?: number; /** The agent's skills are loaded as a plugin: the Skill tool may use them, and only them. */ skills?: boolean; /** `job run --web`: WebSearch is allowed (WEB_TOOLS). */ web?: boolean; trustedComputer?: boolean; /** The discovered browser, supplied only for a job with needs: browser. */ browser?: JobBrowser; platform?: string; /** The job's own Claude Code session folder (claudeProjectDir): readable, so its saved large outputs can be read back. Never writable here (Claude Code writes it itself, outside the Bash sandbox). */ ownReadDirs?: readonly string[] }): Record<string, unknown> {
+export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRoots?: string[]; /** Patterns (claudeSharedTmp's globs) closed like privateDirs. */ denyGlobs?: string[]; packageDir?: string; /** The temp folder of the job's commands (commandTmpRoot): the one other folder it reads and writes. */ commandTmp?: string; withTools?: boolean; allowHosts?: readonly string[]; /** A computer the owner marked trusted: the worker's any-host proxy on this loopback port carries the network (allowHosts is then not needed). */ openProxyPort?: number; /** The agent's skills are loaded as a plugin: the Skill tool may use them, and only them. */ skills?: boolean; /** `job run --web`: WebSearch is allowed (WEB_TOOLS). */ web?: boolean; trustedComputer?: boolean; /** The discovered browser, supplied only for a job with needs: browser. */ browser?: JobBrowser; platform?: string; /** The job's own Claude Code session folder (claudeProjectDir): readable, so its saved large outputs can be read back. Never writable here (Claude Code writes it itself, outside the Bash sandbox). */ ownReadDirs?: readonly string[] }): Record<string, unknown> {
   const browser = o.trustedComputer === true ? o.browser : undefined
   const browserRead = browser ? [browser.readPath, ...(browser.mediaChrome ? [browser.mediaChrome] : [])] : []
   // Never one inside a private place still on the list (its deny would win anyway) or the root.
@@ -382,8 +406,9 @@ export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRo
   // The agent package: readable, never writable (permissions and sandbox both say so).
   if (o.packageDir) deny.push(`Edit(${abs(o.packageDir)})`, `Write(${abs(o.packageDir)})`)
   // The checkout's git settings, hooks and pointers elsewhere: never written by the job (git and the worker read them later).
-  const gitDeny = gitWriteDeny(o.jobDir)
-  for (const f of gitDeny) deny.push(`Edit(${exact(f)})`, `Write(${exact(f)})`, `Edit(${abs(f)})`, `Write(${abs(f)})`)
+  // Nor the script Claude Code runs before each of its commands (jobEnvFile).
+  const ownDeny = [...gitWriteDeny(o.jobDir), jobEnvFile(jobTmpDir(o.jobDir))]
+  for (const f of ownDeny) deny.push(`Edit(${exact(f)})`, `Write(${exact(f)})`, `Edit(${abs(f)})`, `Write(${abs(f)})`)
   const closed = (o.closedRoots ?? []).filter(r => r !== '/')
   // A pattern is used only when the job's own folder is not under its fixed part (the folder before the first wildcard).
   const globs = (o.denyGlobs ?? []).filter(g => { const fixed = g.slice(0, g.search(/[*?[]/)).replace(/\/[^/]*$/, ''); return g.startsWith('/') && fixed.length > 1 && !inside(o.jobDir, fixed) })
@@ -391,7 +416,7 @@ export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRo
   return {
     permissions: {
       defaultMode: 'dontAsk',
-      allow: ['Bash', `Read(${abs(o.jobDir)})`, ...(o.packageDir ? [`Read(${abs(o.packageDir)})`] : []), ...ownRead.map(x => `Read(${abs(x)})`), `Edit(${abs(o.jobDir)})`, `Write(${abs(o.jobDir)})`, ...(o.withTools ? [`mcp__${JOB_TOOLS_SERVER_NAME}`] : []), ...(o.skills ? [`Skill(${SKILLS_PLUGIN_NAME}:*)`] : []), ...(o.web ? WEB_TOOLS : [])],
+      allow: ['Bash', `Read(${abs(o.jobDir)})`, ...(o.packageDir ? [`Read(${abs(o.packageDir)})`] : []), ...ownRead.map(x => `Read(${abs(x)})`), `Edit(${abs(o.jobDir)})`, `Write(${abs(o.jobDir)})`, ...(o.commandTmp ? ['Read', 'Edit', 'Write'].map(t => `${t}(${abs(o.commandTmp!)})`) : []), ...(o.withTools ? [`mcp__${JOB_TOOLS_SERVER_NAME}`] : []), ...(o.skills ? [`Skill(${SKILLS_PLUGIN_NAME}:*)`] : []), ...(o.web ? WEB_TOOLS : [])],
       deny,
     },
     sandbox: {
@@ -403,11 +428,11 @@ export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRo
       // On a trusted computer: normal network, through the worker's own proxy (any public host, egress-proxy.ts anyHost).
       ...(Object.keys(network).length ? { network } : {}),
       filesystem: {
-        allowWrite: [o.jobDir],
-        denyWrite: [...(o.packageDir ? [o.packageDir] : []), ...gitDeny, ...globs],
+        allowWrite: [o.jobDir, ...(o.commandTmp ? [o.commandTmp] : [])],
+        denyWrite: [...(o.packageDir ? [o.packageDir] : []), ...ownDeny, ...globs],
         denyRead: [...new Set([...o.privateDirs, ...closed, ...globs])],
         ...(closed.length || browserRead.length || ownRead.length ? { allowRead: [...new Set([
-          ...(closed.length ? [o.jobDir, ...(o.packageDir ? [o.packageDir] : [])] : []), ...ownRead, ...browserRead,
+          ...(closed.length ? [o.jobDir, ...(o.packageDir ? [o.packageDir] : []), ...(o.commandTmp ? [o.commandTmp] : [])] : []), ...ownRead, ...browserRead,
         ])] } : {}),
       },
     },

@@ -4,7 +4,7 @@ import { mkdtempSync } from './tmp.ts'
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildJobCommand, inside, JOB_TMP_NAME, jobSettings, jobTmpDir, withJobTmp } from '../src/workers/job-command.ts'
+import { buildJobCommand, commandTmpRoot, inside, JOB_TMP_NAME, jobEnvFile, jobEnvScript, jobSettings, jobTmpDir, withJobTmp } from '../src/workers/job-command.ts'
 import { sdkJobEnv } from '../src/workers/job-sdk.ts'
 import { makeJobTmpDir } from '../src/workers/workspace.ts'
 
@@ -44,6 +44,66 @@ describe('job temp folder', () => {
     expect(st.sandbox.filesystem.allowWrite).toEqual([JOB])
   })
 
+  test('Claude Code is told to run the job\'s env file before each command, on every road to it', () => {
+    const tmp = jobTmpDir(JOB)
+    const file = `${tmp}/job-env.sh`
+    expect(jobEnvFile(tmp)).toBe(file)
+    const base = { bin: '/bin/claude', prompt: 'p', settingsFile: '/s', ambient: { ...ambient, CLAUDE_ENV_FILE: '/home/demo/own.sh' }, tmpDir: tmp }
+    const claude = buildJobCommand({ ...base, harness: 'claude' }).env
+    const ollama = buildJobCommand({ ...base, harness: 'ollama', model: 'demo', ollama: { url: 'http://127.0.0.1:11434', configDir: '/w/run/o' } }).env
+    for (const env of [claude, ollama, withJobTmp(sdkJobEnv(ambient), tmp)]) expect([env.CLAUDE_ENV_FILE, env.CLAUDE_CODE_TMPDIR]).toEqual([file, tmp])
+    // Without a temp folder there is no file to run, and the worker's own is never passed on.
+    expect(buildJobCommand({ ...base, harness: 'claude', tmpDir: undefined }).env.CLAUDE_ENV_FILE).toBeUndefined()
+  })
+
+  for (const shell of ['/bin/sh', '/bin/bash', '/bin/zsh']) test.if(existsSync(shell))(`${shell}: the env file wins over the shared folder, and two jobs do not meet`, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "job env's-")))
+    try {
+      const seen: string[] = []
+      for (const id of ['j-demo1', 'j-demo2']) {
+        const job = join(root, id)
+        mkdirSync(job)
+        const tmp = join(commandTmpRoot(root), id)
+        mkdirSync(tmp, { recursive: true })
+        const file = jobEnvFile(await makeJobTmpDir(job, tmp))
+        // What Claude Code's sandbox sets for a command, then the file's text and the command in one shell.
+        const shared = join(root, 'shared')
+        const r = Bun.spawnSync([shell, '-c', `${readFileSync(file, 'utf8')}\necho ${id} > "$TMPDIR/t.txt"; printf '%s\\n' "$TMPDIR" "$TMP" "$TEMP" "$TMPPREFIX"`], { env: { PATH: '/usr/bin:/bin', TMPDIR: shared, TMPPREFIX: `${shared}/zsh` } })
+        expect(r.stdout.toString().trim().split('\n')).toEqual([tmp, tmp, tmp, join(tmp, 'zsh')])
+        seen.push(join(tmp, 't.txt'))
+      }
+      expect(seen.map(f => readFileSync(f, 'utf8').trim())).toEqual(['j-demo1', 'j-demo2'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  for (const platform of ['darwin', 'linux']) test(`${platform}: the job cannot write its env file, and can read it`, () => {
+    const file = jobEnvFile(jobTmpDir(JOB))
+    const st = jobSettings({ jobDir: JOB, privateDirs: ['/w/bots'], closedRoots: ['/w/jobs'], platform }) as { permissions: { deny: string[] }; sandbox: { filesystem: { denyWrite: string[]; denyRead: string[]; allowRead: string[] } } }
+    expect(st.sandbox.filesystem.denyWrite).toContain(file)
+    expect(st.permissions.deny).toEqual(expect.arrayContaining([`Edit(/${file})`, `Write(/${file})`]))
+    expect(st.sandbox.filesystem.denyRead).toEqual(['/w/bots', '/w/jobs'])
+    expect(st.sandbox.filesystem.allowRead).toEqual([JOB])
+    expect(st.permissions.deny.some(r => r.startsWith('Read(') && r.includes(JOB))).toBe(false)
+  })
+
+  for (const platform of ['darwin', 'linux']) test(`${platform}: the commands' temp folder is opened, and no other job's is`, () => {
+    const root = commandTmpRoot('/w/jobs')
+    const own = `${root}/j-demo1`
+    type S = { permissions: { allow: string[]; deny: string[] }; sandbox: { filesystem: { allowWrite: string[]; denyRead: string[]; allowRead: string[] } } }
+    const o = { jobDir: JOB, privateDirs: ['/w/bots', `${root}/j-demo2`], closedRoots: ['/w/jobs'], platform }
+    const st = jobSettings({ ...o, commandTmp: own }) as S
+    expect(st.sandbox.filesystem.allowWrite).toEqual([JOB, own])
+    expect(st.sandbox.filesystem.allowRead).toEqual([JOB, own])
+    expect(st.permissions.allow).toEqual(expect.arrayContaining([`Read(/${own}/**)`, `Edit(/${own}/**)`, `Write(/${own}/**)`]))
+    // What is closed is the same as without it.
+    const without = jobSettings(o) as S
+    expect(st.sandbox.filesystem.denyRead).toEqual(without.sandbox.filesystem.denyRead)
+    expect(st.permissions.deny).toEqual(without.permissions.deny)
+    expect(st.sandbox.filesystem.denyRead).toEqual(['/w/bots', `${root}/j-demo2`, '/w/jobs'])
+  })
+
   test('the worker makes it fresh, git-ignored, and never follows a link the repo put there', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'job-tmpdir-')))
     try {
@@ -57,6 +117,7 @@ describe('job temp folder', () => {
       expect(lstatSync(dir).isDirectory()).toBe(true)
       expect(lstatSync(dir).isSymbolicLink()).toBe(false)
       expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toBe('*\n')
+      expect(readFileSync(jobEnvFile(dir), 'utf8')).toBe(jobEnvScript(dir))
       // The link's target is untouched.
       expect(readFileSync(join(outside, 'keep.txt'), 'utf8')).toBe('demo')
       expect(existsSync(join(outside, '.gitignore'))).toBe(false)

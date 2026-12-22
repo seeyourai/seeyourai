@@ -362,7 +362,9 @@ describe('the owner switch (/api/local-jobs)', () => {
       expect(seen).toContain('ARG:--permission-mode\nARG:dontAsk\n')
       const settings = JSON.parse(await readFile(join(t.scratch, 'settings.json'), 'utf8'))
       expect(settings.sandbox).toMatchObject({ enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false })
-      expect(settings.sandbox.filesystem.allowWrite).toHaveLength(1)
+      // The job's folder and its commands' temp folder.
+      expect(settings.sandbox.filesystem.allowWrite).toHaveLength(2)
+      expect(settings.sandbox.filesystem.allowWrite[1]).toMatch(/\/\.tmp\/j-[a-z0-9]+$/)
 
       expect(await run('qwen-other')).toMatchObject({ status: 'done' })
       const other = await readFile(seenFile, 'utf8')
@@ -401,6 +403,8 @@ describe('the owner switch (/api/local-jobs)', () => {
     const mine = join(t.home, 'local-jobs', 'run-0', 'j-aaaaaa')
     await mkdir(mine, { recursive: true })
     await writeFile(join(mine, 'x.txt'), 'x')
+    const tmps = join(t.home, 'local-jobs', 'run-0', '.tmp')
+    await mkdir(join(tmps, 'j-aaaaaa', 'deep'), { recursive: true })
     await mkdir(join(t.home, 'local-jobs', 'pids'), { recursive: true })
     await writeFile(join(t.home, 'local-jobs', 'pids', 'j-aaaaaa.pid'), '4242\n')
     await writeFile(join(t.home, 'local-jobs', 'pids', 'j-bbbbbb.pid'), '4343\n')
@@ -412,7 +416,8 @@ describe('the owner switch (/api/local-jobs)', () => {
     })
     await runner.sweepLeftovers()
     expect(killed).toEqual([4242])
-    expect(await readdir(join(t.home, 'local-jobs', 'run-0'))).toEqual([])
+    expect(await readdir(tmps)).toEqual([])
+    expect(await readdir(join(t.home, 'local-jobs', 'run-0'))).toEqual(['.tmp'])
     expect(await readdir(join(t.home, 'local-jobs', 'pids'))).toEqual([])
   })
 
