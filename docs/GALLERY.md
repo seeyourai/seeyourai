@@ -193,7 +193,7 @@ Tokens per day and per agent, with what they would cost on the API.
 
 ## Usage: Agents and limits
 
-The second tab of the Usage page (Settings, then Usage; the old `/capacity` address opens it). How many agents and sub-agents ran, on which models and how deep, who spawned whom, and their
+The second tab of the Usage page (**Usage** in the menu; the old `/capacity` address opens it). How many agents and sub-agents ran, on which models and how deep, who spawned whom, and their
 tokens, beside the plan meter: now, in the last hour, today or over 7 days. Made by
 `bun run media capacity`, from made-up data.
 

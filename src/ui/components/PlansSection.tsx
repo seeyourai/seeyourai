@@ -1,4 +1,4 @@
-// One card per Claude account: the 7-day meter now, burn rate, where it lands at the reset, what 1% is
+// One card per Claude account a computer is signed in to now: the 7-day meter now, burn rate, where it lands at the reset, what 1% is
 // worth in dollars, and a week of the meter. The history comes from the tick's samples
 // (plan/meter.ts). Everything derived is an estimate and says what it rests on.
 
@@ -114,7 +114,7 @@ function PlanCard({ a, showHourly }: { a: PlanMeterAccount; showHourly: boolean 
     <Card><CardContent data-testid="plan-card">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-2">
         <span className="text-xs font-medium">{a.account}</span>
-        <span className="text-xs text-dim">{a.computers.length ? a.computers.join(', ') : 'no computer signed in now'}</span>
+        <span className="text-xs text-dim">{a.computers.join(', ')}</span>
       </div>
       <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
         <dt className="text-dim">7-day meter</dt>
@@ -164,11 +164,17 @@ export function PlansNote() {
   return <p className="m-0 text-xs text-dim">Dollars and the meter do not map one to one. These numbers are estimates from this computer&rsquo;s own samples and usage.</p>
 }
 
+/** The accounts a computer is signed in to now. One that was only used earlier keeps its place in the history
+ *  (`seeyourai limits --history`) and in the money totals, but has no plan left to watch. */
+const signedIn = (accounts: readonly PlanMeterAccount[]) => accounts.filter(a => a.computers.length > 0)
+
 export function PlansSection({ accounts, showHourly = true, showNote = true }: { accounts: readonly PlanMeterAccount[]; /** The work-per-hour bars under each chart. */ showHourly?: boolean; showNote?: boolean }) {
   if (accounts.length === 0) return <p className="m-0 text-xs text-dim">Nothing measured yet. This fills in within a few minutes once Claude is signed in.</p>
+  const now = signedIn(accounts)
+  if (now.length === 0) return <p className="m-0 text-xs text-dim">No computer is signed in to a Claude plan right now.</p>
   return (
     <>
-      <div className="grid cols2">{accounts.map(a => <PlanCard key={a.account} a={a} showHourly={showHourly} />)}</div>
+      <div className="grid cols2">{now.map(a => <PlanCard key={a.account} a={a} showHourly={showHourly} />)}</div>
       {showNote && <div className="mt-2"><PlansNote /></div>}
     </>
   )
@@ -176,7 +182,7 @@ export function PlansSection({ accounts, showHourly = true, showNote = true }: {
 
 /** Each account's work-per-hour bars, one block per account that has any; nothing when none does. Behind the Usage page's Details. */
 export function PlansHourly({ accounts }: { accounts: readonly PlanMeterAccount[] }) {
-  const shown = accounts.filter(a => a.spark.length >= 2 && (a.hourly || (a.hourlyMissing ?? []).length > 0))
+  const shown = signedIn(accounts).filter(a => a.spark.length >= 2 && (a.hourly || (a.hourlyMissing ?? []).length > 0))
   if (shown.length === 0) return null
   return (
     <div className="grid cols2">

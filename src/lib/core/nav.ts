@@ -1,4 +1,4 @@
-// The dashboard's navigation: the places to go (Home, Unread, Activity, Reports, Brain, Schedules, then Boards and Computers),
+// The dashboard's navigation: the places to go (Home, Unread, Activity, Reports, Brain, Schedules, then Usage, Boards and Computers),
 // every page and the place it sits under, and a "Settings" section listing the rest, folded until opened.
 // The sidebar (desktop), the menu in the phone's top header and the router all read these tables, so a
 // page is added in one place.
@@ -55,13 +55,13 @@ export function pageAt(path: string): (typeof PAGES)[number] | undefined {
 }
 
 /** The rest of the pages, in order (a finite set): each with one plain line on what it is for. `place`: shown with
- *  the places, always in sight (Boards and Computers are work you look at, not settings); the others are the
+ *  the places, always in sight (Usage, Boards and Computers are what you look at, not settings); the others are the
  *  folded Settings section. Every one stays one tap away: a fold hides nothing for good. */
 export const OTHER_ITEMS: readonly { page: PageId; icon: NavIcon; blurb: string; place?: true }[] = [
+  { page: 'usage', icon: 'usage', blurb: 'What your agents cost, the workers they run, and your plan limits', place: true },
   { page: 'boards', icon: 'boards', blurb: 'The overview of the work: every board and its cards', place: true },
   { page: 'machines', icon: 'machines', blurb: 'Every computer and worker: what runs there, and how it is doing', place: true },
   { page: 'notifications', icon: 'notifications', blurb: 'Message alerts on this device, and which agents notify you' },
-  { page: 'usage', icon: 'usage', blurb: 'What your agents cost, the workers they run, and your plan limits' },
   { page: 'access', icon: 'access', blurb: 'Who can open this dashboard, and the devices you let in' },
   { page: 'about-you', icon: 'about-you', blurb: 'What your agents should know about you' },
   { page: 'agent-settings', icon: 'agent-settings', blurb: 'Defaults for every agent, their messages, mail and brain folder' },
@@ -83,7 +83,7 @@ export interface MenuItem {
   current: false | 'page' | 'location'
   /** A count to show on the row (0 = none). */
   badge: number
-  /** `places`: Home, Unread, Activity, Reports, Brain, Schedules, Boards, Computers. `other`: the rows folded under "Settings". */
+  /** `places`: Home, Unread, Activity, Reports, Brain, Schedules, Usage, Boards, Computers. `other`: the rows folded under "Settings". */
   group: 'places' | 'other'
 }
 
@@ -91,7 +91,7 @@ export interface MenuItem {
 export const OTHER_LABEL = 'Settings'
 
 /**
- * What the menu lists, in order, for the page being shown: Home, Unread, Activity, Reports, Brain, Schedules, Boards and
+ * What the menu lists, in order, for the page being shown: Home, Unread, Activity, Reports, Brain, Schedules, Usage, Boards and
  * Computers (`places`), then every page of the Settings section (`other`, drawn folded under its label). `badges` are counts by item id; a count given here shows on its row
  * and, summed (menuBadge), on the menu button, so nothing a row carries is hidden behind the closed menu.
  * Takes the route's `kind` and `tab` as App.tsx's parseRoute gives them.
