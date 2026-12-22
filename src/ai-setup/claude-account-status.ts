@@ -3,7 +3,7 @@
 import { planLeft, type PlanLimits } from '../plan/index.ts'
 import type { ProviderLimitWindow } from '../plan/view.ts'
 import { scrubUsageEnv } from '../harness/index.ts'
-import { claudeAccountMeter } from './claude-account-meter.ts'
+import { claudeAccountMeter, keepAccountMeter } from './claude-account-meter.ts'
 import { type ClaudeAccount, ClaudeAccountError, claudeAccounts, claudeEnvFor, primaryAccount, setPrimaryAccount } from './claude-accounts.ts'
 import { ClaudeLogin } from './claude-login.ts'
 import type { ClaudeAccountView, ToolSetup } from './types.ts'
@@ -64,6 +64,7 @@ async function readAdded(o: AccountStatusOpts, a: ClaudeAccount): Promise<Detail
   const status = await loginOf(o, a).status(true).catch(() => null)
   if (status?.loggedIn === false) return { signedIn: null, usage: null }
   const meter = await claudeAccountMeter({ bin, configDir: a.dir!, env: claudeEnvFor(a, o.env) })
+  keepAccountMeter(o.home, a.id, meter, o.now())
   if (status?.loggedIn !== true && !meter.usage) return { signedIn: 'unknown', usage: null }
   return { signedIn: { account: status?.account ?? null, plan: status?.plan ?? meter.plan, org: status?.org ?? null }, usage: meter.usage }
 }

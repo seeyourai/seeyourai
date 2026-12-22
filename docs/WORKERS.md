@@ -732,6 +732,9 @@ by itself.
   signed in, with which plan and how much is left. When Claude Code does not say, the card says it is not known.
 - **Whose plan counts.** Choosing a computer for a job and the overnight queue's weekly stop read the chosen account. A clone
   is told, and paused by, its own account's plan; an always-on agent the first one's. The Usage page's meter is the first one's.
+- **A word before it is full.** When a reading shows an account's 5-hour or 7-day window at 80%, and again at 95%, the agents
+  on this computer that use the account get one mail, once per window until it resets. It uses only readings already taken,
+  so an added account that nothing has read in the last 15 minutes sends nothing.
 - **A job's record** names its account. A job's sandbox closes every account's folder, its own included, except for its own session.
 - **Remove** takes an account off the list. Its files stay, and it is not signed out. While an open clone or a running job
   uses the account it is refused, and the refusal says which: a clone's conversation is kept with its account.

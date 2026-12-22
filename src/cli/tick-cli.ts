@@ -35,9 +35,11 @@ async function cmdTick(): Promise<void> {
     await tickAll(SEEYOURAI_HOME, SELF_HARNESS, log, ctx => autosyncIfDue(syncContext(ctx), log), {
       // The plan meter's history, for burn rate and cost as a share of the plan.
       planMeter: async () => {
-        const { recordPlanMeter } = await import('../plan/app.ts')
+        const { recordPlanMeter, sendUsageNotices } = await import('../plan/app.ts')
         const { shortHostName } = await import('../lib/system/system-info.ts')
-        return recordPlanMeter({ home: SEEYOURAI_HOME, computer: shortHostName })
+        await recordPlanMeter({ home: SEEYOURAI_HOME, computer: shortHostName })
+        // Mails the agents of an account that is filling up, from the readings saved by now.
+        await sendUsageNotices({ home: SEEYOURAI_HOME, log: line => void log(line) })
       },
       // The idle check starts no work on a plan that is nearly used up, as the work queue does not.
       planUsed: async () => {
