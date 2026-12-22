@@ -5,7 +5,7 @@ import { expect, test, describe } from 'bun:test'
 import { needs } from './helpers/capabilities.ts'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { tickOne } from '../src/commands/tick.ts'
 import { advanceRuns, queueRun } from '../src/schedules/channel.ts'
 import { performCheck, runWhenWorker, shellRunner, type CheckClock, type CommandRunner } from '../src/schedules/check-run.ts'
@@ -13,7 +13,7 @@ import { parseRunMarker } from '../src/schedules/history.ts'
 import { scheduleHistory, type FileRun } from '../src/schedules/history.ts'
 import {
   INLINE_MAX_BYTES, INLINE_MAX_LINES, PAYLOAD_CAP_BYTES, PAYLOAD_KEEP_MS, PURGE_EVERY_MS, checkEnv, checkWords, firedPayload, payloadPath,
-  purgePayloads, readChecks, writeChecks, writeJob,
+  purgePayloads, readChecks, writeChecks, writeJob, jobPath,
 } from '../src/schedules/check.ts'
 import { approvedChecksPath, checkCommandHash, isCheckApproved, recordCheckDecision } from '../src/schedules/check-approval.ts'
 import { parseRanFrontmatter, parseRunsFrontmatter, parseWhen, whenTimeoutSec } from '../src/schedules/file.ts'
@@ -293,6 +293,41 @@ describe('old output is removed once a day', () => {
     expect(existsSync(fresh)).toBe(true)
     expect(existsSync(again)).toBe(false)
   })
+
+  test('left-over request files older than 7 days go, and nothing else in their folder', () => {
+    const home = mkdtempSync(join(tmpdir(), 'syai-when-'))
+    const now = Date.UTC(2026, 0, 20)
+    const old = new Date(now - PAYLOAD_KEEP_MS - 1000)
+    const folder = dirname(jobPath(home, 'helperbot', 'x'))
+    mkdirSync(folder, { recursive: true })
+    const put = (name: string, at: Date) => {
+      writeFileSync(join(folder, name), '{}')
+      utimesSync(join(folder, name), at, at)
+    }
+    const kept = ['pr-watch.lock', 'abc-0123abcd.lock', 'notes.json', 'abc-0123abcd.json.bak', '.abc-0123abcd.json', 'abc-0123abc.json']
+    for (const name of kept) put(name, old)
+    put('k7ab-0123abcd.json', old)
+    put('k7ac-0123abcd.json', new Date(now - 1000))
+    put('k7ad-0123abcd.json', old)
+    writeChecks(home, 'helperbot', [{ id: 'k7ad-0123abcd', schedule: 'pr-watch', due: 0, startedAt: 0, state: 'running' }])
+
+    const dir = join(home, 'data', 'helperbot', 'runs')
+    expect(purgePayloads(dir, now, { home, agent: 'helperbot' })).toEqual(['k7ab-0123abcd.json'])
+    expect(readdirSync(folder).sort()).toEqual([...kept, 'k7ac-0123abcd.json', 'k7ad-0123abcd.json'].sort())
+  })
+
+  test('running a check is what removes them', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'syai-when-'))
+    const left = jobPath(home, 'helperbot', 'k7ab-0123abcd')
+    mkdirSync(dirname(left), { recursive: true })
+    writeFileSync(left, '{}')
+    utimesSync(left, new Date(0), new Date(0))
+    await performCheck({
+      home, agent: 'helperbot', cwd: home, schedule: 'pr-watch', command: 'exit 1', runId: 'k7ac-0123abcd', due: 0, timeoutMs: 1000,
+      body: '', stamp: '', runner: { start: async () => ({ code: 1 }) }, clock: frozen(Date.now()), parentEnv: {},
+    })
+    expect(existsSync(left)).toBe(false)
+  })
 })
 
 describe('the tick does not wait, and does not start a second check', () => {
@@ -350,6 +385,21 @@ describe('the tick does not wait, and does not start a second check', () => {
     const { ctx, deps } = bot()
     await tickOne(ctx, deps, now, { now: () => now.getTime(), startCheck: () => { throw new Error('no worker') } })
     expect(readChecks(ctx.seeyouraiHome, 'helperbot')[0]).toMatchObject({ state: 'error', error: 'cannot start: no worker' })
+  })
+
+  test('a check that cannot be started leaves no request file', async () => {
+    const { ctx, deps } = bot()
+    let file = ''
+    await tickOne(ctx, deps, now, {
+      now: () => now.getTime(),
+      startCheck: job => {
+        file = jobPath(ctx.seeyouraiHome, 'helperbot', job.runId)
+        expect(existsSync(file)).toBe(true)
+        throw new Error('no worker')
+      },
+    })
+    expect(file).not.toBe('')
+    expect(existsSync(file)).toBe(false)
   })
 })
 

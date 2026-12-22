@@ -16,6 +16,8 @@
 //                  offset, the text (an empty text: at once). A test waits on what the watchdog
 //                  logs about the launch, never on a timer.
 //   fake-env.json  written at start (with $FAKE_CLAUDE_CACHE): its environment
+//   fake-input     takes a paste: its box shows it as Claude Code shows a long one, and Enter
+//                  empties the box and appends the text to fake-input.log
 //   fake-mcp-log   finishes each server's MCP handshake and appends what the server writes
 //                  to fake-mcp-<name>.log: a channel's notifications show there
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -71,9 +73,30 @@ const screens: Record<string, string> = {
   bypass: `${rule}\r\n WARNING: Claude Code running in Bypass Permissions mode\r\n\r\n In Bypass Permissions mode, Claude Code will not ask for your approval before\r\n running potentially dangerous commands.\r\n\r\n ❯ 1. No, exit\r\n   2. Yes, I accept\r\n\r\n Enter to confirm · Esc to cancel`,
   login: ' Select login method:\r\n\r\n ❯ 1. Claude account with subscription\r\n   2. Anthropic Console account',
 }
-const draw = () => mode !== 'quiet' && process.stdout.write(`\x1b[2J\x1b[H${screens[mode] ?? `⏺ Hello.\r\n\r\n${rule}\r\n❯ \x1b[7m \x1b[0m\r\n${rule}\r\n  ? for shortcuts`}`)
+let pasted = ''
+const box = () => pasted && `[Pasted text #1 +${pasted.split('\n').length - 1} lines]`
+const draw = () => mode !== 'quiet' && process.stdout.write(`\x1b[2J\x1b[H${screens[mode] ?? `⏺ Hello.\r\n\r\n${rule}\r\n❯ ${box()}\x1b[7m \x1b[0m\r\n${rule}\r\n  ? for shortcuts`}`)
 if (process.stdin.isTTY) process.stdin.setRawMode(true)
 process.stdin.resume()
+if (existsSync('fake-input')) {
+  process.stdout.write('\x1b[?2004h') // without this tmux pastes with no marks around the text
+  let typed = ''
+  process.stdin.setEncoding('utf8').on('data', chunk => {
+    typed += chunk
+    for (;;) {
+      const paste = /^\x1b\[200~([\s\S]*?)\x1b\[201~/.exec(typed)
+      // Not all here yet: the start of a paste, or a paste without its end.
+      if (!typed || (!paste && ('\x1b[200~'.startsWith(typed) || typed.startsWith('\x1b[200~')))) break
+      if (paste) pasted += paste[1]!.replace(/\r/g, '\n')
+      else if (typed[0] === '\r' && pasted) {
+        appendFileSync('fake-input.log', pasted + '\n')
+        pasted = ''
+      }
+      typed = typed.slice(paste?.[0].length ?? 1)
+      draw()
+    }
+  })
+}
 draw()
 setInterval(draw, 2000)
 

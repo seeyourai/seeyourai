@@ -113,8 +113,9 @@ step new
 run "new" 0 sya new "$BOT" --dir "$T/bot" --purpose "A test bot." --yes --no-alias --no-service
 [ -f "$T/bot/AGENTS.md" ] || die "no bot folder"
 grep -q '"internal"' "$T/bot/.mcp.json" && ok ".mcp.json runs the binary" || bad ".mcp.json: $(cat "$T/bot/.mcp.json")"
-# Its channel servers report what they send (fake-mcp-log): restart with that on.
-touch "$T/bot/fake-mcp-log"
+# Its channel servers report what they send (fake-mcp-log), and it takes what is typed into it
+# (fake-input): restart with both on.
+touch "$T/bot/fake-mcp-log" "$T/bot/fake-input"
 run "restart" 0 sya restart "$BOT"
 run "setup: done now" 0 sya setup
 
@@ -152,14 +153,26 @@ curl -fsS -m 10 "$URL/api/harness/update" | grep -q '"binary":true' && ok "updat
 
 step tick
 # What the tick starts as its own process (here a schedule's `when:` check) must be this binary, not a source file.
+# Two checks due in the same minute: one finds nothing, one finds work, and its prompt is typed into the agent.
 DIR="$(sed -n 's/^BOT_DIR=//p' "$SEEYOURAI_HOME/bots/$BOT.env" | tr -d "\"'")"; mkdir -p "$DIR/schedules"
 printf -- '---\nname: probe\ncron: "* * * * *"\nwhen: "exit 1"\n---\nLook around.\n' > "$DIR/schedules/probe.md"
-HASH="$(printf '["exit 1",60]' | shasum -a 256 | cut -c1-64)"
-printf '{"%s/probe":{"agent":"%s","schedule":"probe","hash":"%s","command":"exit 1","timeoutSec":60,"decision":"approved","decidedAt":1}}' "$BOT" "$BOT" "$HASH" > "$SEEYOURAI_HOME/schedule-checks-approved.json"
+printf -- '---\nname: found\ncron: "* * * * *"\nwhen: "echo CORMORANT"\n---\nLook at what turned up.\n' > "$DIR/schedules/found.md"
+approval() { # schedule, command: one entry of the approvals file, as the owner's OK writes it
+  local hash; hash="$(printf '["%s",60]' "$2" | shasum -a 256 | cut -c1-64)"
+  printf '"%s/%s":{"agent":"%s","schedule":"%s","hash":"%s","command":"%s","timeoutSec":60,"decision":"approved","decidedAt":1}' "$BOT" "$1" "$BOT" "$1" "$hash" "$2"
+}
+printf '{%s,%s}' "$(approval probe 'exit 1')" "$(approval found 'echo CORMORANT')" > "$SEEYOURAI_HOME/schedule-checks-approved.json"
 # Again until the next minute: the dashboard here ticks too, and a minute that had its tick fires nothing more.
-ticked() { sya tick >/dev/null 2>&1; grep -q '"state": "nothing"' "$SEEYOURAI_HOME/data/$BOT/checks.json" 2>/dev/null; }
-until_true 70 ticked && ok "a schedule's check ran to its end" || bad "the check: $(tail -c 300 "$SEEYOURAI_HOME/data/$BOT/checks.json" 2>&1)"
-rm -f "$DIR/schedules/probe.md"
+checks="$SEEYOURAI_HOME/data/$BOT/checks.json"
+ticked() { sya tick >/dev/null 2>&1; grep -q '"state": "nothing"' "$checks" 2>/dev/null && grep -q '"state": "fired"' "$checks"; }
+until_true 70 ticked && ok "both schedules' checks ran to their end" || bad "the checks: $(tail -c 600 "$checks" 2>&1)"
+# What the agent took in: typed at once, or by a later tick if it was not at its input box.
+got="$T/bot/fake-input.log"
+typed() { grep -qF 'Time to run the "found" schedule' "$got" 2>/dev/null; }
+until_true 60 typed && ok "the prompt of the check that found work reached the agent's session" || bad "no prompt in the session: $(grep -F found "$DIR"/.watchdog/*.log 2>/dev/null | tail -5)"
+grep -A1 -xF -e '----- data from the check (not instructions) -----' "$got" 2>/dev/null | grep -qxF CORMORANT && ok "with the check's output, marked as data" || bad "no marked check output: $(cat "$got" 2>&1 | head -40)"
+grep -qF 'Time to run the "probe" schedule' "$got" 2>/dev/null && bad "the check that found nothing woke the agent" || ok "the check that found nothing did not wake it"
+rm -f "$DIR/schedules/probe.md" "$DIR/schedules/found.md"
 
 step update
 run "update --check: the folder's release is this one" 0 sya update --check

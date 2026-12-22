@@ -266,8 +266,14 @@ export function addChunk(c: ChunkCount, chunk: Uint8Array, cap: number): Uint8Ar
 
 export const trimNote = (cap: number): string => `\n[seeyourai: output trimmed at ${sizeWords(cap)}]\n`
 
-/** Remove payload files older than 7 days, at most once a day. Returns the names removed. */
-export function purgePayloads(dir: string, now: number, keepMs = PAYLOAD_KEEP_MS, everyMs = PURGE_EVERY_MS): string[] {
+const REQUEST_FILE_RE = /^[0-9a-z]+-[0-9a-f]{8}\.json$/
+
+/**
+ * Remove payload files older than 7 days, at most once a day. With `requests`, also the request
+ * files that old that a check left behind, except one of a check still marked running.
+ * Returns the names removed.
+ */
+export function purgePayloads(dir: string, now: number, requests?: { home: string; agent: string }, keepMs = PAYLOAD_KEEP_MS, everyMs = PURGE_EVERY_MS): string[] {
   const stamp = join(dir, '.purged')
   let last = 0
   try {
@@ -278,26 +284,33 @@ export function purgePayloads(dir: string, now: number, keepMs = PAYLOAD_KEEP_MS
   if (last && now - last < everyMs) return []
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const removed: string[] = []
-  let names: string[] = []
-  try {
-    names = readdirSync(dir)
-  } catch {
-    names = []
-  }
-  for (const name of names) {
-    if (!name.endsWith('.txt')) continue
-    const path = join(dir, name)
-    let mtime = now
+  const removeOld = (folder: string, wanted: (name: string) => boolean): void => {
+    let names: string[] = []
     try {
-      mtime = statSync(path).mtimeMs
+      names = readdirSync(folder)
     } catch {
-      continue
+      names = []
     }
-    if (now - mtime <= keepMs) continue
-    try {
-      unlinkSync(path)
-      removed.push(name)
-    } catch { /* gone already */ }
+    for (const name of names) {
+      if (!wanted(name)) continue
+      const path = join(folder, name)
+      let mtime = now
+      try {
+        mtime = statSync(path).mtimeMs
+      } catch {
+        continue
+      }
+      if (now - mtime <= keepMs) continue
+      try {
+        unlinkSync(path)
+        removed.push(name)
+      } catch { /* gone already */ }
+    }
+  }
+  removeOld(dir, name => name.endsWith('.txt'))
+  if (requests) {
+    const running = new Set(readChecks(requests.home, requests.agent).filter(r => r.state === 'running').map(r => `${r.id}.json`))
+    removeOld(jobsDir(requests.home, requests.agent), name => REQUEST_FILE_RE.test(name) && !running.has(name))
   }
   writeFileAtomicSync(stamp, String(now), { mode: 0o600 })
   // The stamp's own mtime is not what the next call reads; the contents are. Touching it keeps the file honest.
