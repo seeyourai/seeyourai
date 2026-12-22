@@ -205,11 +205,15 @@ export type RunOutcome = { stopped: 'revoked' | 'signal' | 'done' } | { error: s
 export interface JobLink {
   /** `cancel`: told to stop; `revoked`: the worker is no longer accepted; `gone`: the job is not there (or not this runner's) any more. */
   report(batch: { seq: number; events: JobEvent[] }): Promise<{ cancel: boolean } | 'revoked' | 'gone'>
-  finish(body: { status: string; result: string; billing?: 'plan' | 'api-key'; reason?: string; commitsLost?: string; diffStat?: DiffStat; filesLeft?: OutputLeftOut[]; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
+  finish(body: { status: string; result: string; resultCut?: true; billing?: 'plan' | 'api-key'; reason?: string; commitsLost?: string; diffStat?: DiffStat; filesLeft?: OutputLeftOut[]; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
   /** The job's agent package, fetched with the job's key; null when the primary has none for it. Only asked when the job names one. */
   fetchPackage?(): Promise<Buffer | null>
   /** A repo job's commits (a git bundle file, workers/job-bundle.ts) sent before the end; the primary checks them and keeps them with the job. */
   sendBundle?(b: { file: string; commits: number }): Promise<{ ok: true } | { ok: false; error: string; /** Not refused: the primary could not take them now. */ retry?: true }>
+  /** The commits a running job has so far, sent before a call that needs them (workers/job-helper.ts): `base` is the commit it was given. */
+  sendPack?(b: { file: string; commits: number; base: string }): Promise<{ ok: true } | { ok: false; error: string; status?: number }>
+  /** A helper's commits to review, fetched with its own key; null when there are none. Only asked when the job has `start`. */
+  fetchStart?(): Promise<Buffer | null>
   /** One file the job brings back (workers/job-outputs.ts), sent before the end; the primary checks it again and keeps it with the job. */
   sendFile?(f: { name: string; data: Buffer }): Promise<{ ok: true } | { ok: false; error: string }>
   /** One call of the job's tool server (workers/job-tools.ts), sent to the primary with the job's key. */
@@ -251,6 +255,8 @@ export interface WorkerJobPayload {
   steerable?: boolean
   /** The primary keeps files the job brings back (workers/job-outputs.ts): make the folder, tell the job, send them at the end. Absent (an older primary) = none. */
   files?: true
+  /** A helper (workers/job-helper.ts): put the checkout at `commit`, from the bundle of job `parent`, before it starts. */
+  start?: { parent: string; commit: string }
   /** The primary takes this job's end late, after a lost connection (workers/late-delivery.ts). Absent (an older primary) = an end that cannot be sent is lost, as before. */
   late?: true
 }

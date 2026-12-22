@@ -9,6 +9,10 @@
 //                             or declines it, and nothing is written until it accepts
 //   note(text) / link(url)    on the card
 //   done(summary, blocked?)   ends the job with an outcome
+//   helper(task)              starts a reviewer for the job's own commits and waits for its words (workers/job-helper.ts);
+//                             only a repo job on a computer the owner trusts
+//   land(title, text)         lands the job's reviewed commits through the agent's landing file on the primary
+//                             (workers/job-landing.ts); off until the owner turns it on for the agent and the repo
 //   mail(to, subject, body)   an INSTANCE only (a clone): mail to another agent, sent by the primary from
 //                             `<agent>+i-<id>` and marked as from a clone (cloneMail below); a one-shot job is refused
 //
@@ -41,6 +45,11 @@ export const TOOL_LIMITS = {
   noteBytes: 2000,
   proposeBytes: 32 * 1024,
   summaryBytes: 16 * 1024,
+  /** What a job tells its reviewer. */
+  helperBytes: 8 * 1024,
+  /** The title and the text of a change that lands. */
+  landTitleChars: 200,
+  landTextBytes: 16 * 1024,
   nameChars: 60,
   /** One call of the answer wait on the primary, seconds. */
   waitS: 25,
@@ -57,9 +66,16 @@ export type ToolCall =
   | { tool: 'link'; url: string; label?: string }
   | { tool: 'mail'; to: string; subject: string; body: string }
   | { tool: 'rename'; title: string }
+  | { tool: 'helper'; task: string; tier?: string; minutes?: number }
+  | { tool: 'helper_wait'; job: string; waitS?: number }
+  | { tool: 'land'; title: string; text: string }
+  | { tool: 'land_wait'; waitS?: number }
   | { tool: 'done'; summary: string; blocked?: boolean }
 
 export type ToolResult = { ok: true; [k: string]: unknown } | { ok: false; error: string; status: number }
+
+/** The calls the runner sends the job's commits up for first (workers/worker-run-job.ts). */
+export const NEEDS_COMMITS: readonly string[] = ['helper', 'land']
 
 const bytes = (s: string) => Buffer.byteLength(s)
 
@@ -67,6 +83,7 @@ const bytes = (s: string) => Buffer.byteLength(s)
 export function parseToolCall(raw: unknown): { ok: true; call: ToolCall } | { ok: false; error: string } {
   const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
   if (!r) return { ok: false, error: 'expected a tool call' }
+  const waitS = () => (typeof r.waitS === 'number' && Number.isFinite(r.waitS) ? Math.max(0, Math.min(TOOL_LIMITS.waitS, r.waitS)) : TOOL_LIMITS.waitS)
   const str = (k: string) => (typeof r[k] === 'string' ? (r[k] as string) : '')
   switch (r.tool) {
     case 'ask': {
@@ -78,8 +95,7 @@ export function parseToolCall(raw: unknown): { ok: true; call: ToolCall } | { ok
     case 'wait': {
       const id = str('question')
       if (!/^q[0-9]{1,3}$/.test(id)) return { ok: false, error: 'wait needs a question id' }
-      const w = typeof r.waitS === 'number' && Number.isFinite(r.waitS) ? Math.max(0, Math.min(TOOL_LIMITS.waitS, r.waitS)) : TOOL_LIMITS.waitS
-      return { ok: true, call: { tool: 'wait', question: id, waitS: w } }
+      return { ok: true, call: { tool: 'wait', question: id, waitS: waitS() } }
     }
     case 'propose': {
       const kind = r.kind
@@ -142,13 +158,38 @@ export function parseToolCall(raw: unknown): { ok: true; call: ToolCall } | { ok
       if (!t.ok) return { ok: false, error: `rename: ${t.error}` }
       return { ok: true, call: { tool: 'rename', title: t.title } }
     }
+    case 'helper': {
+      const task = str('task').trim()
+      if (!task) return { ok: false, error: 'helper needs a task: what you changed, why, and what to look at' }
+      if (bytes(task) > TOOL_LIMITS.helperBytes) return { ok: false, error: `the task is over ${TOOL_LIMITS.helperBytes / 1024} KB: shorten it` }
+      if (r.tier !== undefined && !(typeof r.tier === 'string' && /^[A-Za-z]{1,20}$/.test(r.tier))) return { ok: false, error: 'tier must be a model tier name' }
+      if (r.minutes !== undefined && !(typeof r.minutes === 'number' && r.minutes >= 1 && r.minutes <= 120)) return { ok: false, error: 'minutes must be 1 to 120' }
+      return { ok: true, call: { tool: 'helper', task, ...(typeof r.tier === 'string' ? { tier: r.tier } : {}), ...(typeof r.minutes === 'number' ? { minutes: r.minutes } : {}) } }
+    }
+    case 'helper_wait': {
+      const job = str('job')
+      if (!JOB_ID_RE.test(job)) return { ok: false, error: 'helper_wait needs the helper\'s job id' }
+      return { ok: true, call: { tool: 'helper_wait', job, waitS: waitS() } }
+    }
+    case 'land': {
+      const title = str('title').replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g, ' ').trim()
+      const text = str('text').replace(/\0/g, '').trim()
+      if (!title) return { ok: false, error: 'land needs a title: one line that says what the change does' }
+      if (title.length > TOOL_LIMITS.landTitleChars) return { ok: false, error: `the title is over ${TOOL_LIMITS.landTitleChars} characters` }
+      if (!text) return { ok: false, error: 'land needs a text: what changed, why, and what you checked' }
+      if (bytes(text) > TOOL_LIMITS.landTextBytes) return { ok: false, error: `the text is over ${TOOL_LIMITS.landTextBytes / 1024} KB: shorten it` }
+      return { ok: true, call: { tool: 'land', title, text } }
+    }
+    case 'land_wait': return { ok: true, call: { tool: 'land_wait', waitS: waitS() } }
     case 'done': {
       const summary = str('summary').trim()
       if (!summary) return { ok: false, error: 'done needs a summary of what was done (or what is missing)' }
-      return { ok: true, call: { tool: 'done', summary: summary.slice(0, TOOL_LIMITS.summaryBytes), ...(r.blocked === true ? { blocked: true } : {}) } }
+      // Refused, never cut: the end of a reviewer's summary is its verdict.
+      if (bytes(summary) > TOOL_LIMITS.summaryBytes) return { ok: false, error: `the summary is over ${TOOL_LIMITS.summaryBytes / 1024} KB: shorten it and call done again` }
+      return { ok: true, call: { tool: 'done', summary, ...(r.blocked === true ? { blocked: true } : {}) } }
     }
   }
-  return { ok: false, error: `unknown tool '${String(r.tool)}' (ask, propose, note, link, mail, rename, done)` }
+  return { ok: false, error: `unknown tool '${String(r.tool)}' (ask, propose, note, link, helper, land, mail, rename, done)` }
 }
 
 /** Does this question ask for a secret (a password, token, key, login)? Then it is an alarm and is never answered by itself. */

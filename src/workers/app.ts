@@ -2,6 +2,7 @@
 // agent and its service, the daemon's local runner, the maintenance and the pairing. Only the program that puts the pieces
 // together imports this file (tests/layers.test.ts); everyone else uses index.ts.
 
+export { copyHooks } from './job-helper-start.ts'
 export { probeJobBrowser } from './browser-preflight.ts'
 export { BUNDLE_MAX_BYTES } from './job-bundle.ts'
 export { notePeerPort } from './job-caller.ts'

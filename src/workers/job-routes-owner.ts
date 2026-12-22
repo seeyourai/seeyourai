@@ -2,7 +2,7 @@
 
 import { weekByWorker } from './job-week.ts'
 import { hasLegacyPrimary } from './worker-primary.ts'
-import { authDir, isOwnerSession, localTailnet, ownerSessionRefusal, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from '../access/index.ts'
+import { authDir, fromThisComputer, isOwnerSession, localTailnet, ownerSessionRefusal, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from '../access/index.ts'
 import { hiddenFrom, hostClosedTo } from '../host/index.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 import { dirname, join } from 'node:path'
@@ -26,6 +26,7 @@ import { buildAgentPackage, JOB_TOOL_NAMES, packageView, PackageError, type Buil
 import type { BoardTask } from '../lib/core/board-model.ts'
 import { loadAllowedHosts, saveAllowedHosts, validateAllowHosts } from './allow-hosts.ts'
 import { loadTrustedRepos, saveTrustedRepos, validateTrustedRepos } from './trusted-repos.ts'
+import { checkLandingFile, LAND_LIMITS, landingEntry, loadLandings, samePair, saveLandings } from './job-landing.ts'
 import { computerTrustedFor, forgetTrustedComputer, saveTrustedComputers, trustedComputersNow, validateTrustedComputers } from './trusted-computers.ts'
 import { readAutoMode } from './model-tiers.ts'
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
@@ -430,6 +431,27 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     if (!v.ok) return no(v.error, 400)
     await saveTrustedRepos(homeOf(o), v.repos)
     return Response.json({ repos: v.repos }, nostore)
+  }
+  if (p === '/api/jobs/landing') {
+    // Which agent's jobs may land in which repo (workers/job-landing.ts). It names agents and folders: read here or signed in, changed only by the owner's signed-in session.
+    if (req.method === 'GET') return (fromThisComputer(ctx) ? null : requireOwnerSession(ctx)) ?? Response.json({ landings: await loadLandings(homeOf(o)) }, nostore)
+    if (req.method !== 'POST') return no('GET or POST only', 405)
+    const refused = requireOwnerSession(ctx)
+    if (refused) return refused
+    const b = await body(req)
+    if (b?.action !== 'allow' && b?.action !== 'remove') return no('action must be allow or remove', 400)
+    const entry = landingEntry(b.action === 'remove' ? { ...b, into: '/' } : b)
+    if (!entry) return no('send {agent, repo, into}: an agent name, a repo URL like https://github.com/owner/repo, and the full path of your checkout of it on this computer', 400)
+    const rest = (await loadLandings(homeOf(o))).filter(e => !samePair(e, entry))
+    if (b.action === 'remove') { await saveLandings(homeOf(o), rest); return Response.json({ landings: rest }, nostore) }
+    const ref = await resolveBotRef(entry.agent, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) }))
+    if (!ref) return no(`no agent called '${entry.agent}' on this computer`, 404)
+    if (rest.length >= LAND_LIMITS.entries) return no(`at most ${LAND_LIMITS.entries} are kept`, 400)
+    const next = [...rest, { ...entry, agent: ref.name }]
+    await saveLandings(homeOf(o), next)
+    // On either way: the file may be written after. What is missing is said now rather than at the first landing.
+    const file = await checkLandingFile(ref.dir)
+    return Response.json({ landings: next, ...(file.ok ? {} : { missing: file.error }) }, nostore)
   }
   if (p === '/api/jobs/trusted-computers') {
     // The computers the owner trusts (normal network for their jobs, trusted-computers.ts); any agent reads, only the owner's signed-in session changes it.

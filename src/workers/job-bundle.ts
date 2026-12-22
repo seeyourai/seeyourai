@@ -11,10 +11,11 @@
 //   primary : checkBundleRefs() / listBundleRefs() on arrival (nothing else about the bundle is trusted)
 //   starter : fetchJobBundle()  <bundle>  ->  refs/heads/job/<id>[-<branch>] in its own checkout; never main, never the current branch
 
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, rmdir, stat } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { execCapture } from '../lib/core/proc.ts'
+import { execCapture, execGroup } from '../lib/core/proc.ts'
 import { runSandboxed, sandboxKind } from './job-sandbox.ts'
 import { OWN_COMMONDIR } from './job-command.ts'
 import { cleanText, JOB_ID_RE } from './job-store.ts'
@@ -28,6 +29,9 @@ export const BUNDLE_MAX_REFS = 12
 const GIT_TIMEOUT_MS = 120_000
 
 export const jobBundlePath = (home: string, id: string): string => join(home, 'jobs', `${id}.bundle`)
+/** The commits a running job sent up for its helper, and the ones a helper was given (workers/job-helper.ts). */
+export const packBundlePath = (home: string, id: string): string => join(home, 'jobs', `${id}.pack.bundle`)
+export const startBundlePath = (home: string, id: string): string => join(home, 'jobs', `${id}.start.bundle`)
 export const jobRefName = (id: string): string => `refs/heads/job/${id}`
 export const fetchCommand = (id: string): string => `seeyourai job fetch ${id}`
 export const commitsWords = (n: number): string => `${n} commit${n === 1 ? '' : 's'}`
@@ -262,10 +266,36 @@ export async function untrustedConfig(git: BundleGit, dir: string): Promise<stri
 }
 
 /**
+ * The checkout's `.git/shallow`: its text, '' when there is none, null when it is anything but a short plain list of commit ids.
+ * This read is OUTSIDE the sandbox and the job may still run and swap the file, so a link is never followed, what was opened is
+ * what is checked, and nothing it holds is ever repeated in an error.
+ */
+export async function readShallow(file: string): Promise<string | null> {
+  const max = 1024 * 1024
+  let fh
+  try { fh = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK) } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' ? '' : null }
+  try {
+    const st = await fh.stat()
+    if (!st.isFile() || st.nlink > 1 || st.size > max) return null
+    const buf = Buffer.alloc(max + 1)
+    let n = 0
+    for (;;) {
+      const { bytesRead } = await fh.read(buf, n, buf.length - n, n)
+      if (!bytesRead) break
+      n += bytesRead
+      if (n > max) return null
+    }
+    const text = buf.toString('latin1', 0, n)
+    return /^(?:[0-9a-f]{40}(?:[0-9a-f]{24})?\n)*$/.test(text) ? text : null
+  } catch { return null } finally { await fh.close().catch(() => {}) }
+}
+
+/**
  * Pack what the job added on top of `baseSha` (its HEAD only) into `outFile`, as the one ref `refs/heads/job/<id>`. Run by the
  * worker, outside the sandbox, after the job and everything it started has ended, in a folder the job could write: so its `.git`
  * is walked first (untrustedGitDir), git is told the one repository to use and may not look above the job's folder, and hooks,
- * fsmonitor, the global config and the network are off.
+ * fsmonitor, the global config and the network are off. The job may still be running (a call that needs its commits), so nothing in
+ * its folder is written: the branch the bundle names is made in a private repository beside the bundle, which borrows the job's objects.
  */
 export async function makeJobBundle(o: { jobDir: string; jobId: string; baseSha: string; outFile: string; maxBytes?: number; readDeny?: string[]; git?: BundleGit }): Promise<MadeBundle> {
   const max = o.maxBytes ?? BUNDLE_MAX_BYTES
@@ -296,19 +326,21 @@ export async function makeJobBundle(o: { jobDir: string; jobId: string; baseSha:
     const ns = await g(['diff', '--numstat', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', o.baseSha, head, '--'])
     const stat = ns.code === 0 ? parseNumstat(ns.stdout) : undefined
     const name = jobRefName(o.jobId)
-    let u = await g(['update-ref', name, head])
-    if (u.code !== 0) {
-      // A branch the job made can block the name (a branch `job` blocks `job/<id>`, and the other way round). Drop only that
-      // blocking name: the commit itself is already known by its id and is what gets packed.
-      const refs = await g(['for-each-ref', '--format=%(refname)', 'refs/heads/job'])
-      for (const r of refs.stdout.split('\n').map(x => x.trim()).filter(Boolean)) {
-        if (r === 'refs/heads/job' || r.startsWith(`${name}/`)) await g(['update-ref', '-d', r])
-      }
-      u = await g(['update-ref', name, head])
-    }
+    const fmt = await g(['rev-parse', '--show-object-format'])
+    const own = join(outDir, 'own')
+    await mkdir(own, { mode: 0o700 })
+    const mine = (args: string[]) => git(args, { cwd: own, isolate: true })
+    const init = await mine(['init', '--quiet', '--template=', `--object-format=${fmt.stdout.trim() === 'sha256' ? 'sha256' : 'sha1'}`])
+    if (init.code !== 0) return { kind: 'failed', why: `could not make a place to pack in: ${lastLine(init.stderr || init.stdout)}` }
+    await mkdir(join(own, '.git', 'objects', 'info'), { recursive: true })
+    await writeFile(join(own, '.git', 'objects', 'info', 'alternates'), `${join(await realpath(gitDir), 'objects')}\n`)
+    const shallow = await readShallow(join(gitDir, 'shallow'))
+    if (shallow === null) return { kind: 'failed', why: 'refused, the checkout\'s .git/shallow is not a plain list of commits' }
+    if (shallow) await writeFile(join(own, '.git', 'shallow'), shallow)
+    const u = await mine(['update-ref', name, head])
     if (u.code !== 0) return { kind: 'failed', why: `could not name ${name}: ${lastLine(u.stderr)}` }
     const made = join(outDir, 'job.bundle')
-    const b = await g(['bundle', 'create', made, name, '--not', o.baseSha])
+    const b = await mine(['bundle', 'create', made, name, '--not', o.baseSha])
     if (b.code !== 0) return { kind: 'failed', why: lastLine(b.stderr || b.stdout) || `git bundle exit ${b.code}` }
     // What the sandbox wrote is untrusted bytes: a regular file, within the size cap, whose header holds only this job's branch.
     const st = await lstat(made).catch(() => null)
@@ -320,6 +352,26 @@ export async function makeJobBundle(o: { jobDir: string; jobId: string; baseSha:
     await rename(made, o.outFile)
     return { kind: 'ok', commits, bytes: st.size, file: o.outFile, ...(stat ? { stat } : {}) }
   } finally { await rm(outDir, { recursive: true, force: true }).catch(() => {}) }
+}
+
+/**
+ * Put a helper's checkout at the commits it is to review (workers/job-helper.ts): `file` holds branch `job/<parent>` of the job that
+ * made them. Run by the worker before the helper starts, with the checkout at the commit they build on. The bundle and the checkout
+ * are untrusted bytes, so git runs in the sandbox (`git`: tests only). Returns why it could not, or null.
+ */
+export async function applyStart(o: { jobDir: string; parent: string; commit: string; file: string; readDeny: string[]; git?: BundleGit }): Promise<string | null> {
+  if (!JOB_ID_RE.test(o.parent) || !/^[0-9a-f]{40,64}$/.test(o.commit)) return 'bad job id or commit'
+  if (!o.git && !sandboxKind()) return 'this computer has no sandbox to unpack them in'
+  const boxed = o.git ? null : sandboxedGit({ jobDir: o.jobDir, outDir: dirname(o.file), readDeny: o.readDeny })
+  // The one local file it reads is this bundle.
+  const git: BundleGit = o.git ?? ((args, c) => boxed!(['-c', 'protocol.file.allow=always', ...args], c))
+  const got = await fetchJobBundle({ bundleFile: o.file, jobId: o.parent, repoDir: o.jobDir, git })
+  if (!got.ok) return got.error
+  if (got.branches.length !== 1 || got.branches[0]!.sha !== o.commit) return 'the commits are not the ones it was started for'
+  const co = await git(['checkout', '--quiet', '--detach', '--force', o.commit, '--'], { cwd: o.jobDir })
+  if (co.code !== 0) return `git checkout failed: ${lastLine(co.stderr || co.stdout) || `exit ${co.code}`}`
+  const at = await git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { cwd: o.jobDir })
+  return at.stdout.trim() === o.commit ? null : 'the checkout is not at the commit to review'
 }
 
 /** Why a repo job's commits did not come back, in one plain sentence, or null when nothing was lost. */
@@ -355,6 +407,69 @@ export function bundleNote(made: MadeBundle, sent: { ok: true } | { ok: false; e
 }
 
 // ---------------------------------------------------------------- starter side: fetch into its own checkout
+
+/** Take branch `job/<id>` out of a checkout again, only while it is at one of `shas` and nobody has it checked out. */
+export async function dropJobBranch(repoDir: string, jobId: string, shas: readonly string[], git: BundleGit = realGit): Promise<void> {
+  if (!JOB_ID_RE.test(jobId)) return
+  const at = await git(['rev-parse', '--verify', '--quiet', `${jobRefName(jobId)}^{commit}`], { cwd: repoDir })
+  if (at.code === 0 && shas.includes(at.stdout.trim())) await git(['branch', '-D', '--quiet', `job/${jobId}`], { cwd: repoDir })
+}
+
+/** The commit the remote's default branch is at now, fetched into the checkout `cwd`. */
+export type RemoteTip = (cwd: string, jobId: string, signal?: AbortSignal) => Promise<{ ok: true; sha: string } | { ok: false; error: string }>
+/**
+ * Asks the remote which branch is its default and fetches that one, with the owner's own sign-in, into a ref of ours that is taken
+ * away again: a remote-tracking ref in the checkout may be old, or not be there. Hooks are off (a repo can set core.hooksPath to its own files).
+ */
+export const remoteDefaultTip = async (cwd: string, jobId: string, signal?: AbortSignal, remote = 'origin'): Promise<{ ok: true; sha: string } | { ok: false; error: string }> => {
+  if (!JOB_ID_RE.test(jobId)) return { ok: false, error: 'not a job id' }
+  const own = (args: string[]) => execGroup(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...args], {
+    cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }, timeoutMs: GIT_TIMEOUT_MS, ...(signal ? { signal } : {}),
+  })
+  const said = await own(['ls-remote', '--symref', '--', remote, 'HEAD'])
+  const branch = /^ref: (refs\/heads\/[^\s:*?[\\^~]+)\tHEAD$/m.exec(said.stdout)?.[1]
+  if (said.code !== 0 || !branch) return { ok: false, error: lastLine(said.stderr) || 'the remote names no default branch' }
+  const ref = `refs/seeyourai/land/${jobId}`
+  try {
+    const f = await own(['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--', remote, `+${branch}:${ref}`])
+    if (f.code !== 0) return { ok: false, error: lastLine(f.stderr) || `git fetch exit ${f.code}` }
+    const at = await realGit(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd })
+    return at.code === 0 ? { ok: true, sha: at.stdout.trim() } : { ok: false, error: 'its default branch could not be read' }
+  } finally { await realGit(['update-ref', '-d', ref], { cwd }) }
+}
+
+/** Is `sha` part of the history of `tip`, in the checkout `cwd`? Anything git cannot answer (an unknown commit) is no. */
+export const isAncestor = async (cwd: string, sha: string, tip: string): Promise<boolean> =>
+  /^[0-9a-f]{40,64}$/.test(sha) && (await realGit(['--no-replace-objects', 'merge-base', '--is-ancestor', sha, tip], { cwd })).code === 0
+
+/**
+ * One commit with exactly the files of `commit`, on top of `base`, with the message in `messageFile`; no branch moves. Made by git
+ * plumbing: no hook, no filter, nothing of the repo is run or checked out. The author is who commits in this checkout.
+ */
+export async function squashCommit(o: { repoDir: string; commit: string; base: string; messageFile: string }): Promise<{ ok: true; sha: string } | { ok: false; error: string }> {
+  const who = async (key: string) => (await execCapture(['git', 'config', '--get', key], { cwd: o.repoDir })).stdout.trim()
+  const [name, email] = [await who('user.name'), await who('user.email')]
+  const env = {
+    ...safeEnv(), GIT_NO_REPLACE_OBJECTS: '1',
+    ...(name && email ? { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email } : {}),
+  }
+  const git = (args: string[]) => execCapture(['git', ...safeGitArgs(), '-c', 'i18n.commitEncoding=UTF-8', ...args], { cwd: o.repoDir, env, timeoutMs: GIT_TIMEOUT_MS })
+  const trees = await git(['rev-parse', '--verify', `${o.commit}^{tree}`])
+  const old = await git(['rev-parse', '--verify', `${o.base}^{tree}`])
+  const tree = trees.stdout.trim()
+  if (trees.code !== 0 || old.code !== 0 || !/^[0-9a-f]{40,64}$/.test(tree)) return { ok: false, error: 'their files could not be read' }
+  if (tree === old.stdout.trim()) return { ok: false, error: 'together they change nothing' }
+  const made = await git(['commit-tree', tree, '-p', o.base, '-F', o.messageFile])
+  const sha = made.stdout.trim()
+  if (made.code !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) return { ok: false, error: lastLine(made.stderr) || `git commit-tree exit ${made.code}` }
+  // Read back from the new commit itself: the reviewed files, and one parent.
+  const is = await git(['rev-parse', `${sha}^{tree}`, `${sha}^@`])
+  return is.code === 0 && is.stdout === `${tree}\n${o.base}` ? { ok: true, sha } : { ok: false, error: 'the one commit does not hold what was reviewed' }
+}
+
+/** Move branch `job/<id>` from one commit to another; false when it was not at `from`. */
+export const moveJobBranch = async (repoDir: string, jobId: string, from: string, to: string): Promise<boolean> =>
+  JOB_ID_RE.test(jobId) && (await realGit(['update-ref', jobRefName(jobId), to, from], { cwd: repoDir })).code === 0
 
 /** A repo URL reduced to host/path so https, ssh and scp forms of one repo compare equal. */
 export function repoKey(url: string): string {

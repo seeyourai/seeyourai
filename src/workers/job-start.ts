@@ -27,7 +27,7 @@ import { parseTier, readAutoMode, resolveTier } from './model-tiers.ts'
 import { placedWords } from './run-record.ts'
 import { HARNESS_NAMES, missingNeed, NEED_FIX, NEED_WORDS, placedNote, type Placement } from './placement.ts'
 import { newJobId, type JobService } from './job-files.ts'
-import { DEFAULT_TIMEOUT_S, JOB_BILLINGS, JOB_HARNESSES, type Job, type JobBilling, type JobHarness, type JobNeed } from './job-store.ts'
+import { DEFAULT_TIMEOUT_S, JOB_BILLINGS, JOB_HARNESSES, type Job, type JobBilling, type HelperOf, type JobHarness, type JobNeed } from './job-store.ts'
 import { validateRepoRef, validateRepoUrl } from './repo.ts'
 import { sendPlanNotices } from '../plan/app.ts'
 import type { CloneCaller } from './job-caller.ts'
@@ -57,7 +57,8 @@ export async function startQueuedJob(o: JobRouteOpts, bot: string, card: string,
 export const outsideOf = (ctx: RouteCtx, queueRun: boolean, label?: string): string | undefined =>
   label ?? (queueRun || ownerSessionRefusal(ctx) === null ? undefined : OWNER_AGENT_OUTSIDE)
 
-type CreateJobOpts = { parsed?: Record<string, unknown>; grant?: QueueGrant; clone?: CloneCaller | undefined }
+/** `helperOf`: this is a helper of that job, on those commits (job-helper-start.ts; never from a request). */
+type CreateJobOpts = { parsed?: Record<string, unknown>; grant?: QueueGrant; clone?: CloneCaller | undefined; helperOf?: { parent: string } & HelperOf }
 
 const autoStarts = new WeakMap<JobService, Promise<unknown>>()
 
@@ -112,7 +113,7 @@ export async function localJobsRefusedWords(req: Request, ctx: RouteCtx, o: JobR
   return `is not open to this caller for jobs${text ? ` (${text})` : ''}`
 }
 
-export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { parsed, grant, clone }: CreateJobOpts = {}): Promise<Response> {
+export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { parsed, grant, clone, helperOf }: CreateJobOpts = {}): Promise<Response> {
   const config = configOf(o)
   const auto = readAutoMode(config)
   const ownerCanPlaceApiKey = !grant && !clone && ownerSessionRefusal(ctx) === null
@@ -230,6 +231,7 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
       startedByOwner, label, outside, prompt, timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, agentDecl,
     })
     if (start instanceof Response) return start
+    if (helperOf) { const { parent, ...helper } = helperOf; Object.assign(start, { parent, helper }) }
     if (!auto) return finish(await o.jobs.create(start))
     if (start.buildPackage) {
       try { start.preparedPackage = await start.buildPackage(newJobId()) }

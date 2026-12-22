@@ -16,6 +16,7 @@
 //   package [<agent>] --check     a local self-test: builds the package for each agent (or one) and exits 1 when instructions, skills, reachable notes or recent messages are missing
 //   logs <id> [--follow]     status <id> [--json]     cancel <id>     list [--card <id>] [--worker <name>] [--limit N]   (newest first, 20 by default)
 //   key workspace <id>|--clear   this computer's workspace id for the jobs key (an organization-scoped key needs it); owner at the terminal, never an agent
+//   landing list | allow <url> --agent <name> --into <dir> | remove <url> --agent <name>   whose jobs may land reviewed changes where (workers/job-landing.ts)
 //   fetch <id> [--into <dir>]   a repo job's commits, as branch job/<id> in your own checkout (default: this folder, if its origin is the job's repo)
 //   fetch <id> --files <dir>    the files a job brought back (a video, screenshots, a zip), copied into that folder (made if missing; nothing is overwritten)
 //
@@ -326,6 +327,26 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       d.write(sub === 'allow' ? `${norm} is trusted to install\n` : `${norm} is no longer trusted to install\n`)
       return 0
     }
+    case 'landing': {
+      // Which agent's jobs may land their reviewed change in which repo. Anyone reads; only the owner (signed in at a terminal) changes it.
+      const [sub, ...more] = rest
+      if (sub === 'list' || sub === undefined) {
+        const on = ((await api('GET', '/api/jobs/landing')).landings as { agent: string; repo: string; into: string }[] | undefined) ?? []
+        d.write(on.length ? `${on.map(e => `${e.agent}  ${e.repo}  through ${e.into}`).join('\n')}\n` : 'landing is off for every agent and repo\n')
+        return 0
+      }
+      if (sub !== 'allow' && sub !== 'remove') throw new Stop(`job landing: unknown '${sub}' (list|allow URL --agent NAME --into DIR|remove URL --agent NAME)`)
+      const f = flags(more, ['agent', 'into'], [])
+      const repo = normalizeRepoUrl(f.pos[0])
+      if (!repo) throw new Stop(`which repo? seeyourai job landing ${sub} <url> --agent <name>${sub === 'allow' ? ' --into <your checkout>' : ''}`)
+      if (!f.v.agent) throw new Stop('which agent? add --agent <name>')
+      if (sub === 'allow' && !f.v.into) throw new Stop('through which checkout of that repo on this computer? add --into <dir>')
+      if (d.env.BOT_NAME || !d.asOwnerCall) throw new Stop('only the owner lets an agent\'s jobs land their changes: run this at your own terminal. Nothing was changed.')
+      const r = await d.asOwnerCall('change which jobs may land their work', '/api/jobs/landing', { action: sub, agent: f.v.agent, repo, ...(sub === 'allow' ? { into: resolve(d.cwd ?? process.cwd(), f.v.into!) } : {}) })
+      if (!r.ok) throw new Stop(r.error)
+      d.write(sub === 'allow' ? `${f.v.agent}'s jobs on trusted computers may now land reviewed changes in ${repo}. Undo: seeyourai job landing remove ${repo} --agent ${f.v.agent}\n${typeof r.body.missing === 'string' ? `Not ready yet: ${r.body.missing}\n` : ''}` : `${f.v.agent}'s jobs may no longer land in ${repo}\n`)
+      return 0
+    }
     case 'list': case 'ls': case undefined: {
       const f = flags(rest, ['card', 'worker', 'limit'], [])
       const limit = f.v.limit === undefined ? 20 : Number(f.v.limit)
@@ -342,7 +363,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       return 0
     }
   }
-  throw new Stop(`job: unknown verb '${verb}' (run|say|package|logs|status|answer|cancel|fetch|key|repos|list)`)
+  throw new Stop(`job: unknown verb '${verb}' (run|say|package|logs|status|answer|cancel|fetch|key|repos|landing|list)`)
 }
 
 const timeOpts = (d: JobCliDeps): { tz?: string; now: number } => ({ ...(d.tz ? { tz: d.tz } : {}), now: (d.now ?? Date.now)() })

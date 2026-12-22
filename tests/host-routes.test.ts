@@ -42,7 +42,7 @@ const TESTED = [
 /** Harmless, and why. */
 const HARMLESS: Record<string, string[]> = {
   'it does something only for the owner, signed in, or a program on this computer': [
-    '/api/reports', '/api/reports/*/*',
+    '/api/reports', '/api/reports/*/*', '/api/jobs/landing',
     '/api/instances/*', ...['continue', 'end', 'interrupt', 'rename', 'restart', 'say', 'terminal', 'wake'].map(v => `/api/instances/*/${v}`),
     '/api/people', '/api/people/*', '/api/people/*/remove', '/api/fleet/requests/fr-*', '/api/own-responsibility', '/api/daemon-service', '/api/harness/update', '/api/background/fix',
     '/api/push/*', '/api/push/key', '/api/push/subscribe', '/api/push/unsubscribe',
@@ -59,7 +59,7 @@ const HARMLESS: Record<string, string[]> = {
     ...['agent', 'approve', 'cancel-invite', 'decline', 'info', 'inspect', 'restart', 'resume', 'revoke', 'slots', 'update'].map(v => `/api/workers/*/${v}`), '/api/workers/auto-update', '/api/workers/candidates', '/api/workers/invite',
   ],
   'a worker\'s own routes, which need its token': [
-    '/api/worker/*', '/api/worker/commands/*', '/api/worker/commands/*/finish', ...['bundle', 'events', 'file', 'finish', 'inbox', 'package', 'tool'].map(v => `/api/worker/jobs/*/${v}`),
+    '/api/worker/*', '/api/worker/commands/*', '/api/worker/commands/*/finish', ...['bundle', 'events', 'file', 'finish', 'inbox', 'pack', 'package', 'start', 'tool'].map(v => `/api/worker/jobs/*/${v}`),
   ],
   'about this computer or the whole install, not about one agent': [
     '/api/about-you', '/api/ai-setup', '/api/android/apk', '/api/android/latest', '/api/applog', '/api/avatar/eyebot-stills.webp', '/api/avatar/eyebot.vrm', '/api/background', '/api/capacity/plan', '/api/channels-check',

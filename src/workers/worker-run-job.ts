@@ -4,7 +4,7 @@ import { providerUrl } from '../harness/index.ts'
 import { readAuth } from '../ai-setup/index.ts'
 import { processLauncher } from './launcher.ts'
 import { constants, readdirSync } from 'node:fs'
-import { copyFile, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { hostname, platform } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
@@ -27,12 +27,12 @@ import { CAP_MAX_BUDGET_USD, CAP_MAX_TURNS, DEFAULT_MAX_BUDGET_USD, DEFAULT_MAX_
 import { findJobApiKey, KeyFileError, WorkspaceIdError, KeyRuleError, noKeyMessage } from './job-key.ts'
 import { sdkJobArgs, sdkJobEnv, withKeyHelper } from './job-sdk.ts'
 import { redactSecrets } from '../lib/core/redact-secrets.ts'
-import { withToolReminder, type ToolResult } from './job-tools.ts'
+import { NEEDS_COMMITS, withToolReminder, type ToolResult } from './job-tools.ts'
 import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness } from './job-store.ts'
 import { PackageError, unlockForRemoval, unpackPackage, WEB_UNTRUSTED_LINE } from '../link/agent-package.ts'
 import { browserJobNote, findJobBrowser } from './browser-check.ts'
 import { browserPreflight } from './browser-preflight.ts'
-import { bundleLostWhy, bundleNote, headOf, KEEP_DAYS, makeJobBundle, type KeptCheckout, type MadeBundle } from './job-bundle.ts'
+import { applyStart, bundleLostWhy, bundleNote, headOf, KEEP_DAYS, makeJobBundle, type KeptCheckout, type MadeBundle } from './job-bundle.ts'
 import type { DiffStat } from './diff-stat.ts'
 import { prepareJobWorktree, pruneJobWorktree } from './repo.ts'
 import { parseStreamLine } from './stream-events.ts'
@@ -59,6 +59,7 @@ export function setJobSandboxCheckForTests(f: (() => Promise<JobSandboxChoice>) 
  * answered (or the job ended), or the job makes any other tool call (it is working again). A job waiting on a question is
  * idle, so the room check leaves it out of the CPU decision.
  */
+const COPY_CALLS: readonly string[] = ['helper', 'helper_wait', 'land', 'land_wait']
 export function trackAsking(link: JobLink, onAsking: (asking: boolean) => void): JobLink {
   if (!link.tool) return link
   const tool = link.tool.bind(link)
@@ -66,11 +67,12 @@ export function trackAsking(link: JobLink, onAsking: (asking: boolean) => void):
     ...link,
     tool: async call => {
       const name = call && typeof call === 'object' ? (call as { tool?: unknown }).tool : undefined
-      if (name !== 'ask' && name !== 'wait') onAsking(false)
+      if (name !== 'ask' && name !== 'wait' && !COPY_CALLS.includes(name as string)) onAsking(false)
       const r = await tool(call)
       const res = r as ToolResult & { question?: unknown; answered?: unknown; ended?: unknown }
       if (name === 'ask' && r.ok && typeof res.question === 'string') onAsking(true)
-      if (name === 'wait' && (!r.ok || res.answered === true || res.ended === true)) onAsking(false)
+      if ((name === 'helper' || name === 'land') && r.ok) onAsking(true) // idle too: it waits for its reviewer, or its landing
+      if ((name === 'wait' || name === 'helper_wait' || name === 'land_wait') && (!r.ok || res.answered === true || res.ended === true)) onAsking(false)
       return r
     },
   }
@@ -107,6 +109,12 @@ export function packageOf(raw: unknown): WorkerJobPayload['package'] | undefined
   const p = raw as Record<string, unknown> | null
   if (!p || typeof p.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(p.sha256)) return undefined
   return { sha256: p.sha256, files: Number(p.files) || 0, bytes: Number(p.bytes) || 0 }
+}
+
+/** The commits a helper starts at, as the primary sent them, or undefined. */
+export function startOf(raw: unknown): WorkerJobPayload['start'] | undefined {
+  const s = raw as Record<string, unknown> | null
+  return s && typeof s.parent === 'string' && JOB_ID_RE.test(s.parent) && typeof s.commit === 'string' && /^[0-9a-f]{40,64}$/.test(s.commit) ? { parent: s.parent, commit: s.commit } : undefined
 }
 
 /** Where agent packages are unpacked: `.package/` in the jobs root (a name no job id can have). */
@@ -167,7 +175,7 @@ export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Prom
   // The copies of checks that were running (check-phase.ts): nothing in them is anybody's work.
   await sweepChecks(join(root, CHECKS_ROOT_NAME), log)
   for (const name of await readdir(runDir(d.home)).catch(() => [] as string[])) {
-    if (/^j-[a-z0-9]+\.(settings\.json|key|claude|bridge|bundle)$/.test(name)) await rm(join(runDir(d.home), name), { recursive: true, force: true }).catch(() => {})
+    if (/^j-[a-z0-9]+\.(settings\.json|key|claude|bridge|bundle|pack\.bundle|start)$/.test(name)) await rm(join(runDir(d.home), name), { recursive: true, force: true }).catch(() => {})
   }
 }
 
@@ -276,6 +284,9 @@ async function stepReadDeny(d: RunDeps, dir: string, jobId: string, pkgRoot: str
   const holders = await Promise.all([d.home, d.jobsRoot ?? workerJobsRoot(d.home), join(d.userHome, '.seeyourai')].map(p => realpath(p).catch(() => p)))
   return [...new Set([...privateDirs, ...holders, ...await (d.setupDenyExtras ?? setupDenyExtras)(await realpath(d.userHome).catch(() => d.userHome)), await mkdir(pkgRoot, { recursive: true, mode: 0o700 }).then(() => realpath(pkgRoot)).catch(() => pkgRoot)])]
 }
+
+/** What a running job is told when its commits could not be packed. */
+export const NOT_PACKED = 'your commits could not be packed: leave everything in .git as plain git made it (no links, no settings of your own), commit, and try again'
 
 export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void): Promise<'ok' | 'revoked'> {
   const setup = startSetup(job, link, d, log)
@@ -484,6 +495,22 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         setup.step(`Setup done in ${out.seconds}s; its log is ${SETUP_DIR_NAME}/${SETUP_LOG_NAME} in the checkout`)
       }
       if (setup.stopped) return await stoppedInSetup()
+      // A helper: only now, after setup ran at the commit the change builds on (so the change cannot alter what setup runs), the
+      // checkout moves to the commits to review. What the helper itself adds is counted from there.
+      if (job.start) {
+        const at = join(runDir(d.home), `${job.id}.start`)
+        let why: string | null
+        try {
+          const data = await link.fetchStart?.()
+          await mkdir(at, { recursive: true, mode: 0o700 })
+          if (data) await writeFile(join(at, 'start.bundle'), data, { mode: 0o600 })
+          const { privateDirs, closedRoots } = await jobOffLimits(d, dir, job.id, pkgRoot, true)
+          why = data ? await applyStart({ jobDir: dir, ...job.start, file: join(at, 'start.bundle'), readDeny: [...privateDirs, ...closedRoots], ...(d.scanGit ? { git: d.scanGit } : {}) }) : 'the primary did not send them'
+        } catch (e) { why = e instanceof Error ? e.message : String(e) } finally { await rm(at, { recursive: true, force: true }).catch(() => {}) }
+        if (why) { await failEarly(`the commits to review could not be put in place: ${why}`, 'the commits to review could not be put in place'); return 'ok' }
+        baseSha = job.start.commit
+        setup.step(`At commit ${job.start.commit.slice(0, 12)} of job ${job.start.parent}, to review`)
+      }
       const cp = planCheck({ jobJson, trustedComputer: job.trustedComputer === true, platform: d.platform ?? platform(), browser: browser !== null && !!link.tool && d.toolServer !== null, instance: persistent })
       if (cp.kind === 'skip') setup.step(cp.note)
       if (cp.kind === 'run') { repoCheck = cp.check; setup.step(`The agent may run the repo's check: ${cp.check.run.slice(0, 300)} (${JOB_JSON_PATH})`) }
@@ -547,7 +574,32 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         })
       }
       // A check is this computer's to run: its calls are answered here, whether the job has one or not, and never sent on.
-      bridge = bridgeRunner(bdir, call => !isCheckCall(call) ? link.tool!(call) : checks ? checks.tool(call) : Promise.resolve({ ok: false, error: 'this job has no check to run', status: 404 }))
+      bridge = bridgeRunner(bdir, call => !isCheckCall(call) ? callWithCommits(call) : checks ? checks.tool(call) : Promise.resolve({ ok: false, error: 'this job has no check to run', status: 404 }))
+    }
+
+    /** What git may not read when it packs a job that still runs: everything the job may not. Set before the job starts. */
+    let packDeny: string[] = []
+    let packing: Promise<unknown> = Promise.resolve()
+    /** A call that is about the job's commits (NEEDS_COMMITS) takes them along: packed here, now, from its checkout, and sent first. */
+    const callWithCommits = async (call: unknown): Promise<ToolResult> => {
+      const name = call && typeof call === 'object' ? (call as { tool?: unknown }).tool : undefined
+      if (!NEEDS_COMMITS.includes(name as string) || !job.repo || !baseSha || !link.sendPack) return link.tool!(call)
+      const base = baseSha
+      const file = join(runDir(d.home), `${job.id}.pack.bundle`)
+      const pack = packing.then(async (): Promise<ToolResult | null> => {
+        try {
+          const made = await makeJobBundle({ jobDir: dir, jobId: job.id, baseSha: base, outFile: file, readDeny: packDeny, ...(d.scanGit ? { git: d.scanGit } : {}) })
+          if (made.kind === 'none') return { ok: false, error: 'there is no commit of yours yet: commit your work first', status: 409 }
+          // The job still runs and could have swapped a folder for a link while its .git was read here, outside the sandbox: why it failed may name
+          // what it cannot see itself, so it is told one fixed sentence and the detail stays in this computer's log.
+          if (made.kind === 'failed') log(`job ${job.id}: its commits could not be packed while it ran: ${made.why}`)
+          if (made.kind !== 'ok') return { ok: false, error: made.kind === 'toobig' ? 'your commits are too big to send' : NOT_PACKED, status: 422 }
+          const sent = await link.sendPack!({ file, commits: made.commits, base })
+          return sent.ok ? null : { ok: false, error: sent.error, status: sent.status ?? 502 }
+        } catch (e) { log(`job ${job.id}: its commits could not be sent: ${e instanceof Error ? e.message : String(e)}`); return { ok: false, error: 'your commits could not be sent: try once more', status: 502 } } finally { await rm(file, { force: true }).catch(() => {}) }
+      })
+      packing = pack
+      return (await pack) ?? link.tool!(call)
     }
 
     const real = async (p: string) => realpath(p).catch(() => p)
@@ -569,6 +621,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     const claudeConfigDir = harness === 'ollama' ? ollamaConfigDir : harness === 'claude' ? (d.env.CLAUDE_CONFIG_DIR || join(d.env.HOME || d.userHome, '.claude')) : undefined
     const { privateDirs, otherJobSet, closedRoots, denyGlobs, ownReadDirs } = await jobOffLimits(d, dir, job.id, pkgRoot, allowHosts.length > 0 || openProxy !== null || web, claudeConfigDir)
     scanDeny = privateDirs
+    packDeny = [...privateDirs, ...closedRoots]
     if (allowHosts.length && !openProxy) setup.step(`Network allowed for this job: ${allowHosts.join(', ')}`)
     if (web) setup.step('Web search allowed for this job (it runs on Anthropic\'s side: no network is opened on this computer)')
     // Claude Code's commands get a temp folder beside the job's (jobEnvFile says why not in it). Another program's sandbox knows only the job's folder.
@@ -744,6 +797,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     }
 
     let resultText = ''
+    /** Its final words were longer than what is kept: said to the primary, which then reads no verdict from them. */
+    let resultCut = false
     let resultOk: boolean | null = null
     let costUsd: number | undefined
     let tokens: JobTokens | undefined
@@ -809,7 +864,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           // Tell the primary the turn is over, so `job say` says so instead of queueing a message nobody will read.
           void Promise.resolve(link.inbox!(0, 0, undefined, true)).catch(() => {})
         }
-        if (p.kind === 'result') { resultText = p.text.slice(0, MAX_RESULT_BYTES); resultOk = p.ok; costUsd = p.costUsd; tokens = p.tokens; limitHit = p.limit }
+        if (p.kind === 'result') { resultText = p.text.slice(0, MAX_RESULT_BYTES); resultCut = p.text.length > MAX_RESULT_BYTES; resultOk = p.ok; costUsd = p.costUsd; tokens = p.tokens; limitHit = p.limit }
         for (const ev of p.events) {
           if (ev.type === 'progress') log(`job ${job.id}: ${oneLine(redactSecrets(ev.text, [secret]), 200)}`)
           else if (ev.type === 'error') log(`job ${job.id}: error: ${oneLine(redactSecrets(ev.text, [secret]), 200)}`)
@@ -903,7 +958,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     if (inFlight) await inFlight
     if (!revoked && (queue.length || batch)) await flush()
     if (!revoked) {
-      const text = resultText || (plainOut.length ? plainOut.join('\n').slice(0, MAX_RESULT_BYTES) : '')
+      const plain = resultText ? '' : plainOut.join('\n')
+      if (plain.length > MAX_RESULT_BYTES) resultCut = true
+      const text = resultText || plain.slice(0, MAX_RESULT_BYTES)
       const hasOutput = text.trim().length > 0
       const ok = !killedFor && (resultOk !== null ? resultOk && code === 0 : code === 0) && hasOutput
       // An instance is not judged by output: ended on purpose = cancelled, lost or crashed = failed, a clean exit = done.
@@ -1005,7 +1062,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         : hasOutput ? `${harness} reported that the job failed`
         : `${harness} printed nothing${stderrLine ? `: ${stderrLine}` : ''}`
       log(`job ${job.id}: ${status}${result ? ` — ${oneLine(result, 160)}` : ''}`)
-      const endBody = { status, result, ...(jobBilling ? { billing: jobBilling } : {}), ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) }
+      const endBody = { status, result, ...(resultCut ? { resultCut: true as const } : {}), ...(jobBilling ? { billing: jobBilling } : {}), ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) }
       // A primary that takes ends late: an end that does not get through (or whose commits wait) is kept and sent again, never lost.
       const keepLate = async (why: string) => {
         try {
