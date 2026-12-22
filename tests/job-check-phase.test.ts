@@ -490,7 +490,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","to
     const d = {
       home, tailnet: {} as never, claudeBin: '/bin/true', userHome: scratch, botDirs: [], toolServer: ['/usr/bin/true'], platform: 'darwin',
       env: { PATH: '/usr/bin:/bin', HOME: scratch }, jobSdk: [child], apiKey: async () => ({ key: 'sk-ant-fake-example-key-0001', from: 'this computer' }),
-      setupBeat: () => () => {}, gitExec, log: () => {}, resolveHost: async () => ['203.0.113.10'], findBrowser: async () => BROWSER, browserPreflight: async () => null,
+      setupBeat: () => () => {}, gitExec, log: () => {}, resolveHost: async () => ['203.0.113.10'], findBrowser: async () => BROWSER, browserPreflight: async () => 'no browser starts in the agent\'s sandbox on a Mac',
       runCheck: async (o: CheckRun) => { runs.push(o); return passed },
       onState: (s: { state: string }) => {
         if (s.state !== 'started') return
