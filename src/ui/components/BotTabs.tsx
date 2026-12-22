@@ -1,4 +1,5 @@
 import { ArrowLeftIcon } from 'lucide-react'
+import type { FoundMessage } from '../chat-search.ts'
 import { useEffect, useState } from 'react'
 import { usePageSDK } from '../usePageSDK.ts'
 import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
@@ -61,7 +62,9 @@ export function BotBackToChat({ bot, tab, openedView }: { bot: string; tab: BotT
 function ThreadPeek({ bot, thread, hitId, nudge }: { bot: string; thread: string; hitId: string; nudge: number }) {
   const t = useChatThread(bot, thread, false, { viewing: false })
   const { focus, goTo } = useJumpTo(t.loadUntil)
-  useEffect(() => { void goTo(hitId) }, [hitId, nudge, thread, goTo])
+  // Not before the thread's first lines are in: until then there is nothing to reach the message from.
+  const ready = t.lines.length > 0
+  useEffect(() => { if (ready) void goTo(hitId) }, [hitId, nudge, thread, goTo, ready])
   return (
     <ChatThread bot={bot} thread={thread} lines={t.lines} readOnly links fit youLabel="you"
       history={{ more: t.more, loading: t.loadingEarlier, failed: t.earlierFailed, load: t.loadEarlier, seenAt: undefined }}
@@ -80,8 +83,10 @@ function ThreadPeek({ bot, thread, hitId, nudge }: { bot: string; thread: string
  * the chat on a wide screen and nothing elsewhere (components/RightNow.tsx). `fill`: the page is the window's
  * height (AppLayout), the list is the only thing that scrolls.
  */
-export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere = false, rightNow = false, fill = false, sidePanel }: {
+export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere = false, rightNow = false, fill = false, sidePanel, found }: {
   bot: string; channels: ChatChannels; chatSearch: BotChatSearch; chatShared?: BotChatShared
+  /** A message the search on Home found: shown when the chat opens. */
+  found?: FoundMessage
   filterHere?: boolean; rightNow?: boolean; fill?: boolean; sidePanel?: { collapsed: boolean; onToggle: () => void }
 }) {
   useCanvasNavigation(bot)
@@ -93,7 +98,9 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
   const { search, open: searching, close: closeSearch } = chatSearch
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null)
   const [reachNote, setReachNote] = useState<string | null>(null)
-  const elsewhere = searching && search.scope === 'all' && search.current?.thread && search.current.thread !== THREAD ? search.current : null
+  // A message found on Home, in another thread than this one: that thread, read only, until the reader comes back.
+  const foundElsewhere = !searching && found && found.thread !== THREAD ? found : null
+  const elsewhere = searching && search.scope === 'all' && search.current?.thread && search.current.thread !== THREAD ? { thread: search.current.thread, id: search.current.id } : foundElsewhere
   const hitId = searching && !elsewhere ? search.current?.id : undefined
   useEffect(() => {
     setReachNote(null)
@@ -115,6 +122,12 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
     setTimeout(() => setFocus(cur => (cur && cur.id === id && cur.n === n ? null : cur)), 2500)
     return true
   }
+  // A message found on Home, in this thread: scrolled to once the thread's first lines are in.
+  const ready = lines.length > 0
+  useEffect(() => {
+    if (!found || found.thread !== THREAD || !ready) return
+    void goTo(found.id).then(ok => { if (!ok) setReachNote('That message could not be loaded.') })
+  }, [found?.id, found?.thread, ready])
   const chat = (
     <CanvasSplit bot={bot} thread={THREAD} full={fill}>
       {/* The search button is in the tab row (BotTabBar `end`); only an open search takes a row. In the canvas frame there is no tab row: it sits here with the filter. */}
@@ -127,7 +140,13 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
           </div>
         )}
       {reachNote && <div className="note tiny faint" role="status">{reachNote}</div>}
-      {elsewhere && <ThreadPeek bot={bot} thread={elsewhere.thread!} hitId={elsewhere.id} nudge={search.nudge} />}
+      {foundElsewhere && (
+        <div className="mb-1.5 flex items-center gap-2 text-xs text-muted-foreground" data-testid="found-elsewhere">
+          <span>Another thread, read only.</span>
+          <Button type="button" variant="outline" size="sm" onClick={() => navigate(botTabHref(bot, 'chat'), { replace: true })}>Back to chat</Button>
+        </div>
+      )}
+      {elsewhere && <ThreadPeek bot={bot} thread={elsewhere.thread} hitId={elsewhere.id} nudge={search.nudge} />}
       {threadError && <ErrorBox error={`voice thread: ${threadError}`} />}
       {channels.error && <div className="note tiny faint" aria-live="polite">Couldn't read Telegram, mail and schedules: {channels.error}</div>}
       {channels.note && <div className="note tiny faint" data-testid="channels-note">{channels.note}</div>}

@@ -74,3 +74,16 @@ export function reachNoteAll(more: boolean, searchedBack: string | null, now?: D
   const when = backLabel(searchedBack, now)
   return when ? `Searched back to ${when}.` : 'Showing the newest matches.'
 }
+
+/** A message to show when an agent's chat opens: a hit of the search on Home. */
+export interface FoundMessage { id: string; thread: string }
+
+/** The address of an agent's chat at a found message. */
+export const foundHref = (agent: string, found: FoundMessage): string =>
+  `/bot/${encodeURIComponent(agent)}?${new URLSearchParams({ msg: found.id, thread: found.thread })}`
+
+/** The message an address names (its query), if it names one. */
+export function foundIn(query: URLSearchParams): FoundMessage | undefined {
+  const id = query.get('msg'), thread = query.get('thread')
+  return id && thread ? { id, thread } : undefined
+}

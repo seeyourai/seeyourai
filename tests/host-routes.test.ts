@@ -21,7 +21,7 @@ const JOB = 'j-0123abcdef'
 
 /** Lists of agents. Asked for real: this computer sees the Steward in each, another computer does not. */
 const LISTS = [
-  '/api/activity', '/api/board/work', '/api/boards', '/api/bot-groups', '/api/bot-states', '/api/bots', '/api/brain-folder', '/api/buzz', '/api/calendar', '/api/computer/insights',
+  '/api/activity', '/api/board/work', '/api/boards', '/api/bot-groups', '/api/bot-states', '/api/bots', '/api/brain-folder', '/api/buzz', '/api/calendar', '/api/chat/search', '/api/computer/insights',
   '/api/exposure', '/api/fleet', '/api/fleet/requests', '/api/gap-notice', '/api/identity', '/api/instances', '/api/jobs', '/api/jobs/usage', '/api/links', '/api/mail', '/api/mailgraph',
   '/api/notify/feed', '/api/notify/settings', '/api/schedules', '/api/schedules/checks-waiting', '/api/schedules/runs', '/api/setup', '/api/terminal/sessions',
 ]
@@ -42,6 +42,7 @@ const TESTED = [
 /** Harmless, and why. */
 const HARMLESS: Record<string, string[]> = {
   'it does something only for the owner, signed in, or a program on this computer': [
+    '/api/reports', '/api/reports/*/*',
     '/api/instances/*', ...['continue', 'end', 'interrupt', 'rename', 'restart', 'say', 'terminal', 'wake'].map(v => `/api/instances/*/${v}`),
     '/api/people', '/api/people/*', '/api/people/*/remove', '/api/fleet/requests/fr-*', '/api/own-responsibility', '/api/daemon-service', '/api/harness/update', '/api/background/fix',
     '/api/push/*', '/api/push/key', '/api/push/subscribe', '/api/push/unsubscribe',
@@ -105,6 +106,11 @@ async function full() {
     mkdirSync(join(h, 'mail', to, 'inbox'), { recursive: true })
     writeFileSync(join(h, 'mail', to, 'inbox', `${now}-${to}.json`), JSON.stringify({ from: 'claude_dispatch', to, text: 'a note', body: 'a note', id: to, ts: new Date(now).toISOString(), hops: 1, conversation_id: to }))
   }
+  // A line in each one's chat, for the search over all chats.
+  for (const a of ['caretaker', 'helperbot']) {
+    mkdirSync(join(h, 'channels', a, 'web', 'threads'), { recursive: true })
+    writeFileSync(join(h, 'channels', a, 'web', 'threads', 'voice.jsonl'), `${JSON.stringify({ id: `m-${a}`, direction: 'out', text: `lantern, said ${a}`, ts: new Date(now).toISOString() })}\n`)
+  }
   mkdirSync(join(h, 'fleet-requests'))
   writeFileSync(join(h, 'fleet-requests', 'fr-1.json'), JSON.stringify({ id: 'fr-1', createdAt: new Date().toISOString(), askedBy: 'helperbot', action: 'restart', bots: ['caretaker', 'helperbot'], status: 'pending' }))
   return t
@@ -148,7 +154,7 @@ describe('the lists, asked for real', () => {
   let t: Awaited<ReturnType<typeof setup>>
   beforeAll(async () => { t = await full(); setBoardsRoot(boardsRootOf(t.home)) })
   afterAll(() => setBoardsRoot(null))
-  const query: Record<string, string> = { '/api/bot-states': 'bots=caretaker,helperbot', '/api/notify/feed': 'since=2020-01-01T00:00:00Z', '/api/exposure': 'names=1' }
+  const query: Record<string, string> = { '/api/bot-states': 'bots=caretaker,helperbot', '/api/notify/feed': 'since=2020-01-01T00:00:00Z', '/api/exposure': 'names=1', '/api/chat/search': 'q=lantern' }
   const names = (text: string) => ['caretaker', 'keeper', ID].some(n => text.includes(n))
   const list = (who: Parameters<typeof t.ask>[0], p: string) => t.ask(who, 'GET', `${p}?local=1${query[p] ? `&${query[p]}` : ''}`)
 

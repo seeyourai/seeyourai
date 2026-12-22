@@ -244,6 +244,7 @@ const MEMBER_DECISIONS: Record<string, 'allow' | 'deny'> = {
   "/api/chat/alphabot/threads": 'deny',
   "/api/chat/alphabot/threads/voice": 'deny',
   "/api/chat/alphabot/threads/voice/send": 'deny',
+  "/api/chat/search": 'deny',
   "/api/daemon-service": 'deny',
   "/api/devices": 'deny',
   "/api/devices/": 'deny',

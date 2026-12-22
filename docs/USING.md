@@ -742,6 +742,15 @@ Open the **⋯** menu at the top right of the agent's header, choose **Search**,
 
 ![Search in all threads](media/chat-search-all-phone.webp)
 
+**Every agent.** **Search all chats**, at the top of Home, looks through the web chats of every agent on this computer at once. Each match shows the agent, the thread when it is not the one its chat opens on, the words around the match and the time. Tap a match to open that agent's chat at the message. **Esc** or the X clears the search.
+
+- The newest matches come first, 50 at a time, with **Search older** for the rest. A very long history is searched a part at a time, and "Searched back to Nov 3." says how far it went.
+- Agents on your other computers are not searched.
+- For scripts: `GET /api/chat/search?q=<words>&limit=<n>&cursor=<cursor>` answers `{ hits, more, cursor, searchedBack }`; each hit also has `agent`, `thread` and `title`. It gives each caller what each agent's own search would; a person you let in with some agents is refused here and uses each agent's own search.
+
+![Searching all chats from Home on a phone](media/home-search-phone.webp)
+![The same on a desktop](media/home-search-desktop.webp)
+
 ### Reply to a message
 
 Tap the small face next to a message and choose **Reply**. A strip above the box shows the start of the message (the cross cancels). Your next message is sent as a reply: its bubble starts with a quote of the original, and the agent is told which message you mean, in a line like `[replying to your earlier message: "Shall I book the 7pm table?"]`. The agent can reply to a message too (the `reply` tool takes an optional `reply_to` message id). Tap a quote to go to the original; if it cannot be found, the quote reads "Original message not available". This is in the dashboard Chat tab; the Talk pages do not have it yet. For scripts: `POST /api/chat/<bot>/threads/<thread>/send` takes an optional `replyTo` (a message id from the same thread; anything else is ignored), and so does `…/attach` as a form field.

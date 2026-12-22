@@ -20,7 +20,7 @@ export * from '../lib/core/usage-words.ts'
 import type { WeekByWorker, QueueRun, QueueStatus, JobEventView, JobFull, RunRecordJob as Job } from '../workers/view.ts'
 export type { JobFull, JobEventView }
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
-import type { ChatReceipt, ReactionSummary, SearchHit, Surface } from '../chat/view.ts'
+import type { ChatReceipt, EveryAgentResult, ReactionSummary, SearchHit, Surface } from '../chat/view.ts'
 import { currentSurface } from './surface.ts'
 import { withWindowKey } from './window-key-store.ts'
 export { windowSocketProtocols as terminalSocketProtocols } from './window-key-store.ts'
@@ -1796,6 +1796,9 @@ export const api = {
   chatSearchAll: (bot: string, q: string, cursor?: string) =>
     getJSON<{ hits: SearchHit[]; more: boolean; cursor: string | null; searchedBack: string | null }>(
       `/api/chat/${encodeURIComponent(bot)}/search?${new URLSearchParams({ q, ...(cursor ? { cursor } : {}) })}`),
+  // The same across every agent on this computer (a hit says which agent too). `signal` ends a search the page no longer wants.
+  chatSearchEverywhere: (q: string, cursor?: string, signal?: AbortSignal) =>
+    requestJSON<EveryAgentResult>(`/api/chat/search?${new URLSearchParams({ q, ...(cursor ? { cursor } : {}) })}`, signal ? { signal } : {}),
   chatSend: (bot: string, thread: string, text: string, replyTo?: string) =>
     postJSON<{ ok: true; id: string; thread: string }>(
       `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/send`, { text, surface: currentSurface(), ...(replyTo ? { replyTo } : {}) }),

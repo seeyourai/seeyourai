@@ -29,6 +29,21 @@ export interface SearchResult {
   hits: SearchHit[]
   more: boolean
 }
+/** One hit of a search across every agent: the agent, its thread and the thread's title. */
+export interface AgentHit extends SearchHit {
+  agent: string
+  thread: string
+  title: string
+}
+export interface EveryAgentResult {
+  /** Newest first. */
+  hits: AgentHit[]
+  more: boolean
+  /** Send it back for the hits after these. */
+  cursor: string | null
+  /** With `more`: every match since this time has been given. */
+  searchedBack: string | null
+}
 
 /** The query as it is matched: trimmed, whitespace folded, lower case, cut to SEARCH_Q_MAX. '' = nothing to search. */
 export function normalizeQuery(raw: unknown): string {
