@@ -24,7 +24,8 @@ import { JobEventReader } from './job-events-read.ts'
 import type { TranscriptFs } from '../lib/claude/transcript-cache.ts'
 import { planCard, jobAuthor } from './job-card.ts'
 import { computerTrustedFor, jobTrustedComputer, onOutsideInput } from './trusted-computers.ts'
-import { asksForSecret, cloneMail, cloneMailRefusal, endsWithQuestion, MAIL_ONLY_CLONES, openQuestions, parseToolCall, proposalMail, questionMail, TOOL_LIMITS, UNANSWERED_NOTE, type ToolResult } from './job-tools.ts'
+import { answerHoldsSecret, asksForSecret, SECRET_NOT_SENT, SecretTextError } from './secret-ask.ts'
+import { cloneMail, cloneMailRefusal, endsWithQuestion, MAIL_ONLY_CLONES, openQuestions, parseToolCall, proposalMail, questionMail, settledBy, TOOL_LIMITS, UNANSWERED_NOTE, type ToolResult } from './job-tools.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { brainHead, CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, saveChange, teachExpired } from '../brain/brain-changes.ts'
 import { dropChange, quarantineChange } from '../brain/quarantine.ts'
@@ -135,8 +136,11 @@ export interface JobService {
   cancel(id: string, reason?: string, by?: string): Promise<Job | null>
   /** The worker asks for work, waiting up to `waitMs`. `instance`: it runs live copies of an agent (an older worker does not say so, and is never given one). */
   claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean; terminal?: boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string): Promise<{ job: Job; jobKey: string } | null>
-  /** Put a message in an instance job's inbox (already framed by the caller). False = no such open instance job, or its inbox is full. */
-  message(id: string, text: string, files?: InboxFile[]): Promise<boolean>
+  /**
+   * Put a message in an instance job's inbox (already framed by the caller). False = no such open instance job, or its inbox is full.
+   * Throws SecretTextError for text that looks like it holds a secret, unless `cleared`: a person typed it signed in, or it was checked before.
+   */
+  message(id: string, text: string, files?: InboxFile[], o?: { cleared?: boolean }): Promise<boolean>
   /** An instance job's events below number `upTo` have been read by the primary: drop them, so a chatty copy never fills the log. */
   pruneEvents(id: string, upTo: number): Promise<void>
   /** The worker's long poll for its instance's messages after number `after`. `ended`: the instance is over (ended, cancelled, finished): stop. Only the job's own worker, with its key. */
@@ -545,7 +549,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       const target = openQuestions(next).find(q => !q.alarm)
       if (!target) continue
       const text = r.body.trim().slice(0, TOOL_LIMITS.questionBytes * 2)
-      if (!text || secretKinds(text).length) continue
+      if (!text) continue
+      if (answerHoldsSecret(text, target.text)) { next = await toCard(urgent(await addEvent(next, { type: 'note', text: `The answer to ${target.id} was refused. ${SECRET_NOT_SENT}` }))); await save(next); continue }
       next = await applyAnswer(next, target.id, text, `mail from ${r.from}`)
     }
     return next
@@ -555,7 +560,10 @@ export function createJobService(o: JobServiceOpts): JobService {
   const urgent = (job: Job): Job => (job.card ? { ...job, card: { ...job.card, noteAt: 0 } } : job)
 
   const applyAnswer = async (job: Job, qid: string, text: string, by: string): Promise<Job> => {
-    const questions = (job.questions ?? []).map(q => (q.id === qid ? { ...q, answer: text, answeredAt: now(), answeredBy: by } : q))
+    const asked = job.questions ?? []
+    const target = asked.find(q => q.id === qid)
+    const settled = target ? settledBy(asked, target) : []
+    const questions = asked.map(q => (settled.includes(q) ? { ...q, answer: text, answeredAt: now(), answeredBy: by } : q))
     const next = await addEvent({ ...job, questions }, { type: 'note', text: `Answer to ${qid} (from ${by}): ${oneLine(text)}` })
     await save(next)
     wake()
@@ -1061,7 +1069,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       wake()
       return { job: await toCard(claimed), jobKey }
     })),
-    message: (id, text, files) => serial(async () => {
+    message: (id, text, files, how) => serial(async () => {
+      if (!how?.cleared && answerHoldsSecret(text)) throw new SecretTextError()
       const job = await read(id)
       if (!job || !(job.instance || job.steerable || job.status === 'queued') || isFinal(job.status) || job.cancelRequested || job.turnDone) return false
       const raw = text.replace(/\0/g, '')
@@ -1353,10 +1362,10 @@ export function createJobService(o: JobServiceOpts): JobService {
       const text = a.text.trim()
       if (!text) return { ok: false as const, error: 'an answer needs text', status: 400 }
       if (Buffer.byteLength(text) > TOOL_LIMITS.questionBytes * 2) return { ok: false as const, error: 'the answer is too long', status: 400 }
-      if (secretKinds(text).length) return { ok: false as const, error: 'the answer looks like it holds a secret; a job is never sent one', status: 422 }
       const open = openQuestions(job0)
       const q = a.question ? job0.questions?.find(x => x.id === a.question) : open[0]
       if (!q) return { ok: false as const, error: a.question ? `no question '${a.question}' on this job` : 'this job has no open question', status: 404 }
+      if (answerHoldsSecret(text, q.text)) return { ok: false as const, error: SECRET_NOT_SENT, status: 422 }
       if (q.answer !== undefined) return { ok: false as const, error: `${q.id} is already answered`, status: 409 }
       if (q.alarm && !a.force) return { ok: false as const, error: `${q.id} asked for a secret: only the owner answers it`, status: 403 }
       const job = await applyAnswer(job0, q.id, text, a.by)

@@ -292,6 +292,17 @@ describe('decline, and who may', () => {
     expect((await t.jobs.get(j.id))!.events).toBeGreaterThan(0)
   })
 
+  test('a reason that holds a secret, even one split by an invisible character, is refused and not saved', async () => {
+    const t = await setup()
+    const j = await t.start()
+    const id = await t.propose(j, { kind: 'note', name: 'a-note', content: 'hello\n' })
+    for (const reason of ['token: ' + 'x7'.repeat(8), 'tok\u200ben: ' + 'x7'.repeat(8)]) {
+      const res = await t.route('POST', `/api/brain-changes/${id}/decline`, { bot: 'helperbot', reason })
+      expect([res!.status, ((await res!.json()) as { error: string }).error]).toEqual([422, expect.stringContaining('so it was not sent')])
+    }
+    expect((await readChange(t.home, 'helperbot', id))!.state).toBe('queued')
+  })
+
   test('a job cannot accept or decline (the calling process is a job); a reason is required; a different agent name sees no such change', async () => {
     const t = await setup()
     const j = await t.start()

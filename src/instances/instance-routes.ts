@@ -18,7 +18,7 @@ import { chatOf, type LastChat } from '../chat/index.ts'
 import { fromThisComputer, isOwnerSession, ownerSessionRefusal, requireFreshProof, requireOwnerSession, type RouteCtx } from '../access/index.ts'
 import { hiddenFrom } from '../host/index.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
-import { INSTANCE_ID_RE } from '../workers/index.ts'
+import { answerHoldsSecret, INSTANCE_ID_RE, SECRET_NOT_SENT } from '../workers/index.ts'
 import { callerIsInstance, callerIsJob } from '../workers/job-caller.ts'
 import { cloneTitle } from '../workers/view.ts'
 import type { CloneActivity } from './clone-activity.ts'
@@ -119,8 +119,8 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     if (str('tier') && !isOwner) return no('a tier is the owner\'s to choose', 403)
     // A clone on the Agent SDK is billed to an API key: only the owner starts one (docs/WORKERS.md), never an agent for itself.
     if (str('runner') && str('runner') !== 'claude-code' && !isOwner) return no('a clone billed to an API key (Agent SDK) is the owner\'s to start', 403, { reason: 'owner-only' })
-    const r = await o.instances.start({ agent: str('agent'), task: str('task'), ...(context ? { context } : {}), ...(str('title') ? { title: str('title') } : {}), ...(str('on') ? { on: str('on') } : {}), ...(str('state') ? { state: str('state') } : {}), ...(str('repo') ? { repo: str('repo') } : {}), ...(str('ref') ? { ref: str('ref') } : {}), ...(str('tier') ? { tier: str('tier') } : {}), ...(str('tool') ? { tool: str('tool') } : {}), ...(str('runner') ? { runner: str('runner') } : {}), ...(str('kind') ? { kind: str('kind') } : {}), ...(ownerSessionRefusal(ctx) === null ? {} : { outside: 'agent' }) })
-    if (!r.ok) return no(r.error, 409)
+    const r = await o.instances.start({ agent: str('agent'), task: str('task'), ...(context ? { context } : {}), ...(str('title') ? { title: str('title') } : {}), ...(str('on') ? { on: str('on') } : {}), ...(str('state') ? { state: str('state') } : {}), ...(str('repo') ? { repo: str('repo') } : {}), ...(str('ref') ? { ref: str('ref') } : {}), ...(str('tier') ? { tier: str('tier') } : {}), ...(str('tool') ? { tool: str('tool') } : {}), ...(str('runner') ? { runner: str('runner') } : {}), ...(str('kind') ? { kind: str('kind') } : {}), ...(isOwner ? { typed: true } : { outside: 'agent' }) })
+    if (!r.ok) return no(r.error, r.error === SECRET_NOT_SENT ? 422 : 409)
     ;(o.log ?? ((l: string) => console.error(l)))(`daemon: INSTANCE ${r.instance.id} of ${r.instance.agent} started ${str('on') ? `on ${str('on')}` : 'on this computer'} by ${ownerSessionRefusal(ctx) === null ? 'the owner' : `the agent ${r.instance.agent}`} from ${ctx.peerIp ?? 'this computer'}`)
     return Response.json({ ok: true, instance: r.instance }, { status: 201, ...nostore })
   }
@@ -211,7 +211,8 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     const text = typeof b?.text === 'string' ? b.text : ''
     if (!text.trim()) return no('send {text}', 400)
     const by = owner ? 'the owner' : inst!.agent
-    const sent = await o.instances.say(id, by, text)
+    if (!owner && answerHoldsSecret(text)) return no(SECRET_NOT_SENT, 422)
+    const sent = await o.instances.say(id, by, text, undefined, { typed: owner })
     if (!sent) return no(`instance ${id} is not running, or could not take the message now`, 409)
     return Response.json({ ok: true, id, delivered: true }, nostore)
   }

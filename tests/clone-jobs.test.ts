@@ -468,5 +468,11 @@ describe('the notice for a job a clone started', () => {
     expect(f.tmux.typed.join('\n')).not.toContain('forged')
     // It also shows in the clone's thread, so the parent reading it sees the notice.
     expect((await readThread(f.home, 'helperbot', r.instance.thread)).some(m => m.text.includes(`job ${mine.id}: done`))).toBe(true)
+    // One whose words hold a secret: the clone hears that the job ended, never the words.
+    const secret = 'token: ' + 'x7'.repeat(8)
+    await notifier.mail!('helperbot', mine, `Job notice: job ${mine.id}: failed: ${secret}`)
+    for (let i = 0; i < 2; i++) await f.svc.tick()
+    expect(f.tmux.typed.at(-1)).toContain(`Job ${mine.id} ended. Its notice was left out`)
+    expect(JSON.stringify([f.tmux.typed, await readThread(f.home, 'helperbot', r.instance.thread)])).not.toContain(secret)
   })
 })

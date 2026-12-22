@@ -260,6 +260,18 @@ test('the one-day cleanup keeps the mark, so a clone is never continued twice', 
   expect(await f.svc.continue(old.id)).toMatchObject({ ok: false, status: 409 })
 })
 
+test('a task or title that holds a secret starts no clone, here or on a worker, unless a person typed it signed in; a restart sends what the clone already had', async () => {
+  const f = await fixture()
+  const secret = 'token: ' + 'x7'.repeat(8)
+  for (const a of [{ task: secret }, { task: 'x', title: secret }, { task: secret, on: 'demo-host' }]) {
+    expect(await f.svc.start({ agent: 'helperbot', ...a })).toMatchObject({ ok: false, error: expect.stringContaining('so it was not sent') })
+  }
+  expect([f.tmux.sessions.size, f.creates.length, (await loadBoard(f.agentDir)).tasks.length]).toEqual([0, 0, 0])
+  const typed = await f.svc.start({ agent: 'helperbot', task: secret, typed: true })
+  if (!typed.ok) throw new Error(typed.error)
+  expect(await f.svc.restart(typed.instance.id)).toMatchObject({ ok: true })
+})
+
 describe('who may press it', () => {
   test('the owner may; a plain local caller may not; an agent only for its own clone on a worker', async () => {
     const f = await fixture()

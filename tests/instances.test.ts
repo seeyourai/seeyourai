@@ -23,6 +23,7 @@ import { readyCards } from '../src/workers/work-queue.ts'
 import { instanceArgs, instanceCommand, instanceEnv, instanceEnvFile, instanceHeader, keptLaunch, typedMessage, INSTANCE_ID_RE } from '../src/workers/instance.ts'
 import { callBridge } from '../src/workers/tool-bridge.ts'
 import { chatRoutes } from '../src/chat/routes.ts'
+import { chatSend } from '../src/chat/cli.ts'
 import { createRemoteServices } from '../src/computers/services.ts'
 import { mailRoutes } from '../src/mail/routes.ts'
 import { staleCloneLine } from '../src/instances/instance-version.ts'
@@ -387,6 +388,34 @@ describe('talking to it', () => {
     expect(await f.svc.say(r.instance.id, 'the owner', 'hello?')).toBe(false)
   })
 
+  test('text that holds a secret is refused before it is typed, held or saved; what a person typed signed in is not', async () => {
+    let free = true
+    const f = await fixture({ tmux: { ...fakeTmux(), free: async () => free } as Fake })
+    const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
+    if (!r.ok) throw new Error('start failed')
+    const id = r.instance.id
+    const fake = 'gh' + 'p_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'
+    for (free of [true, false]) await expect(f.svc.say(id, 'helperbot', `use ${fake}`)).rejects.toThrow('so it was not sent')
+    // The way of `seeyourai chat send`: refused there too, and not shown as sent.
+    await expect(chatSend({ seeyouraiHome: f.home, say: () => {}, instances: f.svc }, 'helperbot', id, `use ${fake}`, 0)).rejects.toThrow('so it was not sent')
+    // Mail with no open question: the agent is told, without the words.
+    const mailed = async (name: string, text: string) => { await writeFile(join(resolveMailDir(f.home), r.instance.address, 'inbox', `${name}.json`), JSON.stringify({ from: 'helperbot', to: r.instance.address, text, id: name, ts: '2026-12-11T12:00:00Z', hops: 0, conversation_id: 'c' })); await f.svc.tick() }
+    free = true
+    await mailed('s1', `use ${fake}`)
+    await mailed('s2', 'token: --allow-local')
+    await f.svc.tick()
+    expect(f.tmux.typed).toEqual([])
+    expect(JSON.stringify(await readThread(f.home, 'helperbot', id))).not.toContain(fake)
+    expect(f.sent.at(-1)?.subject).toBe(`Not passed on to clone ${id}`)
+    expect(f.sent.at(-1)?.body).toContain('ask the owner')
+    expect(JSON.stringify(f.sent)).not.toContain(fake)
+    // Ordinary mail still goes in, and so does what the owner typed.
+    await mailed('s3', 'use the sunny beds')
+    expect(f.tmux.typed.at(-1)?.text).toBe('[message from helperbot] use the sunny beds')
+    expect(await f.svc.say(id, 'the owner', `use ${fake}`, undefined, { typed: true })).toBe(true)
+    expect(f.tmux.typed.at(-1)?.text).toContain(fake)
+  })
+
   test('mail to its address: from its agent answers its open question, else is typed; a stranger is ignored', async () => {
     const f = await fixture()
     const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
@@ -596,6 +625,21 @@ describe('its tools, through the bridge folder', () => {
     const before = f.sent.length
     expect(await via(f, id, { tool: 'ask', question: 'what is the api key?' })).toMatchObject({ ok: true, alarm: true })
     expect(f.sent.length).toBe(before)
+
+    // One that only mentions a secret is, with a reminder. An answer that carries one never reaches the clone; the same words asked twice need one answer.
+    const wall = 'Twelve titles sit behind a sign-in wall. Leave them out?'
+    expect(await via(f, id, { tool: 'ask', question: wall })).toMatchObject({ ok: true, question: 'q2' })
+    expect(f.sent.at(-1)?.body).toContain('It mentions something secret.')
+    expect(await via(f, id, { tool: 'ask', question: wall })).toMatchObject({ ok: true, question: 'q3' })
+    const reply = (n: number, text: string) => writeFile(join(inbox, `${n}-x.json`), JSON.stringify({ from: 'helperbot', to: r.instance.address, text, id: `x${n}`, ts: '2026-12-11T12:00:00Z', hops: 0, conversation_id: 'c' }))
+    const fake = 'gh' + 'p_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'
+    await reply(2, `Sign in with ${fake}`)
+    await f.svc.tick()
+    expect(await via(f, id, { tool: 'wait', question: 'q2', waitS: 0 })).toMatchObject({ ok: true, answered: false })
+    expect(JSON.stringify(await readThread(f.home, 'helperbot', id))).not.toContain(fake)
+    await reply(3, 'Leave them out.')
+    await f.svc.tick()
+    for (const question of ['q2', 'q3']) expect(await via(f, id, { tool: 'wait', question, waitS: 0 })).toMatchObject({ ok: true, answered: true, answer: 'Leave them out.' })
 
     expect((await via(f, id, { tool: 'done', summary: 'sorted 4 notes' })).ok).toBe(true)
     expect((await f.svc.get(id))?.state).toBe('ended')
@@ -823,9 +867,9 @@ describe('review fixes', () => {
       const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
       if (!r.ok) throw new Error('start failed')
       const remote = createRemoteServices({ port: 4300, seeyouraiHome: f.home, now: () => 0, remotePeers: async () => [], findComputers: async () => [] })
-      const send = (agent: string, ctx: Record<string, unknown>) => {
+      const send = (agent: string, ctx: Record<string, unknown>, text = 'hello there') => {
         const u = new URL(`http://x/api/chat/${agent}/threads/${r.instance.id}/send`)
-        return chatRoutes(new Request(u.href, { method: 'POST', body: JSON.stringify({ text: 'hello there' }) }), u, ctx as never, { botsDir, seeyouraiHome: f.home, remote, instances: f.svc })
+        return chatRoutes(new Request(u.href, { method: 'POST', body: JSON.stringify({ text }) }), u, ctx as never, { botsDir, seeyouraiHome: f.home, remote, instances: f.svc })
       }
       return { f, send }
     }
@@ -839,6 +883,10 @@ describe('review fixes', () => {
       expect(ok?.status).toBe(200)
       expect(f.tmux.typed.at(-1)?.text).toContain('hello there')
       expect(f.tmux.typed.at(-1)?.text).not.toContain('the owner')
+      // What a person types here, signed in, is their own choice: a secret goes through.
+      const own = 'token: ' + 'x7'.repeat(8)
+      expect((await send('helperbot', { access: 'full', via: 'session', signIn: true, scope: 'owner' }, own))?.status).toBe(200)
+      expect(f.tmux.typed.at(-1)?.text).toContain(own)
     })
     const attach = (r: { instance: { id: string } }, f: { home: string; tmux: unknown; svc: InstanceService }, agent: string, ctx: Record<string, unknown>, remote: ReturnType<typeof createRemoteServices>) => {
       const form = new FormData()

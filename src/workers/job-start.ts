@@ -1,6 +1,6 @@
 // Starting a job: the checks and the one path every start takes (Run now, `job run`, a queue run, a clone), and the card it moves.
 
-import { authDir, fromThisComputer, isOwnerSession, loadAuth, ownerSessionRefusal, requireFullScope, type RouteCtx, TERMINAL_REFUSAL_TEXT, terminalOn, terminalRefusalResponse } from '../access/index.ts'
+import { authDir, fromThisComputer, isFullSession, isOwnerSession, loadAuth, ownerSessionRefusal, requireFullScope, type RouteCtx, TERMINAL_REFUSAL_TEXT, terminalOn, terminalRefusalResponse } from '../access/index.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 import { dirname, join } from 'node:path'
 import { botRefs, resolveBotRef, LEAD_KEY } from '../agents/index.ts'
@@ -27,6 +27,7 @@ import { parseTier, readAutoMode, resolveTier } from './model-tiers.ts'
 import { placedWords } from './run-record.ts'
 import { HARNESS_NAMES, placedNote, type Placement } from './placement.ts'
 import { missingNeeds, NEED_FIX, NEED_WORDS } from './needs.ts'
+import { answerHoldsSecret, SECRET_NOT_SENT } from './secret-ask.ts'
 import { newJobId, type JobService } from './job-files.ts'
 import { DEFAULT_TIMEOUT_S, JOB_BILLINGS, JOB_HARNESSES, type Job, type JobBilling, type HelperOf, type JobHarness, type JobNeed } from './job-store.ts'
 import { validateRepoRef, validateRepoUrl } from './repo.ts'
@@ -117,6 +118,8 @@ export async function localJobsRefusedWords(req: Request, ctx: RouteCtx, o: JobR
 export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { parsed, grant, clone, helperOf }: CreateJobOpts = {}): Promise<Response> {
   const config = configOf(o)
   const auto = readAutoMode(config)
+  // Read before a queue run's grant stands in for the owner: nobody types its text.
+  const typed = !grant && !clone && isFullSession(ctx)
   const ownerCanPlaceApiKey = !grant && !clone && ownerSessionRefusal(ctx) === null
   // A queue run's grant stands in for the owner's session it was started from (only for the API key, which asks for it).
   if (grant?.apiKey) ctx = { ...ctx, access: 'full', via: 'session', scope: 'owner', signIn: true }
@@ -166,6 +169,8 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
     cardBot = { dir: ref.dir, statuses: pick.board.statuses }
     prompt = cardBrief(pick.card, extra)
   }
+  // Signed in, a person typed only the extra words: a card's text can be an agent's.
+  if (answerHoldsSecret(!typed ? prompt : cardTask ? cardBrief(cardTask, '') : '')) return no(SECRET_NOT_SENT, 422)
   // What it needs: a card that asks for nothing reads its `tier:<id>` label; a queued one with no label is a Workhorse job
   // (its runner label, the Agent SDK, is Claude Code only and keeps that).
   let cardTierOnly = false
