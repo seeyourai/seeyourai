@@ -1445,7 +1445,9 @@ export const api = {
   botHarnessSwitch: (bot: string) => getJSON<HarnessSwitchStatus>(`/api/bot/${encodeURIComponent(bot)}/harness/switch`),
   botPreflight: (bot: string, to: RunsOnId, model: string) => getJSON<PreflightResult>(`/api/bot/${encodeURIComponent(bot)}/harness/preflight?to=${to}&model=${encodeURIComponent(model)}`),
   setBotHarness: (bot: string, harness: RunsOnId, model: string, effort?: string, then: { trust?: boolean; restart?: boolean } = {}) => postJSON<{ ok: true; changed: boolean; current: RunsOnId; model: string | null; notes: string[]; restart: boolean; restarted?: boolean; restartError?: string }>(`/api/bot/${encodeURIComponent(bot)}/harness`, { harness, model, effort, ...then }),
-  peers: () => getJSON<{ peers: Peer[]; hidden?: HiddenComputer[]; mailRefused?: RefusedMailSender[] }>('/api/peers').then(p => {
+  peers: () => getJSON<{ peers: Peer[]; hidden?: HiddenComputer[]; mailRefused?: RefusedMailSender[] }>('/api/peers').then(r => {
+    // A computer that answers but does not share its agents (its HTTPS is not set up yet, say) comes without `bots`.
+    const p = { ...r, peers: r.peers.map(h => ({ ...h, bots: h.bots ?? [] })) }
     registerBots(p.peers.flatMap(h => h.bots.map(b => b.name)))
     registerComputer(p.peers.find(h => h.self)?.name)
     return p
