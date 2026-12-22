@@ -30,6 +30,9 @@ export interface CopyHooks {
   startHelper(parent: Job, o: { task: string; tier?: string; timeoutSec: number }): Promise<{ ok: true; job: Job } | { ok: false; error: string; status: number }>
 }
 
+/** Said when a job or a clone would start one for its agent, and that agent was removed and another made under its name. */
+export const ANOTHER_AGENT = 'the agent this works for is no longer on this computer (another one has its name now), so nothing was started'
+
 /** The helpers of one job, oldest first. */
 export const helpersOf = (all: readonly Job[], id: string): Job[] => all.filter(j => j.parent === id && !!j.helper)
 

@@ -1,6 +1,6 @@
 # Brain, workers and code projects: the brain link
 
-**Status: draft design.** Parts of it are built (the agent package, the job tools, named `job` today); the rest
+**Status: draft design.** Parts of it are built (the agent package, the job tools, named `job` today, with `find` and `read` for the agent's live memory); the rest
 is described here as the intended shape.
 
 Two pieces connect an agent to the work it sends out:
@@ -71,7 +71,7 @@ What exists today, by file:
   the repo's skills, `CLAUDE.md`, MCP servers or hooks**, even when it runs in a checkout of that repo
   (`--repo URL [--ref BRANCH]`, [WORKERS.md](../WORKERS.md)). The environment is an allowlist (`jobEnv`).
 - **The seed of the brain link.** `src/workers/job-tools-server.ts` is a stdio MCP server with `ask`,
-  `propose`, `note`, `link`, `done`, and `mail` (clones only). `src/workers/job-tools.ts` holds the rules and
+  `find`, `read`, `propose`, `note`, `link`, `done`, and `mail` (clones only). `src/workers/job-tools.ts` holds the rules and
   limits. `src/workers/tool-bridge.ts` carries each call as files in the runner's own run folder; the job never
   holds a key or an address, and the primary answers only for that job's key (`src/workers/job-files.ts`).
 - **The agent session's shape.** `src/new-agent/provisioned-files.ts` starts an agent with `--add-dir <BOT_DIR>` and
@@ -256,8 +256,8 @@ working.
 | `helper(task)` | repo jobs on a trusted computer | Starts a reviewer for the job's own commits and waits for its words ([how](copies-land-their-work.md)). |
 | `land(title, text)` | the same jobs, once the owner turned it on for the agent and the repo | Lands commits a reviewer said SHIP about, by the agent's landing file on the primary ([how](copies-land-their-work.md)). |
 | `mail(to, subject, body)` | clones only | Mail another agent the agent knows, sent from `<agent>+<id>` and marked as from a worker. **New: every worker**, with the same limits. |
-| `memory_search(query)` | new | Searches the agent's live memory (not only the snapshot): returns slugs, descriptions and a line of context, private and quarantined notes left out by the same rules as the package. |
-| `memory_read(slug)` | new | One note, live, by the package's rules (no `private: true`, no handoffs, size cap). |
+| `find(words, kind?)` | built | Searches the agent's live memory (not only the snapshot): returns ids, one line and an age each; private notes left out. See [WORKERS.md](../WORKERS.md#look-something-up-in-the-brain). |
+| `read(id, kind?)` | built | One note or taught rule, live, by the same rules (no `private: true`, no handoffs, size cap). |
 | `tell_owner(text)` | new | A message for the owner, *through the agent*: it lands in the agent session, which decides whether and how to pass it on. A worker never reaches the owner's channels directly. |
 
 Security rules:

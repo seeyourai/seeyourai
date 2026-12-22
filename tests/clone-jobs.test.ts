@@ -315,6 +315,37 @@ describe('clone delegation', () => {
     expect(job.parent).toBeUndefined()
   })
 
+  test('a job it starts works on outside input when the clone does, and none starts for an agent made again under its name', async () => {
+    const f = await fixture()
+    const declare = async (id: string) => { await mkdir(join(f.home, 'bots'), { recursive: true }); await writeFile(join(f.home, 'bots', 'helperbot.env'), `BOT_DIR=${f.agentDir}\nBOT_CMD=claude\nBOT_ID=agent_${id.repeat(32)}\n`) }
+    await declare('1')
+    const r = await f.svc.start({ agent: 'helperbot', task: 'sort the tomato notes' })
+    if (!r.ok) throw new Error(r.error)
+    await saveTrustedComputers(f.home, [LOCAL_WORKER])
+    const file = join(f.home, 'jobs', `${r.instance.job}.json`)
+    const rec = JSON.parse(await readFile(file, 'utf8'))
+    expect(rec.agentId).toBe(`agent_${'1'.repeat(32)}`)
+    const post = async (more: object) => {
+      const url = new URL('/api/jobs', 'http://127.0.0.1:4300')
+      const req = new Request(url.href, { method: 'POST', body: JSON.stringify({ on: 'local', bot: 'helperbot', prompt: 'List the tomatoes', ...more }) })
+      notePeerPort(req, 41000, { ip: '127.0.0.1', local: 4300 })
+      const res = (await jobRoutes(req, url, { access: 'full', via: 'loopback' }, {
+        jobs: f.jobs, seeyouraiHome: f.home, botsDir: join(f.home, 'agents'), now: f.now, identify: async () => null,
+        log: () => {}, instanceCaller: callerInPane(r.instance.session, 960),
+      }))!
+      return { status: res.status, ...(await res.json() as { job?: Job; error?: string }) }
+    }
+    expect((await post({})).job?.outside).toBe('agent')
+    expect((await post({ outside: 'chatapp' })).job?.outside).toBe('chatapp')
+    await writeFile(file, JSON.stringify({ ...rec, outside: 'mail' }))
+    // Whatever it says itself, a softer label too.
+    for (const more of [{}, { outside: 'agent' }, { outside: 'chatapp' }]) expect((await post(more)).job?.outside).toBe('mail')
+    expect((await post({ allowHosts: ['example.com'] })).status).toBe(403)
+    await writeFile(file, JSON.stringify(rec))
+    await declare('2')
+    expect(await post({})).toMatchObject({ status: 403, error: expect.stringContaining('another one has its name') })
+  })
+
   test('a clone may not start a job for another agent (its brain or its card)', async () => {
     const f = await fixture()
     const r = await f.svc.start({ agent: 'helperbot', task: 'sort the tomato notes' })

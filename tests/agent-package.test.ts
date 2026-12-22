@@ -108,7 +108,7 @@ describe('what goes in', () => {
     expect(Date.parse(mf.expires)).toBeGreaterThan(Date.parse(mf.created))
     expect(mf.files.map(f => f.path)).toEqual(paths(b).slice(1))
     for (const f of mf.files) expect([f.bytes, f.sha256]).toEqual([files.find(x => x.path === f.path)!.data.length, sha256(files.find(x => x.path === f.path)!.data)])
-    expect(b.record).toEqual({ sha256: sha256(b.gz), files: 10, bytes: expect.any(Number) })
+    expect(b.record).toEqual({ sha256: sha256(b.gz), files: 10, bytes: expect.any(Number), memory: 'agent' })
   })
 
   test('with no card and no always-notes nothing of memory goes in; the same input gives the same hash', async () => {

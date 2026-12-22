@@ -1,6 +1,6 @@
 // The shapes the instance service is built from and speaks: its tmux, its jobs, its dependencies, what it offers.
 
-import type { Instance, InstanceTool, JobMail, JobService, Placement } from '../workers/index.ts'
+import type { BrainLookup, Instance, InstanceTool, JobMail, JobService, Placement } from '../workers/index.ts'
 import { type ContextSpec } from './recent-chat-read.ts'
 import type { AiSetup } from '../ai-setup/view.ts'
 import { type Git } from '../brain/brain-changes.ts'
@@ -60,6 +60,8 @@ export interface InstanceDeps {
   waitS?: number
   /** Runs a function one at a time with the change queue's accept and decline (the job service's `exclusive`). */
   exclusive?: <T>(fn: () => Promise<T>) => Promise<T>
+  /** Looks in the agent's brain for its clone here (brain-api/lookup.ts); absent = a clone cannot look anything up. */
+  lookUp?: BrainLookup
   /** Git for the brain-change notices (tests inject one). */
   git?: Git
   /** How long a clone may sit at an idle prompt with no turn before its kickoff is typed (default 90 s), and between tries (30 s). */

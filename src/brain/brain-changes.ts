@@ -13,6 +13,7 @@ import { join, sep } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { ignoredPaths, pathFilters } from '../lib/core/git.ts'
+import { keptMorePrivate } from './git-private.ts'
 import { withMachineLock } from '../lib/core/machine-lock.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { answerHoldsSecret, SECRET_NOT_SENT } from '../lib/core/secret-text.ts'
@@ -326,16 +327,9 @@ export const indexLock = (home: string, agent: string): string => join(home, 'lo
 /** Said with a yes when the note's index line has no description. */
 export const INDEX_SAYS_NOTHING = 'The memory index shows no description for it, because git keeps this note private.'
 
-/**
- * Do the brain's git rules keep the note more private than the index that lists it? Then the index must not repeat what it says.
- * An index git ignores is never sent; else an ignored note, or one with a filter (git-crypt) the index does not have, is.
- */
+/** Do the brain's git rules keep the note more private than the index that lists it (git-private.ts)? Then the index must not repeat what it says. */
 async function morePrivate(root: string, note: string, index: string): Promise<boolean> {
-  const ignored = await ignoredPaths(root, [note, index])
-  if (ignored.has(index)) return false
-  if (ignored.has(note)) return true
-  const filters = await pathFilters(root, [note, index])
-  return filters.has(note) && filters.get(note) !== filters.get(index)
+  return keptMorePrivate(await ignoredPaths(root, [note, index]), await pathFilters(root, [note, index]), note, index)
 }
 
 /**

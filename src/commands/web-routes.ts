@@ -31,6 +31,7 @@ import { notePickerRoutes } from '../reminders/app.ts'
 import { heartbeatRoutes, scheduleRoutes } from '../schedules/app.ts'
 import { contextRoutes } from './context-routes.ts'
 import { brainChangeRoutes, checksRoutes, brainFolderRoutes } from '../brain-care/app.ts'
+import { lookUpIn } from '../brain-api/lookup.ts'
 import { createBrainViewRoutes } from '../brain-api/owner/routes.ts'
 import { androidRoutes } from './android-routes.ts'
 import { avatarRoutes } from '../pictures/app.ts'
@@ -405,6 +406,9 @@ export function localChatFeed(o: { botsDir?: string; seeyouraiHome?: string }): 
   return chatFeedFor({ home: homeOf(o), bots: async () => (await botRefs(knownBots(o))).map(r => r.name) })
 }
 
+/** How a running job or clone looks something up in its own agent's brain (workers/brain-lookup.ts says who may). */
+export const brainLookup = (home: string) => (agent: Parameters<typeof lookUpIn>[1], call: Parameters<typeof lookUpIn>[2]) => lookUpIn(home, agent, call)
+
 /** Jobs handed to this computer's workers, kept in <home>/jobs; their cards are on this computer's bots' boards. */
 export function localJobs(o: { botsDir?: string; seeyouraiHome?: string; localActive?: () => boolean; /** The daemon's job sweep interval (ms), only where that loop runs: it lets the service tell its own stall from a lost worker. */ loopMs?: number }): JobService {
   const home = homeOf(o)
@@ -415,6 +419,7 @@ export function localJobs(o: { botsDir?: string; seeyouraiHome?: string; localAc
     localEnabled: async () => (await loadLocalJobs(home)).enabled && (o.localActive?.() ?? true),
     // A job's questions and proposals reach its agent as mail from the job's own plus-address.
     mail: createJobMail({ home, botsDir: o.botsDir }),
+    lookUp: brainLookup(home),
     // The owner is told once, at the end, through the agent's own channel (workers/job-notice-send.ts).
     notifier: jobNotifier({ seeyouraiHome: home, botsDir: o.botsDir, log: l => console.error(`daemon: jobs: ${l}`) }),
     ...(o.loopMs ? { loopMs: o.loopMs } : {}),

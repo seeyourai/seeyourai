@@ -21,10 +21,11 @@ export const cloneJobFile = (home: string, jobId: string): string => join(jobsFo
 export const CLONE_PLACED = 'a clone works in the agent\'s own folder, which is on this computer'
 
 /** A new clone job, running from the start: it is launched before it is saved, so there is no queued step. */
-export function newCloneJob(o: { jobId: string; inst: Instance; prompt: string }, now: number): Job {
+export function newCloneJob(o: { jobId: string; inst: Instance; prompt: string; /** The agent's lasting ID (job-store.ts `agentId`). */ agentId?: string }, now: number): Job {
   const i = o.inst
   const base = newJob({
     id: o.jobId, worker: LOCAL_WORKER, prompt: o.prompt, askedBy: i.agent, placed: CLONE_PLACED,
+    ...(o.agentId ? { agentId: o.agentId } : {}),
     ...(i.tier ? { tier: i.tier } : {}), ...(i.model ? { model: i.model } : {}),
     ...(/^[0-9a-f]{7,64}$/.test(i.base) ? { brainBase: i.base } : {}),
     interactive: true, trust: 'brain', lifetime: 'open',

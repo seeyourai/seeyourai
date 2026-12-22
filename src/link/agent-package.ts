@@ -232,7 +232,7 @@ export const JOB_SANDBOX_TESTS_LINE = '> Your sandbox may block tmux, ps and lso
  * `tools` is what the harness really gives this job; a tool is named only when it is there. With none
  * named (a package built for a harness that gives none), one line says to skip them if they are absent.
  */
-export function jobHeader(agent: string, o: { worker?: string; primary?: string; now: number; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean }): string {
+export function jobHeader(agent: string, o: { worker?: string; primary?: string; now: number; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean; /** The package carries the agent's memory: only then may the job look for more of it. */ memory?: boolean }): string {
   const local = !o.worker || computerLabel(o.worker) === 'this computer'
   const primary = o.primary?.trim()
   const where = local ? 'on this computer' : `on ${o.worker}`
@@ -240,6 +240,7 @@ export function jobHeader(agent: string, o: { worker?: string; primary?: string;
   const has = (t: JobToolName) => o.tools?.includes(t) === true
   return [
     `> You are a short-lived copy of ${agent}, running a one-off job ${where} for ${agent}${home}. Your files here are a read-only snapshot taken ${new Date(o.now).toISOString()}.`,
+    ...(has('ask') && o.memory ? [`> Before you guess a rule, a name, a decision or how something is done here, look it up: \`find\` searches ${agent}'s brain as it is now, and \`read\` opens one result. If these tools are absent or refuse, use \`ask\`.`] : []),
     ...(has('ask') ? [
       `> If you need anything the snapshot does not have (a fact, a decision, more context), use the \`ask\` tool. Your question goes to ${agent} itself, which answers from its full memory.`,
       `> If you need an answer from whoever started you, call the \`ask\` tool; a question in plain text ends the job unanswered.`,
@@ -711,7 +712,9 @@ export async function buildAgentPackage(
   const add = (path: string, part: PackagePart, text: string | Buffer) => files.push({ path, part, data: Buffer.isBuffer(text) ? text : Buffer.from(text, 'utf8') })
 
   const ins = await instructionsOf(agent, root)
-  add('AGENTS.md', 'instructions', `${jobHeader(agent.name, o)}\n\n${ins.text.trimEnd()}\n`)
+  const noMemory = memorySlugs.includes(NO_MEMORY)
+  const header = jobHeader(agent.name, { ...o, memory: !noMemory })
+  add('AGENTS.md', 'instructions', `${header}\n\n${ins.text.trimEnd()}\n`)
   if (ins.claudeMd) add('CLAUDE.md', 'instructions', CLAUDE_MD_POINTER)
   const warnings: string[] = []
   // Standing worker instructions: jobs/WORKER.md in the agent's folder, for every job it sends. Empty or missing adds nothing.
@@ -761,7 +764,6 @@ export async function buildAgentPackage(
   let reachableCount = 0
   // `shared:index` asks for the shared INDEX (below), not a note of that name.
   let wantSharedIndex = false
-  const noMemory = memorySlugs.includes(NO_MEMORY)
   for (const n of memorySlugs) {
     if (n === NO_MEMORY) continue
     if (n === 'shared:index') { wantSharedIndex = true; continue }
@@ -805,7 +807,7 @@ export async function buildAgentPackage(
     insText = insText.replace(/(?<![\w.~/-])[\w.~/-]*?shared\/memory\/([A-Za-z0-9._-]+)\.md\b/g, m => seen.get(m) ?? m)
     // An @import made inert (it is not a file the package carries) is a pointer to nothing.
     insText = insText.replace(/@\u200b([~/.\w-]*\.md)\b/g, (_m, p: string) => { dangling.push(`@${p}`); return NOT_IN_PACKAGE })
-    if (insText !== ins.text) files[0]!.data = Buffer.from(`${jobHeader(agent.name, o)}\n\n${insText.trimEnd()}\n`, 'utf8')
+    if (insText !== ins.text) files[0]!.data = Buffer.from(`${header}\n\n${insText.trimEnd()}\n`, 'utf8')
     if (dangling.length) warnings.push(`the instructions point at ${dangling.length} path${dangling.length === 1 ? '' : 's'} the package does not carry (rewritten to '${NOT_IN_PACKAGE}'): ${[...new Set(dangling)].join(', ').slice(0, 300)}`)
   }
   // `package: always` and card-linked notes are wanted, not required: they go in by priority up to the limit (below).
@@ -988,7 +990,7 @@ export async function buildAgentPackage(
     ...(o.messages ? { messages: { count: o.messages.count, threads: o.messages.threads } } : {}),
     ...(dangling.length ? { notCarried: [...new Set(dangling)] } : {}),
     manifest,
-    record: { sha256: sha256(gz), files: all.length, bytes: total + manifestData.length },
+    record: { sha256: sha256(gz), files: all.length, bytes: total + manifestData.length, memory: noMemory ? 'none' : 'agent' },
     parts: [{ path: 'manifest.json', part: 'manifest', bytes: manifestData.length }, ...files.map(f => ({ path: f.path, part: f.part, bytes: f.data.length }))],
     warnings,
     mcpServers,

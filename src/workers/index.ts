@@ -53,7 +53,9 @@ export function workersAt(home: string = defaultHarnessHome(), authFolder: strin
 }
 
 export { inProgressLane } from './card-where.ts'
+export { type BrainLookup, lookupAgentOf, lookupLog, runLookup } from './brain-lookup.ts'
 export { cloneJobFile, instanceOfJob, newCloneJob, withInstance } from './clone-jobs.ts'
+export { onOutsideInput } from './trusted-computers.ts'
 export { stopHookSettings } from './clone-reply.ts'
 export { AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, type Instance, MAX_RUNNING_PER_AGENT, TASK_MAX, TYPED_MAX, cloneMcpConfig, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceKickoff, instanceSession, typedMessage } from './instance.ts'
 export { checkRename, cloneSandboxLine, cloneStartedLine, cloneTitle, isCloneStartedText } from './instance-title.ts'

@@ -10,7 +10,7 @@ import type { WorkKind } from '../lib/bot/work-kind.ts'
 //
 // A copy, not the agent: it starts from the agent's folder as it is now (`base` = the brain's HEAD),
 // it is told it must not write the brain, and it keeps the agent's launch flags and MCP servers (never its channels), and reaches the agent through the same job tools a job
-// has (mcp__job__ask, propose, note, link, done). Nothing here enforces the "no writes" rule: there
+// has (mcp__job__ask, find, read, propose, note, link, done). Nothing here enforces the "no writes" rule: there
 // is no sandbox in this first step (docs/WORKERS.md, "Instances you can talk to").
 //
 // Record: a clone started on this computer is a job in the job store, with the dials interactive, lifetime 'open'
@@ -131,6 +131,7 @@ export function instanceHeader(i: Pick<Instance, 'id' | 'agent' | 'task' | 'titl
     ...(outbox ? [`- To send the owner a picture or a file (a chart, a screenshot), save it in your outbox folder ${outbox} (not in the brain, not in /tmp), then pass its full path in the \`files\` list of the note call. Files from the folders your original itself may send from also work. A file anywhere else, under a dot-name, or reached through a link that leads out is refused, and the whole note with it.`] : []),
     '- You do not save memory, skills or notes yourself. To suggest one, use the propose tool; the agent decides.',
     '- A line starting "[message from <agent>] Brain changed:" (sent by the agent) says a note or skill of the agent changed after you started (and who made it). Your folder is the live brain, so read that path again before you rely on what you remember of it.',
+    ...(shell ? [] : [`- Before you guess a rule, a name, a decision or how something is done here, look it up: mcp__${JOB_TOOLS_SERVER_NAME}__find searches ${i.agent}'s brain as it is now, and mcp__${JOB_TOOLS_SERVER_NAME}__read opens one result. If they refuse, ask.`]),
     ...(shell ? shellCallLines({ ...shell, ...(i.card ? { card: i.card.id } : {}) }) : [`- Use mcp__${JOB_TOOLS_SERVER_NAME}__ask when you cannot go on without an answer from ${i.agent} (never ask for a password, token or key), mcp__${JOB_TOOLS_SERVER_NAME}__propose for a note or skill worth keeping, mcp__${JOB_TOOLS_SERVER_NAME}__note and mcp__${JOB_TOOLS_SERVER_NAME}__link for progress${i.card ? ` on card ${i.card.id}` : ''}, and mcp__${JOB_TOOLS_SERVER_NAME}__done to report once the owner has said you may finish.`]),
     `- You may rename yourself when the owner asks ("call this clone X"): ${shell ? 'the call {"tool":"rename","title":"…"}' : `mcp__${JOB_TOOLS_SERVER_NAME}__rename`} (one line, at most 80 characters). Only your title changes; never rename on your own.`,
     `- You may mail other agents (including ${i.agent}) with the mail tool${shell ? ' ({"tool":"mail","to":"<agent>","subject":"…","body":"…"})' : ''}. It is sent from your own address and marked to the reader as coming from a clone of ${i.agent}; a limited number of mails. Anything bigger than your task (a decision, a commitment, a change to someone else's work): confirm it with ${i.agent} first (ask).`,
@@ -294,7 +295,7 @@ export function cloneMcpConfig(o: { botCmd?: string; agentDir?: string; toolServ
 /** A tool rule of a channel server (`mcp__web__reply`, `mcp__web`). */
 const isChannelTool = (t: string, channels: Set<string>): boolean => { const m = /^mcp__([^_](?:[^_]|_(?!_))*)(?:__|$)/.exec(t); return !!m && channels.has(m[1]!) }
 
-export const INSTANCE_TOOLS = ['ask', 'propose', 'note', 'link', 'mail', 'rename', 'done'].map(t => `mcp__${JOB_TOOLS_SERVER_NAME}__${t}`)
+export const INSTANCE_TOOLS = ['ask', 'find', 'read', 'propose', 'note', 'link', 'mail', 'rename', 'done'].map(t => `mcp__${JOB_TOOLS_SERVER_NAME}__${t}`)
 
 /** The Claude Code command line of an instance: the agent's launch flags, its MCP servers (never its channels) and the job tool server, the header, and the fork when asked. */
 export function instanceArgs(o: { bin: string; botCmd?: string; headerFile: string; toolServer: JobToolServer; stopHook?: string; forkSession?: string; model?: string | null; /** The first user message, passed as the launch prompt so the first turn starts by itself (nothing is typed into the pane). */ prompt?: string; /** The clone's outbox folder: added as a working folder so it can write there. */ outbox?: string; /** The agent's folder (its .mcp.json). */ agentDir?: string; /** Where the user's Claude Code settings live (tests); default ~/.claude. */ claudeHome?: string; /** A file holding the clone's MCP config (cloneMcpConfig), so no server value is in argv; without it the config is inline. */ mcpFile?: string; /** The owner chose not to credit the AI in commits: the clone launches with the attribution settings off (lib/bot/attribution.ts). The agent's own `attribution`, if it sets one, stays. */ noCredit?: boolean }): string[] {

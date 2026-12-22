@@ -15,6 +15,7 @@ import { HELPER_LIMITS, helperPrompt, helperResultText, helperVerdict, verdictOf
 import { jobRoutes } from '../src/workers/job-routes.ts'
 import { MAX_RESULT_BYTES, type Job } from '../src/workers/job-store.ts'
 import { parseToolCall } from '../src/workers/job-tools.ts'
+import { buildAgentPackage, JOB_TOOL_NAMES } from '../src/link/agent-package.ts'
 import { createJobToolsServer } from '../src/workers/job-tools-server.ts'
 import { LOCAL_WORKER } from '../src/workers/local-jobs.ts'
 import { bridgeRunner } from '../src/workers/tool-bridge.ts'
@@ -134,6 +135,35 @@ describe('a reviewer for the job\'s own commits', () => {
     expect(await Bun.file(startBundlePath(t.home, h.id)).exists()).toBe(false)
     await t.finish(j, 'over')
     expect(await Bun.file(packBundlePath(t.home, j.id)).exists()).toBe(false)
+  })
+
+  test('it gets the agent\'s memory only when the package of the job that started it had it; a record that does not say is a no', async () => {
+    const t = await copiesWorld()
+    const pkg = (slugs: string[]) => ({ buildPackage: (jobId: string) => buildAgentPackage({ id: 'helperbot', name: 'helperbot', dir: t.botDir }, undefined, slugs, { jobId, now: t.clock.t, tools: JOB_TOOL_NAMES }) })
+    for (const [what, more, memory] of [['with memory', pkg([]), 'agent'], ['--memory none', pkg(['none']), 'none'], ['no package', {}, 'none']] as const) {
+      const j = await t.start(more)
+      await t.commit(what)
+      await t.pack(j)
+      const r = await t.tool(j, ASK)
+      const h = await t.job((r as unknown as { job: string }).job)
+      expect([what, h.package?.memory]).toEqual([what, memory])
+      await t.finish(await t.claim(), 'VERDICT: SHIP')
+      await t.finish(j, 'over')
+    }
+  })
+
+  test('none for an agent made again under the same name: it would carry another agent\'s brain', async () => {
+    const t = await copiesWorld()
+    await t.setBot(`BOT_ID=agent_${'1'.repeat(32)}\n`)
+    const j = await t.start()
+    await t.commit('second')
+    await t.pack(j)
+    for (const id of [`BOT_ID=agent_${'2'.repeat(32)}\n`, '']) {
+      await t.setBot(id)
+      expect(await t.tool(j, ASK)).toMatchObject({ ok: false, status: 403, error: expect.stringContaining('another one has its name') })
+    }
+    await t.setBot(`BOT_ID=agent_${'1'.repeat(32)}\n`)
+    expect(await t.tool(j, ASK)).toMatchObject({ ok: true })
   })
 
   test('a job with no commit sent up, no repo, or no agent', async () => {

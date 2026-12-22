@@ -8,6 +8,7 @@
 //                             (brain/brain-changes.ts) plus a mail notice, quoted as data; the agent accepts
 //                             or declines it, and nothing is written until it accepts
 //   note(text) / link(url)    on the card
+//   find(words) / read(id)    looks in the brain of the job's own agent, live (workers/brain-lookup.ts); no call names an agent
 //   done(summary, blocked?)   ends the job with an outcome
 //   helper(task)              starts a reviewer for the job's own commits and waits for its words (workers/job-helper.ts);
 //                             only a repo job on a computer the owner trusts
@@ -53,6 +54,9 @@ export const TOOL_LIMITS = {
   nameChars: 60,
   /** One call of the answer wait on the primary, seconds. */
   waitS: 25,
+  /** Look-ups in the brain (find and read together), counted apart: they never use up `total`. */
+  lookups: 60,
+  lookupChars: 300,
   /** How long `ask` waits for an answer in all before it gives the question back to the card, ms. */
   askCapMs: 20 * 60 * 1000,
 } as const
@@ -70,6 +74,8 @@ export type ToolCall =
   | { tool: 'helper_wait'; job: string; waitS?: number }
   | { tool: 'land'; title: string; text: string }
   | { tool: 'land_wait'; waitS?: number }
+  | { tool: 'find'; kind: 'note' | 'rule'; words: string }
+  | { tool: 'read'; kind: 'note' | 'rule'; id: string }
   | { tool: 'done'; summary: string; blocked?: boolean }
 
 export type ToolResult = { ok: true; [k: string]: unknown } | { ok: false; error: string; status: number }
@@ -180,6 +186,18 @@ export function parseToolCall(raw: unknown): { ok: true; call: ToolCall } | { ok
       if (bytes(text) > TOOL_LIMITS.landTextBytes) return { ok: false, error: `the text is over ${TOOL_LIMITS.landTextBytes / 1024} KB: shorten it` }
       return { ok: true, call: { tool: 'land', title, text } }
     }
+    case 'find':
+    case 'read': {
+      // An `agent` that is sent is not looked at: whose brain it is comes from the job's record.
+      const kind = r.kind === undefined ? 'note' : r.kind
+      if (kind !== 'note' && kind !== 'rule') return { ok: false, error: `${r.tool} kind must be 'note' or 'rule'` }
+      const key = r.tool === 'find' ? 'words' : 'id'
+      if (r[key] !== undefined && typeof r[key] !== 'string') return { ok: false, error: `${r.tool}: ${key} must be text` }
+      const asked = str(key).replace(/\s+/g, ' ').trim()
+      if (asked.length > TOOL_LIMITS.lookupChars) return { ok: false, error: `${r.tool}: ${key} is over ${TOOL_LIMITS.lookupChars} characters: use a few words` }
+      if (r.tool === 'find') return { ok: true, call: { tool: 'find', kind, words: asked } }
+      return asked ? { ok: true, call: { tool: 'read', kind, id: asked } } : { ok: false, error: 'read needs an id: one that find gave' }
+    }
     case 'land_wait': return { ok: true, call: { tool: 'land_wait', waitS: waitS() } }
     case 'done': {
       const summary = str('summary').trim()
@@ -189,7 +207,7 @@ export function parseToolCall(raw: unknown): { ok: true; call: ToolCall } | { ok
       return { ok: true, call: { tool: 'done', summary, ...(r.blocked === true ? { blocked: true } : {}) } }
     }
   }
-  return { ok: false, error: `unknown tool '${String(r.tool)}' (ask, propose, note, link, helper, land, mail, rename, done)` }
+  return { ok: false, error: `unknown tool '${String(r.tool)}' (ask, find, read, propose, note, link, helper, land, mail, rename, done)` }
 }
 
 /** `helperbot+j-3f9a1c`: the agent's own plus-address for one job. */

@@ -10,6 +10,7 @@ import { createJob, jobAgentDecl } from './job-start.ts'
 import type { Job } from './job-store.ts'
 import { computerTrustedFor } from './trusted-computers.ts'
 import { loadWorkers } from './worker-tokens.ts'
+import { NO_MEMORY } from '../link/agent-package.ts'
 import { isRestrictedBot } from '../lib/core/restricted.ts'
 
 /** A computer the owner trusts, with Claude Code and a free slot now, workers before this one. Never a queue: the parent holds a slot while it waits. */
@@ -36,6 +37,8 @@ export function copyHooks(o: JobRouteOpts): CopyHooks {
         parsed: {
           on, bot: parent.agent, startedBy: parent.agent, prompt: helperPrompt(parent, pack, a.task), repo: parent.repo, ref: pack.base,
           harness: 'claude', runner: 'claude-code', kind: 'review', timeoutSec: a.timeoutSec, queueTimeoutSec: HELPER_LIMITS.queueS,
+          // Its words go back to the parent: it carries, and may look up, the agent's memory only when the parent does.
+          ...(parent.package?.memory === 'agent' ? {} : { memory: [NO_MEMORY] }),
           ...(a.tier ? { tier: a.tier } : (parent.harness ?? 'claude') !== 'claude' ? {} : parent.tier ? { tier: parent.tier } : parent.model ? { model: parent.model } : {}),
         },
         helperOf: { parent: parent.id, commit: pack.commit, base: pack.base, commits: pack.commits, sha256: pack.sha256 },

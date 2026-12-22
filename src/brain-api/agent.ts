@@ -7,7 +7,8 @@ import { BOT_ID_KEY, BOT_ID_RE } from '../agents/keys.ts'
 import type { EnvRecord } from '../lib/core/env-file.ts'
 import { Fail, type Args, type Caller } from './types.ts'
 
-const agentIdOf = (raw: EnvRecord): string | null => { const id = (raw[BOT_ID_KEY] ?? '').trim(); return BOT_ID_RE.test(id) ? id : null }
+/** The agent's lasting ID as its declaration says it; null when it has none. */
+export const agentIdOf = (raw: EnvRecord): string | null => { const id = (raw[BOT_ID_KEY] ?? '').trim(); return BOT_ID_RE.test(id) ? id : null }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
 

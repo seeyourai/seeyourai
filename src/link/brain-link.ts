@@ -14,7 +14,8 @@
 // What search and read may return is the job package's rule, reused, never a second one: only notes at the top of
 // memory/, never a restart handoff or any handoff note, a note marked private (note-rules.ts notePrivacy), an index, a file the brain
 // sync holds back (note-rules.ts whyLeftOut), anything the package's secret check finds (secretKinds), a link,
-// or a file outside memory/ (agent-brain-read.ts readBrainFile). Encrypted files: see encryptedNotes below.
+// a file outside memory/ (agent-brain-read.ts readBrainFile), or a note git keeps more private than the memory index: ignored,
+// or encrypted (gitPrivateNotes below). Only the agent itself is shown those (ShowOpts).
 // Suggest never writes a note: it puts one change in the agent's existing change queue (brain/brain-changes.ts),
 // held as outside input (quarantine), which only the owner keeps.
 //
@@ -34,6 +35,7 @@ import { parseEnvFile, type EnvRecord } from '../lib/core/env-file.ts'
 import { isRestrictedBot } from '../lib/core/restricted.ts'
 import { frontmatter } from '../lib/core/frontmatter.ts'
 import { whyLeftOut } from '../brain/note-rules.ts'
+import { morePrivateNotes } from '../brain/git-private.ts'
 import { BrainReadError, MAX_BRAIN_FILE_BYTES, readBrainFile } from '../brain/agent-brain-read.ts'
 import { rankable, rankNotes, searchWords, type RankableNote } from '../brain/note-rank.ts'
 import { withMachineLock } from '../lib/core/machine-lock.ts'
@@ -270,13 +272,21 @@ export async function unlinkAll(o: WhereOpts): Promise<DropResult & { count: num
 
 // ---------------------------------------------------------------- the notes
 
+/** Who is looking. Left out = anyone but the agent itself: what git keeps private is hidden. */
+export interface ShowOpts {
+  /** The agent itself looks at its own files: the notes git keeps private are shown too. */
+  gitPrivate?: boolean
+}
+
 /**
- * Notes that are encrypted in the brain and must never be shown. ONE place: when the `encryptedPaths` helper lands,
- * call it here (`new Set((await encryptedPaths(agentDir)).filter(p => p.startsWith('memory/')).map(p => p.slice(7)))`).
- * Until then none are known by name; a file that is still ciphertext (it holds NUL bytes) is refused by its look.
+ * Of these files of memory/, the ones git keeps more private than memory/MEMORY.md (brain/git-private.ts): ignored, or encrypted
+ * (git-crypt) while the index is not. Hidden, though they are plain text here. When git cannot say, all of them. A file
+ * that is still ciphertext is refused by its look (openNote).
  */
-export async function encryptedNotes(_agentDir: string): Promise<Set<string>> {
-  return new Set()
+async function gitPrivateNotes(agentDir: string, files: readonly string[], show: ShowOpts): Promise<Set<string>> {
+  if (show.gitPrivate) return new Set()
+  // Only a name openNote would open is asked about: git quotes odd ones in its answer.
+  return morePrivateNotes(join(agentDir, 'memory'), files.filter(f => NOTE_FILE.test(f)), 'MEMORY.md')
 }
 
 export interface LinkedNote {
@@ -298,14 +308,16 @@ async function noteFiles(agentDir: string): Promise<string[] | null> {
   return (await readdir(memDir)).filter(n => n.endsWith('.md')).sort()
 }
 
+const NOTE_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.md$/
+
 /** One note the link may show, or why not. `file` is a name in memory/ (`x.md`) that `files` (the folder's own list) holds exactly. */
-async function openNote(agentDir: string, file: string, files: readonly string[] | null, encrypted: Set<string>): Promise<LinkedNote> {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.md$/.test(file)) throw new BrainLinkError(`${file}: not a note name`)
+async function openNote(agentDir: string, file: string, files: readonly string[] | null, gitPrivate: ReadonlySet<string>): Promise<LinkedNote> {
+  if (!NOTE_FILE.test(file)) throw new BrainLinkError(`${file}: not a note name`)
   // On a folder that ignores letter case, `memory.md` would open MEMORY.md: only the name as the folder spells it opens.
   if (!files?.includes(file)) throw new BrainLinkError(`${file}: no such file`)
   if (/^(memory|history-index)\.md$/i.test(file) || /^index-/i.test(file)) throw new BrainLinkError(`${file}: never shown (an index)`)
   if (secretKinds(file).length) throw new BrainLinkError(`${file}: its name looks like a secret, never shown`)
-  if (encrypted.has(file)) throw new BrainLinkError(`${file}: encrypted, never shown`)
+  if (gitPrivate.has(file)) throw new BrainLinkError(`${file}: kept private by git (ignored or encrypted), never shown`)
   // memory/ itself must be a plain folder (readBrainFile checks every step, links refuse).
   const f = await readBrainFile(agentDir, `memory/${file}`).catch(e => {
     throw new BrainLinkError(e instanceof BrainReadError ? e.message.replace(/^memory\//, '') : `${file}: could not be read`)
@@ -324,13 +336,14 @@ async function openNote(agentDir: string, file: string, files: readonly string[]
 }
 
 /** Every note the link may show (never a replaced one), newest first: the list to choose from when a search finds nothing that fits. */
-export async function listNotes(agentDir: string): Promise<{ notes: LinkedNote[]; more: number }> {
+export async function listNotes(agentDir: string, show: ShowOpts = {}): Promise<{ notes: LinkedNote[]; more: number }> {
   const all = await noteFiles(agentDir)
   if (!all) return { notes: [], more: 0 }
-  const encrypted = await encryptedNotes(agentDir)
+  const files = all.slice(0, LINK_LIMITS.scanNotes)
+  const gitPrivate = await gitPrivateNotes(agentDir, files, show)
   const notes: LinkedNote[] = []
-  for (const file of all.slice(0, LINK_LIMITS.scanNotes)) {
-    const n = await openNote(agentDir, file, all, encrypted).catch(() => null)
+  for (const file of files) {
+    const n = await openNote(agentDir, file, all, gitPrivate).catch(() => null)
     if (n && !whyLeftOut(file, n.text)) notes.push(n)
   }
   notes.sort((a, b) => b.changed - a.changed || a.name.localeCompare(b.name))
@@ -342,15 +355,16 @@ export interface SearchHit { name: string; description: string; why: string; sco
 /**
  * Best notes first, at most LINK_LIMITS.results. How they are ranked is brain/note-rank.ts.
  */
-export async function searchNotes(agentDir: string, words: string, now = Date.now(), limit: number = LINK_LIMITS.results): Promise<SearchHit[]> {
+export async function searchNotes(agentDir: string, words: string, now = Date.now(), limit: number = LINK_LIMITS.results, show: ShowOpts = {}): Promise<SearchHit[]> {
   if (!searchWords(words).length) throw new BrainLinkError('give a few words to search for')
   const all = await noteFiles(agentDir)
   if (!all) return []
-  const encrypted = await encryptedNotes(agentDir)
+  const files = all.slice(0, LINK_LIMITS.scanNotes)
+  const gitPrivate = await gitPrivateNotes(agentDir, files, show)
   const docs: (RankableNote & { description: string })[] = []
-  for (const file of all.slice(0, LINK_LIMITS.scanNotes)) {
+  for (const file of files) {
     let n: LinkedNote
-    try { n = await openNote(agentDir, file, all, encrypted) } catch { continue }
+    try { n = await openNote(agentDir, file, all, gitPrivate) } catch { continue }
     if (whyLeftOut(file, n.text)) continue // replaced notes are not offered in a search
     docs.push({ ...rankable(n), description: n.description })
   }
@@ -361,10 +375,10 @@ export async function searchNotes(agentDir: string, words: string, now = Date.no
 }
 
 /** One note by name (`x`, `x.md` or `memory/x.md`), spelled as the folder spells it, cut at LINK_LIMITS.readBytes on a line. */
-export async function readNote(agentDir: string, note: string): Promise<LinkedNote> {
+export async function readNote(agentDir: string, note: string, show: ShowOpts = {}): Promise<LinkedNote> {
   const file = `${note.trim().replace(/^memory\//, '').replace(/\.md$/, '')}.md`
   if (file.includes('/')) throw new BrainLinkError(`${note}: only notes at the top of memory/ are read`)
-  const n = await openNote(agentDir, file, await noteFiles(agentDir), await encryptedNotes(agentDir))
+  const n = await openNote(agentDir, file, await noteFiles(agentDir), await gitPrivateNotes(agentDir, [file], show))
   const buf = Buffer.from(n.text)
   if (buf.length <= LINK_LIMITS.readBytes) return n
   let head = buf.subarray(0, LINK_LIMITS.readBytes).toString('utf8').replace(/\uFFFD$/, '')
