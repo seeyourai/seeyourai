@@ -35,7 +35,7 @@ import { isRestrictedBot } from '../lib/core/restricted.ts'
 import { frontmatter } from '../lib/core/frontmatter.ts'
 import { whyLeftOut } from '../brain/note-rules.ts'
 import { BrainReadError, MAX_BRAIN_FILE_BYTES, readBrainFile } from '../brain/agent-brain-read.ts'
-import { bm25Scores, tokens } from '../brain/bm25.ts'
+import { rankable, rankNotes, searchWords, type RankableNote } from '../brain/note-rank.ts'
 import { withMachineLock } from '../lib/core/machine-lock.ts'
 import { whyHeldByName } from '../brain/brain-guard.ts'
 import { inAgentSession } from '../lib/core/agent-session.ts'
@@ -67,13 +67,6 @@ export const LINK_LIMITS = {
   /** Of the agent's held (quarantined) slots, how many suggestions from linked tools may take: the rest stay free for other outside input. */
   suggestHeld: 10,
 } as const
-
-/** Search: name and description count this many times their words, against the text once. */
-const HEAD_WEIGHT = 3
-/** Search: a note changed today scores up to this much more (a share), halving every RECENT_HALF_LIFE_DAYS. Mild: wording still decides. */
-const RECENT_BOOST = 0.25
-const RECENT_HALF_LIFE_DAYS = 30
-const DAY_MS = 86_400_000
 
 const HOUR_MS = 60 * 60 * 1000
 
@@ -330,10 +323,6 @@ async function openNote(agentDir: string, file: string, files: readonly string[]
   return { name: file.slice(0, -3), description: oneLine(fm.description ?? '').slice(0, 220), text: f.text, cut: false, changed: st.mtimeMs }
 }
 
-/** `integrations` and `integration` are one word to a search. English plurals only, on purpose: nothing cleverer. */
-const single = (w: string): string => (w.length > 4 && w.endsWith('ies') ? `${w.slice(0, -3)}y` : w.length > 3 && /[^s]s$/.test(w) ? w.slice(0, -1) : w)
-const words1 = (s: string): string[] => tokens(s).map(single)
-
 /** Every note the link may show (never a replaced one), newest first: the list to choose from when a search finds nothing that fits. */
 export async function listNotes(agentDir: string): Promise<{ notes: LinkedNote[]; more: number }> {
   const all = await noteFiles(agentDir)
@@ -350,46 +339,25 @@ export async function listNotes(agentDir: string): Promise<{ notes: LinkedNote[]
 
 export interface SearchHit { name: string; description: string; why: string; score: number; /** When the note last changed, ms. */ changed: number }
 
-/** The text of a note without its front matter. */
-const bodyOf = (text: string): string => text.replace(/^---\n[\s\S]*?\n---\n?/, '')
-
 /**
- * Best notes first, at most LINK_LIMITS.results. Ranked with BM25 (brain/bm25.ts: rare words count more, long notes
- * are normalised), the name and description counting HEAD_WEIGHT times the text, and a mild boost for a recent note.
+ * Best notes first, at most LINK_LIMITS.results. How they are ranked is brain/note-rank.ts.
  */
 export async function searchNotes(agentDir: string, words: string, now = Date.now(), limit: number = LINK_LIMITS.results): Promise<SearchHit[]> {
-  const want = [...new Set(words1(words))]
-  if (!want.length) throw new BrainLinkError('give a few words to search for')
+  if (!searchWords(words).length) throw new BrainLinkError('give a few words to search for')
   const all = await noteFiles(agentDir)
   if (!all) return []
-  const names = all.slice(0, LINK_LIMITS.scanNotes)
   const encrypted = await encryptedNotes(agentDir)
-  const docs: { n: LinkedNote; head: Set<string>; body: Set<string>; terms: string[] }[] = []
-  for (const file of names) {
+  const docs: (RankableNote & { description: string })[] = []
+  for (const file of all.slice(0, LINK_LIMITS.scanNotes)) {
     let n: LinkedNote
     try { n = await openNote(agentDir, file, all, encrypted) } catch { continue }
-    const fm = frontmatter(n.text)
     if (whyLeftOut(file, n.text)) continue // replaced notes are not offered in a search
-    const head = words1(`${n.name.replace(/[-_.]/g, ' ')} ${fm.name ?? ''} ${n.description}`)
-    const body = words1(bodyOf(n.text))
-    const terms: string[] = []
-    for (let i = 0; i < HEAD_WEIGHT; i++) terms.push(...head)
-    terms.push(...body)
-    docs.push({ n, head: new Set(head), body: new Set(body), terms })
+    docs.push({ ...rankable(n), description: n.description })
   }
-  const scores = bm25Scores(docs, want.join(' '))
-  const hits: SearchHit[] = []
-  docs.forEach((d, i) => {
-    const base = scores[i]!
-    if (base <= 0) return
-    const ageDays = Math.max(0, (now - d.n.changed) / DAY_MS)
-    const score = base * (1 + RECENT_BOOST * 0.5 ** (ageDays / RECENT_HALF_LIFE_DAYS))
-    const inHead = want.filter(w => d.head.has(w))
-    const inBody = want.filter(w => !d.head.has(w) && d.body.has(w))
-    const why = [inHead.length ? `name or description: ${inHead.join(', ')}` : '', inBody.length ? `text: ${inBody.join(', ')}` : ''].filter(Boolean).join('; ')
-    hits.push({ name: d.n.name, description: d.n.description, why, score, changed: d.n.changed })
-  })
-  return hits.sort((a, b) => b.score - a.score || b.changed - a.changed || a.name.localeCompare(b.name)).slice(0, limit)
+  return rankNotes(docs, words, now).slice(0, limit).map(({ note, score, inHead, inBody }) => ({
+    name: note.name, description: note.description, score, changed: note.changed,
+    why: [inHead.length ? `name or description: ${inHead.join(', ')}` : '', inBody.length ? `text: ${inBody.join(', ')}` : ''].filter(Boolean).join('; '),
+  }))
 }
 
 /** One note by name (`x`, `x.md` or `memory/x.md`), spelled as the folder spells it, cut at LINK_LIMITS.readBytes on a line. */
