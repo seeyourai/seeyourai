@@ -6,7 +6,7 @@ import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runBoard } from '../src/board/cli.ts'
-import { loadBoard } from '../src/board/store.ts'
+import { changeBoard, loadBoard } from '../src/board/store.ts'
 import { CHECK_CACHE_MS, type GhRunner, type PrCheckOpts } from '../src/board/pr-checks.ts'
 import { mkdtemp } from './tmp'
 
@@ -111,5 +111,80 @@ describe('done needs a green pull request', () => {
     t = CHECK_CACHE_MS
     await checkCardPrs([{ url: PR }], o)
     expect(n).toBe(2)
+  })
+})
+
+describe('a pull request added by the change that says done', () => {
+  const PR2 = 'https://github.com/example-org/example-repo/pull/13'
+  const merged = view({ state: 'MERGED', statusCheckRollup: [] })
+  const closed = view({ state: 'CLOSED', statusCheckRollup: [] })
+  /** PR is merged; PR2 is failing. */
+  const onlyFirstMerged: GhRunner = async a => (a[2] === PR2 ? failing : merged)
+
+  test('done --link with a failing one: refused by name, nothing added; --force still does it', async () => {
+    await rig(async () => failing, false, async (run, dir) => {
+      const before = await cardText(dir)
+      const r = await run(['done', 'CARD', '--link', PR, '--why', 'shipped'])
+      expect(r.code).not.toBe(0)
+      expect(r.text).toContain('PR #12 checks failing: test (ubuntu)')
+      expect(await cardText(dir)).toBe(before)
+      expect((await run(['done', 'CARD', '--link', PR, '--force'])).code).toBe(0)
+      expect(await statusOf(dir)).toBe('Done')
+      expect(await cardText(dir)).toContain('Forced to Done: PR #12 checks failing')
+    })
+  })
+  test('the added one is checked beside those already on the card', async () => {
+    await rig(onlyFirstMerged, true, async (run, dir) => {
+      const before = await cardText(dir)
+      const r = await run(['done', 'CARD', '--link', PR2])
+      expect(r.code).not.toBe(0)
+      expect(r.text).toContain('PR #13 checks failing')
+      expect(await cardText(dir)).toBe(before)
+    })
+  })
+  test('merged, not a pull request, or no gh: done', async () => {
+    for (const [gh, url] of [[async () => merged, PR], [async () => failing, 'https://example.com/doc'], [async () => null, PR]] as [GhRunner, string][]) {
+      await rig(gh, false, async (run, dir) => {
+        expect((await run(['done', 'CARD', '--link', url])).code).toBe(0)
+        expect(await statusOf(dir)).toBe('Done')
+        expect(await cardText(dir)).toContain(url)
+      })
+    }
+  })
+  test('the change the board API makes (done with links) is refused too', async () => {
+    await rig(async () => closed, false, async (_run, dir) => {
+      const before = await cardText(dir)
+      const id = (await loadBoard(dir, 'helperbot')).tasks[0]!.id
+      const act = changeBoard(dir, { action: 'done', id, links: [PR] }, new Date(2026, 11, 5), undefined, { prChecks: { gh: async () => closed, cache: new Map() } })
+      await expect(act).rejects.toThrow('PR #12 is closed without being merged')
+      expect(await cardText(dir)).toBe(before)
+    })
+  })
+  test('add straight into Done: refused, no card made', async () => {
+    await rig(async () => failing, false, async (run, dir) => {
+      const r = await run(['add', 'Second', '--status', 'Done', '--link', PR, '--why', 'asked'])
+      expect(r.code).not.toBe(0)
+      expect(r.text).toContain('PR #12 checks failing')
+      expect((await loadBoard(dir, 'helperbot')).tasks.length).toBe(1)
+      // Not a Done card: an open pull request is fine there.
+      expect((await run(['add', 'Third', '--link', PR, '--why', 'asked'])).code).toBe(0)
+    })
+  })
+  test('done --link on a card already Done: the added one is checked; --force still links it', async () => {
+    await rig(async () => failing, false, async (run, dir) => {
+      await run(['done', 'CARD'])
+      const before = await cardText(dir)
+      const r = await run(['done', 'CARD', '--link', 'https://example.com/doc', '--link', PR])
+      expect(r.code).not.toBe(0)
+      expect(r.text).toContain('PR #12 checks failing')
+      expect(await cardText(dir)).toBe(before)
+      const forced = await run(['done', 'CARD', '--link', PR, '--force'])
+      expect(forced.code).toBe(0)
+      expect(forced.text).toContain(PR)
+      expect(await cardText(dir)).toContain('Forced to Done: PR #12 checks failing')
+      expect((await run(['done', 'CARD', '--link', PR])).text).toContain('already')
+      // One forced through earlier does not block a link that is not a pull request.
+      expect((await run(['done', 'CARD', '--link', 'https://example.com/doc'])).code).toBe(0)
+    })
   })
 })
