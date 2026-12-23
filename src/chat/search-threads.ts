@@ -13,6 +13,9 @@ export const SEARCH_CHUNK_BYTES = 256 * 1024
 /** A single line much longer than this (by more than one piece) is skipped by a search, so one line never holds more than about this in memory. */
 export const SEARCH_LINE_MAX_BYTES = 2 * 1024 * 1024
 
+/** A search's own rule, instead of "the query is in it as written": what to show of a message (`text` is its words as last edited), or null when it does not match. */
+export type SearchLook = (m: ChatMessage, text: string, thread: string) => Pick<SearchHit, 'snippet' | 'who'> | null
+
 /** `buf` cut at its newlines: the pieces between them (the first and last may be partial lines). */
 function splitLines(buf: Buffer): Buffer[] {
   const out: Buffer[] = []
@@ -35,11 +38,12 @@ function splitLines(buf: Buffer): Buffer[] {
  */
 export async function searchThread(
   home: string, bot: string, threadId: string,
-  opts: { q?: string; limit?: number; after?: string; skip?: (ts: string) => boolean; signal?: AbortSignal } = {},
+  opts: { q?: string; limit?: number; after?: string; skip?: (ts: string) => boolean; look?: SearchLook; signal?: AbortSignal } = {},
 ): Promise<SearchResult> {
   const q = normalizeQuery(opts.q)
   const limit = Math.min(SEARCH_LIMIT, Math.max(1, Math.floor(opts.limit ?? SEARCH_LIMIT) || SEARCH_LIMIT))
   const hits: SearchResult['hits'] = []
+  const look: SearchLook = opts.look ?? ((_m, text) => (matchIndex(text, q) < 0 ? null : { snippet: snippetOf(text, q) }))
   if (!q) return { hits, more: false }
   // Whole lines, newest first. True once one more hit than the page holds is found.
   const deleted = new Set<string>()
@@ -62,9 +66,10 @@ export async function searchThread(
       if (deleted.has(m.id)) continue
       const text = m.direction === 'in' && edited.has(m.id) ? edited.get(m.id)! : m.text
       if (opts.skip?.(String(m.ts ?? ''))) continue
-      if (matchIndex(text, q) < 0) continue
+      const shown = look(m, String(text ?? ''), threadId)
+      if (!shown) continue
       if (hits.length >= limit) return true
-      hits.push({ id: m.id, direction: m.direction, ts: String(m.ts ?? ''), snippet: snippetOf(text, q) })
+      hits.push({ id: m.id, direction: m.direction, ts: String(m.ts ?? ''), ...shown })
     }
     return false
   }

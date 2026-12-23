@@ -18,6 +18,9 @@ import {
   answerCard, appendMessage, appendSide, appendThreadLine, chatDir, type ChatMessage, createThread, findThreadMessage, listThreads, readThread,
   readThreadPage, readThreadSince, threadHasMessage, type ThreadInfo, threadPath, threadsDir,
 } from './store.ts'
+import type { EveryAgentResult } from './search.ts'
+import { searchEveryAgent } from './search-agents.ts'
+import type { SearchLook } from './search-threads.ts'
 import type { Surface } from './surface.ts'
 import { replyAfter, waitForReply, type WaitForReplyOptions } from './wait.ts'
 
@@ -62,6 +65,8 @@ export interface Chat extends Talk {
   aside(thread: string, side: NonNullable<ChatMessage['side']>, text: string, ask?: boolean): Promise<ChatMessage>
   /** The thread a page at a time, newest page first, for one too long to read whole. */
   page(thread: string, o: { before?: string; cursor?: string; limit?: number }): Promise<{ messages: ChatMessage[]; hasMore: boolean; cursor?: string }>
+  /** The messages that hold `q` (or that `look` picks), newest first, in the threads `allow` lets through. Throws SearchCursorError for a cursor it did not give. */
+  search(o: { q: string; limit?: number; cursor?: string; allow?: (thread: string) => boolean; look?: SearchLook }): Promise<EveryAgentResult>
   /** The newest message, read from the end of the file only: cheap enough for every agent on a page. */
   last(thread: string): LastChat | null
   /** Where things are: its own folder (small files of other pieces sit there too), the threads, one thread, the attachments. */
@@ -85,6 +90,7 @@ export function chatOf(home: string, agent: string): Chat {
     answer: (thread, a) => answerCard(home, agent, thread, a),
     aside: (thread, side, text, ask) => appendSide(home, agent, thread, side, text, ask),
     page: (thread, o) => readThreadPage(home, agent, thread, o),
+    search: ({ allow, ...o }) => searchEveryAgent(home, [agent], { ...o, ...(allow ? { allow: (_agent, thread) => allow(thread) } : {}) }),
     last: thread => lastChat(home, agent, thread),
     paths: {
       get dir() { return chatDir(home, agent) },
@@ -100,6 +106,7 @@ export type { ChatMessage, LastChat, ThreadInfo }
 export { HIDDEN_THREADS, SWITCH_CHECK_THREAD } from './store.ts'
 export { type MessageSource, parseSource, SourceError, sourceThreadId } from './message-source.ts'
 export type { ChatFeed, FeedItem, FeedPage } from './feed.ts'
-export { sanitizeId } from './thread-id.ts'
+export { isPersonThread, sanitizeId } from './thread-id.ts'
+export { SearchCursorError } from './search-threads.ts'
 export { parseEnvelope, postNotice, UNMATCHED, UNSURE } from './unanswered.ts'
 export { APP_THREAD } from './store.ts'

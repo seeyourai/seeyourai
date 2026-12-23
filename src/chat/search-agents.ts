@@ -3,7 +3,7 @@
 
 import { listThreads } from './store.ts'
 import { type AgentHit, type EveryAgentResult, normalizeQuery, SEARCH_LIMIT } from './search.ts'
-import { ALL_SEARCH_BYTES, ALL_SEARCH_MS, SearchCursorError, searchThread, threadBytes } from './search-threads.ts'
+import { ALL_SEARCH_BYTES, ALL_SEARCH_MS, SearchCursorError, type SearchLook, searchThread, threadBytes } from './search-threads.ts'
 
 /** A thread's place in the reading order: its newest message's time, its agent, its id. */
 type Place = [ts: string, agent: string, thread: string]
@@ -39,7 +39,7 @@ export async function searchEveryAgent(
   home: string, agents: readonly string[],
   opts: {
     q?: string; limit?: number; cursor?: string; allow?: (agent: string, thread: string) => boolean
-    signal?: AbortSignal; budgetBytes?: number; budgetMs?: number; now?: () => number
+    look?: SearchLook; signal?: AbortSignal; budgetBytes?: number; budgetMs?: number; now?: () => number
   } = {},
 ): Promise<EveryAgentResult> {
   const q = normalizeQuery(opts.q)
@@ -85,7 +85,7 @@ export async function searchEveryAgent(
     const from = cur?.after ?? null
     const same = !!from && from.place[1] === agent && from.place[2] === id
     const r = await searchThread(home, agent, id, {
-      q, limit, signal: opts.signal,
+      q, limit, look: opts.look, signal: opts.signal,
       ...(!from ? {} : same ? { after: from.id } : { skip: (ts: string) => order([ts, agent, id], from.place) < 0 }),
     })
     if (r.more) threadHasMore = true

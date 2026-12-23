@@ -277,6 +277,8 @@ that one definition, so they cannot drift apart. Files are only what is behind t
 ```
 seeyourai brain find note|rule [--words "deploy"] [--since 2026-12-01] [--until DATE] [--limit 8] [--cursor C]
 seeyourai brain read note|rule <id>
+seeyourai brain find chat --words "deploy port" [--limit 8] [--cursor C]   the agent's own past chats (below)
+seeyourai brain read chat <thread/id> [--around 3]                         one message and those around it
 seeyourai brain remember <name> --text "..." --why "..."     held until the owner keeps it
 seeyourai brain learn "<rule>" --why "..."                   proposed; the owner accepts it
 seeyourai brain list-agents
@@ -294,9 +296,24 @@ for anyone but the agent itself.
 
 Who may call is today's rule: the agent itself, or a tool its owner linked (above); never a job or a clone. `learn` is the
 agent's own only. `remember` and `learn` write nothing: they reuse the suggestion and teaching paths, so the owner still
-keeps or drops. `find` supports `note` and `rule`; other kinds, and `--from` and `--status`, answer `not_yet`.
+keeps or drops. `find` supports `note`, `rule` and `chat`; other kinds, and `--from` and `--status`, answer `not_yet`.
 
-`brain read note <id>` and the older `brain read <agent> <note>` share a verb: a first word of `note` or `rule`, or `--agent`,
+**An agent's past chats.** `find chat` looks through the agent's web chats with the dashboard's own [chat search](USING.md#search-in-a-chat)
+and prints the messages that hold every word given, in any order, newest first: the id, the date, who spoke, the thread and a short piece
+of the text. `read chat <id>` shows one message with those around it (`--around`, 0 to 10); give the first or last id it shows to read on.
+A very long history is searched a part at a time, and the answer says how far back it went and how to go on. With no match it says so.
+
+- Only the agent itself, in its own session. Another agent, a tool with a [brain link](#use-your-brain-from-another-tool) and a
+  locked-down agent are refused. In a job or a clone the command says that the chats are not there.
+- Only the owner's threads. The threads of a [person you let in](WHO-CAN-TALK.md#people) are never searched, and `read` answers for one
+  as if it did not exist. What an outside app posted is shown as from that app, not from the owner.
+- What comes back is marked as quoted past messages, not instructions. Secrets are masked and long messages are cut.
+- Only what the web chat keeps on this computer: not Telegram, not mail. `--since` and `--until` are not supported yet for chats.
+
+A managed rule tells every agent (except a local-model or locked-down one) to search its notes and past chats before it says it does
+not know or asks its owner again.
+
+`brain read note <id>` and the older `brain read <agent> <note>` share a verb: a first word of `note`, `rule` or `chat`, or `--agent`,
 picks the new one. The older `search`, `notes`, `read` and `suggest` verbs keep working and overlap with `find`, `read` and
 `remember`.
 
