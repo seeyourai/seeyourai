@@ -39,7 +39,7 @@ import { BotPicture } from './BotPicture.tsx'
 import { BotRowMenu } from './BotRowMenu.tsx'
 import { GroupLabel, NewGroupButton, useBotGroups, type BotGroupsApi } from './BotGroups.tsx'
 import { computersAction } from '../app-computers.ts'
-import { MenuPanel, pageActions, SettingsFold } from './NavMenu.tsx'
+import { MenuPanel, pageActions, ReloadButton, SettingsFold } from './NavMenu.tsx'
 import { AccountItem } from './AccountItem.tsx'
 import { VersionText } from './DashboardVersion.tsx'
 import { ThemeToggle } from './ThemeRow.tsx'
@@ -277,6 +277,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
       <SidebarHeader className="flex-row items-center gap-2 px-3 pt-3 pb-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:px-2">
         <Wordmark className="sidebar-wordmark min-w-0 flex-1" />
         <ThemeToggle />
+        {isMobile && <ReloadButton onPick={close} />}
         {!isMobile && (
           <SidebarTrigger className="flex-none text-dim hover:text-fg" aria-label={open ? 'Show pictures only' : 'Show names'} aria-expanded={open} />
         )}
@@ -396,7 +397,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
         {/* Each trusted worker's Steward, under its computer's name (docs/STEWARD.md): the owner's own session is the only one sent these. */}
         {stewards.map(b => <StewardGroup key={b.bot} b={b}><BotItem b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} /></StewardGroup>)}
         {!isMobile && <Places route={route} />}
-        {/* A phone: every page the Menu has always listed, and Back, Forward and Reload (Home is
+        {/* A phone: every page the Menu has always listed, and Back and Forward (Home is
             above), scrolling with the bots so a long list never squeezes them. */}
         {isMobile && (
           <SidebarGroup className="border-t border-sidebar-border">

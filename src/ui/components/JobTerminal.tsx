@@ -185,7 +185,7 @@ export function JobTerminal({ job, state, entries, log = false, error, stop, now
   }, [])
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="job-terminal">
+    <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="job-terminal" data-no-pull>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={box}

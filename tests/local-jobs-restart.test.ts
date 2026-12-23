@@ -61,7 +61,8 @@ async function computer() {
     const runner = ref.runner = createLocalJobRunner({
       home, jobs, waitS: 0, pause: () => { freeze = freezeMe; if (!dead) return yieldTurn(); frozen.resolve(); return halt }, botDirs: async () => [], machine: async () => ROOMY, now: () => now, log: l => { logs.push(l) },
       groupMembers: async pgid => [{ pid: pgid, cwd: join(home, 'local-jobs', 'run-0') }], killGroup: g => { killed.push(g) },
-      lock: () => { if (holder && holder !== me) return null; holder = me; return () => { if (holder === me) holder = null } },
+      // Whoever takes the lock is the one a kill stops, also before its loop first stands still.
+      lock: () => { if (holder && holder !== me) return null; holder = me; freeze = freezeMe; return () => { if (holder === me) holder = null } },
       lockRetry: fn => { retry = fn; return () => { retry = null } },
       tellRetry: fn => { tell = fn; return () => { tell = null } },
       ...(runJob ? { runJob } : {}), ...more,
