@@ -5,7 +5,7 @@ export { cloneStartedLine, cloneTitle, nameClone, isCloneStartedText } from './i
 export { diffStatSummary } from './diff-stat.ts'
 export { filesFetchCommand, filesWords, shownKind, sizeWords } from './job-output-words.ts'
 export { behindOf, isCloneJob, pickable, pickUpCommand, titleOf } from './job-lines.ts'
-export { OVERVIEW_LIMITS, type JobsOverview, type OverviewComputer, type OverviewJob } from './job-overview.ts'
+export { openWork, OVERVIEW_LIMITS, type JobsOverview, type OverviewComputer, type OverviewJob } from './job-overview.ts'
 export { leftOutWords, QUIET_MS, type RunningTool, type TerminalEntry, type TerminalPage, terminalSpan } from './job-terminal-view.ts'
 export { DEFAULT_MAX_BUDGET_USD, isRunnerChoice, tokenWords } from './job-runner.ts'
 export { WEEK_MS, type WeekByWorker, type WeekTrend, weekByWorker } from './job-week.ts'

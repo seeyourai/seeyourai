@@ -219,6 +219,7 @@ export function offlinePeer(c: KnownComputer): PeerRecord {
     reachable: false,
     ...(c.hostname ? { hostname: c.hostname } : {}),
     ...(c.version ? { version: c.version } : {}),
+    ...(c.nodeId ? { nodeId: c.nodeId } : {}),
     bots: c.bots.map(b => ({ name: b.name, status: 'offline' })),
     lastSeen: c.lastSeen,
   }

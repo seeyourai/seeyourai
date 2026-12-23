@@ -14,7 +14,7 @@ import {
   setHidden, type SeenComputer,
 } from '../src/lib/system/known-computers.ts'
 import { createRemoteServices, type PeersResult } from '../src/computers/services.ts'
-import { discover, formatDiscoverText, withRemembered, type DiscoverResult, type PeerRecord } from '../src/commands/discover.ts'
+import { discover, formatDiscoverText, offlinePeer, withRemembered, type DiscoverResult, type PeerRecord } from '../src/commands/discover.ts'
 import { routeMessage } from '../src/mail/store.ts'
 import type { RouteCtx } from '../src/access/require.ts'
 import type { HostVerifier } from '../src/access/host-credential.ts'
@@ -70,6 +70,17 @@ describe('the store', () => {
     const r = rememberSeen(known, [{ name: 'demo-mac', ip: '100.64.0.2', port: 4300 }], T0 + 1)
     expect(r.changed).toBe(false)
     expect(r.known[0]!.bots).toEqual([{ name: 'notesbot', status: 'RUNNING' }])
+  })
+
+  test('its node id is remembered for when it is off, kept when a look gives none, and moves with a rename', () => {
+    const { known } = rememberSeen([], [{ ...m1, nodeId: 'n-mac' }], T0)
+    expect(known[0]!.nodeId).toBe('n-mac')
+    expect(offlinePeer(known[0]!).nodeId).toBe('n-mac')
+    expect(rememberSeen(known, [m1], T0 + 1).known[0]!.nodeId).toBe('n-mac')
+    expect(rememberSeen(known, [{ ...m1, ip: linux.ip }], T0 + 1).known[0]!.nodeId).toBeUndefined()
+    const renamed = rememberSeen(known, [{ ...m1, name: 'demo-new', nodeId: 'n-mac' }], T0 + 1).known
+    expect(renamed.map(c => [c.name, c.nodeId])).toEqual([['demo-mac', undefined], ['demo-new', 'n-mac']])
+    expect(rememberSeen([], [m1], T0).known[0]!.nodeId).toBeUndefined()
   })
 
   test('names compare case-blind', () => {

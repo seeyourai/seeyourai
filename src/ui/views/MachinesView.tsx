@@ -12,7 +12,7 @@ import { computerHref, computerStatus } from '../computer-page.ts'
 import { LOCAL_WORKER, MAX_LOCAL_AT_ONCE } from '../../lib/core/local-worker.ts'
 import { workerAlias } from '../computer-merge.ts'
 import { api, computerState, relative, type HiddenComputer, type Peer, type RefusedMailSender, type WorkerCapacitySetting, type WorkerInspectResult, type WorkerInstance, type WorkerJoinRequest } from '../api.ts'
-import { newestKnown, workerUpdateHiddenReason, workerUpdateLine, workerUpdateResult, workersToUpdateAll } from '../update-home.ts'
+import { comparable, newestKnown, workerUpdateHiddenReason, workerUpdateLine, workerUpdateResult, workersToUpdateAll } from '../update-home.ts'
 import { SelfUpdate, useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { AddWorkerDialog, untilTime } from '../components/AddWorker.tsx'
 import { WhatsNew } from '../components/WhatsNew.tsx'
@@ -48,7 +48,7 @@ import { runsOf, durationWords } from '../run-rows.ts'
 import { bytes } from '../format.ts'
 import { peerUpdateLine } from '../update-home.ts'
 import { brand } from '../brand.ts'
-import { summarize, totals, withThisComputer, THIS_COMPUTER, runningWords, trendWords, type ComputerSummary, sharingLine } from '../computer-overview.ts'
+import { summarize, totals, withThisComputer, THIS_COMPUTER, runningWords, trendWords, versionWords, type ComputerSummary, sharingLine } from '../computer-overview.ts'
 import { BuzzPanel } from '../components/BuzzPanel.tsx'
 
 // Forget and Hide, and Unhide on the Hidden list: one way to call them, and say a failure.
@@ -791,7 +791,11 @@ export function SummaryCard({ row, newest, trusted, onChanged, selfUpdate, selfN
   ].filter(Boolean).join(' · ')
   const peer = row.peer
   const needs = metNeeds(factsOfInfo(row.worker?.info))
-  const update = peer ? peerUpdateLine(peer, newest, undefined) : row.worker ? workerUpdateLine(row.worker, newest, false) : null
+  // Its dashboard does not answer but its worker is connected: not off, and the worker knows the version.
+  const workerOnly = !peer?.reachable && !!row.worker?.connected
+  const update = peer && !workerOnly ? peerUpdateLine(peer, newest, undefined) : row.worker ? workerUpdateLine(row.worker, newest, false) : null
+  const current = comparable(row.version) && newest && !(row.self && selfUpdate?.info?.available) ? 'up to date' : null
+  const version = versionWords(row, update?.text ?? current)
   const notSharing = peer ? sharingLine(peer, selfName) : null
   return (
     <Card data-testid={`computer-summary-${row.to}`} data-self={row.self ? 'true' : undefined}>
@@ -807,14 +811,9 @@ export function SummaryCard({ row, newest, trusted, onChanged, selfUpdate, selfN
             {peer?.os && <span className="text-xs text-faint">{peer.os}</span>}
           </div>
           <div className={`small mt-1.5 ${row.online ? 'muted' : 'text-err'}`}>
-            {peer ? computerState(peer) : row.online ? 'Connected worker' : 'Worker not connected'}
+            {peer ? (workerOnly ? computerStatus(peer, row.worker).text : computerState(peer)) : row.online ? 'Connected worker' : 'Worker not connected'}
           </div>
-          {(row.version || update) && (
-            <div className="mt-1 text-xs text-faint tabular-nums" data-testid="computer-version">
-              {[row.version ? `v${row.version.split('+')[0]}` : null,
-                update ? update.text : row.version && newest && !(row.self && selfUpdate?.info?.available) ? 'up to date' : null].filter(Boolean).join(' · ')}
-            </div>
-          )}
+          {version && <div className="mt-1 text-xs text-faint tabular-nums" data-testid="computer-version">{version}</div>}
           {(running || !notSharing) && <div className="small mt-1.5" data-testid="computer-running">{running ?? <span className="text-faint">Nothing running</span>}</div>}
           {load && <div className="tiny faint mt-1" data-testid="computer-load">{load}</div>}
           {needs.length > 0 && (
@@ -867,7 +866,7 @@ export function MachinesView() {
       <h1 className="page m-0">Computers</h1>
       <div className="grid cols4 pairs" data-testid="network-stats">
         <Stat n={known ? `${sum.online}/${sum.of}` : '…'} k="computers online" tone={known ? (sum.online === sum.of ? 'ok' : 'warn') : undefined} />
-        <Link to={jobsHref()} className="block text-inherit no-underline" data-testid="jobs-running-link"><Stat n={jobs.data ? sum.jobs : '…'} k="jobs running" /></Link>
+        <Link to={jobsHref()} className="block text-inherit no-underline" data-testid="jobs-running-link"><Stat n={jobs.data ? sum.jobs : '…'} k={jobs.data && sum.waiting ? `jobs running · ${sum.waiting} waiting` : 'jobs running'} /></Link>
         <Stat n={clones.data ? sum.clones : '…'} k="clones running" />
       </div>
       <Section
