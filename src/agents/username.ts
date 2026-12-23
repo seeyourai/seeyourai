@@ -61,6 +61,10 @@ export function agentIdNow(home: string, ref: string): string | undefined {
   return id && BOT_ID_RE.test(id) ? id : undefined
 }
 
+/** Is the agent a job was made for still on this computer, and not another one that has its name now? One made before agents had an ID is known by its name only. */
+export const agentStillHere = (home: string, job: { agent?: string; agentId?: string }): boolean =>
+  !!job.agent && !!resolveBot(home, job.agent) && (!job.agentId || agentIdNow(home, job.agent) === job.agentId)
+
 /** The current name mail for `ref` goes to: itself when no bot is meant (a peer, the dashboard). */
 export const mailboxFor = (home: string, ref: string): string => resolveBot(home, ref)?.name ?? ref
 

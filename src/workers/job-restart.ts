@@ -1,4 +1,4 @@
-// (A job whose worker went away on another computer: job-lost.ts, with the same rule and record.)
+// (A job whose worker went away on another computer: job-lost.ts; one whose AI plan hit its limit: job-limit.ts. The same rule and record.)
 //
 // A job on this computer whose dashboard stopped while it ran (`seeyourai daemon restart`, an update, a crash). The next start
 // (local-jobs-service.ts) moves its folder to `.kept` and asks here what becomes of the job: it goes on once, by itself, or it
@@ -20,9 +20,10 @@ export const RESTARTED = 'the dashboard on this computer restarted while it ran'
 export const BEFORE_DIR_NAME = '.seeyourai-before'
 
 /** Why an interrupted job is not started again by itself; null when it is. Open network on a trusted computer is no reason (see the top). */
-export function goOnRefusal(job: Job, now: number): string | null {
+export function goOnRefusal(job: Job, now: number, /** Its package is made good again when it is taken. */ renewed = false): string | null {
   if (isFinal(job.status) || job.status === 'queued') return `it is ${job.status}`
-  if (job.interrupted) return 'it was interrupted once before'
+  // Queued again for its plan's limit is counted apart (job-limit.ts).
+  if (job.interrupted && (job.interrupted.lost || !job.interrupted.limit)) return 'it was interrupted once before'
   if (job.cancelRequested) return 'it was asked to stop'
   if (job.doneCall) return 'it had called done'
   if (job.instance || job.clone) return 'a copy of an agent is not a one-shot job'
@@ -31,7 +32,7 @@ export function goOnRefusal(job: Job, now: number): string | null {
   if (job.allowHosts?.length) return 'it was given network hosts, and what it did there must not happen twice'
   if (job.runner === 'agent-sdk') return 'it is billed to an API key, and a second start would spend its cap again'
   if (job.takeOver || job.pausedMs) return 'its owner had taken it over, and what they told it is gone'
-  if (job.package && now - job.createdAt > Math.max(PACKAGE_TTL_MS, queueWaitMs(job))) return 'its agent package is too old'
+  if (job.package && !renewed && now - (job.packageAt ?? job.createdAt) > Math.max(PACKAGE_TTL_MS, queueWaitMs(job))) return 'its agent package is too old'
   return null
 }
 

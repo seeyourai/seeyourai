@@ -7,6 +7,7 @@ import { computerLabel } from '../lib/core/local-worker.ts'
 import { isFinal, LATE_LINE, type Job, type JobEvent } from './job-store.ts'
 import { diffStatSummary } from './diff-stat.ts'
 import { commitsReadyLine } from './job-bundle.ts'
+import { earlierLines } from './job-limit.ts'
 import { filesFetchCommand, kindsWords, sizeWords } from './job-outputs.ts'
 
 /** Quiet from 21:30 to 07:00, local time. A notice that falls in them is held and joined into one morning summary. */
@@ -102,7 +103,8 @@ export function noticeText(o: { job: Job; kind: NoticeKind; title?: string; even
   const landed = job.land?.state === 'landed'
   const landing = job.land?.state === 'running' ? ' Its change is still landing: you hear when that is over.' : job.land?.state === 'stopped' ? ` Its change was NOT merged: "${oneLine(job.land.why ?? '', 200)}".` : job.land?.state === 'unknown' ? ` Its change is ${LAND_UNKNOWN}.` : ''
   const unfinished = job.bundle?.unfinished ? ` ${commitsReadyLine(job.id, job.bundle)}.` : ''
-  const changed = (job.mainNote ? ` Note: ${job.mainNote}.` : '') + unfinished + landing + (job.card?.done ? ' Its card is marked done.' : '') + (job.deliveredLate ? ` It was ${LATE_LINE}.` : '') + (job.diffStat ? ` Commits: ${diffStatSummary(job.diffStat)}.` : '') + files
+  const earlier = earlierLines(job).map(l => ` ${l}.`).join('')
+  const changed = (job.mainNote ? ` Note: ${job.mainNote}.` : '') + unfinished + earlier + landing + (job.card?.done ? ' Its card is marked done.' : '') + (job.deliveredLate ? ` It was ${LATE_LINE}.` : '') + (job.diffStat ? ` Commits: ${diffStatSummary(job.diffStat)}.` : '') + files
   switch (kind) {
     case 'pr': {
       const pr = prOf(o.events, job.repo)!

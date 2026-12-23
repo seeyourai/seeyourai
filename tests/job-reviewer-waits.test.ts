@@ -34,7 +34,7 @@ import type { PrimaryFile } from '../src/workers/worker-types.ts'
 const GB = 1024 ** 3
 const ASK = { tool: 'helper', task: 'look at a.txt' }
 const FEATS = { package: true, packageV2: true, tools: true, start: true }
-type Fake = { cpu: number; freeGb: number; connected: boolean; claude: boolean; off?: 'signed out' | 'no credit' }
+type Fake = { cpu: number; freeGb: number; connected: boolean; claude: boolean; off?: 'signed out' | 'no credit'; /** The Claude account it says it is signed in to. */ account?: string }
 type J = { id: string; key: string; on: string }
 
 /** Workers in Auto (10 places, 80% shares, 32 GB, 8 cores); `fakes` is what each reports, and may change as the test goes. All but `untrusted` are trusted; this computer runs no jobs unless told. */
@@ -58,6 +58,7 @@ async function world(names: string[], o: { untrusted?: string[] } = {}) {
     const info = {
       harnesses: { claude: f.claude, grok: true }, os: { platform: 'linux' }, cpuCores: 8, cpuBusy: f.cpu, load1: 1, collectedAt: t.clock.t,
       memory: { totalBytes: 32 * GB, freeBytes: f.freeGb * GB }, memoryAvailableBytes: f.freeGb * GB, disk: { totalBytes: 500 * GB, freeBytes: 200 * GB },
+      ...(f.account ? { aiSetup: { readAt: new Date(t.clock.t).toISOString(), tools: [{ id: 'claude-code', installed: { version: null }, signedIn: { account: f.account }, usage: null, models: [] }] } } : {}),
       ...(f.off ? { aiSetup: { readAt: new Date(t.clock.t).toISOString(), tools: [{ id: 'claude-code', installed: { version: null }, signedIn: f.off === 'signed out' ? null : 'unknown', usage: f.off === 'no credit' ? [{ group: '', window: '7d', windowLabel: '7-day', pct: 100, remainingPct: 0, resetsAt: new Date(t.clock.t + 86_400_000).toISOString() }] : null, models: [] }] } } : {}),
     }
     return { info, lastSeen: t.clock.t, connected: f.connected }
@@ -252,6 +253,58 @@ describe('only where its parent\'s commits may go', () => {
     const got = (await t.take('demo-b'))!
     expect(got.id).toBe(h.id)
     expect(await moveOnSetupRefusal(t.opts, h.id, 'demo-b', got.key, { status: 'failed', reason: SETUP_REFUSAL })).toEqual({ moved: false })
+  })
+})
+
+describe('a plan that refused the job it is for', () => {
+  /** A job hit the limit on demo-b and goes on on demo-a, which is full: its reviewer needs another computer. */
+  async function limited(names: string[], accounts: Record<string, string> = {}) {
+    const t = await world(names)
+    for (const n in accounts) t.fakes[n]!.account = accounts[n]
+    for (const n of names) if (n !== 'demo-a' && n !== 'demo-b') t.busy(n)
+    const first = await t.run('demo-b', { placed: 'demo-b, which had room', asked: ['tool'] })
+    t.live.delete(first.id)
+    const until = t.clock.t + 3600_000
+    expect((await t.jobs.finish(first.id, first.on, first.key, { status: 'failed', result: 'limit', exitCode: 1, planLimit: { resetsAt: until } })).ok).toBe(true)
+    expect((await t.look()).map(j => j.worker)).toEqual(['demo-a'])
+    const parent = (await t.take('demo-a'))!
+    expect(parent.id).toBe(first.id)
+    t.fakes['demo-a']!.cpu = 0.95
+    return { ...t, parent, until }
+  }
+  test('its reviewer is not sent there, though that computer has room and its meter says nothing', async () => {
+    const t = await limited(['demo-a', 'demo-b', 'demo-c'])
+    const h = await t.review(t.parent)
+    expect(h.worker).not.toBe('demo-b')
+    await t.pass(3)
+    expect((await t.look()).filter(j => j.worker === 'demo-b')).toEqual([])
+    expect((await t.job(h.id)).worker).not.toBe('demo-b')
+  })
+  test('nor to another computer on that same account', async () => {
+    const t = await limited(['demo-a', 'demo-b', 'demo-c', 'demo-d'], { 'demo-a': 'one@example.com', 'demo-b': 'two@example.com', 'demo-c': 'two@example.com', 'demo-d': 'three@example.com' })
+    t.quiet('demo-c')
+    const h = await t.review(t.parent)
+    expect(['demo-b', 'demo-c']).not.toContain(h.worker)
+    t.quiet('demo-d')
+    await t.pass(3)
+    await t.look()
+    expect(['demo-b', 'demo-c']).not.toContain((await t.job(h.id)).worker)
+  })
+  test('once that plan is back, it may go there', async () => {
+    const t = await limited(['demo-a', 'demo-b'])
+    t.clock.t = t.until + 2 * 60_000
+    await t.jobs.report(t.parent.id, t.parent.on, t.parent.key, 0, [])
+    expect((await t.review(t.parent)).worker).toBe('demo-b')
+  })
+  test('a job that waits for its plan on a computer takes no room from a reviewer there', async () => {
+    const t = await world(['demo-a', 'demo-b'])
+    const held = await t.run('demo-b')
+    t.live.delete(held.id)
+    await t.jobs.finish(held.id, held.on, held.key, { status: 'failed', result: 'limit', exitCode: 1, planLimit: { resetsAt: t.clock.t + 3 * 3600_000 } })
+    expect(await t.on(held.id)).toEqual(['queued', 'demo-b'])
+    const parent = await t.run('demo-a')
+    t.fakes['demo-a']!.cpu = 0.95
+    expect(await t.review(parent)).toMatchObject({ worker: 'demo-b', placed: 'demo-b, which has room' })
   })
 })
 
