@@ -11,9 +11,7 @@ import type { JobLink } from './worker-types.ts'
 import { unlockForRemoval } from '../link/agent-package.ts'
 import { sweepChecks } from './check-cleanup.ts'
 import { CHECKS_ROOT_NAME } from './check-phase.ts'
-import { execFile } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { lstat, readdir, readFile, realpath, rm } from 'node:fs/promises'
+import { lstat, readdir, realpath } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 import { localTailnet } from '../access/index.ts'
@@ -32,6 +30,8 @@ import {
   autoRoom, loadLocalJobs, LOCAL_HARNESSES, LOCAL_SLOTS, LOCAL_WORKER, localRunRoot, saveLocalJobs, type LocalJobsConfig, type MachineSample, readMachine,
 } from './local-jobs.ts'
 export { readMachine } from './local-jobs.ts'
+import { createJobGroups, type GroupMembers } from './job-groups.ts'
+export { defaultGroupMembers } from './job-groups.ts'
 import { defaultBotDirs } from './worker-service.ts'
 import { setupGrantFor } from './setup-phase.ts'
 import { jobTrustedComputer } from './trusted-computers.ts'
@@ -85,7 +85,7 @@ export interface LocalJobRunnerOpts {
   pause?: (ms: number) => Promise<void>
   log?: (line: string) => void
   /** The processes still in a process group, each with its working folder (default: ps + lsof; tests pass a fake). */
-  groupMembers?: (pgid: number) => Promise<{ pid: number; cwd: string | null }[]>
+  groupMembers?: GroupMembers
   /** Kill a whole process group (default process.kill(-pid); tests pass a fake). */
   killGroup?: (pgid: number) => void
   /** The machine now (default: readMachine); null when it cannot be read. Tests pass fake numbers. */
@@ -108,26 +108,6 @@ export const STOP_WAIT_MS = 3_000
 
 /** A started job counts at its estimated cost for this long, before the machine's numbers show it. */
 const STARTING_MS = 60_000
-
-/** What a program printed; throws when it could not run, or ended in another way than 0 or one of `alsoOk`. */
-const run = (cmd: string, args: string[], alsoOk: number[] = []): Promise<string> => new Promise((res, rej) => {
-  execFile(cmd, args, { timeout: 15_000, maxBuffer: 16 * 1024 * 1024 }, (err, out) => { if (err && !alsoOk.includes(err.code as number)) rej(err); else res(out) })
-})
-
-/** The members of one process group and where each stands (null = not known): `ps` for who, `lsof` for the folder. Throws when either could not be asked. */
-export async function defaultGroupMembers(pgid: number): Promise<{ pid: number; cwd: string | null }[]> {
-  const pids = (await run('ps', ['-A', '-o', 'pid=,pgid=']))
-    .split('\n').map(l => l.trim().split(/\s+/).map(Number)).filter(([, g]) => g === pgid).map(([p]) => p!).filter(p => p > 1)
-  if (!pids.length) return []
-  const cwds = new Map<number, string>()
-  let pid = 0
-  // lsof ends with 1 when one of them is gone by now.
-  for (const l of (await run('lsof', ['-a', '-d', 'cwd', '-p', pids.join(','), '-Fpn'], [1])).split('\n')) {
-    if (l.startsWith('p')) pid = Number(l.slice(1))
-    else if (l.startsWith('n')) cwds.set(pid, l.slice(1))
-  }
-  return pids.map(p => ({ pid: p, cwd: cwds.get(p) ?? null }))
-}
 
 /**
  * Why the runner failed, as one plain line that may go on the job's record: secrets masked, a path inside this app's home
@@ -191,14 +171,8 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
     tool: call => o.jobs.tool(id, LOCAL_WORKER, jobKey, call),
   })
 
-  const pidDir = join(o.home, 'local-jobs', 'pids')
-  const pidFile = (id: string) => join(pidDir, `${id}.pid`)
-  // Synchronous, called in the same tick as the spawn: the job cannot make a request before its group is recorded
-  // (the daemon refuses a caller in a recorded group, workers/job-caller.ts).
-  const writePid = (id: string, pid: number) => {
-    mkdirSync(pidDir, { recursive: true, mode: 0o700 })
-    writeFileSync(pidFile(id), `${pid}\n`, { mode: 0o600 })
-  }
+  /** The process group of each job that runs here (workers/job-groups.ts); the daemon refuses a caller in one of them (workers/job-caller.ts). */
+  const groups = createJobGroups({ dir: join(o.home, 'local-jobs', 'pids'), log, ...(o.groupMembers ? { members: o.groupMembers } : {}), ...(o.killGroup ? { kill: o.killGroup } : {}) })
 
   /** Set by stop(): what ends now is left for the next start, not reported. */
   let leaving = false
@@ -241,31 +215,8 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
       else roots.push(r)
     }
     const realRoots = await Promise.all(roots.map(r => realpath(r).catch(() => r)))
-    // A process group a crashed daemon left behind, from the pid files (each holds a job's group leader = its group id).
-    // Killed only as a whole group, and only while some member of it still stands in one of our slot roots: never one
-    // process picked by where it stands (a shell, an editor or a terminal of the owner's may be in a job folder).
-    // A group that was never recorded is left alone.
-    /** Jobs whose earlier program may still run: it could not be looked for, or could not be ended. */
-    const mayRun = new Set<string>()
-    const inRoots = (cwd: string | null) => cwd !== null && realRoots.some(r => cwd === r || cwd.startsWith(r + '/'))
-    for (const f of await readdir(pidDir).catch(() => [] as string[])) {
-      const pgid = Number((await readFile(join(pidDir, f), 'utf8').catch(() => '')).trim())
-      if (Number.isInteger(pgid) && pgid > 1 && pgid !== process.pid) {
-        const id = f.replace(/\.pid$/, '')
-        try {
-          const members = (await (o.groupMembers ?? defaultGroupMembers)(pgid)).filter(m => m.pid !== process.pid)
-          if (members.some(m => inRoots(m.cwd))) {
-            try { (o.killGroup ?? (g => process.kill(-g, 'SIGKILL')))(pgid); log(`killed what job ${id} left running`) } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw e }
-          } else if (members.some(m => m.cwd === null)) throw new Error(`the folder of a process in group ${pgid} is not known`)
-        } catch (e) {
-          // Its pid file stays: the next start looks again.
-          mayRun.add(id)
-          log(`job ${id}: cannot tell whether what it started still runs: ${e instanceof Error ? e.message : String(e)}`)
-          continue
-        }
-      }
-      await rm(join(pidDir, f), { force: true }).catch(() => {})
-    }
+    // What a crashed daemon's jobs left running, before any folder is touched. Those of `mayRun` may still run: it could not be looked for, or could not be ended.
+    const mayRun = await groups.endLeft(realRoots)
     // What a job that had not ended was working on is kept, before anything is removed.
     const botDirs = await (o.botDirs ?? (() => defaultBotDirs(o.home)))().catch(() => [] as string[])
     const unsure = await recover(roots, botDirs, mayRun)
@@ -414,8 +365,8 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
         onlyHarnesses: LOCAL_HARNESSES,
         onState: st => {
           // The setup step's group, then the agent's (setup is over and its group gone by then): each recorded as it starts.
-          if ((st.state === 'setup-started' || st.state === 'started') && st.pid) writePid(job.id, st.pid)
-          else if (st.state === 'cleaned') void rm(pidFile(job.id), { force: true }).catch(() => {})
+          if ((st.state === 'setup-started' || st.state === 'started') && st.pid) groups.record(job.id, st.pid)
+          else if (st.state === 'cleaned') groups.forget(job.id)
           o.deps?.onState?.(st)
         },
       }, log)
