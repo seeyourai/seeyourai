@@ -209,9 +209,9 @@ The CLI just dispatches: it delegates the run to whichever harness the agent sel
 
 ## Proactive agents: heartbeat, SOUL.md and act-then-tell
 
-Three things make an agent move on its own instead of waiting to be told.
+Three things make an agent move what is waiting without being chased.
 
-**Heartbeat.** Every agent gets a schedule named `heartbeat` (`schedules/heartbeat.md`, written by seeyourai). On each beat the agent looks at your recent messages, its board and its running work, finishes what is finished, picks the most valuable next thing toward its goals and does it, and messages you only when something real happened. In your quiet hours it sends nothing but still works. How often is the agent's `HEARTBEAT` setting, in its Settings page ("Heartbeat") or with `seeyourai agent config helperbot set HEARTBEAT=1h`:
+**Heartbeat.** Every agent gets a schedule named `heartbeat` (`schedules/heartbeat.md`, written by seeyourai). On each beat the agent looks at your recent messages, its board and its running work, finishes and follows up on what is waiting, and messages you only when something real happened. It starts something new only when you asked for it, something really broke, or it can name who needs it; otherwise it does nothing and says nothing. In your quiet hours it sends nothing but still works. How often is the agent's `HEARTBEAT` setting, in its Settings page ("Heartbeat") or with `seeyourai agent config helperbot set HEARTBEAT=1h`:
 
 | Value | Runs |
 |---|---|
@@ -219,7 +219,7 @@ Three things make an agent move on its own instead of waiting to be told.
 | `1h`, `2h`, `4h`, `6h` | at that interval, at a fixed minute per agent |
 | `auto` (default) | from how many messages you sent the agent in the last 7 days: 20 or more is hourly, 3 or more every 4 hours, otherwise every 6 hours. Recomputed once a day; the file is rewritten only when that changes the cadence. Settings shows what Auto picked and why. |
 
-Any other value is refused. The file starts with a "Managed by seeyourai" line: delete that line to edit the heartbeat yourself, and seeyourai will never rewrite or remove it. Local-model and locked-down agents get none. The count is of web chat messages.
+Any other value is refused. The file starts with a "Managed by seeyourai" line: delete that line to edit the heartbeat yourself, and seeyourai will never rewrite or remove it. When a release changes the heartbeat's text, a file still exactly as written is updated; a `SOUL.md` you already have is never changed. Local-model and locked-down agents get none. The count is of web chat messages.
 
 **The agenda: the agent's calendar.** The agent keeps its own file, `schedules/heartbeat-agenda.md`, one line per entry: `- HH:MM [days] text`, or `- HH:MM-HH:MM [days] text` for a stretch of the day (it may run past midnight). Days are `weekdays`, `weekends`, `daily` or a list like `mon,wed`; times are the computer's local time. For example:
 

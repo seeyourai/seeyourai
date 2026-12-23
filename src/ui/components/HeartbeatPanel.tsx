@@ -53,7 +53,7 @@ export function HeartbeatPanel({ bot, value, onSaved }: {
         {d?.next?.length ? <div className={NOTE} data-testid="heartbeat-next">Next beats: {d.next.join(', ')}</div> : null}
       </div>
       <div className={NOTE}>
-        On each beat the agent looks at your recent messages, its board and its running work, finishes what is finished, picks the most valuable next thing and does it. It messages you only when something real happened, and not at night. Auto beats more often for an agent you talk to more.
+        On each beat the agent looks at your recent messages, its board and its running work, finishes and follows up on what is waiting. It starts new work only for a real need. It messages you only when something real happened, and not at night. Auto beats more often for an agent you talk to more.
       </div>
     </Card>
   )
