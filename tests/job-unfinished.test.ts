@@ -416,6 +416,25 @@ describe('the worker\'s side', () => {
     expect(cancelled.ended[0]).toMatchObject({ status: 'cancelled' })
   }, 30_000)
 
+  test('so does the inbox, which hears it first; a cancel there does not', async () => {
+    const steered = async (more: { timedOut?: true }) => run(says, {
+      timeoutSec: 600, job: async () => ({ steerable: true }),
+      link: (() => {
+        let up = false
+        return {
+          report: async (b: { events: unknown[] }) => { up ||= b.events.some(e => JSON.stringify(e).includes('ready')); return { cancel: false } },
+          inbox: async () => { while (!up) await new Promise(r => setTimeout(r, 20)); return { messages: [], ended: true, ...more } },
+        } as Partial<JobLink>
+      })(),
+    })
+    const timed = await steered({ timedOut: true })
+    expect(timed.bundles).toMatchObject([{ commits: 1 }, { commits: 2, unfinished: true }])
+    expect(timed.ended[0]).toMatchObject({ status: 'failed', reason: 'timed out after 600s' })
+    const cancelled = await steered({})
+    expect(cancelled.bundles).toEqual([{ commits: 1, subjects: 'more' }])
+    expect(cancelled.ended[0]).toMatchObject({ status: 'cancelled' })
+  }, 30_000)
+
   test('a check that refuses it keeps the checkout and says where', async () => {
     const r = await run(`echo A=1 > .env\n${waits}`)
     expect(r.bundles).toEqual([{ commits: 1, subjects: 'more' }])
@@ -540,6 +559,10 @@ describe('the primary', () => {
     for (let i = 0; i < 13; i++) { t.clock.t += 50_000; await t.jobs.report(j.id, LOCAL_WORKER, j.key, 1, []) }
     await t.jobs.sweepAll()
     expect(await t.jobs.report(j.id, LOCAL_WORKER, j.key, 1, [])).toMatchObject({ ok: true, job: { cancel: true, timedOut: true } })
+    // The same on the line a job that takes `job say` waits on.
+    const stored = join(t.home, 'jobs', `${j.id}.json`)
+    await writeFile(stored, JSON.stringify({ ...JSON.parse(await readFile(stored, 'utf8')), steerable: true }))
+    expect(await t.jobs.inbox(j.id, LOCAL_WORKER, j.key, 0)).toMatchObject({ ok: true, job: { ended: true, timedOut: true } })
     expect(await t.tool(j, { tool: 'land', title: 'A change', text: 'Why.' })).toMatchObject({ ok: false })
     expect((await t.job(j.id)).land).toBeUndefined()
 

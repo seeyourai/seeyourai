@@ -179,7 +179,7 @@ export interface JobService {
   /** An instance job's events below number `upTo` have been read by the primary: drop them, so a chatty copy never fills the log. */
   pruneEvents(id: string, upTo: number): Promise<void>
   /** The worker's long poll for its instance's messages after number `after`. `ended`: the instance is over (ended, cancelled, finished): stop. Only the job's own worker, with its key. */
-  inbox(id: string, worker: string, jobKey: string | null, after: number, waitMs?: number, turnDone?: boolean): Promise<Step<{ messages: { n: number; text: string; files?: InboxFile[] }[]; ended: boolean }>>
+  inbox(id: string, worker: string, jobKey: string | null, after: number, waitMs?: number, turnDone?: boolean): Promise<Step<{ messages: { n: number; text: string; files?: InboxFile[] }[]; ended: boolean; timedOut?: true }>>
   /** The package of a job, for the worker it is on and only with the job's key; null when there is none (any more). */
   getPackage(id: string, worker: string, jobKey: string | null): Promise<Buffer | null>
   /** A repo job's commits (workers/job-bundle.ts), sent by its worker with the job's key before it ends. The header is checked; the bundle is kept with the record. */
@@ -1592,7 +1592,7 @@ export function createJobService(o: JobServiceOpts): JobService {
         if (!over && from > 0) await trimInbox(id, from)
         // Its owner has taken it over: what others wrote waits until it is handed back.
         const messages = over || job.takeOver ? [] : (await readInbox(id)).filter(m => m.n > from)
-        return over || messages.length ? { ok: true as const, job: { messages, ended: over } } : null
+        return over || messages.length ? { ok: true as const, job: { messages, ended: over, ...(over && job.timedOut ? { timedOut: true as const } : {}) } } : null
       }))
       return hit ?? { ok: true, job: { messages: [], ended: false } }
     },

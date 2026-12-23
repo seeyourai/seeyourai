@@ -1341,7 +1341,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
             toldMore = true
             deliver([m.text, ...saved].filter(Boolean).join('\n'))
           }
-          if (r.ended) { kill('cancel'); return }
+          // This waits at the primary, so it hears of the time limit before the heartbeat does: it must know which of the two it is.
+          if (r.ended) { kill(r.timedOut ? 'timeout' : 'cancel'); return }
           if (!r.messages.length && (d.waitS ?? 25) === 0) await retry(200, inboxAc.signal, d.pause)
         } catch (e) {
           if (inboxAc.signal.aborted || killedFor) return
