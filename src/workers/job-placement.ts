@@ -1,4 +1,5 @@
 // Which computer a job runs on: what it needs, the computers that could take it, and the plan and sign-in facts placement reads.
+import { computerLabel } from '../lib/core/local-worker.ts'
 import { workerBehind, workerUnfit } from './worker-fit.ts'
 import { localVersionOf, workerUpdateOf } from './worker-updating.ts'
 import { authDir } from '../access/index.ts'
@@ -14,7 +15,7 @@ import { isFinal, JOB_HARNESSES, takesSlot, type Job, type JobHarness } from './
 import { factsOfInfo, needsOf, osOf } from './needs.ts'
 import { normalizeComputerName } from './trusted-computers.ts'
 import { hasGpu } from './gpu-check.ts'
-import { cannotRead } from './repo-access.ts'
+import { cannotReach, cannotRead } from './repo-access.ts'
 import { hasUsableBrowser } from './browser-check.ts'
 import { arch, homedir, platform } from 'node:os'
 import { LOCAL_HARNESSES, LOCAL_WORKER, loadLocalJobs } from './local-jobs.ts'
@@ -112,9 +113,16 @@ async function placeIn(o: JobRouteOpts, request: PlacementRequest, config: Recor
   if (snapshot.error) return { ok: false, error: snapshot.error }
   let routes: TierRoutes
   try { routes = readTierRoutes(config) } catch { routes = TIER_ROUTES }
-  const blind = request.repo ? await cannotRead(homeOf(o), request.repo, (o.now ?? Date.now)()) : null
-  const candidates = blind?.size ? snapshot.candidates.map(c => blind.has(c.computer) ? { ...c, noRepoAccess: true as const } : c) : snapshot.candidates
-  return pickPlacement(request, candidates, routes, snapshot.auto)
+  const at = (o.now ?? Date.now)()
+  const blind = request.repo ? await cannotRead(homeOf(o), request.repo, at) : null
+  const cut = request.repo ? await cannotReach(homeOf(o), request.repo, at) : null
+  const candidates = blind?.size || cut?.size ? snapshot.candidates.map(c => ({ ...c, ...(blind?.has(c.computer) ? { noRepoAccess: true as const } : {}), ...(cut?.has(c.computer) ? { noHost: true as const } : {}) })) : snapshot.candidates
+  const p = pickPlacement(request, candidates, routes, snapshot.auto)
+  if (p.ok || p.invalid || !cut?.size) return p
+  // Rather not on a computer that could not reach the host a moment ago, but sooner there than nowhere: a short fault must not stop every job for 10 minutes.
+  const again = pickPlacement(request, candidates.map(({ noHost: _n, ...c }) => c), routes, snapshot.auto)
+  if (!again.ok || !cut.has(again.computer)) return again
+  return { ...again, repoSkipped: [...(again.repoSkipped ?? []), `${computerLabel(again.computer)} could not reach the host of this repo in the last 10 minutes, but no other computer can take the job, so it is tried there again`] }
 }
 
 async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>, tierPlacement = true, apiKey?: { agent?: string }): Promise<{

@@ -27,6 +27,9 @@ export const asBefore = (job: Job) => ({
   ...(job.notOn?.length ? { not: job.notOn } : {}),
 })
 
+/** The computer that could not reach its repo's host (job-reach-move.ts): never chosen for this job again. */
+const triedOn = (job: Job): string[] => job.unreached ? [job.unreached.worker] : []
+
 /** May this job's own setup command (`--setup`) run there too? As at its start (job-start.ts): without it the agent would start with no setup and no word of it. */
 export const setupGoesToo = async (o: JobRouteOpts, job: Job, computer: string): Promise<boolean> =>
   !job.setupRun || await jobTrustedThere(homeOf(o), { ...job, worker: computer }) || trustedForSetup(await loadTrustedRepos(homeOf(o)), job.repo ?? '')
@@ -43,7 +46,7 @@ export async function moveOnRepoRefusal(o: JobRouteOpts, id: string, worker: str
   // Remembered first, so the placement passes this computer over. The job's key is checked before anything is kept.
   if (!(await o.jobs.repoUnreadable(id, worker, jobKey))) return { moved: false }
   const model = job.model ? { model: job.model, harness: job.harness ?? 'claude' } : {}
-  const p = await placeJob(o, { exclude: [worker], localRefused: 'cannot take a moved job', ...asBefore(job), ...model, ...(job.setupRun ? { setup: true as const } : {}) }, configOf(o), job.askedBy)
+  const p = await placeJob(o, { exclude: [worker, ...triedOn(job)], localRefused: 'cannot take a moved job', ...asBefore(job), ...model, ...(job.setupRun ? { setup: true as const } : {}) }, configOf(o), job.askedBy)
   if (!p.ok || (job.harness && p.harness !== job.harness) || !await setupGoesToo(o, job, p.computer)) return { moved: false }
   const from = worker === LOCAL_WORKER ? 'this computer' : worker
   const note = `Moved from ${from}: it could not download the repo (no access), before the agent started. Tried once more on ${computerLabel(p.computer)}.`
@@ -62,7 +65,7 @@ export async function moveOnSetupRefusal(o: JobRouteOpts, id: string, worker: st
   const from = worker === 'local' ? 'this computer' : worker
   // To this computer only if whoever started the job could have run it here.
   const here = await stillRunsHere(o, job.localOk) ? {} : { localRefused: 'cannot take a moved job' }
-  const p = await placeJob(o, { setup: true, exclude: [worker], ...here, ...asBefore(job) }, configOf(o), job.askedBy)
+  const p = await placeJob(o, { setup: true, exclude: [worker, ...triedOn(job)], ...here, ...asBefore(job) }, configOf(o), job.askedBy)
   if (!p.ok || (job.harness && p.harness !== job.harness)) {
     return { moved: false, reason: `${from}: ${SETUP_SKIP_WORDS}, and no other computer can run it (${p.ok ? `${p.computer} has no ${job.harness}` : p.error})` }
   }

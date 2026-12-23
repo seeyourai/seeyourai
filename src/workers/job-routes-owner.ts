@@ -61,6 +61,7 @@ import { pickUp } from './job-pick-up-start.ts'
 import { allowsApiKeyPlacement, createJob, jobAgentDecl, localJobsRefusedWords, memoryOf } from './job-start.ts'
 import { notOnOf, placeJob, placementCandidates, placementRequest } from './job-placement.ts'
 import { notWords, ruledOut } from './placement.ts'
+import { unreachableFrom } from './repo-access.ts'
 import { terminalDoor, terminalState } from './terminal-door.ts'
 import { aboutOf } from '../harness/which.ts'
 
@@ -82,6 +83,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     const open = await o.jobs.list()
     const auto = await readAutoUpdateState(homeOf(o))
     const approvals = await loadApprovals(aDir)
+    const cut = await unreachableFrom(homeOf(o), (o.now ?? Date.now)())
     const workers = await Promise.all(f.workers.map(async w => {
       const a = auto[w.name]?.enrollment === w.tokenHash ? auto[w.name] : undefined
       const cached = o.workerCommands ? await o.workerCommands.cachedInfo(w.name, w.tokenHash) : { info: null, lastSeen: null, connected: false }
@@ -106,6 +108,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
           ...(isOwnerSession(ctx) ? { state: terminalState(cached.info, cached.connected, await computerTrustedFor(homeOf(o), w.name, w.tokenHash)), ...(cached.info?.terminal ? { user: cached.info.terminal.user } : {}) } : {}),
         },
         lastSeen: cached.lastSeen,
+        ...(cut.has(w.name) ? { unreachable: cut.get(w.name) } : {}),
         info: isOwnerSession(ctx) ? cached.info : null,
         // Owner only: it names releases, as info does.
         selfCheck: isOwnerSession(ctx) && cached.info?.selfCheck ? { status: cached.info.selfCheck.status, text: selfCheckWords(cached.info.selfCheck) } : null,
@@ -372,7 +375,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
   if (p === '/api/local-jobs') {
     if (!o.localJobs) return no('jobs on this computer are not available here', 404)
     const view = (st: LocalJobsStatus) => ({ ...st, autoRoute: st.autoRoute !== false })
-    if (req.method === 'GET') return Response.json({ isOwner: isOwnerSession(ctx), worker: LOCAL_WORKER, trusted: await computerTrustedFor(homeOf(o), LOCAL_WORKER), ...view(await o.localJobs.status()) }, nostore)
+    if (req.method === 'GET') return Response.json({ isOwner: isOwnerSession(ctx), worker: LOCAL_WORKER, trusted: await computerTrustedFor(homeOf(o), LOCAL_WORKER), unreachable: (await unreachableFrom(homeOf(o), (o.now ?? Date.now)())).get(LOCAL_WORKER), ...view(await o.localJobs.status()) }, nostore)
     if (req.method !== 'POST') return no('GET or POST', 405)
     // Letting jobs run on this computer is the owner's own hand, never a bot's or a limited device's.
     const owner = await requireOwnerTerminal(req, ctx, o)

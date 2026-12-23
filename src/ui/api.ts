@@ -18,7 +18,7 @@ import type { QuietWatchInfo } from './quiet-watch-words.ts'
 // this file cannot be, as viewerUrl reads `location`. Re-exported so views import one module.
 export * from './format.ts'
 export * from '../lib/core/usage-words.ts'
-import type { WeekByWorker, QueueRun, QueueStatus, JobEventView, JobFull, JobsOverview, TerminalPage, RunRecordJob as Job } from '../workers/view.ts'
+import type { Unreachable, WeekByWorker, QueueRun, QueueStatus, JobEventView, JobFull, JobsOverview, TerminalPage, RunRecordJob as Job } from '../workers/view.ts'
 export type { JobFull, JobEventView }
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
 import type { ChatReceipt, EveryAgentResult, ReactionSummary, SearchHit, Surface } from '../chat/view.ts'
@@ -2115,6 +2115,8 @@ export interface LocalJobsState {
   room: number | null
   /** Why a waiting job has not started, when that is so. */
   waiting?: string
+  /** What its jobs cannot reach now. */
+  unreachable?: Unreachable[]
   /** The owner marked this computer trusted: on by default, and agents may start jobs here. */
   trusted?: boolean
   /** The jobs running here now. */
@@ -2176,6 +2178,8 @@ export interface WorkerInstance {
   autoRoute?: boolean
   connected: boolean
   lastSeen: number | null
+  /** What its jobs cannot reach now (absent: nothing known, or an older computer). */
+  unreachable?: Unreachable[]
   /** The owner's terminal there: since when one is open, and (owner sessions only) whether one can be opened and as which user. Absent from an older computer. */
   terminal?: { since: number | null; state?: 'ok' | 'away' | 'old' | 'off' | 'untrusted'; user?: string }
   info: WorkerInstanceInfo | null

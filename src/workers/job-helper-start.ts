@@ -11,6 +11,7 @@ import { placementCandidates } from './job-placement.ts'
 import { ruledOut, type PlacementCandidate } from './placement.ts'
 import { createJob, jobAgentDecl, stillRunsHere } from './job-start.ts'
 import { planHolds, type Job } from './job-store.ts'
+import { cannotReach } from './repo-access.ts'
 import { computerTrustedFor } from './trusted-computers.ts'
 import { loadWorkers } from './worker-tokens.ts'
 import { NO_MEMORY } from '../link/agent-package.ts'
@@ -20,26 +21,28 @@ import { isRestrictedBot } from '../lib/core/restricted.ts'
  * Where a reviewer of `parent` starts: a computer the owner trusts, with Claude Code, not kept for jobs that name it, and not on a plan that refused `parent`. One with
  * room now comes first (workers before this one, the least busy first); then the computer of `parent`, where it may start beside it
  * when only the CPU share says no; else it waits on the least busy one, and goes to the first that has room (job-queue-move.ts).
- * Null when none could ever take it while `parent` waits: that job holds the only place there is.
+ * `not`: computers it may not go to. Null when none could ever take it while `parent` waits: that job holds the only place there is.
  */
-async function placeFor(o: JobRouteOpts, parent: Job): Promise<{ computer: string; why: string } | null> {
+export async function placeReviewer(o: JobRouteOpts, parent: Job, not: readonly string[] = []): Promise<{ computer: string; why: string } | null> {
   const enrolled = new Map((await loadWorkers(authDir(homeOf(o)))).workers.map(w => [w.name, w.tokenHash]))
   const local = await o.localJobs?.status()
   const open = await o.jobs.list()
   const now = (o.now ?? Date.now)()
   const refuses = await plansRefusing(o, parent, now)
-  const able: { c: PlacementCandidate; room: boolean; beside: boolean }[] = []
+  const cut = parent.repo ? await cannotReach(homeOf(o), parent.repo, now) : null
+  const able: { c: PlacementCandidate; room: boolean; beside: boolean; cut: boolean }[] = []
   for (const c of await placementCandidates(o)) {
-    if (ruledOut(parent.notOn, c.computer) || !reviewsThere(c) || await refuses(c.computer)) continue
+    if (not.includes(c.computer) || ruledOut(parent.notOn, c.computer) || !reviewsThere(c) || await refuses(c.computer)) continue
     if (c.local ? !(local ? local.enabled : c.available) || !await stillRunsHere(o, 'trusted') : !c.available) continue
     if (!await computerTrustedFor(homeOf(o), c.computer, enrolled.get(c.computer))) continue
     const home = c.computer === parent.worker
     if (home && (c.local ? local?.maxAtOnce ?? Infinity : c.slots ?? 1) <= 1) continue
     // One with a job already waiting has no room to give away, unless that one waits for its plan.
     const queue = open.some(j => j.worker === c.computer && j.status === 'queued' && !j.clone && !j.instance && !planHolds(j, j.worker, now))
-    able.push({ c, room: !queue && (c.local ? c.available : !!await hasRoomNow(o, c)), beside: home && (c.local ? !!local?.reviewerRoom : !!await hasRoomNow(o, c, true)) })
+    able.push({ c, room: !queue && (c.local ? c.available : !!await hasRoomNow(o, c)), beside: home && (c.local ? !!local?.reviewerRoom : !!await hasRoomNow(o, c, true)), cut: !!cut?.has(c.computer) })
   }
-  able.sort((a, b) => Number(b.room) - Number(a.room) || (a.room ? 0 : Number(b.beside) - Number(a.beside))
+  // One that could not reach the repo's host a moment ago comes last, but sooner there than nowhere.
+  able.sort((a, b) => Number(a.cut) - Number(b.cut) || Number(b.room) - Number(a.room) || (a.room ? 0 : Number(b.beside) - Number(a.beside))
     || Number(!!a.c.local) - Number(!!b.c.local) || a.c.busy / (a.c.slots ?? 1) - b.c.busy / (b.c.slots ?? 1) || a.c.computer.localeCompare(b.c.computer))
   const best = able[0]
   return best ? { computer: best.c.computer, why: `${computerLabel(best.c.computer)}, ${best.room ? 'which has room' : best.beside ? 'beside the job that waits for it' : 'until a trusted computer has room'}` } : null
@@ -55,7 +58,7 @@ export function copyHooks(o: JobRouteOpts): CopyHooks {
       const pack = parent.pack
       if (!pack) return { ok: false, error: 'there are no commits to review', status: 409 }
       // The job it reviews rules computers out for its reviewer too.
-      const place = await placeFor(o, parent)
+      const place = await placeReviewer(o, parent)
       if (!place) return { ok: false, error: 'no computer the owner trusts can take a reviewer now (connected, with Claude Code, and a place besides the one this job holds): try again in a few minutes, or call done and say the change still needs a review', status: 409 }
       const res = await createJob(new Request('http://127.0.0.1/api/jobs'), { access: 'full', via: 'loopback' }, o, {
         parsed: {

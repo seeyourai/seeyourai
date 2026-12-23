@@ -41,6 +41,13 @@ export function normalizeRepoUrl(raw: unknown): string | null {
   return `https://${host}/${parts.join('/')}`
 }
 
+/** The host a repo URL names, whichever way it is written: a plain host name only, else null (a local path has none). */
+export function repoHost(url: string): string | null {
+  let host: string
+  try { host = /^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? new URL(url).hostname : url.replace(/^[^@]*@/, '').replace(/:.*$/, '') } catch { return null }
+  return /^[a-z0-9][a-z0-9.-]*$/i.test(host) ? host.toLowerCase() : null
+}
+
 /** A list of repo URLs in any spelling: normalised, de-duplicated. */
 export function validateTrustedRepos(raw: unknown): { ok: true; repos: string[] } | { ok: false; error: string } {
   if (raw === undefined) return { ok: true, repos: [] }
