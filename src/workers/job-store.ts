@@ -488,6 +488,8 @@ export function movable(job: Job, worker: string): string | null {
   if (job.status !== 'claimed' && job.status !== 'running') return `the job is ${job.status}`
   if (job.cancelRequested) return 'it was cancelled'
   if (job.moved) return 'it was moved once already'
+  // These moves do not ask whether the owner trusts the new computer.
+  if (job.helper) return 'a reviewer a worker has had is not moved'
   return pinned(job)
 }
 
@@ -518,7 +520,6 @@ export function waitingMovable(job: Job, from: string): string | null {
   const gaveBack = job.moved && !(job.interrupted?.lost && job.interrupted.at >= job.moved.at)
   if (gaveBack || job.claimedAt || job.claimedBy || job.jobKeyHash || job.startedAt || job.seq > 0) return 'a worker has had it'
   if (job.cancelRequested) return 'it was cancelled'
-  if (job.helper) return 'a reviewer is not moved'
   if (job.runner === 'agent-sdk') return 'it is billed to an API key of the computer it was placed on'
   if ((job.requeued?.times ?? 0) >= MAX_QUEUE_MOVES) return `it was moved ${MAX_QUEUE_MOVES} times already`
   return pinned(job)
@@ -686,7 +687,7 @@ export function finish(job: Job, worker: string, o0: { status?: unknown; result?
  * What time alone does to a job: its worker was revoked; no heartbeat for a minute (lost);
  * past its timeout (cancelled, and failed if the worker does not report within a minute); asked
  * to stop and silent about it for a minute (ended anyway).
- * `updating`: its worker is still being updated, in words that follow its name; the reason a job nobody took ends with.
+ * `updating`: what its worker did instead of taking it, in words that follow its name ("is still being updated", "had no room for it"); the reason a job nobody took ends with.
  */
 export function sweep(job: Job, now: number, workerEnrolled: boolean, workerSeen?: number | null, aliveSince = 0, updating?: string | null): Job {
   const out = sweepInner(job, now, workerEnrolled, workerSeen, aliveSince, updating)

@@ -68,7 +68,7 @@ export const outsideOf = (ctx: RouteCtx, queueRun: boolean, label?: string): str
   label ?? (queueRun || ownerSessionRefusal(ctx) === null ? undefined : OWNER_AGENT_OUTSIDE)
 
 /** `helperOf`: this is a helper of that job, on those commits (job-helper-start.ts; never from a request). */
-type CreateJobOpts = { parsed?: Record<string, unknown>; grant?: QueueGrant; clone?: CloneCaller | undefined; helperOf?: { parent: string; notOn?: string[] } & HelperOf }
+type CreateJobOpts = { parsed?: Record<string, unknown>; grant?: QueueGrant; clone?: CloneCaller | undefined; helperOf?: { parent: string; notOn?: string[]; /** Why it is on this computer: nobody named it, so it may move while it waits (job-queue-move.ts). */ placed: string } & HelperOf }
 
 const autoStarts = new WeakMap<JobService, Promise<unknown>>()
 
@@ -287,7 +287,7 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
     if (attempt >= 4) return no('the placement kept changing while the job was prepared: try again', 409, { reason: 'no-placement' })
     const start = await prepareJobStart(req, ctx, o, {
       b, parsed, grant, clone, worker: placed?.computer ?? worker, placed, needs, askedBy, startedBy,
-      startedByOwner, label, outside, prompt, timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, labelRepo, labelModel, agentDecl,
+      startedByOwner, label, outside, prompt, timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, labelRepo, labelModel, agentDecl, mayMove: !!placed || !!helperOf,
     })
     if (start instanceof Response) return start
     if (grant?.planFull && (start.harness ?? 'claude') === 'claude' && start.runner !== 'agent-sdk') {
@@ -296,7 +296,7 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
     }
     if (localOk) start.localOk = localOk
     if (ruled.not.length) start.notOn = ruled.not
-    if (helperOf) { const { parent, notOn, ...helper } = helperOf; Object.assign(start, { parent, helper, ...(notOn?.length ? { notOn } : {}) }) }
+    if (helperOf) { const { parent, notOn, placed: why, ...helper } = helperOf; Object.assign(start, { parent, helper, placed: placedWords(why), localOk: 'trusted' as const, asked: start.asked?.filter(a => a !== 'host'), ...(notOn?.length ? { notOn } : {}) }) }
     if (!auto) return finish(await o.jobs.create(start))
     if (start.buildPackage) {
       try { start.preparedPackage = await start.buildPackage(newJobId()) }
@@ -354,6 +354,8 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
   labelRepo: boolean
   labelModel: boolean
   agentDecl: Record<string, string> | undefined
+  /** Nobody named its computer, so its package names none. */
+  mayMove: boolean
 }): Promise<JobStart | Response> {
   const { b, parsed, grant, clone, placed, needs, askedBy, startedBy, startedByOwner, label, outside, prompt,
     timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, labelRepo, labelModel, agentDecl } = p
@@ -510,7 +512,7 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
   const agentRef = askedBy && packable ? await resolveBotRef(askedBy, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) })) : null
   if (!agentRef && memory.length) return no('--memory needs the asking agent: send {bot}', 400)
   const buildPackage = agentRef
-    ? async (jobId: string) => (o.buildPackage ?? buildAgentPackage)({ id: agentRef.name, name: agentRef.name, dir: agentRef.dir }, cardTask, memory, { jobId, brief: prompt, ...(await relatedCardsOf(agentRef.dir, agentRef.name, prompt, cardTask ? [cardTask.id] : [])), now: (o.now ?? Date.now)(), queueWaitMs: queueWaitMs({ queueTimeoutSec }), sharedMemoryDir: join(dirname(agentRef.dir), 'shared', 'memory'), worker, ...(placed ? { mayMove: true } : {}), primary: primaryName(), tools: JOB_TOOL_NAMES, ...(repo ? { repo: true } : {}), ...(web ? { web: true } : {}), ...(typeof b.state === 'string' && b.state.trim() ? { state: b.state } : {}), messages: await gatherRecentMessages(homeOf(o), agentRef.name, { now: (o.now ?? Date.now)() }) })
+    ? async (jobId: string) => (o.buildPackage ?? buildAgentPackage)({ id: agentRef.name, name: agentRef.name, dir: agentRef.dir }, cardTask, memory, { jobId, brief: prompt, ...(await relatedCardsOf(agentRef.dir, agentRef.name, prompt, cardTask ? [cardTask.id] : [])), now: (o.now ?? Date.now)(), queueWaitMs: queueWaitMs({ queueTimeoutSec }), sharedMemoryDir: join(dirname(agentRef.dir), 'shared', 'memory'), worker, ...(p.mayMove ? { mayMove: true } : {}), primary: primaryName(), tools: JOB_TOOL_NAMES, ...(repo ? { repo: true } : {}), ...(web ? { web: true } : {}), ...(typeof b.state === 'string' && b.state.trim() ? { state: b.state } : {}), messages: await gatherRecentMessages(homeOf(o), agentRef.name, { now: (o.now ?? Date.now)() }) })
     : undefined
   // An API-key job the owner pressed Run now on: refused if its caps are now higher than the ones the page showed.
   const limits = pick.runner === 'agent-sdk' ? jobLimits({ ...(cardTask ? { card: cardTask } : {}), ...(agentDecl ? { decl: agentDecl } : {}), owner: await readOwnerLimits(homeOf(o)) }) : undefined

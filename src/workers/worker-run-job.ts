@@ -68,10 +68,10 @@ export function setJobSandboxCheckForTests(f: (() => Promise<JobSandboxChoice>) 
 /**
  * The job's link, telling `onAsking` when the job waits on a question: from an `ask` the primary took until a `wait` comes back
  * answered (or the job ended), or the job makes any other tool call (it is working again). A job waiting on a question is
- * idle, so the room check leaves it out of the CPU decision.
+ * idle, so the room check leaves it out of the CPU decision. `review`: what it waits for is its reviewer.
  */
 const COPY_CALLS: readonly string[] = ['helper', 'helper_wait', 'land', 'land_wait']
-export function trackAsking(link: JobLink, onAsking: (asking: boolean) => void): JobLink {
+export function trackAsking(link: JobLink, onAsking: (asking: boolean, review?: boolean) => void): JobLink {
   if (!link.tool) return link
   const tool = link.tool.bind(link)
   return {
@@ -82,8 +82,9 @@ export function trackAsking(link: JobLink, onAsking: (asking: boolean) => void):
       const r = await tool(call)
       const res = r as ToolResult & { question?: unknown; answered?: unknown; ended?: unknown }
       if (name === 'ask' && r.ok && typeof res.question === 'string') onAsking(true)
-      if ((name === 'helper' || name === 'land') && r.ok) onAsking(true) // idle too: it waits for its reviewer, or its landing
+      if ((name === 'helper' || name === 'land') && r.ok) onAsking(true, name === 'helper') // idle too: it waits for its reviewer, or its landing
       if ((name === 'wait' || name === 'helper_wait' || name === 'land_wait') && (!r.ok || res.answered === true || res.ended === true)) onAsking(false)
+      else if (name === 'helper_wait' || name === 'land_wait') onAsking(true, name === 'helper_wait') // it did something else in between, and waits again
       return r
     },
   }

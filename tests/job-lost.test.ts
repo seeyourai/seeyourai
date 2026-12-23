@@ -860,6 +860,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"The second
 
   test('stopped while a job runs, it reports that in the words the primary knows; stopped because it left, in others', async () => {
     const stop = async (leave: boolean) => {
+      const id = leave ? 'j-aabbccde' : 'j-aabbccdd' // one each: they run side by side, and the end of a job ends what is left of that id
       const home = await joined()
       const scratch = await mkdtemp(join(tmpdir(), 'syai-lost-s-'))
       const child = join(scratch, 'fake-sdk')
@@ -869,7 +870,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"The second
       const fetch = async (url: string, init?: RequestInit): Promise<Response> => {
         const path = new URL(url).pathname
         if (path.endsWith('/worker/next')) {
-          if (!given) { given = true; return Response.json({ job: { id: 'j-aabbccdd', prompt: 'x', timeoutSec: 600, jobKey: 'k', runner: 'agent-sdk', late: true } }) }
+          if (!given) { given = true; return Response.json({ job: { id, prompt: 'x', timeoutSec: 600, jobKey: 'k', runner: 'agent-sdk', late: true } }) }
           await new Promise(f => setTimeout(f, 5))
           return new Response(null, { status: 204 })
         }

@@ -44,6 +44,8 @@ export interface LocalJobsStatus extends LocalJobsConfig {
   running: string[]
   /** How many more could start now (Auto), or null when the machine could not be read. */
   room: number | null
+  /** Only its CPU share says no: the reviewer of a job that waits for it here may start all the same. */
+  reviewerRoom?: true
   /** Why a waiting job is not started yet (no room), when that is so. */
   waiting?: string
 }
@@ -156,14 +158,15 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
   const nowMs = o.now ?? Date.now
 
   /** Room for more jobs now (Auto): how many (null when the machine cannot be read: then one at a time), and why not when none. */
-  const roomNow = async (c: LocalJobsConfig): Promise<{ room: number | null; start: boolean; why: string | null }> => {
+  const roomNow = async (c: LocalJobsConfig): Promise<{ room: number | null; start: boolean; why: string | null; reviewer?: true }> => {
     const t = nowMs()
     starts = starts.filter(x => t - x < STARTING_MS)
     const m = await (o.machine ?? readMachine)().catch(() => null)
     // The machine cannot be read: one job at a time, never a guess.
     if (!m) return running.size === 0 ? { room: null, start: true, why: null } : { room: null, start: false, why: 'waiting for the job running here to end (this computer\'s memory and load could not be read, so one job at a time)' }
     const r = autoRoom(m, c, { starting: starts.length, running: running.size })
-    return { room: r.room, start: r.room > 0, why: r.why }
+    const reviewer = r.room === 0 && autoRoom(m, c, { starting: starts.length, running: running.size, beside: true }).room > 0
+    return { room: r.room, start: r.room > 0, why: r.why, ...(reviewer ? { reviewer } : {}) }
   }
 
   /** The job's side of the wire: this computer's own job service, as the worker's calls would reach it. */
@@ -444,17 +447,17 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
       const c = await loadLocalJobs(o.home)
       const free = Array.from({ length: LOCAL_SLOTS }, (_, i) => i).find(i => !active.has(i))
       const r = await roomNow(c)
-      if (free === undefined || !r.start) {
-        waiting = free === undefined ? `waiting for one of the ${LOCAL_SLOTS} jobs running here to end` : r.why ?? undefined
+      if (free === undefined || !r.start) waiting = free === undefined ? `waiting for one of the ${LOCAL_SLOTS} jobs running here to end` : r.why ?? undefined
+      else waiting = undefined
+      if (free === undefined || !(r.start || r.reviewer)) {
         await (o.roomWait ?? defaultRoomWait)(signal)
         continue
       }
-      waiting = undefined
       let got: Awaited<ReturnType<JobService['claimNext']>>
       try {
         // The most at once, as the records count them: an interrupted job still open there runs nowhere and takes no one's place.
         // Stopping must not wait out a long poll: a claim that lands after it is ended, not run.
-        const claim = o.jobs.claimNext(LOCAL_WORKER, (o.waitS ?? 5) * 1000, running.size + untold.size + 1, { terminal: true, takeOver: true })
+        const claim = o.jobs.claimNext(LOCAL_WORKER, r.start ? (o.waitS ?? 5) * 1000 : 0, running.size + untold.size + 1, { terminal: true, takeOver: true, ...(r.start ? {} : { reviewerOnly: true }) })
         const stopped = new Promise<null>(res => signal.addEventListener('abort', () => res(null), { once: true }))
         got = await Promise.race([claim, stopped])
         // A sweep started while the claim was out removes every job folder it finds: start this job only after it.
@@ -469,6 +472,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
         await new Promise(res => setTimeout(res, 5_000))
         continue
       }
+      if (!got && !r.start) { await (o.roomWait ?? defaultRoomWait)(signal); continue }
       if (!got) { if (o.waitS === 0) await (o.pause ?? (ms => new Promise<void>(res => setTimeout(res, ms))))(20); continue }
       active.add(free)
       starts.push(nowMs())
@@ -500,9 +504,9 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
 
   const status = async (): Promise<LocalJobsStatus> => {
     const c = await loadLocalJobs(o.home)
-    const r = c.enabled ? await roomNow(c) : { room: null }
+    const r: Partial<Awaited<ReturnType<typeof roomNow>>> = c.enabled ? await roomNow(c) : {}
     const why = [...(c.enabled && waiting ? [waiting] : []), ...[...untold].map(([id, u]) => `job ${id} was interrupted and waits for its record to be written, which is tried again: ${u.why}`)].join('; ')
-    return { ...c, running: [...running], room: r.room, ...(why ? { waiting: why } : {}) }
+    return { ...c, running: [...running], room: r.room ?? null, ...(r.reviewer ? { reviewerRoom: true as const } : {}), ...(why ? { waiting: why } : {}) }
   }
 
   const startIfReady = async (): Promise<void> => {

@@ -119,9 +119,10 @@ const gb = (b: number) => `${(b / 1024 ** 3).toFixed(1)} GB`
  * `starting`: jobs started so recently that the sample does not show them yet; each counts at its estimated cost.
  * `running`: the local jobs running now (the ones starting included). With none running, one job may always start: a small
  * machine (one core at 80% is less than one job's cost) or one busy with other work would otherwise never run a job at all.
- * Never more than `share.maxAtOnce` (the owner's count) at once, nor than MAX_LOCAL_AT_ONCE. `where` names the computer in the reason (default "this computer").
+ * Never more than `share.maxAtOnce` (the owner's count) at once, nor than MAX_LOCAL_AT_ONCE. `beside`: the job is the reviewer of one
+ * running here that only waits for it, so the CPU share is not asked; the memory and the count are. `where` names the computer in the reason (default "this computer").
  */
-export function autoRoom(m: MachineSample, share: { memoryPct: number; cpuPct: number; maxAtOnce?: number }, o: { starting?: number; running?: number; cost?: JobCost; where?: string } = {}): { room: number; why: string | null } {
+export function autoRoom(m: MachineSample, share: { memoryPct: number; cpuPct: number; maxAtOnce?: number }, o: { starting?: number; running?: number; cost?: JobCost; where?: string; beside?: boolean } = {}): { room: number; why: string | null } {
   const cost = o.cost ?? DEFAULT_JOB_COST
   const starting = Math.max(0, o.starting ?? 0)
   const running = Math.max(starting, o.running ?? starting)
@@ -141,7 +142,7 @@ export function autoRoom(m: MachineSample, share: { memoryPct: number; cpuPct: n
   const inUse = measured ? Math.min(1, Math.max(0, m.cpuBusy!)) * m.cores : m.load1
   const load = inUse + starting * cost.cores
   const byMem = Math.floor((memLimit - used) / cost.memBytes)
-  const byCpu = Math.floor((cpuLimit - load) / cost.cores)
+  const byCpu = o.beside ? Infinity : Math.floor((cpuLimit - load) / cost.cores)
   const room = Math.min(ceiling, Math.max(running === 0 ? 1 : 0, Math.min(byMem, byCpu)))
   if (room > 0) return { room, why: null }
   const memWhy = byMem < 1 ? `memory: ${gb(used)} of ${gb(m.totalMemBytes)} in use, and one more job (about ${gb(cost.memBytes)}) would pass ${share.memoryPct}%` : null

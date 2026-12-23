@@ -12,7 +12,7 @@ import { createJobService } from '../src/workers/job-files.ts'
 import { moveWaitingJobs } from '../src/workers/job-queue-move.ts'
 import type { JobRouteOpts } from '../src/workers/job-route-kit.ts'
 import { jobRoutes } from '../src/workers/job-routes.ts'
-import { claim, MAX_QUEUE_MOVES, newJob, requeueJob, waitingMovable, type Job } from '../src/workers/job-store.ts'
+import { claim, MAX_QUEUE_MOVES, movable, newJob, requeueJob, waitingMovable, type Job } from '../src/workers/job-store.ts'
 import { loadLocalJobs, saveLocalJobs } from '../src/workers/local-jobs.ts'
 import { noteRepoAccess } from '../src/workers/repo-access.ts'
 import { SETUP_REFUSAL } from '../src/workers/setup-platform.ts'
@@ -202,11 +202,18 @@ describe('what never moves', () => {
     const no: [string, Partial<Job>][] = [
       ['running', { status: 'running' }], ['ended', { status: 'done' }], ['once taken', { claimedAt: 2 }], ['has a key', { jobKeyHash: 'h' }],
       ['back in the queue after a refusal', { moved: { from: 'demo-c', at: 2 } }], ['events from a worker', { seq: 1 }], ['cancelled', { cancelRequested: true }],
-      ['a reviewer', { helper: { commit: 'c', base: 'b', commits: 1, sha256: 's' } }], ['an API key', { runner: 'agent-sdk' }], ['an instance', { instance: 'i-0123abcd' }],
+      ['an API key', { runner: 'agent-sdk' }], ['an instance', { instance: 'i-0123abcd' }],
       ['a clone', { clone: { id: 'i-0123abcd' } as never }], ['named', { asked: ['host'] }], ['nobody placed it', { placed: undefined }],
       ['three moves', { requeued: { from: 'demo-c', at: 2, times: MAX_QUEUE_MOVES } }],
     ]
     for (const [what, patch] of no) expect([what, typeof waitingMovable({ ...q, ...patch }, 'demo-a')]).toEqual([what, 'string'])
+    // A reviewer waits like any other job, unless its computer was named (one an older version started).
+    const reviewer = { ...q, helper: { commit: 'c', base: 'b', commits: 1, sha256: 's' } }
+    expect(waitingMovable(reviewer, 'demo-a')).toBeNull()
+    expect(waitingMovable({ ...reviewer, asked: ['host'] }, 'demo-a')).toBe('a computer was named for it')
+    // One a worker has had never moves: those moves do not ask about trust.
+    expect(movable({ ...reviewer, status: 'running' }, 'demo-a')).toContain('a reviewer')
+    expect(movable({ ...q, status: 'running' }, 'demo-a')).toBeNull()
     expect(requeueJob(q, 'demo-b', 'p', 5)).toEqual({ ...q, worker: 'demo-b', placed: 'p', requeued: { from: 'demo-a', at: 5, times: 1 } })
   })
 

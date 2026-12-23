@@ -181,8 +181,8 @@ describe('later in the job\'s life', () => {
     const t = await rig(['demo-a'])
     await saveTrustedComputers(t.home, ['this-computer'])
     const parent = { id: 'j-parent1', agent: 'helperbot', notOn: NOT_HERE, repo: 'https://example.com/demo.git', pack: { commit: 'c', base: 'b', commits: 1, sha256: 's' } } as unknown as Job
-    const r = await copyHooks(t.opts).startHelper(parent, { task: 'look', timeoutSec: 60 })
-    expect((r as { error: string }).error).toContain('no computer the owner trusts has room')
+    const r = await copyHooks(t.opts).startHelper(parent, { task: 'look', timeoutSec: 60, waitSec: 900 })
+    expect((r as { error: string }).error).toContain('no computer the owner trusts can take a reviewer')
   })
 })
 

@@ -6,6 +6,7 @@
 
 import { verdictOf, withCarried, type Verdict } from './job-verdict.ts'
 import { mailWords, quoted } from './job-tools.ts'
+import type { PlacementCandidate } from './placement.ts'
 import { isFinal, MAX_RESULT_BYTES, MAX_TIMEOUT_S, type Job } from './job-store.ts'
 
 export const HELPER_LIMITS = {
@@ -16,8 +17,10 @@ export const HELPER_LIMITS = {
   packs: 12,
   /** The least time a job must have left to start one, seconds. */
   minLeftS: 120,
-  /** How long one may wait queued for a computer, seconds. */
-  queueS: 15 * 60,
+  /** One waits for a computer as long as a review of this length still fits in what the job has left, seconds. */
+  usefulS: 5 * 60,
+  /** How long the job waits in one go for a reviewer that has not started, before it is told what that one waits for, seconds. */
+  tellS: 5 * 60,
   /** The most of its final words the job gets back, bytes. */
   resultBytes: 16 * 1024,
 } as const
@@ -27,7 +30,7 @@ export interface CopyHooks {
   /** Is this agent locked down (`--restricted`)? One that cannot be found counts as yes. */
   restricted(agent: string): Promise<boolean>
   /** Start the reviewer of `parent`'s packed commits; the record is made through JobService.create, which checks the parent again. */
-  startHelper(parent: Job, o: { task: string; tier?: string; timeoutSec: number }): Promise<{ ok: true; job: Job } | { ok: false; error: string; status: number }>
+  startHelper(parent: Job, o: { task: string; tier?: string; timeoutSec: number; waitSec: number }): Promise<{ ok: true; job: Job } | { ok: false; error: string; status: number }>
 }
 
 /** Said when a job or a clone would start one for its agent, and that agent was removed and another made under its name. */
@@ -74,12 +77,21 @@ export function helperRefusal(mine: readonly Job[]): string | null {
   return null
 }
 
-/** Seconds a helper may run: what is left of its parent (a live copy has no end of its own), or what was asked if that is less. */
-export function helperTime(parent: Job, now: number, minutes?: number): { ok: true; timeoutSec: number } | { ok: false; error: string } {
-  const left = parent.lifetime === 'open' || parent.instance ? MAX_TIMEOUT_S : parent.timeoutSec - Math.ceil((now - (parent.startedAt ?? parent.claimedAt ?? now)) / 1000) - 30
+/** Seconds its parent has left for it. A live copy has no end of its own. */
+export const parentLeft = (parent: Job, now: number): number =>
+  parent.lifetime === 'open' || parent.instance ? MAX_TIMEOUT_S : parent.timeoutSec - Math.ceil((now - (parent.startedAt ?? parent.claimedAt ?? now)) / 1000) - 30
+
+/** Seconds a helper may run (what is left of its parent, or what was asked if that is less), and seconds it may wait for a computer: whole minutes, one at least. */
+export function helperTime(parent: Job, now: number, minutes?: number): { ok: true; timeoutSec: number; waitSec: number } | { ok: false; error: string } {
+  const left = parentLeft(parent, now)
   if (left < HELPER_LIMITS.minLeftS) return { ok: false, error: 'this job has too little time left for a reviewer: call done and say the change still needs a review' }
-  return { ok: true, timeoutSec: Math.max(60, Math.min(left, minutes ? minutes * 60 : 30 * 60)) }
+  const timeoutSec = Math.max(60, Math.min(left, minutes ? minutes * 60 : 30 * 60))
+  return { ok: true, timeoutSec, waitSec: Math.max(1, Math.floor((left - Math.min(HELPER_LIMITS.usefulS, timeoutSec)) / 60)) * 60 }
 }
+
+/** Could a reviewer run on this computer at all, full or not? Claude Code with credit there, signed in, and not kept for jobs that name it. Trust is asked apart. */
+export const reviewsThere = (c: PlacementCandidate): boolean =>
+  !c.notAuto && c.harnesses.includes('claude') && !c.outOfCredit?.claude && !c.signedOut?.claude
 
 /** What the reviewer is told. The frame is ours; what the job that wrote the change says is quoted as data inside it. */
 export function helperPrompt(parent: Pick<Job, 'id'>, pack: { commit: string; base: string; commits: number }, task: string): string {

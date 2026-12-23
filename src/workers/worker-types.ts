@@ -23,6 +23,7 @@ import type { DiffStat } from './diff-stat.ts'
 import { type GitExec } from './repo.ts'
 import type { InboxFile } from './job-files.ts'
 import { type OutputLeftOut } from './job-outputs.ts'
+import type { MachineSample } from './local-jobs.ts'
 import type { AiSetup } from '../ai-setup/view.ts'
 import type { DialTerminal, WorkerTerminal } from './worker-terminal.ts'
 import type { OpenShell } from './terminal-shell.ts'
@@ -127,6 +128,8 @@ export interface RunDeps {
   /** Only these harnesses may run (the local runner: claude and ollama); any other fails the job. */
   onlyHarnesses?: readonly string[]
   now?: () => number
+  /** Tests: this machine's memory and CPU, for the room check. */
+  machine?: () => Promise<MachineSample | null>
   /** Call `fn` every so often (default every 10 s); returns how to stop. A test calls it by hand. */
   beat?: (fn: () => void) => () => void
   /** The same, for the setup before the run starts (its own, so a test driving the run's beat is not caught by it). */

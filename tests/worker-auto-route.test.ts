@@ -129,9 +129,9 @@ describe('the setting', () => {
     await saveTrustedComputers(t.home, ['demo-a'])
     await setWorkerAutoRoute(authDir(t.home), 'demo-a', false)
     const parent = { id: 'j-parent1', agent: 'helperbot', repo: 'https://example.com/demo.git', pack: { commit: 'c', base: 'b', commits: 1, sha256: 's' } } as unknown as Job
-    const r = await copyHooks(t.opts).startHelper(parent, { task: 'look', timeoutSec: 60 })
+    const r = await copyHooks(t.opts).startHelper(parent, { task: 'look', timeoutSec: 60, waitSec: 900 })
     expect(r).toMatchObject({ ok: false, status: 409 })
-    expect((r as { error: string }).error).toContain('no computer the owner trusts has room')
+    expect((r as { error: string }).error).toContain('no computer the owner trusts can take a reviewer')
   })
 })
 

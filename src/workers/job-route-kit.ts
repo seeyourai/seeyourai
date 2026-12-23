@@ -5,7 +5,9 @@ import { buildAgentPackage } from '../link/agent-package.ts'
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import type { AiSetup } from '../ai-setup/view.ts'
 import type { JobService } from './job-files.ts'
-import { workerHoldWords } from './worker-list.ts'
+import type { WaitState } from './job-wait-words.ts'
+import { usageWords } from './worker-commands.ts'
+import { workerHasRoom, workerHoldWords } from './worker-list.ts'
 import { takesSlot, withRunRecord, type Job } from './job-store.ts'
 import { hostname } from 'node:os'
 import type { WorkerCommandService } from './worker-commands.ts'
@@ -155,6 +157,22 @@ export async function withWorkerAway<T extends ReturnType<typeof jobView>>(jobs:
     if (why) held.set(name, why)
   }
   return jobs.map(j => (j.status !== 'queued' ? j : updates.has(j.worker) && !j.instance && !j.helper ? { ...j, updating: updateWaitWords(j as unknown as Job, updates.get(j.worker)!) } : away.has(j.worker) ? { ...j, workerAway: away.get(j.worker)! } : held.has(j.worker) ? { ...j, waiting: held.get(j.worker)! } : j))
+}
+
+/** Why a queued job has not started on that computer, for its words (job-wait-words.ts). `busy`: the jobs that hold a place on it now, as the job service counts them. It never calls that service, which asks this. */
+export async function waitStateOf(o: Pick<JobRouteOpts, 'seeyouraiHome' | 'workerCommands' | 'localJobs'>, computer: string, busy: number): Promise<WaitState | null> {
+  if (computer === LOCAL_WORKER) {
+    const st = await o.localJobs?.status().catch(() => null)
+    if (!st) return null
+    return st.running.length >= st.maxAtOnce ? { is: 'full', running: st.running.length } : st.room === 0 || (st.room === null && st.running.length > 0) ? { is: 'busy', usage: null } : { is: 'free' }
+  }
+  const w = (await loadWorkers(authDir(homeOf(o)))).workers.find(x => x.name === computer)
+  const seen = w && await o.workerCommands?.cachedInfo(w.name, w.tokenHash)
+  if (!w || !seen) return null
+  if (!seen.connected) return { is: 'away', lastSeen: seen.lastSeen }
+  const capacity = workerCapacity(w)
+  if (busy >= capacity.cap) return { is: 'full', running: busy }
+  return workerHasRoom({ busy, capacity, info: seen.info }) ? { is: 'free' } : { is: 'busy', usage: usageWords(seen.info) }
 }
 
 export async function body(req: Request): Promise<Record<string, unknown> | null> {
