@@ -27,6 +27,8 @@ export interface KnownComputer {
   ip: string
   port: number
   os?: string
+  /** Tailscale's stable id for it, so a worker enrolled from it is still known as this computer while it is off. */
+  nodeId?: string
   /** The seeyourai version it last reported. */
   version?: string
   /** Its bots, as it last listed them. */
@@ -46,6 +48,7 @@ export interface SeenComputer {
   ip: string
   port: number
   os?: string
+  nodeId?: string
   version?: string
   bots?: { name: string; status: string }[]
   /** This computer itself: never remembered, it is never offline to itself. */
@@ -109,12 +112,15 @@ export function rememberSeen(known: readonly KnownComputer[], seen: readonly See
   for (const s of seen) {
     if (s.self || !s.name) continue
     const was = byName.get(key(s.name))
+    // A look that gives no id keeps the remembered one only at the same address: a name alone does not say it is the same machine.
+    const nodeId = s.nodeId ?? (was?.ip === s.ip ? was.nodeId : undefined)
     const next: KnownComputer = {
       name: s.name,
       ...((s.hostname ?? was?.hostname) ? { hostname: s.hostname ?? was?.hostname } : {}),
       ip: s.ip,
       port: s.port,
       ...((s.os ?? was?.os) ? { os: s.os ?? was?.os } : {}),
+      ...(nodeId ? { nodeId } : {}),
       ...((s.version ?? was?.version) ? { version: s.version ?? was?.version } : {}),
       bots: (s.bots ?? was?.bots ?? []).map(b => ({ name: b.name, status: b.status })),
       lastSeen: at,
@@ -124,10 +130,17 @@ export function rememberSeen(known: readonly KnownComputer[], seen: readonly See
       ...(was?.watch ? { watch: true as const } : {}),
     }
     const differs = !was || was.name !== next.name || was.hostname !== next.hostname || was.ip !== next.ip || was.port !== next.port ||
-      was.os !== next.os || was.version !== next.version || !sameBots(was.bots, next.bots) ||
+      was.os !== next.os || was.nodeId !== next.nodeId || was.version !== next.version || !sameBots(was.bots, next.bots) ||
       now - Date.parse(was.lastSeen) >= LAST_SEEN_STEP_MS
     if (differs) {
       byName.set(key(s.name), next)
+      changed = true
+    }
+    // A renamed computer: its id belongs to the name it answers to now, not to the entry left under the old one.
+    for (const [k, c] of byName) {
+      if (!nodeId || k === key(s.name) || c.nodeId !== nodeId) continue
+      const { nodeId: _old, ...rest } = c
+      byName.set(k, rest)
       changed = true
     }
   }

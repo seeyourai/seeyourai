@@ -81,6 +81,12 @@ function slim(j: RunRecordJob & { prompt?: string }): OverviewJob {
 /** It stopped because nobody answered, or ended with a question in its last words. */
 const endedOnQuestion = (j: RunRecordJob): boolean => j.outcome === 'blocked' || (j.outcome === 'done' && !!j.unansweredQuestion)
 
+/** The work jobs that have not ended, as every count of them goes: clones are left out, a queued one waits, the rest run. */
+export function openWork<T extends RunRecordJob>(jobs: readonly T[]): { running: T[]; waiting: T[] } {
+  const open = jobs.filter(j => !isCloneJob(j) && !ended(j))
+  return { running: open.filter(j => j.status !== 'queued'), waiting: open.filter(j => j.status === 'queued') }
+}
+
 /**
  * The page from the jobs the caller may see (`jobs`, in any order) and what is known of the computers. A queued job already says
  * why it waits (job-route-kit.ts withWorkerAway).
@@ -90,8 +96,7 @@ export function jobsOverview(jobs: readonly RunRecordJob[], computers: readonly 
   const live = work.filter(j => !ended(j))
   const mine = work.filter(j => (!ask.agent || same(j.agent, ask.agent)) && (!ask.computer || same(j.worker, ask.computer)))
   const open = mine.filter(j => !ended(j))
-  const running = open.filter(j => j.status !== 'queued')
-  const queued = open.filter(j => j.status === 'queued')
+  const { running, waiting: queued } = openWork(mine)
   const finished = mine.filter(ended).sort((a, b) => endOf(b) - endOf(a))
   const today = finished.filter(j => endOf(j) >= ask.since)
 

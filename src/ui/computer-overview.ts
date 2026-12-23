@@ -2,7 +2,7 @@
 // them, and a "last 7 days" line from the totals the jobs route sends (or, from an older computer, the records listed).
 // Pure, so the tests compile it. Nothing here is measured anew: a number that is not known is left out, never made up.
 
-import { type RunRecordJob, WEEK_MS, type WeekByWorker, weekByWorker, type WeekTrend } from '../workers/view.ts'
+import { openWork, type RunRecordJob, WEEK_MS, type WeekByWorker, weekByWorker, type WeekTrend } from '../workers/view.ts'
 import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { mergeWorkers } from './computer-merge.ts'
 import { clonesOn } from './computer-page.ts'
@@ -22,6 +22,8 @@ export interface ComputerSummary {
   /** Every name a job or clone carries for it, lower-cased. */
   names: string[]
   jobsRunning: number
+  /** Jobs queued for it that have not started. */
+  jobsWaiting: number
   clonesRunning: number
   /** Agents running on it, when it reports them. */
   agentsRunning: number
@@ -42,23 +44,35 @@ function trendOf(week: WeekByWorker, names: readonly string[]): WeekTrend | null
 export const weekTrend = (jobs: readonly Pick<RunRecordJob, 'worker' | 'startedAt' | 'endedAt'>[], names: readonly string[], now: number): WeekTrend | null =>
   trendOf(weekByWorker(jobs, now), names)
 
-type JobFacts = Pick<RunRecordJob, 'worker' | 'startedAt' | 'endedAt' | 'outcome'>
+type JobFacts = Pick<RunRecordJob, 'worker' | 'startedAt' | 'endedAt' | 'outcome' | 'status'>
 
 /** Every computer once: this one first, then the online ones, then the rest by name; a worker that is no listed computer follows as its own. */
 export function summarize(peers: readonly Peer[], workers: readonly WorkerInstance[], jobs: readonly JobFacts[], clones: readonly InstanceBrief[], now: number, week: WeekByWorker = weekByWorker(jobs, now)): ComputerSummary[] {
   const merged = mergeWorkers(peers, workers)
+  const open = openWork(jobs as readonly RunRecordJob[])
+  // A job or clone names a worker by its worker name, so that name is its row's alone: another computer of the same name does not count it too.
+  const workerNames = new Set(workers.map(w => w.name.toLowerCase()))
   const make = (peer: Peer | undefined, worker: WorkerInstance | undefined): ComputerSummary => {
     const self = !!peer?.self
     const name = peer?.name ?? worker!.name
-    const names = [...new Set([peer?.name, worker?.name, self ? LOCAL_WORKER : undefined].filter((n): n is string => !!n).map(n => n.toLowerCase()))]
+    const own = peer && !workerNames.has(peer.name.toLowerCase()) ? peer.name : undefined
+    const names = [...new Set([own, worker?.name, self ? LOCAL_WORKER : undefined].filter((n): n is string => !!n).map(n => n.toLowerCase()))]
+    const on = (j: RunRecordJob) => names.includes(j.worker.toLowerCase())
     const info = worker?.info ?? null
-    const version = peer?.version || info?.version || undefined
+    // A dashboard that does not answer leaves a remembered version: a connected worker says what runs there now,
+    // and of two remembered ones the one heard from later counts.
+    const fromWorker = info?.version || undefined
+    const version = !peer || peer.reachable ? peer?.version || fromWorker
+      : worker?.connected ? fromWorker
+      : (worker?.lastSeen ?? 0) > Date.parse(peer.lastSeen ?? '') ? fromWorker || peer.version || undefined
+      : peer.version || fromWorker
     return {
       to: self ? LOCAL_WORKER : name, name, self,
-      online: peer ? peer.reachable : !!worker?.connected,
+      online: !!peer?.reachable || !!worker?.connected,
       ...(version ? { version } : {}),
       ...(peer ? { peer } : {}), ...(worker ? { worker } : {}), names,
-      jobsRunning: jobs.filter(j => !j.outcome && names.includes(j.worker.toLowerCase())).length,
+      jobsRunning: open.running.filter(on).length,
+      jobsWaiting: open.waiting.filter(on).length,
       clonesRunning: clonesOn({ names }, clones).length,
       agentsRunning: (peer?.bots ?? []).filter(b => b.status === 'RUNNING').length,
       trend: trendOf(week, names),
@@ -78,10 +92,10 @@ export function withThisComputer(peers: readonly Peer[], version?: string | null
   return [{ name: THIS_COMPUTER, ip: '127.0.0.1', os: '', online: true, reachable: true, self: true, version: version ?? '', hostname: LOCAL_WORKER, port: 0, bots: [] }, ...peers]
 }
 
-export interface OverviewTotals { online: number; of: number; jobs: number; clones: number }
+export interface OverviewTotals { online: number; of: number; jobs: number; waiting: number; clones: number }
 export const totals = (rows: readonly ComputerSummary[]): OverviewTotals => ({
   online: rows.filter(r => r.online).length, of: rows.length,
-  jobs: rows.reduce((n, r) => n + r.jobsRunning, 0), clones: rows.reduce((n, r) => n + r.clonesRunning, 0),
+  jobs: rows.reduce((n, r) => n + r.jobsRunning, 0), waiting: rows.reduce((n, r) => n + r.jobsWaiting, 0), clones: rows.reduce((n, r) => n + r.clonesRunning, 0),
 })
 
 /** The one line for a computer that is online but does not share its agents with this one, with the next step; null when there is nothing to say. `selfName` is this computer's name on the tailnet. */
@@ -96,10 +110,17 @@ export function sharingLine(peer: Pick<Peer, 'name' | 'reachable' | 'self' | 'no
   }
 }
 
-/** "What runs there now", in words: "2 jobs, 1 clone, 3 agents", or null when nothing does. */
-export function runningWords(r: Pick<ComputerSummary, 'jobsRunning' | 'clonesRunning' | 'agentsRunning'>): string | null {
+/** The card's version line; null when there is nothing to say. `note` is about the version (an update there is, or "up to date"): a computer that is off gets none. */
+export function versionWords(r: Pick<ComputerSummary, 'online' | 'version'>, note: string | null): string | null {
+  const v = r.version ? `v${r.version.split('+')[0]}` : null
+  if (!r.online) return v ? `Last had ${v} · off` : 'Version not known · off'
+  return [v, note].filter(Boolean).join(' · ') || null
+}
+
+/** "What runs there now", in words: "2 jobs, 1 clone, 3 agents, 4 jobs waiting", or null when nothing does or waits. */
+export function runningWords(r: Pick<ComputerSummary, 'jobsRunning' | 'jobsWaiting' | 'clonesRunning' | 'agentsRunning'>): string | null {
   const part = (n: number, one: string, many: string) => (n > 0 ? [`${n} ${n === 1 ? one : many}`] : [])
-  const parts = [...part(r.jobsRunning, 'job', 'jobs'), ...part(r.clonesRunning, 'clone', 'clones'), ...part(r.agentsRunning, 'agent', 'agents')]
+  const parts = [...part(r.jobsRunning, 'job', 'jobs'), ...part(r.clonesRunning, 'clone', 'clones'), ...part(r.agentsRunning, 'agent', 'agents'), ...part(r.jobsWaiting, 'job waiting', 'jobs waiting')]
   return parts.length ? parts.join(', ') : null
 }
 

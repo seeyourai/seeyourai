@@ -11,6 +11,7 @@ import { computerHref, resolveComputer, clonesOn, dashboardOffer, runningJobWord
 import { cloneHref, cloneLine, cloneName } from '../clones.ts'
 import { newestKnown } from '../update-home.ts'
 import { runsOf } from '../run-rows.ts'
+import { openWork } from '../../workers/view.ts'
 import { LOCAL_WORKER } from '../../lib/core/local-worker.ts'
 import { withThisComputer } from '../computer-overview.ts'
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
@@ -28,14 +29,15 @@ import { ComputerCard, LocalJobsPanel, ThisComputerPanels, WorkerCard } from './
 function Now({ jobWorker, names }: { jobWorker: string; names: string[] }) {
   const jobs = usePoll(() => api.jobs({ worker: jobWorker, live: '1' }), 10_000, [jobWorker])
   const clones = usePoll(api.allInstances, 10_000, [], useMayReadClones())
-  const running = runsOf(jobs.data?.jobs ?? []).filter(j => j.worker === jobWorker && !j.outcome)
+  const open = openWork(runsOf(jobs.data?.jobs ?? []).filter(j => j.worker === jobWorker))
+  const listed = [...open.running, ...open.waiting]
   const here = clonesOn({ names }, clones.data?.instances ?? [])
-  if (running.length === 0 && here.length === 0) return null
+  if (listed.length === 0 && here.length === 0) return null
   const now = Date.now()
   return (
-    <Section title="Running here now" note={`${running.length} ${running.length === 1 ? 'job' : 'jobs'}, ${here.length} ${here.length === 1 ? 'clone' : 'clones'}`} testid="computer-now">
+    <Section title="Running here now" note={`${open.running.length} ${open.running.length === 1 ? 'job' : 'jobs'}${open.waiting.length ? `, ${open.waiting.length} waiting` : ''}, ${here.length} ${here.length === 1 ? 'clone' : 'clones'}`} testid="computer-now">
       <ItemGroup className="gap-1.5">
-        {running.map(j => (
+        {listed.map(j => (
           <Item key={j.id} role="listitem" variant="muted" size="sm" data-testid={`now-job-${j.id}`} className="min-h-11 cursor-pointer hover:bg-muted/70" tabIndex={0}
             onClick={() => navigate(jobHref(j.id))} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(jobHref(j.id)) } }}>
             <ItemContent>
