@@ -19,7 +19,7 @@ import { refusedHosts } from './allow-hosts.ts'
 import { startEgressProxy, type EgressProxy } from './egress-proxy.ts'
 import { JOB_JSON_PATH, MAX_SETUP_EVENT_LINES, planSetup, readJobJson, runSetupStep, SETUP_DIR_NAME, SETUP_LOG_NAME, setupDenyExtras } from './setup-phase.ts'
 import { bridgeRunner } from './tool-bridge.ts'
-import { sweepChecks } from './check-cleanup.ts'
+import { removeShaders, sweepChecks, systemCacheDir } from './check-cleanup.ts'
 import { CHECKS_ROOT_NAME, checkAsked, createJobChecks, isCheckCall, planCheck, runCheck, type CheckPlan, type JobChecks } from './check-phase.ts'
 import { linkIntoGuarded, realPathUnopened } from '../lib/system/guarded-places.ts'
 import { checkInit, describeFirstEvent, missingSandboxTool, sandboxExceptionRefusal, noticeNewCommands, localExtensionNames, localScanPlaces } from './init-guard.ts'
@@ -780,7 +780,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         checks = createJobChecks({
           say: text => say(text), repo: checkPlan.repo, noRepo: checkPlan.noRepo,
           // The list of what it may not read is made for each check: other jobs come and go while this one runs.
-          run: async (signal, work) => (d.runCheck ?? runCheck)({ jobId: job.id, jobDir: dir, root: checksRoot, ...work, browser, readDeny: await stepReadDeny(d, dir, job.id, pkgRoot), path: d.env.PATH ?? '/usr/bin:/bin', signal, log }),
+          run: async (signal, work) => (d.runCheck ?? runCheck)({ jobId: job.id, jobDir: dir, root: checksRoot, ...work, browser, readDeny: await stepReadDeny(d, dir, job.id, pkgRoot), path: d.env.PATH ?? '/usr/bin:/bin', cacheDir: systemCacheDir, signal, log }),
+          clear: () => removeShaders(checksRoot, job.id).catch(e => log(`job ${job.id}: could not remove its shader folder: ${e instanceof Error ? e.message : String(e)}`)),
         })
       }
       // A check is this computer's to run: its calls are answered here, whether the job has one or not, and never sent on.

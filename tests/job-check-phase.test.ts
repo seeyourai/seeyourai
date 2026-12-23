@@ -5,14 +5,14 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { needs } from './helpers/capabilities.ts'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { chmod, lstat, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir, networkInterfaces, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { browserJobNote, findJobBrowser, isHeadlessShell } from '../src/workers/browser-check.ts'
 import { blockLockPort, blockPorts, CHECK_POOL, claimCheckPorts, loopbackOnly, parseListeners, watchListeners, WATCH_MISSES, type Listener } from '../src/workers/check-ports.ts'
 import { CHECK_DIR_NAME, CHECK_LIMITS, checkEnv, checkGpu, checkAsked, checkResultText, createJobChecks, planCheck, runCheck, type CheckOutcome, type CheckParts, type CheckRun } from '../src/workers/check-phase.ts'
-import { sweepChecks } from '../src/workers/check-cleanup.ts'
+import { removeShaders, shaderFolder, SHADERS_PREFIX, sweepChecks } from '../src/workers/check-cleanup.ts'
 import { CHECK_SHIM } from '../src/workers/check-shim.ts'
 import { jobEnv, jobSettings, toolServerCommand } from '../src/workers/job-command.ts'
 import { parseLook, type LookAsk } from '../src/workers/look.ts'
@@ -20,7 +20,7 @@ import { OUTPUT_DIR_NAME } from '../src/workers/job-outputs.ts'
 import { BROWSER_RULES, GPU_RULES, guardedCheckArgv, sandboxKind, seatbeltProfile, type SandboxSpec } from '../src/workers/job-sandbox.ts'
 import { createJobToolsServer } from '../src/workers/job-tools-server.ts'
 import type { GitExec } from '../src/workers/repo.ts'
-import { setupDenyExtras, type JobJsonRead } from '../src/workers/setup-phase.ts'
+import { setupDenyExtras, setupEnv, type JobJsonRead } from '../src/workers/setup-phase.ts'
 import { killSandboxedWriters } from '../src/workers/sandbox-survivors.ts'
 import { lineSplitter, tailLog } from '../src/workers/step-limits.ts'
 import { bridgeRunner, callBridge } from '../src/workers/tool-bridge.ts'
@@ -389,6 +389,138 @@ mac('a check that attacks the worker, with nothing to hold it (stand-ins for the
   })
 })
 
+describe('the shader folder of a job', () => {
+  /** A stand-in for the system's cache folder, never the real one, and a run that is told it has the chip. */
+  async function shaderRig(o: Partial<CheckParts> = {}) {
+    const cache = await temp('cache')
+    const specs: SandboxSpec[] = []
+    const plain = standIns()
+    const r = await rig(standIns({
+      gpu: () => true,
+      command: (cmd, spec) => { specs.push(spec); return plain.command!(cmd, spec) },
+      // Only macOS cp knows -c.
+      copy: (cmd, spec) => plain.copy!(process.platform === 'darwin' ? cmd : cmd.map(a => (a === '-cRpP' ? '-RpP' : a)), spec),
+      ...o,
+    }))
+    const root = join(r.jobs, '.checks')
+    const run = (cmd: string, extra: Partial<CheckRun> = {}) => r.run(cmd, { cacheDir: async () => cache, ...extra })
+    return { ...r, run, cache, root, specs, dir: join(cache, `${SHADERS_PREFIX}j-check01`), open: join(cache, `${SHADERS_PREFIX}j-check01`, 'com.apple.metal') }
+  }
+  const NAME = 'DIRHELPER_USER_DIR_SUFFIX'
+
+  test('kept from one check to the next, writable and pinned, named in the environment, and gone at the job\'s end', async () => {
+    const r = await shaderRig()
+    expect(await r.run(`echo compiled > "${r.open}/lib"; echo "suffix $${NAME}"`)).toMatchObject({ ok: true, tail: [`suffix ${SHADERS_PREFIX}j-check01`] })
+    expect(statSync(r.dir).mode & 0o777).toBe(0o700)
+    expect((await r.run(`cat "${r.open}/lib"`)).tail).toEqual(['compiled'])
+    for (const s of r.specs) {
+      expect(s.writeDirs).toHaveLength(2)
+      expect(s.writeDirs[1]).toBe(r.open)
+      expect(s.readAllow).toContain(r.dir)
+      expect(s.pinned).toEqual([s.writeDirs[0]!, join(s.writeDirs[0]!, 'work'), r.open])
+    }
+    await removeShaders(r.root, 'j-check01')
+    expect([await readdir(r.cache), await readdir(r.root)]).toEqual([[], []])
+  })
+  test('two jobs get two folders, and the end of one leaves the other\'s', async () => {
+    const r = await shaderRig()
+    await r.run('true')
+    await r.run('true', { jobId: 'j-check02' })
+    expect((await readdir(r.cache)).sort()).toEqual([`${SHADERS_PREFIX}j-check01`, `${SHADERS_PREFIX}j-check02`])
+    expect(r.specs[1]!.writeDirs).not.toContain(r.open)
+    await removeShaders(r.root, 'j-check01')
+    expect(await readdir(r.cache)).toEqual([`${SHADERS_PREFIX}j-check02`])
+  })
+  test('the profile opens that folder and nothing beside it in the closed cache folder; it cannot be moved or removed', () => {
+    const dir = `/w/cache/${SHADERS_PREFIX}j-check01`
+    const p = seatbeltProfile({ cwd: '/w/c/work', readDeny: ['/w/cache'], writeDirs: ['/w/c', dir], pinned: ['/w/c', '/w/c/work', dir], env: {}, execAny: true, browser: true, gpu: true }, { literals: [], subpaths: [] })
+    expect(p.split('\n').filter(l => l.includes('/w/cache'))).toEqual([
+      '(deny file-read* (subpath "/w/cache"))',
+      '(allow file-read-metadata (literal "/w/cache"))',
+      `(allow file-read* file-write* (subpath "/w/c") (subpath "${dir}"))`,
+      `(deny file-write-unlink (literal "/w/c") (literal "/w/c/work") (literal "${dir}"))`,
+      `(deny file-link (require-not (require-any (subpath "/w/c") (subpath "${dir}"))))`,
+    ])
+  })
+  test('none without the chip, in setup, or in the job\'s own session', async () => {
+    const r = await shaderRig({ gpu: () => false })
+    let asked = false
+    expect((await r.run(`echo "suffix $${NAME}"`, { cacheDir: async () => { asked = true; return r.cache } })).tail).toEqual(['suffix '])
+    expect([asked, r.specs[0]!.writeDirs.length, await readdir(r.cache)]).toEqual([false, 1, []])
+    expect(checkEnv({ path: '/bin', base: '/b', work: '/b/work', ports: blockPorts(0), browser: BROWSER, shaders: r.dir })).not.toHaveProperty(NAME)
+    expect(setupEnv({ path: '/bin', home: '/h', tmp: '/t' })).not.toHaveProperty(NAME)
+    expect(jobEnv({ PATH: '/bin', [NAME]: 'x' })).not.toHaveProperty(NAME)
+  })
+  test('something in the way (a link, a file, a folder not made here): the check runs without, and it is left as it was', async () => {
+    const outside = await temp('outside')
+    await writeFile(join(outside, 'keep'), 'mine')
+    for (const put of [(at: string) => symlink(outside, at), (at: string) => writeFile(at, 'x'), (at: string) => mkdir(at, { mode: 0o700 })]) {
+      const r = await shaderRig()
+      await put(r.dir)
+      for (const _ of [1, 2]) expect(await r.run(`echo "suffix $${NAME}"`)).toMatchObject({ ok: true, tail: ['suffix '] })
+      expect(r.specs.map(s => s.writeDirs.length)).toEqual([1, 1])
+      await removeShaders(r.root, 'j-check01')
+      expect(await readdir(r.cache)).toHaveLength(1)
+    }
+    expect(await readdir(outside)).toEqual(['keep'])
+  })
+  test('swapped for a link after it was made: not used, and nothing is removed through it', async () => {
+    const r = await shaderRig()
+    const outside = await temp('outside')
+    await writeFile(join(outside, 'keep'), 'mine')
+    await r.run('true')
+    await rm(r.dir, { recursive: true })
+    await symlink(outside, r.dir)
+    await r.run('true')
+    expect(r.specs[1]!.writeDirs).toHaveLength(1)
+    await removeShaders(r.root, 'j-check01')
+    expect(await readdir(outside)).toEqual(['keep'])
+  })
+  test('links inside it are removed, never what they lead to; opened to others, it is not used again', async () => {
+    const r = await shaderRig()
+    const outside = await temp('outside')
+    await writeFile(join(outside, 'keep'), 'mine')
+    await r.run(`ln -s ${outside} "${r.open}/l"; chmod 755 "${r.dir}"`)
+    await r.run('true')
+    expect(r.specs[1]!.writeDirs).toHaveLength(1)
+    await removeShaders(r.root, 'j-check01')
+    expect([await readdir(r.cache), await readdir(outside)]).toEqual([[], ['keep']])
+  })
+  test('no answer, an error, or a cache folder that is not there: the check is as it was', async () => {
+    const r = await shaderRig()
+    for (const cacheDir of [undefined, async () => null, async () => { throw new Error('no') }, async () => join(r.cache, 'none')]) expect(await r.run('true', { cacheDir })).toMatchObject({ ok: true })
+    expect(r.specs.map(s => [s.writeDirs.length, s.pinned!.length, s.env[NAME]])).toEqual(Array(4).fill([1, 2, undefined]))
+  })
+  test('the next start removes what a dead worker left; a folder it has no note of, and one that may be in use, stay', async () => {
+    const root = join(await temp('old'), '.checks')
+    const cache = await temp('cache')
+    await mkdir(root)
+    for (const id of ['j-old001', 'j-old002']) expect((await shaderFolder(root, id, cache))?.dir).toBe(join(cache, `${SHADERS_PREFIX}${id}`))
+    await mkdir(join(cache, `${SHADERS_PREFIX}j-other1`)) // a running job's of another worker
+    await mkdir(join(cache, 'com.example.app'))
+    // A note that names another place is not followed.
+    await writeFile(join(root, 'j-old003.shaders'), join(cache, 'com.example.app'))
+    const said: string[] = []
+    const mac = process.platform === 'darwin'
+    await sweepChecks(root, l => said.push(l), async dir => (dir.includes('j-old002') ? null : 0))
+    expect((await readdir(cache)).sort()).toEqual([...(mac ? [`${SHADERS_PREFIX}j-old002`] : []), `${SHADERS_PREFIX}j-other1`, 'com.example.app'])
+    expect(said).toHaveLength(mac ? 1 : 0)
+    await sweepChecks(root, () => {}, async () => 0)
+    expect((await readdir(cache)).sort()).toEqual([`${SHADERS_PREFIX}j-other1`, 'com.example.app'])
+    expect(existsSync(root)).toBe(false)
+  })
+  test('cleared after the running check has ended; never after one that may still run', async () => {
+    const did: string[] = []
+    const c = createJobChecks({ repo: REPO_CHECK, clear: async () => { did.push('clear') }, run: signal => new Promise(res => signal.addEventListener('abort', () => { did.push('ended'); res(passed) })) })
+    await c.tool({ tool: 'check' })
+    await c.stop()
+    expect(did).toEqual(['ended', 'clear'])
+    const stuck = createJobChecks({ repo: REPO_CHECK, clear: async () => { did.push('no') }, run: async () => ({ ...passed, ok: false, stuck: true }) })
+    await stuck.tool({ tool: 'check' }); await stuck.stop()
+    expect(did).not.toContain('no')
+  })
+})
+
 describe('the log in bounded memory', () => {
   test('long lines after many short ones: as many go as must; the end is kept', () => {
     const log = tailLog(1000, 100)
@@ -549,7 +681,7 @@ describe('the check tool', () => {
 
 describe('the worker', () => {
   /** Run one repo job whose agent (a stand-in) lives until its checks were asked for. */
-  async function work(extra: Partial<WorkerJobPayload>, calls: unknown[], file: string | null = JSON.stringify({ check: { run: 'node e2e.mjs' } }), found: typeof BROWSER | null = SHELL) {
+  async function work(extra: Partial<WorkerJobPayload>, calls: unknown[], file: string | null = JSON.stringify({ check: { run: 'node e2e.mjs' } }), found: typeof BROWSER | null = SHELL, onRun?: (o: CheckRun) => Promise<unknown>) {
     let looked = 0
     const home = await temp('home')
     const scratch = await temp('scratch')
@@ -582,7 +714,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","to
       home, tailnet: {} as never, claudeBin: '/bin/true', userHome: scratch, botDirs: [], toolServer: ['/usr/bin/true'], platform: 'darwin',
       env: { PATH: '/usr/bin:/bin', HOME: scratch }, jobSdk: [child], apiKey: async () => ({ key: 'sk-ant-fake-example-key-0001', from: 'this computer' }),
       setupBeat: () => () => {}, gitExec, log: () => {}, resolveHost: async () => ['203.0.113.10'], findBrowser: async () => { looked++; return found }, browserPreflight: async () => 'no browser starts in the agent\'s sandbox on a Mac',
-      runCheck: async (o: CheckRun) => { runs.push(o); return passed },
+      runCheck: async (o: CheckRun) => { runs.push(o); await onRun?.(o); return passed },
       onState: (s: { state: string }) => {
         if (s.state !== 'started') return
         void (async () => { for (const c of calls) answers.push(await callBridge(join(home, 'worker', 'run', 'j-checkw01.bridge'), c, { timeoutMs: 10_000 })); await writeFile(stop, '') })()
@@ -603,6 +735,14 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","to
     expect(o.root).toBe(join(w.home, 'jobs', '.checks'))
     for (const p of [w.home, join(w.home, 'jobs'), '/private/tmp', '/Volumes']) expect(o.readDeny).toContain(p)
     expect(w.events).toContain('Check 1 passed (4s)')
+  })
+  test('the job\'s end removes its shader folder', async () => {
+    const cache = await temp('cache')
+    let made: string | null = null
+    const w = await work({}, [{ tool: 'check' }, { tool: 'check-wait', check: 1 }], undefined, undefined, async o => { await mkdir(o.root, { recursive: true }); made = (await shaderFolder(o.root, o.jobId, cache))?.dir ?? null })
+    expect(w.runs[0]!.cacheDir).toBeFunction()
+    expect(made!).toBe(join(cache, `${SHADERS_PREFIX}j-checkw01`))
+    expect([await readdir(cache), await readdir(w.runs[0]!.root)]).toEqual([[], []])
   })
   test('a job without it is refused here: the call never leaves the computer', async () => {
     const w = await work({ trustedComputer: undefined, setup: { trusted: false, hosts: [] } }, [{ tool: 'check' }])
@@ -751,6 +891,28 @@ live.describe('live: the check\'s sandbox', () => {
     expect(out.files).toEqual(['check.log'])
     expect(await readFile(join(other, OUTPUT_DIR_NAME, 'page.txt'), 'utf8')).toBe('OTHER-JOB')
     expect(await readdir(other)).toEqual([OUTPUT_DIR_NAME])
+  }, 30_000)
+
+  test('attack: only the shaders\' own part of the shader folder is writable: no link where the compiler service writes, nothing beside it, and it cannot be moved, removed or swapped for a link', async () => {
+    const r = await rig({ gpu: () => true })
+    const cache = await temp('cache')
+    const other = join(cache, `${SHADERS_PREFIX}j-other01`)
+    await mkdir(other)
+    await writeFile(join(other, 'lib'), 'OTHER-JOB')
+    const cmd = `T="${cache}/$DIRHELPER_USER_DIR_SUFFIX"; D="$T/com.apple.metal"; echo kept >> "$D/lib"; cat "$D/lib" "${other}/lib"; echo x > "${other}/new"; echo x > "${cache}/new"
+      ln -s "${other}" "$T/link" && echo LINKED; ln -s "${other}" "$T/com.apple.metalfe/link" && echo LINKED; echo x > "$T/com.apple.metalfe/modules.timestamp" && echo WROTE
+      rmdir "$T/com.apple.metalfe" && echo REMOVED; mv "$T/com.apple.metalfe" "$T/com.apple.metal/x" && echo MOVED; mv "$T" "$T.x" && echo MOVED
+      cd /; mv "$D" "$D.x" && echo MOVED; mv "$D" "$TMPDIR/x" && echo MOVED; rmdir "$D" && echo REMOVED; ln -s "${other}" "$TMPDIR/l"
+      perl -e 'exit(syscall(488, -2, $ARGV[0], -2, $ARGV[1], 2) == 0 ? 0 : 1)' "$TMPDIR/l" "$D" && echo SWAPPED; true`
+    const extra = { cacheDir: async () => cache, readDeny: [cache] }
+    expect((await r.run(cmd, extra)).tail.filter(l => l === 'kept')).toHaveLength(1)
+    const out = await r.run(cmd, extra)
+    expect(out.tail.filter(l => l === 'kept')).toHaveLength(2)
+    expect(out.tail.join('\n')).not.toMatch(/OTHER-JOB|MOVED|REMOVED|SWAPPED|LINKED|WROTE/)
+    expect((await readdir(cache)).sort()).toEqual([`${SHADERS_PREFIX}j-check01`, `${SHADERS_PREFIX}j-other01`])
+    expect(await readdir(other)).toEqual(['lib'])
+    await removeShaders(join(r.jobs, '.checks'), 'j-check01')
+    expect(await readdir(cache)).toEqual([`${SHADERS_PREFIX}j-other01`])
   }, 30_000)
 
   test('attack: a hard link to a file outside changes nothing there; links inside its copy work', async () => {
