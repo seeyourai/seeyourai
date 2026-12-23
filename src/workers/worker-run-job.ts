@@ -33,7 +33,7 @@ import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness } from './j
 import { PackageError, unlockForRemoval, unpackPackage, WEB_UNTRUSTED_LINE } from '../link/agent-package.ts'
 import { browserJobNote, findJobBrowser, isHeadlessShell } from './browser-check.ts'
 import { browserPreflight } from './browser-preflight.ts'
-import { applyStart, bundleLostWhy, bundleNote, headOf, KEEP_DAYS, leftOutWords, skippedWords, makeJobBundle, makeUnfinishedBundle, sandboxedGit, untrustedConfig, untrustedGitDir, type KeptCheckout, type MadeBundle } from './job-bundle.ts'
+import { applyStart, bundleLostWhy, bundleNote, headOf, KEEP_DAYS, leftOutWords, skippedWords, makeJobBundle, startedAt, makeUnfinishedBundle, sandboxedGit, untrustedConfig, untrustedGitDir, type KeptCheckout, type MadeBundle } from './job-bundle.ts'
 import type { DiffStat } from './diff-stat.ts'
 import { mainTaskNote } from './main-note.ts'
 import { prepareJobWorktree, pruneJobWorktree, type Upstream } from './repo.ts'
@@ -125,10 +125,12 @@ export function packageOf(raw: unknown): WorkerJobPayload['package'] | undefined
   return { sha256: p.sha256, files: Number(p.files) || 0, bytes: Number(p.bytes) || 0 }
 }
 
-/** The commits a helper starts at, as the primary sent them, or undefined. */
+/** The commits a job starts at, as the primary sent them, or undefined. */
 export function startOf(raw: unknown): WorkerJobPayload['start'] | undefined {
   const s = raw as Record<string, unknown> | null
-  return s && typeof s.parent === 'string' && JOB_ID_RE.test(s.parent) && typeof s.commit === 'string' && /^[0-9a-f]{40,64}$/.test(s.commit) ? { parent: s.parent, commit: s.commit } : undefined
+  const sha = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{40,64}$/.test(v)
+  if (!s || typeof s.parent !== 'string' || !JOB_ID_RE.test(s.parent) || !sha(s.commit)) return undefined
+  return { parent: s.parent, commit: s.commit, ...(sha(s.base) ? { base: s.base, ...(sha(s.from) ? { from: s.from } : {}) } : {}) }
 }
 
 /** Where agent packages are unpacked: `.package/` in the jobs root (a name no job id can have). */
@@ -496,7 +498,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   // A steerable job takes `job say` messages as further turns while it works; it is still a job: it has its timeout and ends with its result.
   const steer = !persistent && job.steerable === true && harness === 'claude' && !sdk && !!link.inbox
   // Told when its time is nearly up. Not a helper (a reviewer): it has nothing to commit, and its answer is all that counts.
-  const warnable = !!job.repo && !persistent && !job.start
+  const warnable = !!job.repo && !persistent && (!job.start || !!job.start.base)
   // A Claude Code job reads further turns on its input, with or without an inbox, so that it can be told.
   const streamed = persistent || steer || (warnable && harness === 'claude' && !sdk)
   if (persistent && (harness !== 'claude' || sdk)) {
@@ -684,21 +686,29 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         setup.step(`Setup done in ${out.seconds}s; its log is ${SETUP_DIR_NAME}/${SETUP_LOG_NAME} in the checkout`)
       }
       if (setup.stopped) return await stoppedInSetup()
-      // A helper: only now, after setup ran at the commit the change builds on (so the change cannot alter what setup runs), the
-      // checkout moves to the commits to review. What the helper itself adds is counted from there.
+      // A helper, or a job that goes on from a finished one: only now, after setup ran at the commit the change builds on (so the change cannot alter what setup runs), the
+      // checkout moves to those commits. What a helper adds is counted from there; a job that goes on is counted from where the first one began.
       if (job.start) {
         const at = join(runDir(d.home), `${job.id}.start`)
+        const { base: from0, from, ...at0 } = job.start
+        const what = from0 ? 'the commits to go on from' : 'the commits to review'
         let why: string | null
         try {
           const data = await link.fetchStart?.()
           await mkdir(at, { recursive: true, mode: 0o700 })
           if (data) await writeFile(join(at, 'start.bundle'), data, { mode: 0o600 })
           const { privateDirs, closedRoots } = await jobOffLimits(d, dir, job.id, pkgRoot, true)
-          why = data ? await applyStart({ jobDir: dir, ...job.start, file: join(at, 'start.bundle'), readDeny: [...privateDirs, ...closedRoots], ...(d.scanGit ? { git: d.scanGit } : {}) }) : 'the primary did not send them'
+          const git = { jobDir: dir, file: join(at, 'start.bundle'), readDeny: [...privateDirs, ...closedRoots], ...(d.scanGit ? { git: d.scanGit } : {}) }
+          why = data ? await applyStart({ ...at0, ...git }) : 'the primary did not send them'
+          if (!why && from0) {
+            const began = await startedAt({ ...git, base: from0, commit: job.start.commit, ...(from ? { from } : {}) })
+            if (began.ok) upstream = began.upstream
+            else why = began.why
+          }
         } catch (e) { why = e instanceof Error ? e.message : String(e) } finally { await rm(at, { recursive: true, force: true }).catch(() => {}) }
-        if (why) { await failEarly(`the commits to review could not be put in place: ${why}`, 'the commits to review could not be put in place'); return 'ok' }
-        baseSha = job.start.commit
-        setup.step(`At commit ${job.start.commit.slice(0, 12)} of job ${job.start.parent}, to review`)
+        if (why) { await failEarly(`${what} could not be put in place: ${why}`, `${what} could not be put in place`); return 'ok' }
+        baseSha = from0 ?? job.start.commit
+        setup.step(`At commit ${job.start.commit.slice(0, 12)} of job ${job.start.parent}, to ${from0 ? 'go on from' : 'review'}`)
       }
     }
     // The check tool: also for a job that did not say --needs browser, which gets nothing else from the browser found here. Looking

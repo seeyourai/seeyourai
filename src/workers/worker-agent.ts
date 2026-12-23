@@ -293,7 +293,7 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
       const deadline = pollDeadline()
       d.onJobLoop?.('sent')
       try {
-        res = await f(`${primary.url}/api/worker/next?wait=${cutOff ? 0 : may === 'reviewer' ? Math.min(waitS, 5) : waitS}${may === 'reviewer' ? '&only=reviewer' : ''}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,package-v2,job-tools,sdk-runner,instance,steer,web-tools,browser-preflight,late-delivery,helper-start,terminal,take-over,with-main,second-start' } })
+        res = await f(`${primary.url}/api/worker/next?wait=${cutOff ? 0 : may === 'reviewer' ? Math.min(waitS, 5) : waitS}${may === 'reviewer' ? '&only=reviewer' : ''}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,package-v2,job-tools,sdk-runner,instance,steer,web-tools,browser-preflight,late-delivery,helper-start,terminal,take-over,with-main,second-start,pick-up' } })
       } catch (e) {
         cutOff = true
         d.onJobLoop?.('failed')

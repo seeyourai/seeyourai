@@ -66,10 +66,11 @@ export function planCard(job: Job, events: readonly JobEvent[], now: number): Ca
   const actions: BoardAction[] = []
   const next: JobCard = { ...card }
   const id = card.id
+  const goes = job.continues ? ` It goes on from job ${job.continues}.` : ''
   const starter = job.startedByClone ? ` Requested by clone ${job.startedByClone}.` : ''
 
   if (!next.started && job.status !== 'queued' && !(isFinal(job.status) && job.claimedAt === undefined)) {
-    actions.push({ action: 'note', id, text: `Started on ${job.worker}, job ${job.id}. (${harnessBillingLabel(job)})${starter}` })
+    actions.push({ action: 'note', id, text: `Started on ${job.worker}, job ${job.id}. (${harnessBillingLabel(job)})${goes}${starter}` })
     next.started = true
   }
 

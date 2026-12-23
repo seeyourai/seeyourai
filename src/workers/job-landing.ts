@@ -15,7 +15,7 @@ import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { execGroup, pidAlive, sleep } from '../lib/core/proc.ts'
 import { dropJobBranch, fetchJobBundle, isAncestor, moveJobBranch, remoteDefaultTip, squashCommit, type RemoteTip } from './job-bundle.ts'
 import { processStart } from '../service/index.ts'
-import { helperVerdict } from './job-helper.ts'
+import { heldBefore, helperVerdict } from './job-helper.ts'
 import { LAND_UNKNOWN, prOf } from './job-notice.ts'
 import { isFinal, type Job } from './job-store.ts'
 import { cleanMailText, quoted } from './job-tools.ts'
@@ -99,6 +99,8 @@ export function landRefusal(job: Job, reviews: readonly { helper: Job; trusted: 
   if (job.land?.state === 'running') return 'your change is already landing: call land with {"wait":true}'
   if (job.land?.state === 'landed') return 'this job has already landed its change: call done'
   if (job.land?.state === 'unknown') return `whether your change was merged is ${LAND_UNKNOWN}. Do not land it again: call done and say exactly that`
+  const held = heldBefore(all, job)
+  if (held) return `a reviewer of ${held}, whose change you go on with, said OWNER DECIDES, so this job may not land anything: call done and say what is ready`
   if (reviews.some(r => helperVerdict(r.helper) === 'owner')) return 'a reviewer said OWNER DECIDES, so this job may not land anything. Your agent has been told: call done and say what is ready'
   if ((job.land?.attempt ?? 0) >= LAND_LIMITS.perJob) return `this job has tried to land ${LAND_LIMITS.perJob} times: call done and say why it stopped`
   const mine = reviews.filter(r => r.helper.helper?.commit === commit && r.helper.helper.base === job.pack!.base)

@@ -242,7 +242,7 @@ export interface JobLink {
   sendBundle?(b: { file: string; commits: number; /** The last commit is the unfinished one: these take the place of the job's own, sent before. */ unfinished?: true; /** The most time it may take. */ ms?: number }): Promise<{ ok: true } | { ok: false; error: string; /** Not refused: the primary could not take them now. */ retry?: true }>
   /** The commits a running job has so far, sent before a call that needs them (workers/job-helper.ts): `base` is the commit it was given. */
   sendPack?(b: { file: string; commits: number; base: string; /** `base` is a merge commit only this job has: the branch's own commit it was made on. */ from?: string }): Promise<{ ok: true } | { ok: false; error: string; status?: number }>
-  /** A helper's commits to review, fetched with its own key; null when there are none. Only asked when the job has `start`. */
+  /** The commits it starts on, fetched with its own key; null when there are none. Only asked when the job has `start`. */
   fetchStart?(): Promise<Buffer | null>
   /** One file the job brings back (workers/job-outputs.ts), sent before the end; the primary checks it again and keeps it with the job. */
   sendFile?(f: { name: string; data: Buffer }): Promise<{ ok: true } | { ok: false; error: string }>
@@ -287,8 +287,8 @@ export interface WorkerJobPayload {
   steerable?: boolean
   /** The primary keeps files the job brings back (workers/job-outputs.ts): make the folder, tell the job, send them at the end. Absent (an older primary) = none. */
   files?: true
-  /** A helper (workers/job-helper.ts): put the checkout at `commit`, from the bundle of job `parent`, before it starts. */
-  start?: { parent: string; commit: string }
+  /** Put the checkout at `commit`, from the bundle of job `parent`, before it starts: a helper (workers/job-helper.ts), or, with `base`, a job that goes on from `parent` (workers/job-pick-up.ts) and is counted from there (`from`: `base` is a merge made on it). */
+  start?: { parent: string; commit: string; base?: string; from?: string }
   /** The primary keeps what the job's terminal shows (workers/terminal-feed.ts). Absent (an older primary) = it is not sent. */
   terminal?: true
   /** The owner may take this job over from the primary: keep its session (workers/job-session.ts). Absent (an older primary) = nothing is kept. */

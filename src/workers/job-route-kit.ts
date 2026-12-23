@@ -1,6 +1,7 @@
 // What the job routes share: their options, the owner and caller checks, and the reads each side uses (job-routes.ts picks the side).
 
 import { authDir, fromThisComputer, type NodeIdentifier, ownerSessionRefusal, requireFullScope, requireOwner, type RouteCtx, type Tailnet, terminalRefusalResponse, accessAt } from '../access/index.ts'
+import type { GhRunner } from '../board/index.ts'
 import { buildAgentPackage } from '../link/agent-package.ts'
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import type { AiSetup } from '../ai-setup/view.ts'
@@ -106,6 +107,8 @@ export interface JobRouteOpts {
   localVersion?: () => string | null
   /** This computer's clones (instances/instances.ts): `job say` on a clone job types into its pane, as the dashboard thread does. */
   instances?: { say(id: string, from: string, text: string, files?: undefined, o?: { typed?: boolean }): Promise<boolean> }
+  /** Asks GitHub whether a finished job's pull request was merged (job-pick-up-start.ts); tests pass a fake. */
+  gh?: GhRunner
   /** Builds the agent package for a job start. Tests can pause the build. */
   buildPackage?: typeof buildAgentPackage
 }

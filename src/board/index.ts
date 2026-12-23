@@ -107,7 +107,7 @@ export const boardSpaces = {
 }
 
 export { HUMAN } from '../lib/core/board-model.ts'
-export { checkCardPrs, type PrCheckOpts } from './pr-checks.ts'
+export { checkCardPrs, type GhRunner, type PrCheckOpts, prState } from './pr-checks.ts'
 export type { Board, BoardAction, BoardTask } from '../lib/core/board-model.ts'
 export { BoardError, stamp, type BoardChange, type ReadReport } from './store.ts'
 export { withJobRecords, type UsageLine } from './usage.ts'

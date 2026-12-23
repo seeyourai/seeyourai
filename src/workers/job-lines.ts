@@ -8,6 +8,16 @@ export function isCloneJob(j: object): boolean {
   return !!c.instance || !!c.clone || c.interactive === true
 }
 
+/** What starts a new job that goes on from this finished one (workers/job-pick-up.ts). */
+export const pickUpCommand = (id: string): string => `seeyourai job say ${id} "…"`
+
+/** Is this the kind of job that can be picked up once it has ended? Who asks, and its agent, are checked when it is. */
+export const pickable = (j: { helper?: unknown; outside?: string } & object): boolean => !isCloneJob(j) && !j.helper && (j.outside === undefined || j.outside === 'agent')
+
+/** Which job goes on from which: "goes on from j-1", "picked up by j-2". */
+export const goesOnLines = (j: { continues?: string; continuedBy?: readonly string[] }): string[] =>
+  [...(j.continues ? [`goes on from ${j.continues}`] : []), ...(j.continuedBy?.length ? [`picked up by ${j.continuedBy.join(', ')}`] : [])]
+
 /** The first real line of a job's prompt, cut to 80 characters (a "Build HELP-740 in the … repo." opener is skipped). A line that
  *  begins with the job's own card ("Task HELP-740: …", what a job from a card is sent) loses that: whoever shows the title names the card. */
 export function titleOf(prompt: string | undefined, card?: string | null): string | null {

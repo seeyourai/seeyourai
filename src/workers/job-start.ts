@@ -32,7 +32,7 @@ import { HARNESS_NAMES, notWords, placedNote, ruledOut, type Placement } from '.
 import { missingNeeds, NEED_FIX, NEED_WORDS } from './needs.ts'
 import { answerHoldsSecret, SECRET_NOT_SENT } from './secret-ask.ts'
 import { newJobId, type JobService } from './job-files.ts'
-import { DEFAULT_TIMEOUT_S, JOB_BILLINGS, JOB_HARNESSES, queueWaitMs, type Job, type JobBilling, type HelperOf, type JobHarness, type JobNeed, type LocalOk } from './job-store.ts'
+import { DEFAULT_TIMEOUT_S, JOB_BILLINGS, JOB_HARNESSES, namedComputer, queueWaitMs, type Job, type JobBilling, type GoesOnFrom, type HelperOf, type JobHarness, type JobNeed, type LocalOk } from './job-store.ts'
 import { validateRepoRef, validateRepoUrl } from './repo.ts'
 import { sendPlanNotices } from '../plan/app.ts'
 import type { CloneCaller } from './job-caller.ts'
@@ -68,7 +68,9 @@ export const outsideOf = (ctx: RouteCtx, queueRun: boolean, label?: string): str
   label ?? (queueRun || ownerSessionRefusal(ctx) === null ? undefined : OWNER_AGENT_OUTSIDE)
 
 /** `helperOf`: this is a helper of that job, on those commits (job-helper-start.ts; never from a request). */
-type CreateJobOpts = { parsed?: Record<string, unknown>; grant?: QueueGrant; clone?: CloneCaller | undefined; helperOf?: { parent: string; notOn?: string[]; /** Why it is on this computer: nobody named it, so it may move while it waits (job-queue-move.ts). */ placed: string } & HelperOf }
+type CreateJobOpts = { parsed?: Record<string, unknown>; grant?: QueueGrant; clone?: CloneCaller | undefined; helperOf?: { parent: string; notOn?: string[]; /** Why it is on this computer: nobody named it, so it may move while it waits (job-queue-move.ts). */ placed: string } & HelperOf
+  /** This goes on from a finished job (job-pick-up-start.ts; never from a request): the body it was made of, already the same as that job's, and what stands on the new record whoever asks. */
+  pickUp?: { body: Record<string, unknown>; first: Job; start?: GoesOnFrom; ownerDecides?: string } }
 
 const autoStarts = new WeakMap<JobService, Promise<unknown>>()
 
@@ -131,7 +133,7 @@ export async function localJobsRefusedWords(req: Request, ctx: RouteCtx, o: JobR
   return `is not open to this caller for jobs${text ? ` (${text})` : ''}`
 }
 
-export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { parsed, grant, clone, helperOf }: CreateJobOpts = {}): Promise<Response> {
+export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { parsed, grant, clone, helperOf, pickUp }: CreateJobOpts = {}): Promise<Response> {
   const config = configOf(o)
   const auto = readAutoMode(config)
   // Read before a queue run's grant stands in for the owner: nobody types its text.
@@ -139,7 +141,7 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
   const ownerCanPlaceApiKey = !grant && !clone && ownerSessionRefusal(ctx) === null
   // A queue run's grant stands in for the owner's session it was started from (only for the API key, which asks for it).
   if (grant?.apiKey) ctx = { ...ctx, access: 'full', via: 'session', scope: 'owner', signIn: true }
-  let b = parsed ?? await body(req)
+  let b = parsed ?? pickUp?.body ?? await body(req)
   if (!b) return no('expected a JSON body', 400)
   const extra = typeof b.prompt === 'string' ? b.prompt : ''
   const timeoutSec = typeof b.timeoutSec === 'number' ? b.timeoutSec : DEFAULT_TIMEOUT_S
@@ -188,14 +190,16 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
       if (pick.card.assignee.some(isHuman)) return no(`${pick.card.id} is assigned to you, it is waiting on you: assign it to the agent first`, 409)
     }
     cardBot = { dir: ref.dir, statuses: pick.board.statuses }
-    prompt = cardBrief(pick.card, extra)
+    // One that goes on has its card's words in its brief already, as the first job had them.
+    if (!pickUp) prompt = cardBrief(pick.card, extra)
   }
   // Signed in, a person typed only the extra words: a card's text can be an agent's.
-  if (answerHoldsSecret(!typed ? prompt : cardTask ? cardBrief(cardTask, '') : '')) return no(SECRET_NOT_SENT, 422)
+  if (!pickUp && answerHoldsSecret(!typed ? prompt : cardTask ? cardBrief(cardTask, '') : '')) return no(SECRET_NOT_SENT, 422)
+  // (For one that goes on, only the new message is anyone's to check, and it was: job-pick-up-start.ts.)
   // What to build: the card's `repo:`, `ref:` and `model:` labels, where the caller did not say.
   let labelRepo = false
   let labelModel = false
-  if (cardTask) {
+  if (cardTask && !pickUp) {
     const { ok, ...w } = cardBuild(cardTask, b)
     if ('error' in w) return no(w.error, 400)
     // Run now sends what its box said the card builds: a card edited since is not started on words the owner did not see.
@@ -216,19 +220,19 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
     b = { ...b, ...w }
   }
   // The owner never said a repo that only a label names: such a job is the agent's own work, whoever started it.
-  const outside = labelRepo ? label ?? OWNER_AGENT_OUTSIDE : outsideOf(ctx, !!grant, label)
+  const outside = pickUp?.first.outside ?? (labelRepo ? label ?? OWNER_AGENT_OUTSIDE : outsideOf(ctx, !!grant, label))
   // What it needs: a card that asks for nothing reads its `tier:<id>` label; a queued one with no label is a Workhorse job
   // (its runner label, the Agent SDK, is Claude Code only and keeps that).
   let cardTierOnly = false
-  if (cardTask && b.tier === undefined && b.model === undefined && b.harness === undefined) {
+  if (cardTask && !pickUp && b.tier === undefined && b.model === undefined && b.harness === undefined) {
     const t = cardTier(cardTask) ?? (grant && cardRunner(cardTask) === null ? 'workhorse' : null)
     if (t) { b = { ...b, tier: t }; cardTierOnly = true }
   }
   // Where: what was asked, else the card's own choice (a label `on:<computer>`), else this computer.
   let worker = typeof b.on === 'string' ? b.on.trim().toLowerCase() : ''
-  if (!worker && cardTask) worker = cardWorker(cardTask) ?? ''
+  if (!worker && cardTask && !pickUp) worker = cardWorker(cardTask) ?? ''
   // What the job rules out (`--not`). A reviewer's comes with `helperOf`, from the job it reviews, and is not checked again.
-  const ruled = await notOnOf(o, b.not)
+  const ruled = pickUp ? { ok: true as const, not: pickUp.first.notOn ?? [] } : await notOnOf(o, b.not)
   if (!ruled.ok) return no(ruled.error, 400)
   b = { ...b, not: ruled.not }
   if (worker && ruledOut(ruled.not, normalizeComputerName(worker) ?? worker)) return no(`the job says ${notWords(ruled.not)}, and ${typeof b.on === 'string' && b.on.trim() ? '--on' : 'the card\'s on: label'} names it: leave one of the two out`, 400)
@@ -297,6 +301,7 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
     if (localOk) start.localOk = localOk
     if (ruled.not.length) start.notOn = ruled.not
     if (helperOf) { const { parent, notOn, placed: why, ...helper } = helperOf; Object.assign(start, { parent, helper, placed: placedWords(why), localOk: 'trusted' as const, asked: start.asked?.filter(a => a !== 'host'), ...(notOn?.length ? { notOn } : {}) }) }
+    if (pickUp) { goesOn(start, pickUp.first, pickUp.start); if (pickUp.ownerDecides) start.ownerDecides = pickUp.ownerDecides }
     if (!auto) return finish(await o.jobs.create(start))
     if (start.buildPackage) {
       try { start.preparedPackage = await start.buildPackage(newJobId()) }
@@ -328,6 +333,22 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
     }
     placed = result.retry
   }
+}
+
+/** What a job that goes on from `first` has of it besides its body: who it belongs to, and no cap looser than it had. */
+function goesOn(start: JobStart, first: Job, from: GoesOnFrom | undefined): void {
+  const least = (a: number | undefined, b: number | undefined) => (a === undefined || b === undefined ? a ?? b : Math.min(a, b))
+  start.continues = first.id
+  if (from) start.start = from
+  for (const k of ['startedBy', 'startedByOwner', 'tier'] as const) delete start[k]
+  if (first.startedBy) start.startedBy = first.startedBy
+  if (first.startedByOwner) start.startedByOwner = true
+  if (first.tier) start.tier = first.tier
+  start.asked = first.asked ?? (namedComputer(first) ? ['host'] : [])
+  const usd = least(first.maxBudgetUsd, start.maxBudgetUsd)
+  const turns = least(first.maxTurns, start.maxTurns)
+  if (usd !== undefined) start.maxBudgetUsd = usd
+  if (turns !== undefined) start.maxTurns = turns
 }
 
 async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: {

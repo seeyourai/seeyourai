@@ -56,6 +56,8 @@ import { brainChangeRoutes } from '../brain-care/app.ts'
 import { isBrainChangePath } from '../brain-care/index.ts'
 import { homeOf, knownBots } from '../commands/route-kit.ts'
 import { JobRouteOpts, body, configOf, jobView, primaryName, requireOwnerTerminal, steerer, waitOf, withWorkerAway } from './job-route-kit.ts'
+import { pickable, pickUpCommand } from './job-lines.ts'
+import { pickUp } from './job-pick-up-start.ts'
 import { allowsApiKeyPlacement, createJob, jobAgentDecl, localJobsRefusedWords, memoryOf } from './job-start.ts'
 import { notOnOf, placeJob, placementCandidates, placementRequest } from './job-placement.ts'
 import { notWords, ruledOut } from './placement.ts'
@@ -652,7 +654,14 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
       // The job reads the message at its next turn, labelled with who sent it (a Claude Code job on a worker that reads its inbox, or a
       // copy of an agent). A question the job is waiting on is answered through the same plumbing as `job answer`.
       const open = (job.questions ?? []).some(q => q.answer === undefined)
-      if (isFinal(job.status) || job.cancelRequested) return no(`${job.id} has ended`, 409)
+      if (isFinal(job.status)) {
+        // It has ended: a new job goes on from it (job-pick-up-start.ts), but only for a caller that knows a message may do that (`pickUp`:
+        // the command). An open page or an older program meant a word to a running job.
+        if (b?.pickUp !== true) return no(`${job.id} has ended${pickable(job) ? `. To go on from it in a new job: ${pickUpCommand(job.id)}` : ''}`, 409)
+        const r = await pickUp(req, ctx, o, { id, text, again: b.again === true, may: j => { const w = steerer(ctx, j, b, true); return w.ok ? null : w.error } })
+        return r.ok ? Response.json({ job: r.job, continues: id, from: r.from }, { status: 201, ...nostore }) : no(r.error, r.status)
+      }
+      if (job.cancelRequested) return no(`${job.id} has ended`, 409)
       // Typed by a person at a signed-in Full or Owner session: their own choice. Anyone else (an agent, a program, the network) passes the secret check.
       const typed = isFullSession(ctx)
       const refused = !typed && answerHoldsSecret(text)

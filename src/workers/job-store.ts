@@ -186,6 +186,13 @@ export interface Job {
   parent?: string
   /** A HELPER (workers/job-helper.ts): the job `parent` started it to review these commits of its own, and is waiting for its words. `told`: that job has read its end. */
   helper?: HelperOf & { told?: true }
+  /** The finished job this one goes on from (workers/job-pick-up.ts), and the jobs that go on from this one. Each keeps its own end. */
+  continues?: string
+  continuedBy?: string[]
+  /** The commits it was started on, when it goes on from a job whose change was not merged. */
+  start?: GoesOnFrom
+  /** A reviewer of this job said OWNER DECIDES about the change it goes on with: it may not land it (job-landing.ts landRefusal). */
+  ownerDecides?: string
   /** The commits this job last sent up while it runs, for its helper (`<id>.pack.bundle`); `n`: how many times it has. Read from the bundle, not from what the job says. */
   pack?: { commit: string; base: string; /** `base` is a merge commit only the job has (`--with-main`): the commit it was made on, which the remote has. */ from?: string; commits: number; sha256: string; bytes: number; at: number; n: number }
   /** Its landing (workers/job-landing.ts): the last try, its `attempt` number, the hash of the landing file it ran, and how it ended (`unknown`: nobody saw the end, it may be merged). `commit`: what was reviewed. `tip`: the one commit made of it, which is what lands. `pid`: the program that runs it; `proc`: the landing file's own process, written down before it runs. Starts are in seconds since the epoch, null when they could not be read. */
@@ -378,6 +385,14 @@ export function queuedUntil(job: Job): number {
 /** The commits a helper looks at: `commit` on top of `base`, in the bundle with this hash. */
 export interface HelperOf { commit: string; base: string; commits: number; sha256: string }
 
+/** The commits a job goes on from: those of the kept bundle of job `parent`. It is counted from `base`, where that job's work began, so a review and a landing show all of it. */
+export interface GoesOnFrom extends HelperOf { parent: string; /** `base` is a merge commit only those jobs have (`--with-main`): the commit it was made on, which the remote has. */ from?: string }
+
+/** What the worker of this job is told to put in its checkout before it starts. */
+export const startOfJob = (job: Pick<Job, 'helper' | 'parent' | 'start'>): { start?: { parent: string; commit: string; base?: string; from?: string } } =>
+  job.helper && job.parent ? { start: { parent: job.parent, commit: job.helper.commit } }
+    : job.start ? { start: { parent: job.start.parent, commit: job.start.commit, base: job.start.base, ...(job.start.from ? { from: job.start.from } : {}) } } : {}
+
 /**
  * The clone part of a clone job (instances/instances.ts). The `i-` id stays the clone's name: its address
  * `<agent>+<id>`, its thread, its tmux session `<agent>--<id>` and its proposals' source `instance:<id>`.
@@ -449,6 +464,9 @@ export function newJob(
     startedByClone?: string
     parent?: string
     helper?: HelperOf
+    continues?: string
+    start?: GoesOnFrom
+    ownerDecides?: string
     timeoutSec?: number
     queueTimeoutSec?: number
     askedBy?: string
@@ -497,6 +515,9 @@ export function newJob(
     ...(o.startedByClone ? { startedByClone: o.startedByClone } : {}),
     ...(o.parent ? { parent: o.parent } : {}),
     ...(o.helper ? { helper: o.helper } : {}),
+    ...(o.continues ? { continues: o.continues } : {}),
+    ...(o.start ? { start: o.start } : {}),
+    ...(o.ownerDecides ? { ownerDecides: o.ownerDecides } : {}),
     ...(o.askedBy ? { askedBy: o.askedBy } : {}),
     ...(o.askedBy || o.card ? { agent: o.askedBy ?? o.card!.bot } : {}),
     ...(o.agentId ? { agentId: o.agentId } : {}),

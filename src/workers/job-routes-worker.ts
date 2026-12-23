@@ -6,7 +6,7 @@ import { assets } from '../lib/core/assets.ts'
 import { approvalFor, loadApprovals, otherAccountWords, requestApproval, type WorkerIdentity } from './worker-approvals.ts'
 import { jobTrustedComputer } from './trusted-computers.ts'
 import { setupGrantFor } from './setup-phase.ts'
-import { JOB_ID_RE, startsOver } from './job-store.ts'
+import { JOB_ID_RE, startOfJob, startsOver } from './job-store.ts'
 import { startsOverBrief } from './job-limit.ts'
 import { moveOnRepoRefusal, moveOnSetupRefusal } from './job-setup-move.ts'
 import { verifiedBodies } from './worker-auth.ts'
@@ -93,7 +93,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
   if (p === `${WORKER_API}next`) {
     if (req.method !== 'GET') return no('GET only', 405)
     const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())
-    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight'), late: said.includes('late-delivery'), start: said.includes('helper-start'), terminal: said.includes('terminal'), takeOver: said.includes('take-over'), withMain: said.includes('with-main'), secondStart: said.includes('second-start'), reviewerOnly: url.searchParams.get('only') === 'reviewer' }
+    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight'), late: said.includes('late-delivery'), start: said.includes('helper-start'), pickUp: said.includes('pick-up'), terminal: said.includes('terminal'), takeOver: said.includes('take-over'), withMain: said.includes('with-main'), secondStart: said.includes('second-start'), reviewerOnly: url.searchParams.get('only') === 'reviewer' }
     // The owner's job-slot setting for this worker: how many jobs it may have open at once (default: Auto, up to 10). It is also told to the worker.
     const capacity = workerCapacity((await loadWorkers(aDir)).workers.find(w => w.tokenHash === enrollment))
     const slots = capacity.cap
@@ -127,7 +127,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
         ...(got.job.package ? { package: { sha256: got.job.package.sha256, files: got.job.package.files, bytes: got.job.package.bytes } } : {}),
         ...(got.job.instance ? { instance: got.job.instance, lifetime: 'open' } : {}),
         ...(got.job.steerable ? { steerable: true } : {}),
-        ...(got.job.helper && got.job.parent ? { start: { parent: got.job.parent, commit: got.job.helper.commit } } : {}),
+        ...startOfJob(got.job),
         // Both sides deliver late: the worker keeps this job's end when it cannot send it, and sends it once it is back (an older worker ignores it).
         ...(got.job.lateOk ? { late: true } : {}),
         // This computer keeps what the job's terminal shows, and this worker sends it (workers/terminal-feed.ts).
@@ -220,7 +220,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
     return gz ? new Response(gz, { headers: { 'content-type': 'application/gzip', 'cache-control': 'no-store' } }) : no('no package for this job', 404)
   }
   if (m[2] === 'start') {
-    // The commits a helper is to review, for its own worker with its own key (workers/job-helper.ts).
+    // The commits a helper is to review, or a job goes on from, for its own worker with its own key (workers/job-helper.ts).
     if (req.method !== 'GET') return no('GET only', 405)
     const data = await o.jobs.getStart(m[1]!, worker, req.headers.get('x-job-key'))
     return data ? new Response(new Uint8Array(data), { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' } }) : no('no commits for this job', 404)

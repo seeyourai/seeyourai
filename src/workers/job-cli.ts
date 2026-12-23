@@ -4,6 +4,7 @@
 //
 //   run [--on <worker>] [--tier T] [--model M] [--harness H] [--bot <agent>]  (each optional and independent: what is left out, the router chooses)
 //   say <id> "<text>"        steer a running copy (or answer a question a job is waiting on); only the agent that started it, or the owner
+//   say <id> "<text>" [--again]   to a job that has ended: a new job goes on from it (workers/job-pick-up.ts); --again when it ended in the last minute
 //   run [--on <worker>] [--card <id>] [--kind K] [--memory a,b] [--state "5-15 lines"] [--bot <name>] [--outside] [--runner claude-code|agent-sdk] [--timeout 30m] [--detach] "<prompt>"
 //   run ... --repo <url> [--setup "CMD"]   (owner only) run CMD in the checkout before the agent, for a repo on the trusted list (docs/WORKERS.md)
 //   run ... [--queue-timeout 3h]   how long it may wait queued for a worker before it ends failed (default 3h, most 24h)
@@ -50,6 +51,7 @@ import { thisBot } from '../agents/index.ts'
 import { boardOf } from '../board/index.ts'
 import { normalizeKind, WORK_KINDS } from '../lib/bot/work-kind.ts'
 import { cardWorker } from './card-where.ts'
+import { pickable, pickUpCommand } from './job-lines.ts'
 import { aheadOf, awayWarning, blockedLines, copyJobFiles, detachedLine, eventLine, filesLines, frameEnd, frameStart, givenLines, offListText, questionLines, resultWithoutCommitsNote, squash, statusLine, withoutResultEcho } from './job-words.ts'
 import { Api, JobCliDeps, Stop, client, flags, parseTimeout, processInterrupt } from './job-client.ts'
 
@@ -249,6 +251,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       const ahead = job.status === 'queued' ? aheadOf(job, ((await api('GET', `/api/jobs?worker=${encodeURIComponent(job.worker)}`).catch(() => null))?.jobs as Job[] | undefined) ?? []) : undefined
       d.write(`${statusLine(job, { ...timeOpts(d), ...(lastError && 'text' in lastError ? { lastError: lastError.text } : {}), ...(ahead ? { ahead } : {}) })}\n`)
       if (job.mainNote) d.write(`  ${job.mainNote}\n`)
+      if (isFinal(job.status) && pickable(job)) d.write(`  go on from it in a new job: ${pickUpCommand(job.id)}\n`)
       for (const l of givenLines(job)) d.write(`  ${l}\n`)
       for (const l of manifestLines(job.package)) d.write(`  ${l}\n`)
       if (sf.b.has('json') && job.package?.manifest) d.write(`${JSON.stringify(job.package.manifest, null, 2)}\n`)
@@ -309,13 +312,18 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       return 0
     }
     case 'say': {
-      const f = flags(rest, ['bot'], [])
+      const f = flags(rest, ['bot'], ['again'])
       const id = f.pos[0] ?? (() => { throw new Stop('which job or instance? seeyourai job say <id> "<text>"') })()
       const text = f.pos.slice(1).join(' ')
       if (!text.trim()) throw new Stop('what should it be told? seeyourai job say <id> "<text>"')
       const bot = f.v.bot ?? d.env.BOT_NAME
       const path = INSTANCE_ID_RE.test(id) ? `/api/instances/${encodeURIComponent(id)}/say` : `/api/jobs/${encodeURIComponent(id)}/say`
-      const sent = await steerApi('tell a job', 'POST', path, { text, ...(bot ? { bot } : {}) })
+      const sent = await steerApi('tell a job', 'POST', path, { text, ...(bot ? { bot } : {}), ...(INSTANCE_ID_RE.test(id) ? {} : { pickUp: true, ...(f.b.has('again') ? { again: true } : {}) }) })
+      if (sent.continues !== undefined) {
+        const made = sent.job as Job
+        d.write(`${made.id}  a new job on ${computerLabel(made.worker)} that goes on from ${id}, which has ended: ${String(sent.from)}\n`)
+        return 0
+      }
       d.write(sent.queued === true ? `${id} has not started: it will read this when it does, if its worker can read messages\n` : `told ${id}; it reads it at its next turn, so a single long command finishes first\n`)
       return 0
     }

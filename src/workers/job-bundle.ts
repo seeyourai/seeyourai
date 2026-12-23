@@ -436,6 +436,32 @@ export async function applyStart(o: { jobDir: string; parent: string; commit: st
   return at.stdout.trim() === o.commit ? null : 'the checkout is not at the commit to review'
 }
 
+/**
+ * After applyStart, for a job that goes on from another's commits: is `base`, the commit it is counted from, under `commit`? With
+ * `from` it is a merge commit that only came in the bundle, and `upstream` is what it was made of.
+ */
+export async function startedAt(o: { jobDir: string; base: string; commit: string; from?: string; file: string; readDeny: string[]; git?: BundleGit }): Promise<{ ok: true; upstream?: { from: string; main: string } } | { ok: false; why: string }> {
+  const git = o.git ?? sandboxedGit({ jobDir: o.jobDir, outDir: dirname(o.file), readDeny: o.readDeny })
+  if ((await git(['merge-base', '--is-ancestor', o.base, o.commit], { cwd: o.jobDir })).code !== 0) return { ok: false, why: 'they are not on top of the commit they are counted from' }
+  if (!o.from) return { ok: true }
+  const p = (await git(['rev-list', '--parents', '-n', '1', o.base], { cwd: o.jobDir })).stdout.trim().split(' ')
+  return p.length === 3 && p[1] === o.from ? { ok: true, upstream: { from: o.from, main: p[2]! } } : { ok: false, why: 'the merge they are counted from is not the one the first job started on' }
+}
+
+/** The commits a bundle builds on and does not hold, from its header. Null when it is no bundle. */
+export async function bundleNeeds(file: string): Promise<string[] | null> {
+  const fh = await open(file, 'r').catch(() => null)
+  if (!fh) return null
+  try {
+    const buf = Buffer.alloc(64 * 1024)
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0)
+    const text = buf.toString('latin1', 0, bytesRead)
+    const end = text.indexOf('\n\n')
+    if (end < 0 || !/^# v[23] git bundle\n/.test(text)) return null
+    return text.slice(0, end).split('\n').flatMap(l => /^-([0-9a-f]{40}(?:[0-9a-f]{24})?)(?: |$)/.exec(l)?.[1] ?? [])
+  } finally { await fh.close().catch(() => {}) }
+}
+
 /** Why a repo job's commits did not come back, in one plain sentence, or null when nothing was lost. */
 export function bundleLostWhy(made: MadeBundle, sent: { ok: true } | { ok: false; error: string } | null, secrets: string[] = [], kept?: KeptCheckout | null): string | null {
   const w = bundleLostRaw(made, sent)
