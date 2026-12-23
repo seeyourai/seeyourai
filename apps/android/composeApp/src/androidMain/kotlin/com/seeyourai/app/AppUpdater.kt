@@ -45,6 +45,16 @@ class AppUpdater(context: Context, private val server: String) : AppUpdates {
 
     @Volatile private var busy = false
 
+    /** Whether the prompt may open by itself; Later is kept in the app's preferences. */
+    val question = UpdateQuestion(
+        server,
+        object : LaterStore {
+            private val prefs = app.getSharedPreferences("seeyourai", Context.MODE_PRIVATE)
+            override fun load(dashboard: String) = prefs.getLong("update_later:$dashboard", 0L).takeIf { it > 0 }
+            override fun save(dashboard: String, at: Long) = prefs.edit().putLong("update_later:$dashboard", at).apply()
+        },
+    ) { System.currentTimeMillis() }
+
     /** The newer build the last answered check found (null: none). Main thread. */
     private var offered: LatestBuild? = null
 

@@ -206,3 +206,69 @@ class UpdateScheduleTest {
         assertTrue(s.onForeground())
     }
 }
+
+class UpdateQuestionTest {
+    private class Laters : LaterStore {
+        val at = mutableMapOf<String, Long>()
+        override fun load(dashboard: String) = at[dashboard]
+        override fun save(dashboard: String, at: Long) { this.at[dashboard] = at }
+    }
+
+    private val dashboard = "https://demo-host.example.com:4301"
+    private val sha = "0123456789abcdef".repeat(4)
+    private val offered = LatestBuild(7, "0.4.0", sha, 4096)
+    private val newer = LatestBuild(8, "0.5.0", sha, 4096)
+
+    @Test fun asksWhenLaterWasNeverSaid() {
+        val q = UpdateQuestion(dashboard, Laters()) { 1_000 }
+        assertTrue(q.mayOpen())
+        assertEquals(offered, q.afterCheck(null, offered))
+        assertNull(q.afterCheck(null, null))
+    }
+
+    @Test fun laterLastsADayAndSurvivesARestart() {
+        val store = Laters()
+        var now = 1_000_000L
+        UpdateQuestion(dashboard, store) { now }.later()
+        val q = UpdateQuestion("$dashboard/talk", store) { now } // a new one, as after a restart
+        assertNull(q.afterCheck(null, offered))
+        now += UPDATE_LATER_MS - 1
+        assertNull(q.afterCheck(null, offered))
+        now += 1
+        assertEquals(offered, q.afterCheck(null, offered))
+    }
+
+    @Test fun aNewerBuildWaitsForTheDayToo() {
+        var now = 1_000_000L
+        val q = UpdateQuestion(dashboard, Laters()) { now }
+        q.later()
+        now += UPDATE_LATER_MS / 2
+        assertNull(q.afterCheck(null, newer))
+        now += UPDATE_LATER_MS / 2
+        assertEquals(newer, q.afterCheck(null, newer))
+    }
+
+    @Test fun anOpenQuestionFollowsTheCheck() {
+        val q = UpdateQuestion(dashboard, Laters()) { 1_000_000 }
+        q.later()
+        assertEquals(offered, q.afterCheck(offered, offered)) // asked for again with the page's Update
+        assertEquals(newer, q.afterCheck(offered, newer))
+        assertNull(q.afterCheck(offered, null))
+    }
+
+    @Test fun laterIsPerDashboard() {
+        val store = Laters()
+        UpdateQuestion(dashboard, store) { 1_000_000 }.later()
+        assertTrue(UpdateQuestion("https://demo-mac.example.com:4301", store) { 1_000_000 }.mayOpen())
+    }
+
+    @Test fun aClockSetBackDoesNotKeepItQuiet() {
+        var now = 10 * UPDATE_LATER_MS
+        val q = UpdateQuestion(dashboard, Laters()) { now }
+        q.later()
+        now -= 3 * UPDATE_LATER_MS
+        assertTrue(q.mayOpen())
+        q.later()
+        assertFalse(q.mayOpen())
+    }
+}
