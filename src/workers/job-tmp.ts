@@ -67,13 +67,25 @@ export async function closedCommandTmp(jobsRoot: string, base?: string): Promise
   return s && (s.isSymbolicLink() || s.uid !== (process.getuid?.() ?? s.uid)) ? [] : [parent]
 }
 
+// Making a job's folder in the shared one, and removing the shared one when it is empty, take turns: a job that ends could else take it
+// away between the two steps of one that starts. One jobs root belongs to one process, so a turn in this process is enough.
+const turns = new Map<string, Promise<unknown>>()
+function inTurn<T>(root: string, step: () => Promise<T>): Promise<T> {
+  const mine = (turns.get(root) ?? Promise.resolve()).then(step, step)
+  const done = mine.catch(() => {}).then(() => { if (turns.get(root) === done) turns.delete(root) })
+  turns.set(root, done)
+  return mine
+}
+
 /** Make the job's temp folder, new, and return its real path. */
 export async function makeCommandTmp(o: { home: string; id: string; jobsRoot: string; base?: string; log: (l: string) => void }): Promise<string> {
   const root = commandTmpRoot(o.jobsRoot, o.base)
-  const why = await prepare(root)
-  if (!why) return makeJobDir(o.home, o.id, root)
-  o.log(`job ${o.id}: its temp folder is in the jobs folder, as ${why}`)
-  return makeJobDir(o.home, o.id, fallbackTmpRoot(o.jobsRoot))
+  return inTurn(root, async () => {
+    const why = await prepare(root)
+    if (!why) return makeJobDir(o.home, o.id, root)
+    o.log(`job ${o.id}: its temp folder is in the jobs folder, as ${why}`)
+    return makeJobDir(o.home, o.id, fallbackTmpRoot(o.jobsRoot))
+  })
 }
 
 /** While the job runs: give its folder new times, and make it again if it is gone. Returns how to stop. */
@@ -111,6 +123,6 @@ export async function removeCommandTmp(o: { home: string; id: string; botDirs: r
   for (const root of await roots(o.jobsRoot, o.base)) {
     const r = await removeJobDir(o.home, o.id, o.botDirs, root).catch(e => ({ removed: false, why: e instanceof Error ? e.message : String(e) }))
     if (!r.removed && r.why !== 'not there') o.log(`job ${o.id}: left its temp folder in place: ${r.why}`)
-    await rmdir(root).catch(() => {}) // only when empty
+    await inTurn(commandTmpRoot(o.jobsRoot, o.base), () => rmdir(root).catch(() => {})) // only when empty
   }
 }
