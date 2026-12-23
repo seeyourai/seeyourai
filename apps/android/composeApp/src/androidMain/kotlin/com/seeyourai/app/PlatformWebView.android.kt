@@ -406,10 +406,11 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
         // A seeyourai://open link while the app is open: that page, likewise not in the middle of a call.
         OpenLinkHub.openInView = { page -> if (call.state == CallState.Idle) webView.loadUrl(page) }
         NotifyHub.onChange = { toPage("notify.status", NotifyHub.status(context.applicationContext)) }
-        // A newer build: the app's own prompt, and the page hears it too (app.update).
+        // A newer build: the app's own prompt (unless Later was said within a day), and the page
+        // hears it either way (app.update).
         updater.onOffer = { build ->
             if (build != null && build != offer) updateStep = null
-            offer = build
+            offer = updater.question.afterCheck(offer, build)
             toPage("app.update", updateToPage(build, updater.installedVersion()))
         }
         AppUpdater.onFailure = { why -> handleUpdateStep(AppUpdater.Step.Failed(why)) }
@@ -475,6 +476,8 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
             updateStep,
             onUpdate = { updater.install(build, ::handleUpdateStep) },
             onLater = {
+                // Close on "Installing…" is not a Later: that install may still be half done.
+                if (updateStep != AppUpdater.Step.Installing) updater.question.later()
                 updater.cancelPendingPermission()
                 offer = null
                 updateStep = null

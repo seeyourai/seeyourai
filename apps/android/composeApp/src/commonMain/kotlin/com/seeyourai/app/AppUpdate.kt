@@ -145,6 +145,41 @@ fun resumeAfterPermission(
     else -> PermissionResume.Denied
 }
 
+/** After Later, the app does not ask about an update by itself for this long. */
+const val UPDATE_LATER_MS: Long = 24L * 60 * 60 * 1000
+
+/** Where the time of the last Later is kept, one per dashboard (Android: SharedPreferences). */
+interface LaterStore {
+    fun load(dashboard: String): Long?
+    fun save(dashboard: String, at: Long)
+}
+
+/**
+ * May the question "Update available" open by itself on [server]'s dashboard? Not within
+ * [UPDATE_LATER_MS] of a Later there, whichever build is on offer by then: at most one unasked
+ * question a day. A Later dated after [now] (the clock was set back) does not count, so it cannot
+ * silence the question for longer than that. The person asking for the update never comes here.
+ */
+class UpdateQuestion(server: String, private val store: LaterStore, private val now: () -> Long) {
+    private val dashboard = originOf(server) ?: server
+
+    /** The person pressed Later, or closed the question. */
+    fun later() = store.save(dashboard, now())
+
+    fun mayOpen(): Boolean {
+        val at = store.load(dashboard) ?: return true
+        return now() - at !in 0 until UPDATE_LATER_MS
+    }
+
+    /**
+     * The build the question shows after a check that [found] one (null: none), when it showed
+     * [open] before (null: it was closed). An open question follows the check; a closed one opens
+     * only if it [mayOpen].
+     */
+    fun afterCheck(open: LatestBuild?, found: LatestBuild?): LatestBuild? =
+        if (open != null || mayOpen()) found else null
+}
+
 /** The platform's updater, as the bridge sees it. */
 interface AppUpdates {
     /** Ask the dashboard; [done] gets the `app.update` map (also when the check failed: available false). */

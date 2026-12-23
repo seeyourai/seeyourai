@@ -119,7 +119,11 @@ as an update.
 - **Updates itself from your dashboard.** When the dashboard has loaded (and when the page
   asks, `app.checkUpdate`), the app asks it for `/api/android/latest`. If that build's
   `versionCode` is higher than the installed one, it shows "Update available: <version>" with
-  **Update** and **Later**. Update downloads `/api/android/apk` into the app's private storage,
+  **Update** and **Later**. After **Later** (or closing the question) it does not ask by itself for
+  24 hours on that dashboard, not even for a newer build, also after a reload or a restart. The
+  page still hears the update is on offer, and its **Update** works at once. A failed or half-done
+  install is not a Later by itself (nor is **Close** on "Installing…"). Update downloads
+  `/api/android/apk` into the app's private storage,
   checks its size and SHA-256 against `latest.json`, checks that it is this app at that version,
   and hands it to Android's installer. It asks only the address you connected to, never another, with
   your sign-in, follows no redirect, and refuses anything over 200 MB.
