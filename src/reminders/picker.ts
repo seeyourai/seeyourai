@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, lstatSync, mkdirSync, openSync, readSync, closeSync, readFileSync, readdirSync, renameSync, writeFileSync, appendFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { aboutOf } from '../harness/which.ts'
+import { ownerWord } from '../access/view.ts'
 import { frontmatter } from '../lib/core/frontmatter.ts'
 import { decide, systemOf, type DecideWay, type Via } from './decide/decide.ts'
 import { apiWay, PRICES, type Fetch } from './decide/api.ts'
@@ -209,19 +210,14 @@ export function userText(before: ChatLine[], message: string): string {
 
 /**
  * Only the owner's own typed chat message: `meta` is the envelope the web channel builds, whose `role` and `auth` the
- * dashboard's server works out. The owner's person, or, with no person on the message, a session signed in with one of
- * the owner's own ways in (an approved device, the network or another computer says nothing about who it was). Not a
- * reaction, edit or delete, not a member, not an outside app's message, nothing under 3 words.
+ * dashboard's server works out (access/sender.ts, ownerWord: whose word it is). Not a reaction, edit or delete, not a member, not an outside app's message, nothing under 3 words.
  * The same check for `show`: what is shown is the agent's own note names and descriptions, to the agent, after a
  * message from the owner; a message from anyone else never gets them.
  */
-const OWNER_SIGN_INS = ['passkey', 'password', 'pin', 'recovery code']
 export function eligible(meta: Record<string, string | undefined>, text: string): boolean {
   if (meta.kind) return false
-  const noPerson = !meta.role && !meta.person_id && !meta.person
-  if (meta.role !== 'owner' && !(noPerson && meta.via === 'this computer' && OWNER_SIGN_INS.includes((meta.auth ?? '').toLowerCase()))) return false
+  if (!ownerWord(meta, Object.keys(meta).some(k => k.startsWith('source_'))).owner) return false
   if (!meta.id || !meta.thread) return false
-  if (Object.keys(meta).some(k => k.startsWith('source_'))) return false
   return text.trim().split(/\s+/).filter(Boolean).length >= MIN_WORDS
 }
 

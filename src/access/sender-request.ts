@@ -68,7 +68,11 @@ export async function senderOf(req: Request, ctx: SenderCtx, state: AuthState, d
     if (rec && key) {
       const { name, auth } = fromSession(rec, state)
       if (name) out.device = `${name} · ${ua}`
-      if (auth) out.auth = auth
+      // One of the owner's own ways in is said only while the gate holds the session at Owner. A sign-in at the computer itself is
+      // lowered minutes after its proof unless the page's window key comes with it (access/gate): its cookie goes to every
+      // localhost port, so a program there can send it on, and such a message must not read as the owner's.
+      const level = ctx.scope ?? sessionScope(rec)
+      if (auth && (rec.kind === 'device' || level === 'owner')) out.auth = auth
       // A person's device: who the person is, from the sign-in file's person record (and the gate's), never from the request.
       if (rec.person && rec.personId) {
         const p = Object.hasOwn(state.people ?? {}, rec.personId) ? state.people![rec.personId] : undefined
@@ -91,8 +95,7 @@ export async function senderOf(req: Request, ctx: SenderCtx, state: AuthState, d
       // alone, stays unnamed: no person is guessed.
       else if (!rec.person) {
         const owner = ownerPerson(state)
-        const isOwner = ctx.scope !== undefined ? ctx.scope === 'owner' : sessionScope(rec) === 'owner'
-        if (owner && isOwner) {
+        if (owner && level === 'owner') {
           out.person_id = owner.id
           const name = plain(owner.name, PERSON_NAME_MAX)
           if (name) out.person = name

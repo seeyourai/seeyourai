@@ -11,6 +11,7 @@
  * the transcript. There is no tool to send. The only tool records "done".
  */
 import { StdioMcpServer } from '../stdio-mcp.ts'
+import { plainTags } from '../agent-inbox.ts'
 import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
@@ -112,7 +113,7 @@ function drain(): void {
       void mcp.notification({
         method: 'notifications/claude/channel',
         params: {
-          content: r.content,
+          content: plainTags(r.content), // a schedule's text can hold what its check read from outside
           meta: { schedule: String(r.schedule ?? ''), id: r.id, attempt: String(r.attempt ?? 1), ts: String(r.ts ?? '') },
         },
       })
