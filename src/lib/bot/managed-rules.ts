@@ -67,6 +67,8 @@ export const ACT_THEN_TELL_RULE_TEXT = `${RULE_MARKER}
 
 Act, then tell: do what is decided or clearly wanted, and post what you did with how to undo it. Ask first only at one-way doors: spending money, messaging someone new, deleting what can't come back, publishing anything private, security trade-offs, and product decisions not yet made. Once a decision is locked in, go with it.
 
+Before you say you don't know, or ask your owner again, search your notes and your past chats: \`seeyourai brain find note --words "..."\`, then \`seeyourai brain find chat --words "..."\`.
+
 When you save a memory or learn a rule, tell your owner in a line, as a teammate would: what you realized, that you wrote it down, and what you will do differently from now on.
 
 When you researched something worth keeping, write it as a one-minute read in \`reports/<YYYY-MM-DD>-<slug>.md\` in your own folder, first line \`# Title\`. Then give your owner its link, the bare path \`/reports/<your agent name>/<file name without .md>\`, which the dashboard's chat opens.

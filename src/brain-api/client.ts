@@ -2,6 +2,7 @@
 // the work itself: if the daemon cannot be reached or started, the answer is an error that says why.
 
 import { BRAIN_MCP_NAME } from '../lib/core/brain-mcp.ts'
+import { chatsNotHere } from './chats.ts'
 import { BRAIN_WIRE_VERSION, NARROWING_CLAIMS, brainSocketPath, wireMajor, type Envelope } from './socket.ts'
 import type { ApiError, Outcome } from './types.ts'
 
@@ -63,6 +64,8 @@ const parse = (status: number, text: string): Outcome => {
 
 /** One brain function by name, through the daemon: started if it is down, an error value (with the reason) if that fails. */
 export async function callBrain(name: string, args: Record<string, unknown>, o: BrainClientOpts): Promise<Outcome> {
+  const no = args.kind === 'chat' ? chatsNotHere(o.env) : null
+  if (no) return { ok: false, error: no }
   const path = brainSocketPath(o.home)
   const post = o.post ?? defaultPost
   const sleep = o.sleep ?? (ms => new Promise<void>(r => setTimeout(r, ms)))

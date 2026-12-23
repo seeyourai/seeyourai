@@ -24,6 +24,8 @@ export interface SearchHit {
   /** Only in a search across threads: the thread the message is in and its title. */
   thread?: string
   title?: string
+  /** Who said it, when a search with its own rule (SearchLook) says so. */
+  who?: string
 }
 export interface SearchResult {
   hits: SearchHit[]

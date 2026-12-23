@@ -15,7 +15,7 @@ const flagOf = (p: Param): string => p.name.replaceAll('_', '-')
 export const BRAIN_API_VERBS: readonly string[] = FUNCTIONS.map(verbOf)
 
 /** The kinds the functions take, to tell `brain read note <id>` from the older `brain read <agent> <note>`. */
-const KINDS = ['note', 'rule']
+const KINDS = ['note', 'rule', 'chat']
 
 /** Whether these arguments are for a function here (and not the older link verbs of the same name). */
 export function isApiCall(args: readonly string[]): boolean {
