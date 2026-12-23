@@ -167,6 +167,20 @@ describe("the folders above a job's temp folder", () => {
     expect(t.log).toEqual([])
   })
 
+  test('a job may start in the moment another one ends and takes the empty folder above them away', async () => {
+    const t = scene()
+    const failed: string[] = []
+    // Each of these comes and goes by itself; in between the folder above them is empty again and again.
+    await Promise.all(['j-aaaaaaaaaa', 'j-bbbbbbbbbb', 'j-cccccccccc'].map(async id => {
+      for (let i = 0; i < 150; i++) {
+        const dir = await makeCommandTmp({ ...t.o, id }).catch((e: Error) => { failed.push(e.message); return null })
+        if (dir && dirname(dir) !== commandTmpRoot(t.jobsRoot, t.base)) failed.push(`not there: ${dir}`)
+        await removeCommandTmp({ ...t.o, id, botDirs: [] })
+      }
+    }))
+    expect(failed).toEqual([])
+  }, 30_000)
+
   for (const level of ['parent', 'root'] as const) for (const bad of ['link', 'wrong mode', 'file'] as const) test(`${level} is a ${bad}: the old place, one line, and nothing of it changed`, async () => {
     const t = scene()
     const at = level === 'parent' ? commandTmpParent(t.base) : commandTmpRoot(t.jobsRoot, t.base)
