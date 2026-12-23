@@ -123,7 +123,7 @@ const job: Command = {
     '     branch job/ID in your own checkout (hooks off; main and your current',
     '     branch untouched); review and push with your own login',
     '  seeyourai job fetch ID --run N   the commits of an earlier run, which ended',
-    '     because its AI plan hit its limit',
+    '     because its AI plan hit its limit or its sign-in had expired',
     '  seeyourai job fetch ID --files DIR   copy the files a job brought back',
     '     (a video, screenshots, a zip) into DIR; nothing there is overwritten',
   ],

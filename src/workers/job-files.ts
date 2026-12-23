@@ -24,6 +24,7 @@ import { notTakenWords, waitingWords, type WaitState } from './job-wait-words.ts
 import { ANOTHER_AGENT, copyRefusal, HELPER_LIMITS, helperRefusal, helperResultText, helpersOf, helperTime, helperVerdict, jobEnding, ofThisRun, parentLeft, reviewsOf, VERDICT_WORDS, type CopyHooks } from './job-helper.ts'
 import { jobOutputPath, jobOutputsDir, OUTPUT_LIMITS, outputType, sameName, sizeWords } from './job-outputs.ts'
 import { loadWorkers } from './worker-tokens.ts'
+import { computerLabel } from '../lib/core/local-worker.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
 import { KEEP_MS } from './workspace.ts'
 import { createTerminalStore, terminalFile, type TerminalRead } from './terminal-store.ts'
@@ -213,7 +214,7 @@ export interface JobService {
    * The worker's end. A job ended only by a lost connection (`job.lost`) takes it once more, late, from the same enrollment with the
    * same key within LATE_DELIVERY_MS (`enrollment`: the caller's token hash; without it nothing late is taken). So do putBundle and putFile.
    */
-  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; resultCut?: unknown; rawVerdict?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; claudeAccount?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; planLimit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown; mainNote?: unknown }, enrollment?: string): Promise<Step>
+  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; resultCut?: unknown; rawVerdict?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; claudeAccount?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; planLimit?: unknown; signInRefused?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown; mainNote?: unknown }, enrollment?: string): Promise<Step>
   /**
    * The worker refused the job's setup step and the router found it another computer: the job is queued there, once (job-store.ts movable).
    * Only with the job's own key. Returns the moved job, or the reason it was not moved (the caller then ends it as the worker said).
@@ -242,7 +243,7 @@ export interface JobService {
   hostUnreachable(id: string, worker: string, jobKey: string | null): Promise<boolean>
   /** A job's tool call (workers/job-tools.ts): only with the job's own key, only about that job. */
   tool(id: string, worker: string, jobKey: string | null, call: unknown): Promise<ToolResult>
-  /** The AI plan of `worker` has room again, for a job queued again for its limit (job-limit.ts): it may start there. `why`: a line for its log. */
+  /** The AI plan of `worker` has room again, or it is signed in again, for a job queued again for that (job-limit.ts): it may start there. `why`: a line for its log. */
   roomAgain(id: string, worker: string, why: string): Promise<void>
   /** The agent or owner answers a question (the oldest open one when none is named). */
   answer(id: string, o: { question?: string; text: string; by: string; force?: boolean }): Promise<{ ok: true; job: Job; question: string } | { ok: false; error: string; status: number }>
@@ -623,7 +624,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     log(`job ${job.id}: ${job.worker} ${stopped ? 'stopped while it ran' : 'did not come back'}; queued again`)
     return startsAgain(again, `Lost its worker ${job.worker} (${stopped ? 'it was stopped' : 'last heard from'} at ${localTime(at)}). It is queued again, once, and starts from the beginning.`, 'lost its worker and starts again', againMail)
   }
-  /** Its AI plan hit its limit (job-limit.ts): queued again under the rule of the caller, its commits set aside first. Null: that could not be written, and nothing changed. Inside serial. */
+  /** Its AI plan hit its limit, or its sign-in was refused (job-limit.ts): queued again under the rule of the caller, its commits set aside first. Null: that could not be written, and nothing changed. Inside serial. */
   const queueLimitedJob = async (job: Job, limit: PlanLimit, body: { claudeAccount?: unknown; commitsLost?: unknown }): Promise<Job | null> => {
     const by = job.claimedBy
     const trusted = by?.trusted && await computerTrustedFor(o.home, job.worker, by.enrollment).catch(() => false) ? by.enrollment : undefined
@@ -631,7 +632,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     const account = typeof body.claudeAccount === 'string' && /^[A-Za-z0-9][A-Za-z0-9 _-]{0,23}$/.test(body.claudeAccount) ? body.claudeAccount : undefined
     const again = queueLimited(job, now(), limit, { unread: (await readInbox(job.id)).length, ...(account ? { account } : {}), ...(commitsLost ? { commitsLost: true } : {}), ...(trusted ? { trusted } : {}) })
     // The copy, then the record that names it, then the first file goes: a stop in between loses no commit.
-    const aside = setAside(job)
+    const aside = setAside(job, limit)
     try {
       if (aside) await copyFile(jobBundlePath(o.home, job.id), earlierBundlePath(o.home, job.id, aside.run))
       await save(again)
@@ -640,8 +641,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       return null
     }
     if (aside) await rm(jobBundlePath(o.home, job.id), { force: true }).catch(() => {})
-    log(`job ${job.id}: the AI plan of ${job.worker} hit its limit; queued again`)
-    return startsAgain(again, limitNote(again), 'waits: its AI plan hit its limit', j => limitMail(j, commitsLost))
+    log(`job ${job.id}: ${limit.signIn ? `the sign-in on ${job.worker} had expired` : `the AI plan of ${job.worker} hit its limit`}; queued again`)
+    return startsAgain(again, limitNote(again), limit.signIn ? `waits: the sign-in on ${computerLabel(job.worker)} had expired` : 'waits: its AI plan hit its limit', j => limitMail(j, commitsLost))
   }
   /** What follows once the record of a job that starts from the beginning again is saved: what is left of its run goes, and its card and its agent are told. Inside serial. */
   const startsAgain = async (job: Job, note: string, subject: string, mail: (j: Job) => string[]): Promise<Job> => {
@@ -1823,7 +1824,7 @@ export function createJobService(o: JobServiceOpts): JobService {
         // Its worker was stopped, nobody ended the job: it starts again by the same rule as after a lost connection, but at once.
         const stays = stoppedWithWorker(job, body) ? lostRefusal(job, now()) : undefined
         if (stays === null) return { ok: true, job: await queueLostJob(job, true) }
-        // Its AI plan hit a limit: it waits for room and starts again, by the same rule, at most twice (job-limit.ts).
+        // Its AI plan hit a limit, or its sign-in was refused: it waits for room and starts again, by the same rule, at most twice (job-limit.ts).
         const limit = stays === undefined ? limitReport(job, body, now()) : null
         let noMore = limit ? limitRefusal(job, now()) : null
         if (limit && !noMore) {
@@ -1926,7 +1927,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (ruledOut(job.notOn, to.computer)) return no(`the job says ${notWords(job.notOn!)}`)
       if (job.unreached?.worker === to.computer) return no(unreachedThere(job))
       if (!(await enrolledNow()).has(to.computer)) return no(`${to.computer} takes no jobs now`)
-      if (planHolds(job, to.computer, now())) return no(`the AI plan of ${to.computer} refused it, and is not back`)
+      if (planHolds(job, to.computer, now())) return no(`the AI plan or the sign-in of ${to.computer} refused it, and is not back`)
       const there = (await all()).filter(j => j.worker === to.computer && !isFinal(j.status) && !j.clone && !j.instance && !j.away && !(j.status === 'queued' && planHolds(j, j.worker, now())))
       if (there.some(j => j.status === 'queued') || (to.cap !== undefined && there.length >= to.cap)) return no(`${to.computer} has no free slot any more`)
       // This computer's own jobs read no inbox: a message kept for its start would be lost.

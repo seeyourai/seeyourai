@@ -7,7 +7,8 @@
 //
 // The new computer is chosen as at the start: the same placement with the job's own tier or model, tool, needs, repo and setup,
 // asked afresh. One whose AI plan hit its limit (job-limit.ts) does not go to a computer on that same plan, and is let go here once
-// its own computer's plan has room again. What the start checked per computer is asked again too (allowedOn), before the choice and in the locked step.
+// its own computer's plan has room again. One whose sign-in was refused goes only to a computer that says it is signed in, and is let
+// go once its own says so. What the start checked per computer is asked again too (allowedOn), before the choice and in the locked step.
 //
 // A REVIEWER (job-helper.ts) goes first, because the job it is for holds a place until it answers, and only to a computer the owner
 // trusts at that moment: it carries that job's commits. When no computer has room it goes to the one its job waits on, where it may
@@ -20,7 +21,7 @@ import { homeOf } from '../commands/route-kit.ts'
 import { jobNameOf } from '../harness/which.ts'
 import { computerLabel, LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { reviewsThere } from './job-helper.ts'
-import { roomSeen } from './job-limit.ts'
+import { lastStart, roomSeen, signInSeen } from './job-limit.ts'
 import { placementLook } from './job-placement.ts'
 import { configOf, type JobRouteOpts } from './job-route-kit.ts'
 import { asBefore, setupGoesToo } from './job-setup-move.ts'
@@ -74,7 +75,7 @@ export async function hasRoomNow(o: JobRouteOpts, c: PlacementCandidate, beside 
   return workerHasRoom({ busy: c.busy, capacity: workerCapacity(w), info, ...(beside ? { beside: true } : {}) }) ? { cap: workerSlots(w) } : null
 }
 
-/** Each computer with room for one more job now. One job at a time each: a computer with a job already waiting gets no other, unless that one waits for its plan. */
+/** Each computer with room for one more job now. One job at a time each: a computer with a job already waiting gets no other, unless that one waits for its plan or a sign-in. */
 async function computersWithRoom(o: JobRouteOpts, all: readonly PlacementCandidate[], open: readonly Job[], now: number): Promise<Map<string, { cap?: number }>> {
   const out = new Map<string, { cap?: number }>()
   for (const c of all) {
@@ -86,7 +87,7 @@ async function computersWithRoom(o: JobRouteOpts, all: readonly PlacementCandida
 }
 
 /** The Claude sign-in of a computer, as far as it says: the account (masked, never stored), its meter, and which of its accounts new jobs use. */
-interface ClaudeThere { account?: string; setup: AiSetup | null; primary?: Pick<ClaudeAccountView, 'name' | 'first' | 'usage'> }
+interface ClaudeThere { account?: string; setup: AiSetup | null; primary?: Pick<ClaudeAccountView, 'name' | 'first' | 'signedIn' | 'usage'> }
 
 async function claudeOf(o: JobRouteOpts, computer: string): Promise<ClaudeThere> {
   let setup: AiSetup | null = null
@@ -95,7 +96,8 @@ async function claudeOf(o: JobRouteOpts, computer: string): Promise<ClaudeThere>
     const read = await o.readAiSetup?.().catch(() => null)
     setup = read ? withoutAccounts(read) : null
     // Its meter is the primary's: that is the one read here.
-    try { primary = claudeAccounts(homeOf(o)).filter(a => a.primary).map(a => ({ name: a.name, first: a.id === 'first', usage: setup?.tools.find(t => jobNameOf(t.id) === 'claude')?.usage ?? null }))[0] } catch { /* its list cannot be read: nothing is known */ }
+    const tool = setup?.tools.find(t => jobNameOf(t.id) === 'claude')
+    try { primary = claudeAccounts(homeOf(o)).filter(a => a.primary).map(a => ({ name: a.name, first: a.id === 'first', signedIn: !tool || tool.signedIn === 'unknown' ? null : tool.signedIn !== null, usage: tool?.usage ?? null }))[0] } catch { /* its list cannot be read: nothing is known */ }
   } else {
     const w = (await loadWorkers(authDir(homeOf(o)))).workers.find(x => x.name === computer)
     const info = w ? (await o.workerCommands?.cachedInfo(w.name, w.tokenHash))?.info : null
@@ -107,16 +109,17 @@ async function claudeOf(o: JobRouteOpts, computer: string): Promise<ClaudeThere>
   return { setup, ...(account ? { account } : {}), ...(primary ? { primary } : {}) }
 }
 
-/** Has the plan that refused a job room again there? By its time alone when the tool named one (planHolds counts that), else by the meter. Or: is another account used there now, with room? */
-function backAgain(hold: LimitHold, there: ClaudeThere, now: number): string | null {
+/** Has the plan that refused a job room again there, or is it signed in again (signInSeen; for the last start it has left, proven)? By its time alone when the tool named one (planHolds counts that), else by the meter. Or: is another account used there now, with room? */
+function backAgain(job: Job, hold: LimitHold, there: ClaudeThere, now: number): string | null {
   const p = there.primary
   const other = !!p && (hold.account === undefined ? !p.first : p.name !== hold.account)
-  if (other && !p.usage?.some(w => w.remainingPct <= 0 && !(Date.parse(w.resetsAt ?? '') <= now))) return `${computerLabel(hold.worker)} uses another Claude account now`
+  if (other && (!hold.signIn || (p.signedIn && (!lastStart(job) || !!p.usage?.length))) && !p.usage?.some(w => w.remainingPct <= 0 && !(Date.parse(w.resetsAt ?? '') <= now))) return `${computerLabel(hold.worker)} uses another Claude account now`
+  if (hold.signIn) return !other && signInSeen(there.setup, now, { after: hold.at, proven: lastStart(job) }) ? `${computerLabel(hold.worker)} is signed in again` : null
   return hold.until === undefined && !other && roomSeen(there.setup, hold.at, now) ? `the AI plan of ${computerLabel(hold.worker)} has room again` : null
 }
 
 /**
- * Which computers have a plan that refused this job and is not back: the one that said so, and any other on that same account. Ask it of
+ * Which computers have a plan or a sign-in that refused this job and is not back: the one that said so, and, for a plan, any other on that same account. Ask it of
  * the job a reviewer is for, too: a reviewer that ends on the limit is not started again, and the job may start only so many.
  */
 export async function plansRefusing(o: JobRouteOpts, job: Job, now: number, claude = (computer: string): Promise<ClaudeThere> => claudeOf(o, computer)): Promise<(computer: string) => Promise<boolean>> {
@@ -125,9 +128,10 @@ export async function plansRefusing(o: JobRouteOpts, job: Job, now: number, clau
     if (!planHolds(job, h.worker, now)) continue
     const there = await claude(h.worker)
     // Only a waiting job is let go by releaseHeld: one that runs elsewhere keeps its old holds.
-    if (backAgain(h, there, now)) continue
+    if (backAgain(job, h, there, now)) continue
     held.add(h.worker)
-    if (there.account) accounts.add(there.account)
+    // Another computer on that account has a sign-in of its own.
+    if (there.account && !h.signIn) accounts.add(there.account)
   }
   return async c => {
     if (held.has(c) || !accounts.size) return held.has(c)
@@ -136,14 +140,14 @@ export async function plansRefusing(o: JobRouteOpts, job: Job, now: number, clau
   }
 }
 
-/** Let the jobs go that wait for a plan with room again, named computers too. True when one was let go. */
+/** Let the jobs go that wait for a plan with room again, or for a sign-in, named computers too. True when one was let go. */
 async function releaseHeld(o: JobRouteOpts, open: readonly Job[], claude: (computer: string) => Promise<ClaudeThere>, now: number): Promise<boolean> {
   let any = false
   for (const job of open) {
     if (job.status !== 'queued') continue
     for (const hold of job.interrupted?.limit?.holds ?? []) {
       if (!planHolds(job, hold.worker, now)) continue
-      const why = backAgain(hold, await claude(hold.worker), now)
+      const why = backAgain(job, hold, await claude(hold.worker), now)
       if (why) { await o.jobs.roomAgain(job.id, hold.worker, why); any = true }
     }
   }
@@ -169,8 +173,10 @@ export async function moveWaitingJobs(o: JobRouteOpts): Promise<Job[]> {
     const home = job.helper ? all.find(c => c.computer === open.find(p => p.id === job.parent)?.worker && other(c.computer) && !room.has(c.computer)) : undefined
     // Not to a computer whose plan refused it (a reviewer: refused the job it is for), nor to another one on that same account.
     const refuses = await plansRefusing(o, (job.helper && open.find(p => p.id === job.parent)) || job, now, claude)
+    // One whose sign-in was ever refused is not tried where nobody knows whether there is one, also when its own computer was let go since.
+    const signIn = !job.helper && !!job.interrupted?.limit?.signIns
     const free: string[] = []
-    for (const c of room.keys()) if (other(c) && !await refuses(c)) free.push(c)
+    for (const c of room.keys()) if (other(c) && !await refuses(c) && (!signIn || signInSeen((await claude(c)).setup, now, { proven: lastStart(job) }))) free.push(c)
     if (!free.length && !home) continue
     // Its computer is gone (revoked: the sweep ends the job; hidden: the owner's business), or takes it any moment.
     const here = all.find(c => c.computer === job.worker)
@@ -195,7 +201,7 @@ export async function moveWaitingJobs(o: JobRouteOpts): Promise<Job[]> {
     const p = await look.place({ ...requestOf(job), exclude: all.map(c => c.computer).filter(c => !fit.includes(c)) }, job, beside ? home!.computer : undefined)
     // The package, the permissions and the record were made for this tool and model: another one is another job.
     if (!p.ok || !fit.includes(p.computer) || p.harness !== (job.harness ?? 'claude') || (p.model ?? undefined) !== job.model || p.runner) continue
-    const why = untrusted ? 'you no longer trust' : heldHere ? 'had hit the limit of its AI plan' : here.available ? (hereHasRoom ? 'had not taken it for a minute' : 'had no room for it') : (here.updating ? updatingWords(here.updating) : here.unavailable ?? 'was not available').replace(/^is /, 'was ').replace(/^has /, 'had ')
+    const why = untrusted ? 'you no longer trust' : heldHere ? (job.interrupted!.limit!.holds.some(h => h.worker === job.worker && h.signIn) ? 'had an expired sign-in' : 'had hit the limit of its AI plan') : here.available ? (hereHasRoom ? 'had not taken it for a minute' : 'had no room for it') : (here.updating ? updatingWords(here.updating) : here.unavailable ?? 'was not available').replace(/^is /, 'was ').replace(/^has /, 'had ')
     const note = `Moved from ${computerLabel(job.worker)}, which ${why}, to ${computerLabel(p.computer)}, ${beside ? 'where it can start beside the job that waits for it' : 'which has room now'}. ${startsOver(job) ? 'It starts there from the beginning' : 'No worker had started it'} (move ${(job.requeued?.times ?? 0) + 1} of at most ${MAX_QUEUE_MOVES}).`
     const r = await o.jobs.moveWaiting(job.id, job.worker, { computer: p.computer, ...(beside ?? room.get(p.computer)), placed: placedWords(`Moved from ${computerLabel(job.worker)}, which ${why}. ${placedNote(p)}`) }, note, async fresh => {
       const e = await enrollmentOf(o, p.computer)

@@ -36,7 +36,7 @@ export const jobBundlePath = (home: string, id: string): string => join(home, 'j
 /** The commits a running job sent up for its helper, and the ones a helper was given (workers/job-helper.ts). */
 export const packBundlePath = (home: string, id: string): string => join(home, 'jobs', `${id}.pack.bundle`)
 export const startBundlePath = (home: string, id: string): string => join(home, 'jobs', `${id}.start.bundle`)
-/** The commits of an earlier run that ended on its plan's limit (workers/job-limit.ts). */
+/** The commits of an earlier run that ended on its plan's limit or a refused sign-in (workers/job-limit.ts). */
 export const earlierBundlePath = (home: string, id: string, run: number): string => join(home, 'jobs', `${id}.run${run}.bundle`)
 export const jobRefName = (id: string): string => `refs/heads/job/${id}`
 export const fetchCommand = (id: string): string => `seeyourai job fetch ${id}`
