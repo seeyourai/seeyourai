@@ -11,14 +11,14 @@ import { useSharedPoll } from '../shared-poll.ts'
 import { botTabHref, taskHref } from '../../lib/core/bot-tabs.ts'
 import { findCard, type Board } from '../../lib/core/board-model.ts'
 import { computerLabel } from '../../lib/core/local-worker.ts'
-import { diffStatSummary, filesFetchCommand, filesWords, manifestView, shownKind, sizeWords, takeOverLine, UNFINISHED_WORDS, withRunRecord, type JobQuestion } from '../../workers/view.ts'
+import { diffStatSummary, filesFetchCommand, filesWords, manifestView, pickable, pickUpCommand, shownKind, sizeWords, takeOverLine, UNFINISHED_WORDS, withRunRecord, type JobQuestion } from '../../workers/view.ts'
 import { titleOf } from '../agent-jobs.ts'
 import { JOB_CAPS } from '../chat-caps.ts'
 import { cloneHref } from '../clones.ts'
 import { computerHref } from '../computer-page.ts'
 import { copyText } from '../copy-text.ts'
 import { jobEntries, jobLines, type JobLine, type Said, type Work } from '../job-chat.ts'
-import { canSay, jobEnded, jobFileUrl, openQuestions, type TerminalState } from '../job-detail.ts'
+import { canSay, jobEnded, jobFileUrl, jobHref, openQuestions, type TerminalState } from '../job-detail.ts'
 import { foldedText } from '../job-terminal.ts'
 import { sessionStore } from '../open-state.ts'
 import { count } from '../package-plain.ts'
@@ -190,7 +190,7 @@ export function JobPageView({ job: raw, events, actions, title, view, onView, no
     setBusy(true)
     try { await actions.cancel(); setAsk(null) } catch (e) { setAsk({ kind: 'error', text: e instanceof Error ? e.message : String(e) }) } finally { setBusy(false) }
   }
-  const copy = (command: string) => void copyText(command).then(() => setCopied('Copied. Run it in a terminal, in your own checkout.'), () => setCopied(`Could not copy. The command is: ${command}`))
+  const copy = (command: string, how = 'Run it in a terminal, in your own checkout.') => void copyText(command).then(() => setCopied(`Copied. ${how}`), () => setCopied(`Could not copy. The command is: ${command}`))
   const of = (l: { id: string }): JobLine | undefined => byId.get(l.id)
   const sender: ChatSender = {
     text: async text => { setNote(null); const n = await actions.say(text); if (n) setNote(n); return { id: '' } },
@@ -234,6 +234,8 @@ export function JobPageView({ job: raw, events, actions, title, view, onView, no
           </p>
           {away && <p className="m-0 mt-1 text-xs text-warn">{away}</p>}
           {job.earlier?.map(e => <p key={e.run} className="m-0 mt-1 text-xs text-muted-foreground" data-testid="job-earlier">{count(e.commits, 'commit')} from run {e.run}, before its plan hit its limit, {e.commits === 1 ? 'is' : 'are'} kept apart.</p>)}
+          {job.continues && <p className="m-0 mt-1 text-xs text-muted-foreground" data-testid="job-continues">Goes on from <Link to={jobHref(job.continues)}>{job.continues}</Link></p>}
+          {!!job.continuedBy?.length && <p className="m-0 mt-1 flex flex-wrap gap-x-1.5 text-xs text-muted-foreground" data-testid="job-continued-by">Picked up by {job.continuedBy.map(id => <Link key={id} to={jobHref(id)}>{id}</Link>)}</p>}
           {copied && <p className="m-0 mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]" role="status" data-testid="job-copied">{copied}</p>}
           {job.reason && job.outcome !== 'done' && <p className="m-0 mt-1 text-xs text-warn [overflow-wrap:anywhere]" data-testid="job-reason">{job.reason}</p>}
         </div>
@@ -247,6 +249,7 @@ export function JobPageView({ job: raw, events, actions, title, view, onView, no
             {job.bundle && !job.bundleExpired && <DropdownMenuItem className="min-h-10 text-sm" onSelect={() => copy(`seeyourai job fetch ${job.id}`)} data-testid="job-copy-fetch">Copy command for its commits</DropdownMenuItem>}
             {job.earlier?.map(e => <DropdownMenuItem key={e.run} className="min-h-10 text-sm" onSelect={() => copy(`seeyourai job fetch ${job.id} --run ${e.run}`)} data-testid="job-copy-earlier">Copy command for the commits of run {e.run}</DropdownMenuItem>)}
             {!!job.files?.length && <DropdownMenuItem className="min-h-10 text-sm" onSelect={() => copy(filesFetchCommand(job.id))} data-testid="job-copy-files">Copy command for its files</DropdownMenuItem>}
+            {ended && pickable(job) && <DropdownMenuItem className="min-h-10 text-sm" onSelect={() => copy(pickUpCommand(job.id), 'Run it in a terminal, with what the new job should do in place of the dots.')} data-testid="job-copy-pick-up">Copy command to go on</DropdownMenuItem>}
             {!ended && <DropdownMenuItem variant="destructive" className="min-h-10 text-sm" disabled={!!job.cancelRequested} onSelect={() => setAsk({ kind: 'cancel' })} data-testid="job-cancel">{job.cancelRequested ? 'Cancelling…' : 'Cancel this job…'}</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>

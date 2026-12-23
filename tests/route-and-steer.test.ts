@@ -350,7 +350,7 @@ describe('steering a job or a copy', () => {
     expect(await runJobCli(['say', 'j-abcdef12', 'try', 'again'], d)).toBe(0)
     expect(await runJobCli(['say', 'i-0a0b0c0d', 'hello'], d)).toBe(0)
     expect(calls).toEqual([
-      { path: '/api/jobs/j-abcdef12/say', body: { text: 'try again', bot: 'helperbot' } },
+      { path: '/api/jobs/j-abcdef12/say', body: { text: 'try again', bot: 'helperbot', pickUp: true } },
       { path: '/api/instances/i-0a0b0c0d/say', body: { text: 'hello', bot: 'helperbot' } },
     ])
   })

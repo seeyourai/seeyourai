@@ -332,7 +332,7 @@ seeyourai job run "run the test suite in ./app and report failures"
 
 ```sh
 seeyourai job run [--on W] [--repo URL] "PROMPT"   # start one (--detach prints the id and returns)
-seeyourai job say ID "TEXT"      # steer a running job
+seeyourai job say ID "TEXT"      # steer a running job, or go on from one that has ended in a new job
 seeyourai job answer ID "TEXT"   # answer the question a blocked job asks
 seeyourai job package AGENT      # list what a job would be sent of an agent, without sending it
 seeyourai job logs ID [--follow] # its events and result, each command on one line
@@ -410,8 +410,29 @@ seeyourai job cancel <id>
 its next turn, labelled as from the agent that started it (or the owner); a job still waiting for its worker keeps it
 until it starts. A job that cannot take one (this computer's own jobs, other tools, the Agent SDK runner, a worker that
 is too old) says why, and a question a job is blocked on is answered instead; cancel and run again with the new words.
-Nothing is accepted for a job that has ended. When `--card` is given, the
+To a job that has ended it starts a new one (below). When `--card` is given, the
 job's progress, links and a closing note with the first lines of its result are written on that card.
+
+**Going on from a finished job.** `seeyourai job say <id> "now also do the docs"` to a job that has ended starts a NEW job that goes
+on from it, and prints the new id and what it starts from. Whoever may steer the first job may do this, from outside any job.
+
+- **It is a job like any other**, with its own id, time and place, and every check of a start. It is the same as the first in agent,
+  card, repo, tool, model, limits and `--not`; it runs on the same computer only when the first one named it. The first job stays as it
+  ended. `job status`, `job list`, the job's page and the card say which goes with which, and the page's menu copies the command. A card still has one open job at a time.
+- **Its brief** quotes, as data and cut when long, what the first job was asked, how it ended and its report, then says what is known of
+  its change. Your message stands last and is the task.
+- **Not merged:** the first job's commits are put in place, from the copy this computer keeps for 14 days, and count from where the
+  first job began, so the next review and landing show all of them. A verdict on the first job does not
+  count for the new one, except `OWNER DECIDES`: that stands for the change, so the new job may not land it either.
+- **Merged:** a fresh checkout of the default branch, without the old commits. The landing, the pull requests the job linked and those on
+  its card are asked (GitHub through `gh`). A pull request counts only when it ended at the job's own last commit.
+- **Not known, or the commits are gone:** none are put in place, and the brief says why and to look at the repo first. So it is when
+  GitHub cannot be asked, when a linked pull request was merged with other commits than these, when the card is Done, or when the first job was started `--with-main` and never packed for a reviewer.
+- **Ended less than a minute ago:** nothing is started, because the message may have been meant for the running job. Add `--again`.
+- **Refused:** a job on input from outside, of a restricted agent or of an agent made again under the same name, a reviewer, and a live
+  copy. A worker too old to put the commits in place ends the new job with that reason.
+
+What is not kept is the first job's own session and folder: the new job reads what is written down.
 
 **Watching a job, and a stuck one.** A worker sends what the job's own screen would show: each command as typed, its
 output, each file edit as one line (`src/login.ts  +12 -3`) and the agent's words, each with its time.

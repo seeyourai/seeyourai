@@ -47,7 +47,7 @@ import { inQuietHours, LAND_UNKNOWN, noticeKind, noticeText, summaryText } from 
 import type { BuiltPackage } from '../link/agent-package.ts'
 import { jobManifestOf } from './package-manifest.ts'
 import { notWords, ruledOut, updatingWords, type WorkerUpdate } from './placement.ts'
-import { claim, dialsOf, finish, finishLate, isFinal, movable, moveJob, requeueJob, waitingMovable, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, planHolds, requestCancel, startsOver, sweep, takeEvents, takesSlot, withRunRecord, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type LocalOk, type Step, queueWaitMs } from './job-store.ts'
+import { claim, dialsOf, finish, finishLate, isFinal, movable, moveJob, requeueJob, waitingMovable, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, planHolds, requestCancel, startsOver, sweep, takeEvents, takesSlot, withRunRecord, type GoesOnFrom, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type LocalOk, type Step, queueWaitMs } from './job-store.ts'
 import { checkLandingFile, endLandProcess, LAND_LIMITS, landDir, type LandingEntry, landingFor, landRefusal, landRunnerAlive, landText, loadLandings, runLanding, writeLandInputs, type LandResult, type StartOf } from './job-landing.ts'
 import { hasNews, lateAnswers, NEWS_LIMITS, newComments, newsLine, newsText, type LandNews, type LandSeen } from './land-news.ts'
 import { processStart } from '../service/index.ts'
@@ -134,6 +134,10 @@ export interface JobService {
     parent?: string
     /** It is a helper of `parent` (job-helper-start.ts), on the commits `parent` last sent up. */
     helper?: HelperOf
+    /** It goes on from this finished job (job-pick-up-start.ts), on these commits when that job's change was not merged. */
+    continues?: string
+    start?: GoesOnFrom
+    ownerDecides?: string
     timeoutSec?: number
     /** How long it may wait queued for a worker (seconds; 3 hours when absent, at most 24). */
     queueTimeoutSec?: number
@@ -163,7 +167,7 @@ export interface JobService {
   /** Stop it. A job that waits for its end after a lost connection (`job.lost`) declines that end instead. `by`: who, for its log. */
   cancel(id: string, reason?: string, by?: string): Promise<Job | null>
   /** The worker asks for work, waiting up to `waitMs`. `instance`: it runs live copies of an agent (an older worker does not say so, and is never given one). */
-  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean; terminal?: boolean; takeOver?: boolean; withMain?: boolean; /** Its CPU share is used up: it takes nothing but the reviewer of a job that waits for it there. */ reviewerOnly?: boolean; /** It ends a first run of a job that still goes on there before it starts the second (job-lost.ts). */ secondStart?: boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string, /** Asked right before a job is given: is whoever asked still there? A job given to a process that is gone would only be lost. */ there?: () => Promise<boolean>): Promise<{ job: Job; jobKey: string } | null>
+  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean; pickUp?: boolean; terminal?: boolean; takeOver?: boolean; withMain?: boolean; /** Its CPU share is used up: it takes nothing but the reviewer of a job that waits for it there. */ reviewerOnly?: boolean; /** It ends a first run of a job that still goes on there before it starts the second (job-lost.ts). */ secondStart?: boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string, /** Asked right before a job is given: is whoever asked still there? A job given to a process that is gone would only be lost. */ there?: () => Promise<boolean>): Promise<{ job: Job; jobKey: string } | null>
   /** The worker asked for something to do on its other poll (its commands): it is there, also while it has no slot free to ask for a job. */
   polled(worker: string): void
   /**
@@ -181,7 +185,7 @@ export interface JobService {
   putBundle(id: string, worker: string, jobKey: string | null, data: Buffer | { file: string }, commits: number, enrollment?: string, unfinished?: boolean): Promise<Step>
   /** The commits a running job has so far, sent by its worker before a call that needs them (workers/job-helper.ts). Kept until the job ends or sends newer ones. */
   putPack(id: string, worker: string, jobKey: string | null, data: Buffer | { file: string }, commits: number, base: string, from?: string): Promise<Step>
-  /** The commits a helper is to review, for the worker it is on and only with its key; null when there are none. */
+  /** The commits a helper is to review, or a job goes on from, for the worker it is on and only with its key; null when there are none. */
   getStart(id: string, worker: string, jobKey: string | null): Promise<Buffer | null>
   /** What a job's helper call needs from the program (job-helper-start.ts copyHooks). Until it is given, the call is refused. */
   bindCopies(hooks: CopyHooks): void
@@ -1320,8 +1324,14 @@ export function createJobService(o: JobServiceOpts): JobService {
         if (why) return { ok: false, error: why, status: 403 }
         if (parent.pack?.sha256 !== c.helper.sha256 || await sha256OfFile(packBundlePath(o.home, parent.id)).catch(() => '') !== c.helper.sha256) return { ok: false, error: 'the commits changed while the helper was started: try again', status: 409 }
       }
+      // It goes on from a finished job: that one, and the commits it was looked at with, must still be there.
+      const first = c.continues ? await read(c.continues) : null
+      if (c.continues && (!first || !isFinal(first.status))) return { ok: false, error: `${c.continues} is no finished job`, status: 409 }
+      const source = c.start ? await read(c.start.parent) : null
+      if (c.start && (source?.bundle?.sha256 !== c.start.sha256 || await sha256OfFile(jobBundlePath(o.home, c.start.parent)).catch(() => '') !== c.start.sha256)) return { ok: false, error: `the commits of ${c.start.parent} changed while the job was started: try again`, status: 409 }
       const agent = c.askedBy ?? c.card?.bot
       const agentId = agent ? agentIdNow(o.home, agent) : undefined
+      if (first?.agentId && first.agentId !== agentId) return { ok: false, error: ANOTHER_AGENT, status: 403 }
       // Else the helper would carry the brain of an agent its parent never worked for.
       if (parent?.agentId && parent.agentId !== agentId) return { ok: false, error: ANOTHER_AGENT, status: 403 }
       if (!c.prompt.trim()) return { ok: false, error: 'a job needs a prompt', status: 400 }
@@ -1347,8 +1357,10 @@ export function createJobService(o: JobServiceOpts): JobService {
         await writeFile(pkgFile(id), built.gz, { mode: 0o600 })
       }
       if (parent) await copyFile(packBundlePath(o.home, parent.id), startBundlePath(o.home, id))
+      if (c.start) { await mkdir(dir, { recursive: true, mode: 0o700 }); await copyFile(jobBundlePath(o.home, c.start.parent), startBundlePath(o.home, id)) }
       // No package file without a saved job: if the save fails, the file goes too.
       try { await save(job) } catch (e) { for (const f of [pkgFile(id), startBundlePath(o.home, id)]) await rm(f, { force: true }).catch(() => {}); throw e }
+      if (first) await save({ ...first, continuedBy: [...(first.continuedBy ?? []), id] }).catch(e => log(`job ${first.id}: could not note that ${id} goes on from it: ${e instanceof Error ? e.message : String(e)}`))
       wake()
       if (afterCreate) await afterCreate(job).catch(e => log(`job ${id}: after create: ${e instanceof Error ? e.message : String(e)}`))
       return { ok: true, job }
@@ -1463,6 +1475,12 @@ export function createJobService(o: JobServiceOpts): JobService {
       // An older worker would review the code from before the change, and say it is fine.
       if (step.job.helper && features.start === false) {
         const ended = finish(step.job, worker, { status: 'failed', result: 'this worker is too old to be given the commits to review: update it (seeyourai update)', exitCode: null }, now())
+        if (ended.ok) { await save(ended.job); wake() }
+        return null
+      }
+      // One that knows only a reviewer's start would count this job's commits from the wrong place, and its review would miss the first job's.
+      if (step.job.start && features.pickUp === false) {
+        const ended = finish(step.job, worker, { status: 'failed', result: 'this job goes on from the commits of a finished one, and this worker is too old to put them in place: update it (seeyourai update) and pick the job up again', exitCode: null }, now())
         if (ended.ok) { await save(ended.job); wake() }
         return null
       }
@@ -1588,7 +1606,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     bindWaits: ask => { waitOf = ask },
     getStart: (id, worker, jobKey) => serial(async () => {
       const job = await read(id)
-      if (!job?.helper || job.worker !== worker || isFinal(job.status) || !(await keyOk(job, jobKey))) return null
+      if (!(job?.helper || job?.start) || job.worker !== worker || isFinal(job.status) || !(await keyOk(job, jobKey))) return null
       return readFile(startBundlePath(o.home, id)).catch(() => null)
     }),
     putPack: (id, worker, jobKey, data, commits, base, from) => serial(async () => {
@@ -1602,6 +1620,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       if ((job.pack?.n ?? 0) >= HELPER_LIMITS.packs) return { ok: false, error: `this job has sent its commits ${HELPER_LIMITS.packs} times: call done and say what is still open`, status: 429 }
       if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(base)) return { ok: false, error: 'the commit the job started from is not a commit id', status: 400 }
       if (from !== undefined && !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(from)) return { ok: false, error: 'the commit the job started from is not a commit id', status: 400 }
+      // Counted from anywhere else, a review would not show what the job it goes on from had done.
+      if (job.start && (base !== job.start.base || from !== job.start.from)) return { ok: false, error: `these commits are not counted from ${job.start.base.slice(0, 12)}, where the work of ${job.start.parent} began`, status: 409 }
       const size = Buffer.isBuffer(data) ? data.length : (await stat(data.file).catch(() => null))?.size ?? 0
       if (size === 0 || size > BUNDLE_MAX_BYTES) return { ok: false, error: `a bundle is 1 byte to ${BUNDLE_MAX_BYTES / 1024 / 1024} MB`, status: 413 }
       const path = packBundlePath(o.home, id)
@@ -1614,7 +1634,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       const sha256 = await sha256OfFile(tmp)
       await rename(tmp, path)
       const n = Number.isInteger(commits) && commits > 0 && commits <= 100_000 ? commits : 1
-      const next: Job = { ...job, beatAt: now(), pack: { commit: seen.refs[0]!.sha, base, ...(from && job.withMain ? { from } : {}), commits: n, sha256, bytes: size, at: now(), n: (job.pack?.n ?? 0) + 1 } }
+      const next: Job = { ...job, beatAt: now(), pack: { commit: seen.refs[0]!.sha, base, ...(from && (job.withMain || job.start) ? { from } : {}), commits: n, sha256, bytes: size, at: now(), n: (job.pack?.n ?? 0) + 1 } }
       await save(next)
       return { ok: true, job: next }
     }),

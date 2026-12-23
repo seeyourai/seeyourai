@@ -39,6 +39,17 @@ export const ANOTHER_AGENT = 'the agent this works for is no longer on this comp
 /** Was this helper started by the run its job is in now? One that lost its worker, or its plan's room, starts from the beginning (job-lost.ts): what was reviewed before are other commits. */
 export const ofThisRun = (job: Pick<Job, 'interrupted'>, helper: Pick<Job, 'createdAt'>): boolean => !startsOver(job) || helper.createdAt > job.interrupted!.at
 
+/** The job whose reviewer said OWNER DECIDES about the commits `job` goes on with, also when it said so after `job` was started; else undefined. */
+export function heldBefore(all: readonly Job[], job: Job): string | undefined {
+  const seen = new Set<string>()
+  for (let j: Job | undefined = job; j && !seen.has(j.id); j = j.start ? all.find(x => x.id === j!.continues) : undefined) {
+    if (j.ownerDecides) return j.ownerDecides
+    if (j !== job && all.some(h => h.parent === j!.id && !!h.helper && helperVerdict(h) === 'owner')) return j.id
+    seen.add(j.id)
+  }
+  return undefined
+}
+
 /** The helpers of one job's present run, oldest first. */
 export const helpersOf = (all: readonly Job[], job: Pick<Job, 'id' | 'interrupted'>): Job[] => all.filter(j => j.parent === job.id && !!j.helper && ofThisRun(job, j))
 

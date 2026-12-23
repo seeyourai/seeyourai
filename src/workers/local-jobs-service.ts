@@ -25,7 +25,7 @@ import { KEEP_DAYS, type KeptCheckout } from './job-bundle.ts'
 import { OUTPUT_DIR_NAME } from './job-output-words.ts'
 import { tryMachineLock } from '../lib/core/machine-lock.ts'
 import { jobConfigDir, sweepJobSessions } from './job-session.ts'
-import { isFinal, JOB_ID_RE, startsOver } from './job-store.ts'
+import { isFinal, JOB_ID_RE, startOfJob, startsOver } from './job-store.ts'
 import {
   autoRoom, loadLocalJobs, LOCAL_HARNESSES, LOCAL_SLOTS, LOCAL_WORKER, localRunRoot, saveLocalJobs, type LocalJobsConfig, type MachineSample, readMachine,
 } from './local-jobs.ts'
@@ -348,7 +348,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
         ...(job.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...(job.maxBudgetUsd ? { maxBudgetUsd: job.maxBudgetUsd } : {}), ...(job.maxTurns ? { maxTurns: job.maxTurns } : {}) } : {}),
         ...(job.agent ? { agent: job.agent } : {}),
         ...(job.package ? { package: { sha256: job.package.sha256, files: job.package.files, bytes: job.package.bytes } } : {}),
-        ...(job.helper && job.parent ? { start: { parent: job.parent, commit: job.helper.commit } } : {}),
+        ...startOfJob(job),
         // This computer keeps the files a job brings back (workers/job-outputs.ts).
         files: true,
         unfinished: true,

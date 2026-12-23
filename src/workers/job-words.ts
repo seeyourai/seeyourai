@@ -7,6 +7,7 @@ import { resolve } from 'node:path'
 import { cleanText, isFinal, planHolds, queueWaitMs, seenWords, spanWords, type Job, type JobEvent } from './job-store.ts'
 import { displayStatus, placedWords, resultWithoutCommitsNote, statusWords } from './run-record.ts'
 import { lostLine } from './lost-words.ts'
+import { goesOnLines } from './job-lines.ts'
 import { notWords } from './placement.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
 import { filesFetchCommand, filesWords, jobOutputPath, outputLines } from './job-outputs.ts'
@@ -143,7 +144,8 @@ export function statusLine(j: Job, o: { tz?: string; now?: number; ahead?: strin
   const took = from !== undefined && (j.endedAt ?? o.now) !== undefined ? `  ${durationWords((j.endedAt ?? o.now!) - from)}` : ''
   const first = isFinal(j.status) && j.result ? squash(j.result.split('\n').find(l => l.trim()) ?? '') : ''
   const res = first ? `  "${first.length > 80 ? `${first.slice(0, 79)}…` : first}"` : ''
-  return `${j.id}  ${statusWords(j)}${why}  on ${j.worker}${card}  ${localTime(j.createdAt, o.tz)}${took}${pkg}${net}${res}`
+  const goes = goesOnLines(j).map(l => `  ${l}`).join('')
+  return `${j.id}  ${statusWords(j)}${why}  on ${j.worker}${card}  ${localTime(j.createdAt, o.tz)}${took}${goes}${pkg}${net}${res}`
 }
 
 /** The questions a job asked, one block each. A question nobody answered before the job ended is closed, not "open". */

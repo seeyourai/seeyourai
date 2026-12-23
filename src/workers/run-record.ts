@@ -108,6 +108,11 @@ export interface RunRecordJob {
 /** A job as GET /api/jobs/<id> sends it: the run record and what the detail view shows (workers/job-store.ts has the whole record). */
 export interface JobFull extends RunRecordJob {
   prompt?: string
+  /** The finished job it goes on from, and the jobs that go on from it (job-pick-up.ts). */
+  continues?: string
+  continuedBy?: string[]
+  outside?: string
+  helper?: object
   repo?: string
   result?: string
   steerable?: true

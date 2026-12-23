@@ -43,6 +43,20 @@ export const realGh: GhRunner = async args => {
   }
 }
 
+/** What became of a pull request (`mergedAt` in ms) and the last commit it had (`head`), or null when GitHub could not be asked. */
+export async function prState(url: string, gh: GhRunner = realGh): Promise<{ state: 'open' | 'closed' | 'merged'; mergedAt?: number; head?: string } | null> {
+  if (!PR_URL.test(url)) return null
+  const r = await gh(['pr', 'view', url, '--json', 'state,mergedAt,headRefOid']).catch(() => null)
+  if (!r?.ok) return null
+  let j: { state?: unknown; mergedAt?: unknown; headRefOid?: unknown } | null
+  try { j = JSON.parse(r.out) } catch { return null }
+  const head = typeof j?.headRefOid === 'string' && j.headRefOid ? { head: j.headRefOid } : {}
+  if (j?.state === 'OPEN') return { state: 'open', ...head }
+  if (j?.state === 'CLOSED') return { state: 'closed', ...head }
+  const at = typeof j?.mergedAt === 'string' ? Date.parse(j.mergedAt) : NaN
+  return j?.state === 'MERGED' ? { state: 'merged', ...(Number.isFinite(at) ? { mergedAt: at } : {}), ...head } : null
+}
+
 interface Rollup { name?: string; context?: string; status?: string; conclusion?: string; state?: string }
 const BAD = new Set(['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'ERROR'])
 const GOOD = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED'])

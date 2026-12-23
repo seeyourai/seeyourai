@@ -26,6 +26,7 @@
 //   POST /api/jobs/<id>/take-over-stop                     stop what it does with the message
 //   POST /api/jobs/<id>/hand-back                          it goes on with its task by itself
 //   POST /api/jobs/<id>/answer {text, question?, bot?}     answers a blocked job's question
+//   POST /api/jobs/<id>/say {text, bot?, pickUp?, again?}  a message to a running job; to one that has ended, with pickUp, a new job that goes on from it (job-pick-up-start.ts)
 //   POST /api/jobs/<id>/fetch {into}                       owner session only: land a repo job's commits as branch job/<id> in that checkout (what `job fetch` does)
 //   POST /api/worker/jobs/<id>/bundle (x-job-key, x-commits)  raw git bundle of a repo job's commits, before finish
 //   POST /api/worker/jobs/<id>/file?name=<name> (x-job-key)   raw bytes of one file the job brings back, before finish (workers/job-outputs.ts)
