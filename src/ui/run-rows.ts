@@ -4,6 +4,7 @@
 
 import { BILLING_NAMES, type JobOutcome, RUNNER_NAMES, type RunRecordJob as Job, type Tier, TIER_NAMES, tokenWords, withRunRecord } from '../workers/view.ts'
 import { computerLabel } from '../lib/core/local-worker.ts'
+import { relative } from './format.ts'
 
 export { RUNNER_NAMES }
 
@@ -54,6 +55,11 @@ export function runLine(j: Job, now = Date.now()): string {
   const d = runDuration(j, now)
   if (d) parts.push(d)
   return parts.join(' · ')
+}
+
+/** "2h ago", and why when it did not go well: "2h ago · the worker disconnected". A job that has not ended says when it started. */
+export function whenLine(j: Job, now = Date.now()): string {
+  return `${relative(new Date(j.endedAt ?? j.startedAt ?? j.createdAt).toISOString(), now)}${j.reason && j.outcome !== 'done' ? ` · ${j.reason}` : ''}`
 }
 
 type Tone = 'ok' | 'warn' | 'destructive' | 'outline'

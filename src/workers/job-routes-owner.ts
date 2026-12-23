@@ -39,6 +39,7 @@ import { planMeterAt } from '../plan/index.ts'
 import { autoUpdateWords, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from './worker-auto-update.ts'
 import { commandErrorWords } from './worker-command-words.ts'
 import { jobUsageReport } from './job-usage.ts'
+import { overviewRoute } from './job-overview-route.ts'
 import { isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, publicWorkerCommand } from './worker-commands.ts'
 import type { CloneCaller } from './job-caller.ts'
 import { LOCAL_WORKER, MAX_LOCAL_AT_ONCE, MAX_SHARE_PCT, MIN_SHARE_PCT, saveLocalJobs } from './local-jobs.ts'
@@ -421,6 +422,10 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     }
     if (req.method !== 'POST') return no('GET or POST', 405)
     return createJob(req, ctx, o, { clone })
+  }
+  if (p === '/api/jobs/overview') {
+    if (req.method !== 'GET') return no('GET only', 405)
+    return overviewRoute(url, ctx, o, (await o.jobs.list()).filter(j => !hiddenJob(j)))
   }
   if (p === '/api/jobs/usage') {
     // What jobs and clones cost, by computer and kind, with or without a card (numbers and ids only; workers/job-usage.ts).

@@ -2,14 +2,16 @@
 // Pure, with no React in it. A job runs while it is claimed or running and has no outcome, on a worker or this computer; it waits while it is queued.
 // Only work jobs ("go do this work"): clones and the agent's own session are not counted here.
 
-import type { RunRecordJob } from '../workers/view.ts'
+import { behindOf, isCloneJob, titleOf, type RunRecordJob } from '../workers/view.ts'
 import { computerLabel } from '../lib/core/local-worker.ts'
 import { durationWords } from './run-rows.ts'
-import { botTabHref } from '../lib/core/bot-tabs.ts'
+import { jobsHref } from './activity-view.ts'
+
+export { titleOf }
 
 /** Lines the list shows before "and N more". */
 export const JOB_LIST_MAX = 20
-/** Queued lines the list shows (a long queue stays one tidy block on a phone; the rest is counted and on the Board). */
+/** Queued lines the list shows (a long queue stays one tidy block on a phone; the rest is counted and on the Jobs tab). */
 export const QUEUED_LIST_MAX = 3
 
 export interface AgentJob {
@@ -32,12 +34,6 @@ export interface AgentJob {
   behind?: number
 }
 
-/** A clone runs as a job underneath (an instance id, a clone record, or an interactive job); it has its own sidebar row, so it is not a work job. */
-export function isCloneJob(j: object): boolean {
-  const c = j as { instance?: string; clone?: unknown; interactive?: boolean }
-  return !!c.instance || !!c.clone || c.interactive === true
-}
-
 /** The running jobs, by agent. Finished, queued-but-unclaimed and agentless jobs are left out; the longest-running first. */
 export function runningJobsByAgent(jobs: readonly RunRecordJob[] | null | undefined): Map<string, AgentJob[]> {
   const out = new Map<string, AgentJob[]>()
@@ -47,7 +43,7 @@ export function runningJobsByAgent(jobs: readonly RunRecordJob[] | null | undefi
     const agent = j.agent ?? j.card?.bot
     if (!agent) continue
     const list = out.get(agent) ?? []
-    list.push({ id: j.id, cardId: j.card?.id ?? null, label: j.card?.id ?? 'Job', title: titleOf((j as { prompt?: string }).prompt), where: computerLabel(j.worker), worker: j.worker, since: j.startedAt ?? j.claimedAt ?? j.createdAt })
+    list.push({ id: j.id, cardId: j.card?.id ?? null, label: j.card?.id ?? 'Job', title: titleOf((j as { prompt?: string }).prompt, j.card?.id), where: computerLabel(j.worker), worker: j.worker, since: j.startedAt ?? j.claimedAt ?? j.createdAt })
     out.set(agent, list)
   }
   for (const l of out.values()) l.sort((a, b) => a.since - b.since)
@@ -63,23 +59,15 @@ export function jobsByAgent(jobs: readonly RunRecordJob[] | null | undefined): M
   for (const j of queuedJobs) {
     const agent = j.agent ?? j.card?.bot
     if (!agent) continue
-    const behind = live.filter(o => o.id !== j.id && o.worker === j.worker && (o.status !== 'queued' || o.createdAt < j.createdAt || (o.createdAt === j.createdAt && o.id < j.id))).length
+    const behind = behindOf(j, live)
     const list = out.get(agent) ?? []
-    list.push({ id: j.id, cardId: j.card?.id ?? null, label: j.card?.id ?? 'Job', title: titleOf((j as { prompt?: string }).prompt), where: computerLabel(j.worker), worker: j.worker, since: j.createdAt, queued: true, behind })
+    list.push({ id: j.id, cardId: j.card?.id ?? null, label: j.card?.id ?? 'Job', title: titleOf((j as { prompt?: string }).prompt, j.card?.id), where: computerLabel(j.worker), worker: j.worker, since: j.createdAt, queued: true, behind })
     out.set(agent, list)
   }
   return out
 }
 
 const isFinalStatus = (s: string): boolean => !['queued', 'claimed', 'running'].includes(s)
-
-/** The first real line of a job's prompt, cut to 80 characters (a "Build HELP-740 in the … repo." opener is skipped). */
-export function titleOf(prompt: string | undefined): string | null {
-  const lines = (prompt ?? '').split('\n').map(l => l.trim()).filter(Boolean)
-  const line = lines.find(l => !/^build [A-Z]+-\d+\b/i.test(l) && !/^commit on the job branch/i.test(l)) ?? lines[0]
-  if (!line) return null
-  return line.length > 80 ? `${line.slice(0, 79)}…` : line
-}
 
 /** "1 job running", "3 jobs running". */
 export const jobsRunningText = (n: number): string => `${n} ${n === 1 ? 'job' : 'jobs'} running`
@@ -92,18 +80,18 @@ export function jobsSummaryText(jobs: readonly AgentJob[]): string {
   return running === 0 ? `${queued} queued` : `${running} running · ${queued} queued`
 }
 
+/** "queued on demo-mac, behind 6 jobs", or "…, next up". */
+export const queuedWords = (where: string, behind: number): string =>
+  `queued on ${where}, ${behind === 0 ? 'next up' : `behind ${behind} ${behind === 1 ? 'job' : 'jobs'}`}`
+
 /** One list line's second part: "on demo-host · 12m", or for a queued job "queued on demo-mac, behind 6 jobs". */
 export function jobWhereLine(j: AgentJob, now: number): string {
-  if (j.queued) {
-    const place = j.where === 'this computer' ? 'this computer' : j.where
-    const n = j.behind ?? 0
-    return `queued on ${place}, ${n === 0 ? 'next up' : `behind ${n} ${n === 1 ? 'job' : 'jobs'}`}`
-  }
+  if (j.queued) return queuedWords(j.where, j.behind ?? 0)
   return `${j.where === 'this computer' ? 'on this computer' : `on ${j.where}`} · ${durationWords(now - j.since)}`
 }
 
-/** The lines shown (all the running ones up to the cap, then the first few queued), how many are left out, and where the rest is. */
-export function jobListOf(agent: string, jobs: readonly AgentJob[]): { shown: AgentJob[]; more: number; boardHref: string } {
+/** The lines shown (all the running ones up to the cap, then the first few queued), how many are left out, and where all of them are (the agent's Jobs tab). */
+export function jobListOf(agent: string, jobs: readonly AgentJob[]): { shown: AgentJob[]; more: number; allHref: string } {
   const shown = [...jobs.filter(j => !j.queued).slice(0, JOB_LIST_MAX), ...jobs.filter(j => j.queued).slice(0, QUEUED_LIST_MAX)]
-  return { shown, more: Math.max(0, jobs.length - shown.length), boardHref: botTabHref(agent, 'board') }
+  return { shown, more: Math.max(0, jobs.length - shown.length), allHref: jobsHref({}, agent) }
 }

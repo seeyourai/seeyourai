@@ -16,6 +16,7 @@
 // THIS computer's routes, for its own bots (loopback) and its signed-in owner; never a worker
 // token, never another computer:
 //   POST /api/jobs {on, prompt, card?, bot?, timeoutSec?}  GET /api/jobs[?card=&worker=&agent=&live=1]  GET /api/jobs/<id>
+//   GET  /api/jobs/overview?since=<ms>[&agent=&computer=&finished=N]   every job in one capped answer: the Jobs page (workers/job-overview.ts)
 //   GET  /api/jobs/<id>/events?after=N&wait=25             POST /api/jobs/<id>/cancel
 //   GET  /api/jobs/<id>/terminal[?after=N]                 what the job's terminal shows, the newest without `after` (the same reach as its log)
 //   POST /api/jobs/<id>/stop-command {command?}            owner session only: end the command running now (its tool call's id), the job goes on

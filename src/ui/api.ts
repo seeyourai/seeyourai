@@ -18,7 +18,7 @@ import type { QuietWatchInfo } from './quiet-watch-words.ts'
 // this file cannot be, as viewerUrl reads `location`. Re-exported so views import one module.
 export * from './format.ts'
 export * from '../lib/core/usage-words.ts'
-import type { WeekByWorker, QueueRun, QueueStatus, JobEventView, JobFull, TerminalPage, RunRecordJob as Job } from '../workers/view.ts'
+import type { WeekByWorker, QueueRun, QueueStatus, JobEventView, JobFull, JobsOverview, TerminalPage, RunRecordJob as Job } from '../workers/view.ts'
 export type { JobFull, JobEventView }
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
 import type { ChatReceipt, EveryAgentResult, ReactionSummary, SearchHit, Surface } from '../chat/view.ts'
@@ -1971,6 +1971,9 @@ export const api = {
    *  `limit`: the newest that many, plus every one not ended, with `total` and `week` counted over all. An older computer ignores it and sends the whole list, without those two. */
   jobs: (f: { agent?: string; card?: string; worker?: string; live?: '1'; limit?: `${number}` }) =>
     getJSON<{ jobs: Job[]; total?: number; week?: WeekByWorker }>(`/api/jobs?${new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][])}`),
+  /** Every job for the Jobs page: what needs an answer, runs, waits and finished since `since`, or the newest `finished` ones (GET /api/jobs/overview, workers/job-overview.ts). */
+  jobsOverview: (f: { since: number; agent?: string; computer?: string; finished?: number }) =>
+    getJSON<JobsOverview>(`/api/jobs/overview?${new URLSearchParams(Object.entries(f).filter(([, v]) => v).map(([k, v]) => [k, `${v}`]))}`),
   /** Run now on a card: the owner's hand. Moves the card to In Progress and queues its job; where it runs is the card's label or this computer. */
   /** Where a job would run, and why (workers/placement.ts): nothing is made. */
   jobPlacement: (bot: string, card: string, asked: { tier?: string; model?: string }) =>

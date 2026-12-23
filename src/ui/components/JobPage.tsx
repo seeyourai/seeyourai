@@ -223,7 +223,7 @@ export function JobPageView({ job: raw, events, actions, title, view, onView, no
     <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="job-page">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <h1 className="m-0 text-lg leading-tight [overflow-wrap:anywhere]" data-testid="job-title"><span className="line-clamp-2">{title ?? titleOf(job.prompt) ?? 'Job'}</span></h1>
+          <h1 className="m-0 text-lg leading-tight [overflow-wrap:anywhere]" data-testid="job-title"><span className="line-clamp-2">{title ?? titleOf(job.prompt, job.card?.id) ?? 'Job'}</span></h1>
           <p className="m-0 mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground" data-testid="job-sub">
             <Badge variant={st.tone} data-testid="job-state">{st.text}</Badge>{!canSay(job) && !job.takeOver && openQuestions(job).length === 0 && <Badge variant="outline" data-testid="job-read-only">read only</Badge>}
             {agent && <span>a job of <Link to={botTabHref(agent, 'chat')}>{label}</Link></span>}

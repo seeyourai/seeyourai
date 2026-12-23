@@ -40,7 +40,7 @@ describe('words and list', () => {
     const l = jobListOf('helperbot', many)
     expect(l.shown.length).toBe(20)
     expect(l.more).toBe(3)
-    expect(l.boardHref).toContain('helperbot')
+    expect(l.allHref).toBe('/bot/helperbot/activity?view=jobs')
   })
 })
 
@@ -52,6 +52,10 @@ test('a clone is not counted as a job, and a job line carries the start of its p
   ])
   expect(m.get('helperbot')!.map(j => j.id)).toEqual(['j-real'])
   expect(m.get('helperbot')![0]!.title).toBe('Water the sunny beds every morning.')
+  // A job from a card is sent "Task HELP-3: …": the line names the card already.
+  expect(titleOf('Task HELP-3: Water the beds\n\nDescription:\nx', 'HELP-3')).toBe('Water the beds')
+  expect(titleOf('Task HELP-3: Water the beds')).toBe('Task HELP-3: Water the beds')
+  expect(titleOf('Task HELP-3:', 'HELP-3')).toBe('Task HELP-3:')
   expect(titleOf(undefined)).toBeNull()
   expect(titleOf('x'.repeat(100))!.length).toBe(80)
 })
