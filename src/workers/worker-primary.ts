@@ -226,9 +226,9 @@ export function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick
       if (res.status === 401) return await refusalOf(res) === 'refused' ? { messages: [], ended: false } : 'revoked'
       if (res.status === 404 || res.status === 403) return 'gone'
       if (!res.ok) throw new Error(`the primary answered ${res.status}`)
-      const b = (await res.json().catch(() => null)) as { messages?: unknown; ended?: unknown } | null
+      const b = (await res.json().catch(() => null)) as { messages?: unknown; ended?: unknown; timedOut?: unknown } | null
       const messages = Array.isArray(b?.messages) ? (b!.messages as unknown[]).flatMap(m => { const r = m as { n?: unknown; text?: unknown; files?: unknown }; const files = Array.isArray(r?.files) ? (r.files as InboxFile[]).filter(x => x && typeof x.name === 'string' && typeof x.type === 'string' && typeof x.data === 'string') : []; return typeof r?.n === 'number' && typeof r.text === 'string' ? [{ n: r.n, text: r.text, ...(files.length ? { files } : {}) }] : [] }) : []
-      return { messages, ended: b?.ended === true }
+      return { messages, ended: b?.ended === true, ...(b?.timedOut === true ? { timedOut: true as const } : {}) }
     },
     sendBundle: async b => {
       const data = await readFile(b.file)

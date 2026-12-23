@@ -248,8 +248,8 @@ export interface JobLink {
   sendFile?(f: { name: string; data: Buffer }): Promise<{ ok: true } | { ok: false; error: string }>
   /** One call of the job's tool server (workers/job-tools.ts), sent to the primary with the job's key. */
   tool?(call: unknown): Promise<ToolResult>
-  /** A live instance's inbox: messages after number `after` (waiting up to `waitS`), or `ended` when the primary says the instance is over. Only an instance job has one. */
-  inbox?(after: number, waitS: number, signal?: AbortSignal, turnDone?: boolean): Promise<{ messages: { n: number; text: string; files?: InboxFile[] }[]; ended: boolean } | 'revoked' | 'gone'>
+  /** A live instance's inbox: messages after number `after` (waiting up to `waitS`), or `ended` when the primary says the job is over (`timedOut`: by its time limit). An instance has one, and a job that takes `job say`. */
+  inbox?(after: number, waitS: number, signal?: AbortSignal, turnDone?: boolean): Promise<{ messages: { n: number; text: string; files?: InboxFile[] }[]; ended: boolean; timedOut?: true } | 'revoked' | 'gone'>
 }
 
 export interface WorkerJobPayload {
