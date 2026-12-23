@@ -90,6 +90,15 @@ That comes from the person record on the server, never from the page. There are 
   gave them, for them. Their phone still opens only those agents and chats. Who can reach which agents, sign-in, devices
   and people stay yours alone.
 
+**When the agent is busy.** Claude Code marks any chat message that arrives in the middle of a turn as "not from your
+user", whoever wrote it. The agent is told to go by who sent it instead. Your word counts, mark or no mark, when you
+signed in on this computer's dashboard with a passkey, password, PIN or recovery code, or when the message names you as
+the owner (`seeyourai people me`). The mark keeps its meaning for a device approved without a person, a message relayed
+by another computer, an outside app, mail, and anyone only on the network; for a member, their trust above applies as
+always. Before something that cannot be undone, the agent can look a message up with its `who_sent` tool. It answers from
+the server's record of that agent's own chats, never from what the message says. At the computer itself (`localhost`), a
+sign-in counts for this on its own for the first 5 minutes; after that, only for what the dashboard's own page sends.
+
 **Change or remove.** On **Sign-in & devices**, the **People** section lists each person with their agents (tick or
 untick), their trust, and their devices, each with **Sign out**. **Remove person** ends their devices, their sign-ins and
 their notification subscriptions. While a member has a device signed in, sign-in cannot be turned off or set to watch:

@@ -23,6 +23,17 @@ interface Notifier {
   notification(n: { method: string; params: ChannelMessage }): Promise<void>
 }
 
+/**
+ * A message's own `<channel` and `</channel`, made plain text, so that what someone wrote can't close its envelope or open
+ * another one that names a different sender. Look-alike brackets and hidden characters after the bracket count too.
+ */
+export const plainTags = (text: string): string => text.replace(/[<\uFF1C\uFE64](?=[\s/\uFF0F\p{Cc}\p{Cf}]*channel(?![\w-]))/giu, '&lt;')
+
+/** Every channel's message goes through here, whichever way it is delivered: neither way escapes the text by itself. */
+const safe = (msg: ChannelMessage): ChannelMessage => ({
+  content: plainTags(msg.content), meta: Object.fromEntries(Object.entries(msg.meta).map(([k, v]) => [k, typeof v === 'string' ? plainTags(v) : v])),
+})
+
 /** Hook delivery: the agent inbox to write to, or null for channel notifications. */
 export function agentInboxOf(env: Record<string, string | undefined>): string | null {
   return env.BOT_CHANNEL_DELIVERY === 'hook' && env.BOT_AGENT_INBOX ? env.BOT_AGENT_INBOX : null
@@ -46,7 +57,7 @@ export function dropForAgent(dir: string, source: string, msg: ChannelMessage, n
   const name = `${String(now).padStart(15, '0')}-${source}-${suffix}.json`
   if (key !== undefined && (existsSync(join(dir, name)) || existsSync(join(dir, DELIVERED, name)))) return name
   const tmp = join(dir, `.${name}-${randomBytes(6).toString('hex')}.tmp`)
-  writeFileSync(tmp, JSON.stringify({ source, content: msg.content, meta: msg.meta }))
+  writeFileSync(tmp, JSON.stringify({ source, ...safe(msg) }))
   renameSync(tmp, join(dir, name))
   return name
 }
@@ -54,7 +65,7 @@ export function dropForAgent(dir: string, source: string, msg: ChannelMessage, n
 /** Hand `msg` to the agent the way this launch takes it. */
 export function pushToAgent(mcp: Notifier, source: string, msg: ChannelMessage, env: Record<string, string | undefined> = process.env): Promise<void> {
   const dir = agentInboxOf(env)
-  if (!dir) return mcp.notification({ method: 'notifications/claude/channel', params: msg })
+  if (!dir) return mcp.notification({ method: 'notifications/claude/channel', params: safe(msg) })
   try {
     dropForAgent(dir, source, msg)
     return Promise.resolve()

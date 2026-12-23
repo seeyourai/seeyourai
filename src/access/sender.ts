@@ -125,6 +125,37 @@ export function parseAuthMethod(v: unknown): AuthMethod | undefined {
   return typeof v === 'string' && (AUTH_METHODS as readonly string[]).includes(v) ? (v as AuthMethod) : undefined
 }
 
+/**
+ * The ways in that only the owner has. A device approved for someone else is always 'approved device' and names its
+ * person; the network, this computer and another computer say nothing about who it was.
+ */
+const OWNER_SIGN_INS: readonly string[] = ['passkey', 'password', 'pin', 'recovery code']
+
+/** What ownerWord reads: the sender facts of a stored line, or the same ones on the agent's envelope. */
+export interface SenderFacts { role?: string; person_id?: string; person?: string; via?: string; auth?: string }
+
+/**
+ * Is this message the owner's own word, going by the facts the server stored with it, and why (plain words, for the
+ * agent)? THE rule: the note picker and the web channel's `who_sent` both ask here. The owner's person record; or, with
+ * no person on the message at all, one of the owner's own sign-ins on this computer's dashboard. Never a message from an
+ * outside app (`outsideApp`): others may be writing there.
+ */
+export function ownerWord(s: SenderFacts, outsideApp: boolean): { owner: boolean; why: string } {
+  const no = (why: string) => ({ owner: false, why })
+  if (outsideApp) return no('it came through an outside app, which says for itself where it was written')
+  if (s.role === 'owner') return { owner: true, why: 'the server names the sender as the owner (role owner)' }
+  if (s.role === 'member') return no('it is from a member, not the owner: go by the trust the owner gave them')
+  if (s.role || s.person_id || s.person) return no('it names a person but not the owner')
+  if (!s.via && !s.auth) return no('the server kept no facts about who sent it')
+  // Its Steward's own role notes say what this one is (host/role.ts); it is not for this rule to give or take away.
+  if (s.auth === OWNER_ON_PRIMARY) return no('it came from the primary of this worker, which this check does not judge: go by what your role says about such a message')
+  if (s.via !== THIS_COMPUTER) return no('it was not sent on this computer\'s own dashboard, and another computer does not say which person it was')
+  if (!s.auth) return no('the server cannot say how the sender got in, or that sign-in is no longer proven: signing in again settles it')
+  if (OWNER_SIGN_INS.includes(s.auth.toLowerCase())) return { owner: true, why: `signed in on this computer's dashboard with a ${s.auth}, which only the owner has` }
+  if (s.auth === 'approved device') return no('approved device, no person set')
+  return no(`${s.auth}: that says how the sender got in, not who it was`)
+}
+
 /** Whatever shape arrives, a Sender with only clean fields, or undefined when nothing is left. */
 export function parseSender(v: unknown): Sender | undefined {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined

@@ -592,6 +592,18 @@ function threadHasMessageOnce(io: Io, path: string, id: string): boolean | null 
   })
 }
 
+/**
+ * The stored line of message `id` in the thread (the live file, then its archives), then the lines about it (edits,
+ * deletes, reactions), oldest first. Empty when it is not there.
+ */
+export function threadMessage(io: Io, path: string, id: string): unknown[] {
+  const once = () => contextFor(io, path, io.stat(path)?.size ?? 0, id)
+  let recs: unknown[] = []
+  for (let i = 0; i < 3; i++) { const r = sameFile(io, path, () => ({ v: once() })); if (r) { recs = r.v; break } }
+  const at = recs.findIndex(r => (r as { id?: unknown }).id === id)
+  return at < 0 ? [] : recs.slice(at)
+}
+
 /** Does any line of the thread (the live file, then its archives) contain `needle` (a raw search, read backwards)? */
 export function threadHasText(io: Io, path: string, needle: string): boolean {
   for (let i = 0; i < 3; i++) { const r = sameFile(io, path, () => ({ v: threadHasTextOnce(io, path, needle) })); if (r) return r.v }
