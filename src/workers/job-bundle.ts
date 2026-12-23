@@ -129,7 +129,7 @@ export async function inspectBundle(file: string, jobId: string, git?: BundleGit
 
 export type MadeBundle =
   | { kind: 'none' }
-  | { kind: 'ok'; commits: number; bytes: number; file: string; stat?: DiffStat }
+  | { kind: 'ok'; commits: number; bytes: number; file: string; stat?: DiffStat; /** The commits no longer hold the merge the job started on (`--with-main`), so the base is not in the bundle. */ baseGone?: true }
   | { kind: 'toobig'; commits: number; bytes: number; stat?: DiffStat }
   | { kind: 'failed'; why: string }
 
@@ -302,7 +302,7 @@ export async function readShallow(file: string): Promise<string | null> {
  * fsmonitor, the global config and the network are off. The job may still be running (a call that needs its commits), so nothing in
  * its folder is written: the branch the bundle names is made in a private repository beside the bundle, which borrows the job's objects.
  */
-export async function makeJobBundle(o: { jobDir: string; /** The temp folder of the job's commands, when it has one. */ tmpDir?: string; jobId: string; baseSha: string; outFile: string; maxBytes?: number; readDeny?: string[]; git?: BundleGit }): Promise<MadeBundle> {
+export async function makeJobBundle(o: { jobDir: string; /** The temp folder of the job's commands, when it has one. */ tmpDir?: string; jobId: string; baseSha: string; /** The base is a merge commit made for the job (repo.ts --with-main), which nobody else has: it goes in the bundle, on top of these two. */ upstream?: { from: string; main: string }; outFile: string; maxBytes?: number; readDeny?: string[]; git?: BundleGit }): Promise<MadeBundle> {
   const max = o.maxBytes ?? BUNDLE_MAX_BYTES
   if (!JOB_ID_RE.test(o.jobId) || !/^[0-9a-f]{40,64}$/.test(o.baseSha)) return { kind: 'failed', why: 'bad job id or base commit' }
   const gitDir = join(o.jobDir, '.git')
@@ -345,7 +345,9 @@ export async function makeJobBundle(o: { jobDir: string; /** The temp folder of 
     const u = await mine(['update-ref', name, head])
     if (u.code !== 0) return { kind: 'failed', why: `could not name ${name}: ${lastLine(u.stderr)}` }
     const made = join(outDir, 'job.bundle')
-    const b = await mine(['bundle', 'create', made, name, '--not', o.baseSha])
+    const baseGone = o.upstream !== undefined && (await g(['merge-base', '--is-ancestor', o.baseSha, head])).code !== 0
+    const has = o.upstream ? [o.upstream.from, o.upstream.main] : [o.baseSha]
+    const b = await mine(['bundle', 'create', made, name, '--not', ...has])
     if (b.code !== 0) return { kind: 'failed', why: lastLine(b.stderr || b.stdout) || `git bundle exit ${b.code}` }
     // What the sandbox wrote is untrusted bytes: a regular file, within the size cap, whose header holds only this job's branch.
     const st = await lstat(made).catch(() => null)
@@ -355,7 +357,7 @@ export async function makeJobBundle(o: { jobDir: string; /** The temp folder of 
     if (!seen.ok) return { kind: 'failed', why: `the bundle was refused: ${seen.error}` }
     await rm(o.outFile, { force: true })
     await rename(made, o.outFile)
-    return { kind: 'ok', commits, bytes: st.size, file: o.outFile, ...(stat ? { stat } : {}) }
+    return { kind: 'ok', commits, bytes: st.size, file: o.outFile, ...(baseGone ? { baseGone: true as const } : {}), ...(stat ? { stat } : {}) }
   } finally { await rm(outDir, { recursive: true, force: true }).catch(() => {}) }
 }
 

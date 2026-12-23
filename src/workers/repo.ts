@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path'
 import { tryMachineLock } from '../lib/core/machine-lock.ts'
 import { maskSecrets } from '../lib/core/mask-secrets.ts'
 import { execCapture, execGroup } from '../lib/core/proc.ts'
+import { mainConflictNote, mainNotMerged } from './main-note.ts'
 
 export type GitExec = (cmd: string[], opts?: { timeoutMs?: number; signal?: AbortSignal; /** Set over the environment for this command (checkoutGitEnv). */ env?: Record<string, string> }) => Promise<{ code: number; stdout: string; stderr: string }>
 
@@ -160,7 +161,9 @@ export async function prepareJobWorktree(o: {
   /** Stops setup: a git command running is ended and nothing further starts. */
   signal?: AbortSignal
   now?: () => number
-}): Promise<{ cloneDir: string }> {
+  /** `job run --with-main`: merge the remote's default branch into `ref`, which it then needs. */
+  withMain?: boolean
+}): Promise<{ cloneDir: string } & MainMerge> {
   const vUrl = validateRepoUrl(o.repo, { allowLocal: o.allowLocal })
   if (!vUrl.ok) throw new Error(vUrl.error)
   let ref: string | undefined
@@ -169,6 +172,7 @@ export async function prepareJobWorktree(o: {
     if (!vRef.ok) throw new Error(vRef.error)
     ref = vRef.ref
   }
+  if (o.withMain && !ref) throw new Error('--with-main needs --ref: the branch main is merged into')
   const raw = o.exec ?? defaultGitExec
   const limit = o.checkoutTimeoutMs ?? CHECKOUT_TIMEOUT_MS
   const now = o.now ?? Date.now
@@ -218,28 +222,30 @@ export async function prepareJobWorktree(o: {
     await git(['git', '-C', cloneDir, ...MAINTAIN_NOW], true)
   })
 
+  // Full names below: git reads a short `origin/x` as a tag of that name first, and anyone who can push may make one.
+  /** The default branch's fresh remote copy; 'HEAD' when the shared copy does not say which that is. */
+  async function defaultTarget(): Promise<string> {
+    const sym = await git(['git', '-C', cloneDir, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'])
+    if (sym.code === 0 && sym.stdout.trim()) return sym.stdout.trim()
+    // The shared clone's own HEAD names the default branch; its fresh copy is origin/<that>.
+    const own = await git(['git', '-C', cloneDir, 'symbolic-ref', '--quiet', 'HEAD'])
+    const name = own.code === 0 ? own.stdout.trim().replace(/^refs\/heads\//, '') : ''
+    const fresh = name ? await git(['git', '-C', cloneDir, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${name}`]) : null
+    return fresh && fresh.code === 0 ? `refs/remotes/origin/${name}` : 'HEAD'
+  }
+
   // What to check out: the --ref (a fetched branch, else a tag or commit), or the default branch's fresh remote copy.
   let target = ''
   if (ref) {
     const remote = await git(['git', '-C', cloneDir, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${ref}`])
     if (remote.code === 0) {
-      target = `origin/${ref}`
+      target = `refs/remotes/origin/${ref}`
     } else {
       const direct = await git(['git', '-C', cloneDir, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`])
       if (direct.code !== 0) throw new Error(`ref '${ref}' not found in ${vUrl.url}`)
       target = ref
     }
-  } else {
-    const sym = await git(['git', '-C', cloneDir, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'])
-    if (sym.code === 0 && sym.stdout.trim()) target = sym.stdout.trim()
-    else {
-      // The shared clone's own HEAD names the default branch; its fresh copy is origin/<that>.
-      const own = await git(['git', '-C', cloneDir, 'symbolic-ref', '--quiet', '--short', 'HEAD'])
-      const name = own.code === 0 ? own.stdout.trim() : ''
-      const fresh = name ? await git(['git', '-C', cloneDir, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${name}`]) : null
-      target = fresh && fresh.code === 0 ? `origin/${name}` : 'HEAD'
-    }
-  }
+  } else target = await defaultTarget()
 
   // The job gets a SELF-CONTAINED clone in its own folder, not a `git worktree`: a worktree's .git file
   // points into the shared clone, which is one of the worker's private places the job's sandbox cannot
@@ -266,7 +272,59 @@ export async function prepareJobWorktree(o: {
   if (co.code !== 0) throw gitFail('git checkout', co)
   const head = await jobGit(['git', '-C', o.jobDir, 'rev-parse', '--short', 'HEAD'])
   step(`Checked out ${ref ?? 'the default branch'} at ${head.code === 0 && head.stdout.trim() ? head.stdout.trim().slice(0, 12) : 'its latest commit'}`)
-  return { cloneDir }
+  if (!o.withMain) return { cloneDir }
+  const main = await defaultTarget()
+  // 'HEAD' is the shared copy's own, which no fetch moves: it could be old.
+  const tip = main === 'HEAD' ? null : await git(['git', '-C', cloneDir, 'rev-parse', '--verify', '--quiet', `${main}^{commit}`])
+  const merged: MainMerge = tip?.code === 0
+    ? await mergeMain({ jobDir: o.jobDir, main: tip.stdout.trim(), ref: ref!, run: async (cmd, env) => { stopped(); const r = await raw(cmd, { timeoutMs: limit, ...(o.signal ? { signal: o.signal } : {}), env }); stopped(); return r } })
+    : { mainNote: mainNotMerged('noMain') }
+  step(merged.mainNote ?? (merged.upstream ? 'Merged the default branch in' : 'The default branch is in: nothing to merge beyond it'))
+  return { cloneDir, ...merged }
+}
+
+/** What `--with-main` did: the line to say when it did not merge, and the two commits of a merge commit it made. */
+export interface MainMerge { mainNote?: string; /** The files that conflicted: names from the repo, for the job's task only. */ conflicts?: string[]; upstream?: Upstream }
+/** The parents of a merge commit made here: both are on the remote, the merge commit is not. */
+export interface Upstream { from: string; main: string }
+
+/**
+ * On top of CHECKOUT_GIT_ENV for the merge, which is the one step here that could start a driver: no setting handed down in the
+ * worker's own environment either. A merge driver or filter runs only when git's config defines it, and the repo's
+ * .gitattributes can only name one; the job checkout's config is the one this file just wrote.
+ */
+const MERGE_GIT_ENV: Readonly<Record<string, string>> = {
+  ...CHECKOUT_GIT_ENV, GIT_CONFIG_COUNT: '0', GIT_CONFIG_PARAMETERS: '', GIT_ATTR_NOSYSTEM: '1',
+  GIT_AUTHOR_NAME: 'seeyourai job', GIT_AUTHOR_EMAIL: 'job@seeyourai.invalid', GIT_COMMITTER_NAME: 'seeyourai job', GIT_COMMITTER_EMAIL: 'job@seeyourai.invalid',
+}
+const MERGE_GIT_CONFIG = [
+  '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'core.attributesFile=/dev/null', '-c', 'core.editor=true',
+  '-c', 'commit.gpgSign=false', '-c', 'merge.verifySignatures=false', '-c', 'submodule.recurse=false',
+  // Looking for renames among thousands of files takes minutes.
+  '-c', 'merge.renameLimit=1000',
+] as const
+
+/** Merge `main` into the fresh checkout, or leave it exactly as it was. Throws only when it cannot be put back. */
+async function mergeMain(o: { jobDir: string; main: string; ref: string; run: (cmd: string[], env: Record<string, string>) => ReturnType<GitExec> }): Promise<MainMerge> {
+  const git = (...args: string[]) => o.run(['git', '-C', o.jobDir, ...MERGE_GIT_CONFIG, ...args], { ...MERGE_GIT_ENV })
+  const at = async () => { const r = await git('rev-parse', '--verify', '--quiet', 'HEAD^{commit}'); return r.code === 0 ? r.stdout.trim() : '' }
+  const from = await at()
+  if (!from) return { mainNote: mainNotMerged('noBranch') }
+  if ((await git('merge-base', '--is-ancestor', o.main, from)).code === 0) return {}
+  const m = await git('merge', '--quiet', '--no-edit', '--no-verify', '--no-gpg-sign', '--no-stat', '-m', `Merge the default branch into ${o.ref}`, o.main)
+  if (m.code === 0) {
+    const now = await at()
+    // A branch with nothing of its own just moves to main's commit, which the remote has.
+    return now === o.main ? {} : { upstream: { from, main: o.main } }
+  }
+  const unmerged = await git('diff', '--name-only', '--diff-filter=U', '-z', '--no-ext-diff', '--no-textconv')
+  const files = unmerged.code === 0 ? unmerged.stdout.split('\0').filter(Boolean) : []
+  // A git that was ended at the time limit leaves its lock behind.
+  await rm(join(o.jobDir, '.git', 'index.lock'), { force: true })
+  const reset = await git('reset', '--quiet', '--hard', from)
+  const clean = await git('clean', '--quiet', '-ffdx')
+  if (reset.code !== 0 || clean.code !== 0 || await at() !== from) throw new Error('git merge of the default branch failed, and the checkout could not be put back')
+  return files.length ? { mainNote: mainConflictNote(files.length), conflicts: files } : { mainNote: mainNotMerged(m.code === 124 ? 'tooLong' : 'failed') }
 }
 
 /**

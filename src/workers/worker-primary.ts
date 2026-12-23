@@ -241,7 +241,7 @@ export function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick
       return { ok: false, error: typeof j?.error === 'string' ? j.error : `the primary answered ${res.status}`, ...(retry ? { retry: true as const } : {}) }
     },
     sendPack: async b => {
-      const res = await f(`${base}/pack`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-job-key': job.jobKey, 'x-commits': String(b.commits), 'x-base': b.base }, body: await readFile(b.file), signal: AbortSignal.timeout(5 * 60_000) })
+      const res = await f(`${base}/pack`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-job-key': job.jobKey, 'x-commits': String(b.commits), 'x-base': b.base, ...(b.from ? { 'x-from': b.from } : {}) }, body: await readFile(b.file), signal: AbortSignal.timeout(5 * 60_000) })
       if (res.ok) return { ok: true }
       const j = (await res.json().catch(() => null)) as { error?: unknown } | null
       return { ok: false, error: typeof j?.error === 'string' ? j.error : `the primary answered ${res.status}`, status: res.status }

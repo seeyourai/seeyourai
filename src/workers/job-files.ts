@@ -106,6 +106,7 @@ export interface JobService {
     prompt: string
     repo?: string
     ref?: string
+    withMain?: true
     allowHosts?: string[]
     /** The owner's setup command (a repo on the trusted list only; job-routes checks both). */
     setupRun?: string
@@ -156,7 +157,7 @@ export interface JobService {
   /** Stop it. A job that waits for its end after a lost connection (`job.lost`) declines that end instead. `by`: who, for its log. */
   cancel(id: string, reason?: string, by?: string): Promise<Job | null>
   /** The worker asks for work, waiting up to `waitMs`. `instance`: it runs live copies of an agent (an older worker does not say so, and is never given one). */
-  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean; terminal?: boolean; takeOver?: boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string, /** Asked right before a job is given: is whoever asked still there? A job given to a process that is gone would only be lost. */ there?: () => Promise<boolean>): Promise<{ job: Job; jobKey: string } | null>
+  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean; terminal?: boolean; takeOver?: boolean; withMain?: boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string, /** Asked right before a job is given: is whoever asked still there? A job given to a process that is gone would only be lost. */ there?: () => Promise<boolean>): Promise<{ job: Job; jobKey: string } | null>
   /**
    * Put a message in an instance job's inbox (already framed by the caller). False = no such open instance job, or its inbox is full.
    * Throws SecretTextError for text that looks like it holds a secret, unless `cleared`: a person typed it signed in, or it was checked before.
@@ -171,7 +172,7 @@ export interface JobService {
   /** A repo job's commits (workers/job-bundle.ts), sent by its worker with the job's key before it ends. The header is checked; the bundle is kept with the record. */
   putBundle(id: string, worker: string, jobKey: string | null, data: Buffer | { file: string }, commits: number, enrollment?: string): Promise<Step>
   /** The commits a running job has so far, sent by its worker before a call that needs them (workers/job-helper.ts). Kept until the job ends or sends newer ones. */
-  putPack(id: string, worker: string, jobKey: string | null, data: Buffer | { file: string }, commits: number, base: string): Promise<Step>
+  putPack(id: string, worker: string, jobKey: string | null, data: Buffer | { file: string }, commits: number, base: string, from?: string): Promise<Step>
   /** The commits a helper is to review, for the worker it is on and only with its key; null when there are none. */
   getStart(id: string, worker: string, jobKey: string | null): Promise<Buffer | null>
   /** What a job's helper call needs from the program (job-helper-start.ts copyHooks). Until it is given, the call is refused. */
@@ -198,7 +199,7 @@ export interface JobService {
    * The worker's end. A job ended only by a lost connection (`job.lost`) takes it once more, late, from the same enrollment with the
    * same key within LATE_DELIVERY_MS (`enrollment`: the caller's token hash; without it nothing late is taken). So do putBundle and putFile.
    */
-  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; resultCut?: unknown; rawVerdict?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; claudeAccount?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown }, enrollment?: string): Promise<Step>
+  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; resultCut?: unknown; rawVerdict?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; claudeAccount?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown; mainNote?: unknown }, enrollment?: string): Promise<Step>
   /**
    * The worker refused the job's setup step and the router found it another computer: the job is queued there, once (job-store.ts movable).
    * Only with the job's own key. Returns the moved job, or the reason it was not moved (the caller then ends it as the worker said).
@@ -1360,6 +1361,11 @@ export function createJobService(o: JobServiceOpts): JobService {
         return null
       }
       // A worker that does not say it gives web search would run a --web job without it, and the job would fail looking for it.
+      if (step.job.withMain && features.withMain === false) {
+        const ended = finish(step.job, worker, { status: 'failed', result: 'this job was started with main merged in (--with-main), and this worker is too old to do it: update it (seeyourai update) and run the job again', exitCode: null }, now())
+        if (ended.ok) { await save(ended.job); wake() }
+        return null
+      }
       if (step.job.web && features.web === false) {
         const ended = finish(step.job, worker, { status: 'failed', result: 'this job was started with web search (--web), and this worker is too old to give it: update it (seeyourai update) and run the job again', exitCode: null }, now())
         if (ended.ok) { await save(ended.job); wake() }
@@ -1449,7 +1455,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (!job?.helper || job.worker !== worker || isFinal(job.status) || !(await keyOk(job, jobKey))) return null
       return readFile(startBundlePath(o.home, id)).catch(() => null)
     }),
-    putPack: (id, worker, jobKey, data, commits, base) => serial(async () => {
+    putPack: (id, worker, jobKey, data, commits, base, from) => serial(async () => {
       const job = await read(id)
       if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
       if (isFinal(job.status)) return { ok: false, error: `the job has ended (${job.status})`, status: 409 }
@@ -1459,6 +1465,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (why) return { ok: false, error: why, status: 403 }
       if ((job.pack?.n ?? 0) >= HELPER_LIMITS.packs) return { ok: false, error: `this job has sent its commits ${HELPER_LIMITS.packs} times: call done and say what is still open`, status: 429 }
       if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(base)) return { ok: false, error: 'the commit the job started from is not a commit id', status: 400 }
+      if (from !== undefined && !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(from)) return { ok: false, error: 'the commit the job started from is not a commit id', status: 400 }
       const size = Buffer.isBuffer(data) ? data.length : (await stat(data.file).catch(() => null))?.size ?? 0
       if (size === 0 || size > BUNDLE_MAX_BYTES) return { ok: false, error: `a bundle is 1 byte to ${BUNDLE_MAX_BYTES / 1024 / 1024} MB`, status: 413 }
       const path = packBundlePath(o.home, id)
@@ -1471,7 +1478,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       const sha256 = await sha256OfFile(tmp)
       await rename(tmp, path)
       const n = Number.isInteger(commits) && commits > 0 && commits <= 100_000 ? commits : 1
-      const next: Job = { ...job, beatAt: now(), pack: { commit: seen.refs[0]!.sha, base, commits: n, sha256, bytes: size, at: now(), n: (job.pack?.n ?? 0) + 1 } }
+      const next: Job = { ...job, beatAt: now(), pack: { commit: seen.refs[0]!.sha, base, ...(from && job.withMain ? { from } : {}), commits: n, sha256, bytes: size, at: now(), n: (job.pack?.n ?? 0) + 1 } }
       await save(next)
       return { ok: true, job: next }
     }),

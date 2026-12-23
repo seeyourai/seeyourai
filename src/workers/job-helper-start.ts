@@ -37,7 +37,7 @@ export function copyHooks(o: JobRouteOpts): CopyHooks {
       if (!on) return { ok: false, error: 'no computer the owner trusts has room for a reviewer now: try again in a few minutes, or call done and say the change still needs a review', status: 409 }
       const res = await createJob(new Request('http://127.0.0.1/api/jobs'), { access: 'full', via: 'loopback' }, o, {
         parsed: {
-          on, bot: parent.agent, startedBy: parent.agent, prompt: helperPrompt(parent, pack, a.task), repo: parent.repo, ref: pack.base,
+          on, bot: parent.agent, startedBy: parent.agent, prompt: helperPrompt(parent, pack, a.task), repo: parent.repo, ref: pack.from ?? pack.base,
           harness: 'claude', runner: 'claude-code', kind: 'review', timeoutSec: a.timeoutSec, queueTimeoutSec: HELPER_LIMITS.queueS,
           // Its words go back to the parent: it carries, and may look up, the agent's memory only when the parent does.
           ...(parent.package?.memory === 'agent' ? {} : { memory: [NO_MEMORY] }),
