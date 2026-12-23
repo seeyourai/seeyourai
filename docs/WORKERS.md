@@ -72,10 +72,16 @@ A Claude Code job uses the Claude plan of the computer it runs on. When that pla
 - **Where it goes on.** A job the router placed goes to another computer that fits and has room, unless that one is signed in to the same Claude account. If there is none, or you gave the job a computer (`--on`, or its card), it waits for the reset: "its plan hit its limit at 14:05, goes on at 20:00", on the card, in `job status`, in `job list` and on the job's page.
 - **When the reset is.** Claude Code says it, and only a time with its zone, still to come and at most 7 days away counts. Without one, the job waits until the meter of that computer, read at least 15 minutes after the limit, shows room in every window. It also goes on when you switch that computer to another Claude account.
 - **At most 24 hours.** A job that has not started a day after the limit ends failed and says why. If the plan is back only later than that, the job says so from the start.
-- **At most twice.** The third limit ends the job, with the reason. A computer whose plan refused the job does not get it back before that plan has room.
+- **At most twice.** The third limit ends the job, with the reason; an expired sign-in (below) counts in the same two. A computer whose plan refused the job does not get it back before that plan has room.
 - **The commits it had made are kept** on the primary, apart from those of the next run, for two weeks after the job ends: `seeyourai job fetch <id> --run 1`. The next run does not have them, and is told so. What was not committed is gone.
 - **The agent that asked gets one mail** each time the job goes back to the queue, and the usual one when it really ends.
-- **What is not started again** ends failed as before, by the same rule as after [a lost connection](#a-lost-connection): a job that was already started again for a lost worker, that acts outside its folder in a way that may not happen twice, that had sent files back, a reviewer another job waits for, and so on. So do jobs of other AI tools, jobs on an API key, jobs whose sign-in has expired, and jobs on a worker with an older release, which does not report the limit.
+- **What is not started again** ends failed as before, by the same rule as after [a lost connection](#a-lost-connection): a job that was already started again for a lost worker, that acts outside its folder in a way that may not happen twice, that had sent files back, a reviewer another job waits for, and so on. So do jobs of other AI tools, jobs on an API key, and jobs on a worker with an older release, which does not report the limit.
+
+**The sign-in has expired.** A Claude Code job whose computer is no longer signed in to Claude goes back in the queue in the same way, with everything above (the day at most, the two times, the commits, the one mail, what is not started again), and these differences:
+
+- **Where it goes on.** A job the router placed goes to another computer that says it is signed in, also one on the same Claude account: each computer has a sign-in of its own. If there is none, or you gave the job a computer, it waits: "the sign-in on demo-linux has expired; goes on when it is signed in there, or on another computer".
+- **You sign in there.** seeyourai cannot do it for you. The mail says which computer, and how: `claude auth login` in its terminal, or `seeyourai worker claude login <name>` for an account you added.
+- **When it goes on there.** When that computer's AI setup, read at least 15 minutes after the job stopped, says that Claude Code is signed in. "Not known" and an old reading do not count. Claude Code can say so of a sign-in that has expired, because it only looks whether there is one. So the last new start a job has, there or on another computer, is kept until the plan's meter could be read too, which takes a sign-in that works. It also goes on when you switch that computer to another Claude account that is signed in.
 
 **"the worker disconnected; its work is kept on demo-linux for 3 days and is delivered by itself when it reconnects".** This is how a job ends that lost its worker and may not start again. It is not always the worker's fault:
 
@@ -93,7 +99,7 @@ A Claude Code job uses the Claude plan of the computer it runs on. When that pla
 
 **The worker has no sandbox** ("this computer has no sandbox for it (sandbox-exec on macOS, bwrap on Linux)" or "the sandbox was not on"). The job never runs unsandboxed. On Linux install `bubblewrap` (for example `sudo apt install bubblewrap`) on the worker and run the job again. A repo job that cannot pack its commits for the same reason says "refused, this computer has no sandbox to pack them in".
 
-**"the package has expired".** The agent package a job carries is good for 3 hours from the moment the primary builds it, or as long as the job may wait queued (`--queue-timeout`) when that is longer. Run the job again; a new package is built. (A job that waited for [its AI plan](#the-ai-plan-hit-its-limit) gets its package made good again when it starts.)
+**"the package has expired".** The agent package a job carries is good for 3 hours from the moment the primary builds it, or as long as the job may wait queued (`--queue-timeout`) when that is longer. Run the job again; a new package is built. (A job that waited for [its AI plan or a sign-in](#the-ai-plan-hit-its-limit) gets its package made good again when it starts.)
 
 **A question is never answered.** A job that calls `ask` is blocked and waits up to about 20 minutes. `job status <id>` shows "blocked" and the command to answer: `seeyourai job answer <id> "..."` (add `--question q2` when several are open). Only the agent that started the job, or you signed in, may answer, and a question that asks to be given a secret is only yours to answer. A job that writes its question as plain text, not through `ask`, ends unanswered (also: "done" but ended asking a question); run it again with the answer in the prompt, or tell it to use `ask`.
 
@@ -342,7 +348,7 @@ seeyourai job status ID          # state, who it runs on, questions, commits
 seeyourai job list               # recent jobs, newest first
 seeyourai job cancel ID          # stop it
 seeyourai job fetch ID           # bring a --repo job's commits back as branch job/ID
-seeyourai job fetch ID --run N   # the commits of an earlier run that ended on its plan's limit
+seeyourai job fetch ID --run N   # the commits of an earlier run that ended on its plan's limit or an expired sign-in
 seeyourai job fetch ID --files DIR  # copy the files a job brought back (a video, screenshots, a zip) into DIR
 ```
 

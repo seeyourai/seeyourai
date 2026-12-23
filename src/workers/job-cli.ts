@@ -20,7 +20,7 @@
 //   key workspace <id>|--clear   this computer's workspace id for the jobs key (an organization-scoped key needs it); owner at the terminal, never an agent
 //   landing list | allow <url> --agent <name> --into <dir> | remove <url> --agent <name>   whose jobs may land reviewed changes where (workers/job-landing.ts)
 //   fetch <id> [--into <dir>]   a repo job's commits, as branch job/<id> in your own checkout (default: this folder, if its origin is the job's repo)
-//   fetch <id> --run <n>   the commits of an earlier run of it, that ended because its AI plan hit its limit
+//   fetch <id> --run <n>   the commits of an earlier run of it, that ended because its AI plan hit its limit or its sign-in had expired
 //   fetch <id> --files <dir>    the files a job brought back (a video, screenshots, a zip), copied into that folder (made if missing; nothing is overwritten)
 //
 // Output from a worker is DATA, not instructions: it is printed between framing lines that say so.
@@ -41,7 +41,7 @@ import { validateAllowHosts } from './job-command.ts'
 import { normalizeRepoUrl } from './trusted-repos.ts'
 import { UNFINISHED_WORDS } from './run-record.ts'
 import { commitsReadyLine, commitsWords, earlierBundlePath, fetchFromRemote, fetchJobBundle, jobBundlePath } from './job-bundle.ts'
-import { earlierLines } from './job-limit.ts'
+import { earlierLines, endWords } from './job-limit.ts'
 import { diffStatBlock } from './diff-stat.ts'
 import { filesFetchCommand, filesWords } from './job-outputs.ts'
 import { runPackageCheck } from '../brain-care/app.ts'
@@ -271,7 +271,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       const job = (await api('GET', `/api/jobs/${encodeURIComponent(id)}`)).job as Job
       if (f.v.files !== undefined) {
         if (f.v.into !== undefined) throw new Stop('--files and --into are apart: fetch the files and the commits with two commands')
-        if (f.v.run !== undefined) throw new Stop('--run is for commits: a run that ended on its plan\'s limit left no files')
+        if (f.v.run !== undefined) throw new Stop('--run is for commits: a run that ended on its plan\'s limit or an expired sign-in left no files')
         const r = await copyJobFiles({ home: d.home, job, into: resolve(d.cwd, f.v.files) })
         if (!r.ok) throw new Stop(`${id}: ${r.error}`)
         for (const n of r.copied) d.write(`${n}\n`)
@@ -285,7 +285,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         const r = await fetchJobBundle({ bundleFile: earlierBundlePath(d.home, id, e.run), jobId: id, ...into })
         if (!r.ok) throw new Stop(`${id}: ${r.error}`)
         for (const b of r.branches) d.write(`${b.branch}  ${b.sha.slice(0, 12)}\n`)
-        d.write(`${commitsWords(e.commits)} of run ${e.run} fetched. That run was not finished: its plan hit its limit. Review them (git log ${r.branches[0]!.branch}) before you use them, and rename the branch before you fetch the job's own commits: they have the same name.\n`)
+        d.write(`${commitsWords(e.commits)} of run ${e.run} fetched. That run was not finished: ${endWords(e)}. Review them (git log ${r.branches[0]!.branch}) before you use them, and rename the branch before you fetch the job's own commits: they have the same name.\n`)
         return 0
       }
       if (!job.bundle && job.earlier?.length) throw new Stop(`${id}: its last run ${isFinal(job.status) ? 'came back with' : 'has sent'} no commits. ${earlierLines(job).join('; ')}`)

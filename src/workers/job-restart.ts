@@ -1,4 +1,4 @@
-// (A job whose worker went away on another computer: job-lost.ts; one whose AI plan hit its limit: job-limit.ts. The same rule and record.)
+// (A job whose worker went away on another computer: job-lost.ts; one whose AI plan hit its limit or whose sign-in was refused: job-limit.ts. The same rule and record.)
 //
 // A job on this computer whose dashboard stopped while it ran (`seeyourai daemon restart`, an update, a crash). The next start
 // (local-jobs-service.ts) moves its folder to `.kept` and asks here what becomes of the job: it goes on once, by itself, or it
@@ -22,7 +22,7 @@ export const BEFORE_DIR_NAME = '.seeyourai-before'
 /** Why an interrupted job is not started again by itself; null when it is. Open network on a trusted computer is no reason (see the top). */
 export function goOnRefusal(job: Job, now: number, /** Its package is made good again when it is taken. */ renewed = false): string | null {
   if (isFinal(job.status) || job.status === 'queued') return `it is ${job.status}`
-  // Queued again for its plan's limit is counted apart (job-limit.ts).
+  // Queued again for its plan's limit or its sign-in is counted apart (job-limit.ts).
   if (job.interrupted && (job.interrupted.lost || !job.interrupted.limit)) return 'it was interrupted once before'
   if (job.cancelRequested) return 'it was asked to stop'
   if (job.doneCall) return 'it had called done'

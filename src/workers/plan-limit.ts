@@ -1,5 +1,6 @@
-// Did Claude Code end because its plan hit a limit, and when is it back? Read on the worker from the stream it prints: only the
-// structured signs count (the `rate_limit` error on its own turn, the `rate_limit_event`), never the model's words. Pure.
+// Did Claude Code end because its plan hit a limit (and when is it back?), or because its sign-in is refused? Read on the worker from
+// the stream it prints: only the structured signs count (the `rate_limit` or `authentication_failed` error on its own turn, the
+// `rate_limit_event`), never the model's words. Pure.
 //
 // The reset time comes from a tool on another computer: it is read strictly, and what leaves here is a number or nothing. The
 // primary checks that number again (cleanReset), and no words of the tool go any further than the job's result, as before.
@@ -10,7 +11,7 @@ export const RESET_MAX_MS = 7 * 24 * 3600_000
 const JUST_PASSED_MS = 10 * 60_000
 
 /** What the end report of a job says of it. */
-export interface PlanLimit { /** When the plan is back (ms), when the tool said so. */ resetsAt?: number }
+export interface PlanLimit { /** When the plan is back (ms), when the tool said so. */ resetsAt?: number; /** No limit: the sign-in it ran on was refused (expired, signed out). */ signIn?: true }
 
 /** A reset time worth believing: a whole number of ms, still to come, at most a week away. */
 export const cleanReset = (v: unknown, now: number): number | undefined =>
@@ -77,7 +78,7 @@ export function resetInText(text: string, now: number): number | undefined {
 }
 
 /**
- * Give it every line Claude Code prints. `ended()`: the plan limit its last turn ended on, or null when it did not. A helper it
+ * Give it every line Claude Code prints. `ended()`: the limit or the refused sign-in its last turn ended on, or null when it did not. A helper it
  * started inside itself says nothing here, and any later turn that worked clears it.
  */
 export function watchPlanLimit(now: () => number): { line(line: string): void; ended(): PlanLimit | null } {
@@ -86,7 +87,7 @@ export function watchPlanLimit(now: () => number): { line(line: string): void; e
   let said: number | undefined
   return {
     line(line) {
-      if (!line.includes('"rate_limit') && !(hit && line.includes('"assistant"'))) return
+      if (!line.includes('"rate_limit') && !line.includes('"authentication_failed"') && !(hit && line.includes('"assistant"'))) return
       let o: Record<string, unknown>
       try { o = JSON.parse(line) as Record<string, unknown> } catch { return }
       if (!o || typeof o !== 'object') return
@@ -97,6 +98,7 @@ export function watchPlanLimit(now: () => number): { line(line: string): void; e
         return
       }
       if (o.type !== 'assistant' || o.parent_tool_use_id) return
+      if (o.error === 'authentication_failed') { hit = { signIn: true }; return }
       if (o.error !== 'rate_limit') { hit = null; return }
       const content = (o.message as { content?: unknown } | undefined)?.content
       const text = (Array.isArray(content) ? content : []).map(c => (c && typeof c === 'object' && typeof (c as { text?: unknown }).text === 'string' ? (c as { text: string }).text : '')).join('\n')
@@ -104,7 +106,7 @@ export function watchPlanLimit(now: () => number): { line(line: string): void; e
       hit = at === undefined ? {} : { resetsAt: at }
     },
     ended() {
-      if (!hit) return null
+      if (!hit || hit.signIn) return hit
       const at = cleanReset(said, now()) ?? cleanReset(hit.resetsAt, now())
       return at === undefined ? {} : { resetsAt: at }
     },

@@ -132,7 +132,7 @@ export function pickUpPrompt(b: PickUpBrief): string {
     ...(b.change ? ['', ...changeLines(first, b.change)] : []),
     ...(held ? [`A reviewer of ${held} said ${VERDICT_WORDS.owner}. That stands for you too: you may commit and ask for a review, but not land. Say in your answer what is ready.`] : []),
     ...(verdict && verdict !== 'owner' ? [`Its last reviewer said ${VERDICT_WORDS[verdict]}. That was for ${first.id}, not for you.`] : []),
-    ...(first.earlier?.length ? ['An earlier run of it, stopped by a plan limit, left commits that are kept apart. They are not here.'] : []),
+    ...(first.earlier?.length ? [`An earlier run of it, stopped by ${[...new Set(first.earlier.map(e => e.signIn ? 'an expired sign-in' : 'a plan limit'))].join(' or ')}, left commits that are kept apart. They are not here.`] : []),
     ...(b.others.length ? [`It was picked up before, by ${b.others.map(o => `${o.id} (${statusWords(o)})`).join(', ')}: that job may be doing part of this. What it does is not here.`] : []),
     '',
     TASK_NOW,

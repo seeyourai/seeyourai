@@ -79,6 +79,8 @@ export interface RunRecordJob {
   tier?: string
   /** Why it is on this computer, when the placement chose it (workers/placement.ts). */
   placed?: string
+  /** What whoever started it asked for by name (`host ...`: its computer). */
+  asked?: string[]
   /** The Agent SDK stopped it at its spending or length cap. */
   limitHit?: 'budget' | 'turns'
   /** How it ended; absent while it is open. */
@@ -94,11 +96,11 @@ export interface RunRecordJob {
   blocked?: boolean
   /** Queued for a worker that is not connected now (derived when listed): when it last was, if ever. */
   workerAway?: { lastSeen: number | null }
-  /** Its worker is not heard from, or was lost and it is queued again (job-lost.ts), or its plan hit its limit (job-limit.ts): lost-words.ts says it. */
+  /** Its worker is not heard from, or was lost and it is queued again (job-lost.ts), or its plan hit its limit or its sign-in had expired (job-limit.ts): lost-words.ts says it. */
   away?: { at: number }
-  interrupted?: { at: number; lost?: { worker: string; at: number }; limit?: { worker: string; at: number; times: number; most: number; holds: readonly { worker: string; until?: number }[] } }
-  /** The commits of its runs that ended on a plan limit, set aside. */
-  earlier?: { run: number; worker: string; at: number; commits: number }[]
+  interrupted?: { at: number; lost?: { worker: string; at: number }; limit?: { worker: string; at: number; times: number; most: number; signIn?: true; holds: readonly { worker: string; until?: number; signIn?: true }[] } }
+  /** The commits of its runs that ended on a plan limit or a refused sign-in, set aside. */
+  earlier?: { run: number; worker: string; at: number; commits: number; signIn?: true }[]
   /** A job queued on this computer: why it has not started yet (no room on the machine). */
   waiting?: string
   /** Its worker's update is on its way: what the job waits for and what ends the wait, one line (derived when listed). */
