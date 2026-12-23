@@ -24,7 +24,7 @@ import { lstat, mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { basename, dirname, extname, join } from 'node:path'
 import type { JobBrowser } from './browser-check.ts'
-import { guardGroup, removeCheckFolder } from './check-cleanup.ts'
+import { guardGroup, removeCheckFolder, shaderFolder } from './check-cleanup.ts'
 import { claimCheckPorts, lookAtListeners, watchListeners, type Look, type PortClaim } from './check-ports.ts'
 import { CHECK_SHIM, SHIM_ENV } from './check-shim.ts'
 import { collectOutputs, makeOutputDir, OUTPUT_DIR_NAME, type OutputLeftOut } from './job-outputs.ts'
@@ -108,12 +108,13 @@ export interface CheckParts {
   command: typeof sandboxedCommand
   copy: typeof runSandboxed
   limit: typeof limitedCommand
+  gpu: () => boolean
   killWriters: typeof killSandboxedWriters
   /** Call `fn` once after `ms`; returns how to cancel. */
   timer: (ms: number, fn: () => void) => () => void
 }
 const REAL: CheckParts = {
-  claim: () => claimCheckPorts(), look: lookAtListeners, command: sandboxedCommand, copy: runSandboxed, limit: limitedCommand, killWriters: killSandboxedWriters,
+  claim: () => claimCheckPorts(), look: lookAtListeners, command: sandboxedCommand, copy: runSandboxed, limit: limitedCommand, gpu: () => checkGpu(process), killWriters: killSandboxedWriters,
   timer: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t) },
 }
 
@@ -130,6 +131,8 @@ export interface CheckRun {
   /** What setup may not read, the jobs root among it: the check's own copy is opened again by its sandbox. */
   readDeny: string[]
   path: string
+  /** The system's cache folder, for the job's shader folder (asked only with the graphics chip). Without it, shaders are compiled at every start. */
+  cacheDir?: () => Promise<string | null>
   signal?: AbortSignal
   log?: (line: string) => void
   parts?: Partial<CheckParts>
@@ -139,7 +142,7 @@ export interface CheckRun {
 export const checkGpu = (o: { platform: string; arch: string }): boolean => o.platform === 'darwin' && o.arch === 'arm64'
 
 /** The check's environment: setup's (nothing of the worker's but PATH), its ports, its browser and the port help for Node. */
-export function checkEnv(o: { path: string; base: string; work: string; ports: readonly number[]; browser: JobBrowser; gpu?: boolean }): Record<string, string> {
+export function checkEnv(o: { path: string; base: string; work: string; ports: readonly number[]; browser: JobBrowser; gpu?: boolean; shaders?: string | null }): Record<string, string> {
   const named = o.ports.slice(0, NAMED_PORTS)
   return {
     ...setupEnv({ path: o.path, home: join(o.base, 'home'), tmp: join(o.base, 'tmp') }),
@@ -148,6 +151,9 @@ export function checkEnv(o: { path: string; base: string; work: string; ports: r
     CHECK_BROWSER: o.browser.executable,
     CHECK_FILES: join(o.work, OUTPUT_DIR_NAME),
     ...(o.gpu ? { CHECK_GPU: '1' } : {}),
+    // Apple's own and undocumented: the system then names <its cache folder>/<this> as the cache folder, and Metal keeps its compiled
+    // shaders there. Where macOS ignores it, they go nowhere, as without it: a check is only slower.
+    ...(o.gpu && o.shaders ? { DIRHELPER_USER_DIR_SUFFIX: basename(o.shaders) } : {}),
     // A Playwright browser is read from its cache; a browser from PATH is named by CHECK_BROWSER alone.
     ...(o.browser.readPath !== o.browser.executable ? { PLAYWRIGHT_BROWSERS_PATH: dirname(o.browser.readPath) } : {}),
     // Watching files by the system's events needs a service the sandbox closes.
@@ -215,10 +221,13 @@ export async function runCheck(o: CheckRun): Promise<CheckOutcome> {
     // A browser uses several processors at once, so its CPU seconds pass faster than the clock.
     const limited = await parts.limit(o.look ? await placeLook(base, o.look, o.check.timeoutSec) : o.check.run, o.check.timeoutSec * 4)
     if (!limited.ok) return end(`not run: ${limited.error}`)
-    const gpu = checkGpu(process)
+    const gpu = parts.gpu()
+    const cache = gpu ? await o.cacheDir?.().catch(() => null) : null
+    const shaders = cache ? await shaderFolder(o.root, o.jobId, cache) : null
+    const shared = shaders ? [shaders.open] : []
     const cmd = await parts.command(limited.argv, {
-      cwd: work, readDeny: o.readDeny, readAllow: [o.browser.readPath], writeDirs: [base], pinned: [base, work], execAny: true, browser: true, gpu, ports: ports.ports,
-      env: checkEnv({ path: o.path, base, work, ports: ports.ports, browser: o.browser, gpu }),
+      cwd: work, readDeny: o.readDeny, readAllow: [o.browser.readPath, ...(shaders ? [shaders.dir] : [])], writeDirs: [base, ...shared], pinned: [base, work, ...shared], execAny: true, browser: true, gpu, ports: ports.ports,
+      env: checkEnv({ path: o.path, base, work, ports: ports.ports, browser: o.browser, gpu, shaders: shaders?.dir }),
     })
     if (!cmd.ok) return end(`not run: ${cmd.error}`)
     if (o.signal?.aborted) return end(STOPPED)
@@ -341,8 +350,8 @@ export interface JobChecks {
   stop(): Promise<void>
 }
 
-/** The checks of one job: one at a time, each started by the agent's tool call. */
-export function createJobChecks(o: { run: (signal: AbortSignal, work: CheckWork) => Promise<CheckOutcome>; repo?: JobCheck; noRepo?: string; say?: (text: string) => void }): JobChecks {
+/** The checks of one job: one at a time, each started by the agent's tool call. `clear`: remove what they shared, once nothing of them runs. */
+export function createJobChecks(o: { run: (signal: AbortSignal, work: CheckWork) => Promise<CheckOutcome>; clear?: () => Promise<void>; repo?: JobCheck; noRepo?: string; say?: (text: string) => void }): JobChecks {
   const ac = new AbortController()
   let n = 0
   let busy = false
@@ -392,6 +401,7 @@ export function createJobChecks(o: { run: (signal: AbortSignal, work: CheckWork)
     async stop() {
       ac.abort()
       await current
+      if (!stuck) await o.clear?.() // else the next start's sweep does it
     },
   }
 }

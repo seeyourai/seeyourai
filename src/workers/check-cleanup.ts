@@ -4,10 +4,12 @@
 //   guardGroup()       : a small process beside the check that ends its group when the worker is gone, however the worker ended
 //   sweepChecks()      : at the worker's next start: kill what is still in an old check's sandbox, then delete its folder
 //   removeCheckFolder(): delete a folder the check could write, whatever modes, flags and access lists it set there
+//   shaderFolder()     : the folder for compiled shaders that the checks of ONE job share; removeShaders() at the job's end
 
 import { spawn } from 'node:child_process'
-import { chmod, lstat, readdir, realpath, rm, rmdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { chmod, lstat, mkdir, readdir, readFile, realpath, rm, rmdir, writeFile } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+import { execCapture } from '../lib/core/proc.ts'
 import { killSandboxedWriters } from './sandbox-survivors.ts'
 
 /**
@@ -65,15 +67,76 @@ export async function removeCheckFolder(dir: string): Promise<void> {
   }
 }
 
+/** The name of a job's shader folder in the system's cache folder: this and the job's id. */
+export const SHADERS_PREFIX = 'ai.seeyour.check.'
+/** `<job id>.shaders` in the checks' folder holds the path of that job's shader folder, from before it is made until it is gone. */
+const SHADERS_NOTE = '.shaders'
+/**
+ * What Metal keeps in it. A check may write inside the first only, where the shaders go. The others are made here and closed to it:
+ * the system's compiler service, which is outside the check's sandbox, writes in them too, and would follow a link the check put there.
+ */
+const METAL_DIRS = ['com.apple.metal', 'com.apple.metalfe', 'com.apple.gpuarchiver'] as const
+
+/** This user's cache folder, where Metal keeps compiled shaders; null when the system does not say. */
+export async function systemCacheDir(): Promise<string | null> {
+  const r = await execCapture(['/usr/bin/getconf', 'DARWIN_USER_CACHE_DIR'], { env: {}, timeoutMs: 10_000 })
+  const dir = r.stdout.trim()
+  return r.code === 0 && dir.startsWith('/') ? dir : null
+}
+
+/** A folder of this user's; not a link to one. */
+async function ownFolder(path: string): Promise<{ mode: number } | null> {
+  const st = await lstat(path).catch(() => null)
+  return st?.isDirectory() && st.uid === process.getuid?.() ? st : null
+}
+
+/**
+ * The shader folder of job `jobId` in `cache`, made at its first check: its real path (`dir`) and the one folder in it a check may write
+ * (`open`), or null when it cannot be used (the check then runs without one). What stands at its name and is not noted in `root`, which no check can write, was not made here: it is left alone.
+ */
+export async function shaderFolder(root: string, jobId: string, cache: string): Promise<{ dir: string; open: string } | null> {
+  try {
+    const dir = join(await realpath(cache), `${SHADERS_PREFIX}${jobId}`)
+    const note = join(root, `${jobId}${SHADERS_NOTE}`)
+    if (!await lstat(dir).catch(() => null)) {
+      await writeFile(note, dir, { mode: 0o600 })
+      await mkdir(dir, { mode: 0o700 })
+      for (const d of METAL_DIRS) await mkdir(join(dir, d), { mode: 0o700 })
+    } else if (await readFile(note, 'utf8') !== dir) return null
+    const st = await ownFolder(dir)
+    const open = join(dir, METAL_DIRS[0])
+    return st && (st.mode & 0o777) === 0o700 && await ownFolder(open) ? { dir, open } : null
+  } catch { return null }
+}
+
+/** Delete a job's shader folder, if it has one. Only once nothing of its checks runs; `kill` makes sure of that first. Throws when it cannot. */
+export async function removeShaders(root: string, jobId: string, kill?: typeof killSandboxedWriters): Promise<void> {
+  const note = join(root, `${jobId}${SHADERS_NOTE}`)
+  const dir = await readFile(note, 'utf8').catch(() => null)
+  if (dir === null) return
+  if (basename(dir) === `${SHADERS_PREFIX}${jobId}` && await ownFolder(dir)) {
+    // By the folder its checks may write: that is how a process of theirs is known.
+    if (kill && await kill(join(dir, METAL_DIRS[0]), 0) === null) throw new Error('could not make sure nothing of its check still runs')
+    await removeCheckFolder(dir)
+  }
+  await rm(note, { force: true })
+}
+
 /**
  * The folders of checks that were running when a worker died (`root` is CHECKS_ROOT_NAME in a jobs root; no job may be running
  * there). A process of such a check may still be alive, with no watch and no time limit: it is killed first, and a folder that
- * cannot be cleared of them stays for the next sweep. Nothing in these folders is anybody's work.
+ * cannot be cleared of them stays for the next sweep. Nothing in these folders is anybody's work. The shader folders go by the notes
+ * in `root`, not by their names in the system's cache folder: one with no note here may be a running job's of another worker.
  */
 export async function sweepChecks(root: string, log: (line: string) => void, kill: typeof killSandboxedWriters = killSandboxedWriters): Promise<void> {
   const names = await readdir(root).catch(() => [] as string[])
   const at = await realpath(root).catch(() => root)
   for (const name of names) {
+    if (name.endsWith(SHADERS_NOTE)) {
+      await removeShaders(at, name.slice(0, -SHADERS_NOTE.length), process.platform === 'darwin' ? kill : undefined)
+        .catch(e => log(`left the shader folder of ${name}: ${e instanceof Error ? e.message : String(e)}`))
+      continue
+    }
     const dir = join(at, name)
     // Checks run on macOS only. From the beginning of time: when that check began is not known, and what its sandbox may write says enough.
     if (process.platform === 'darwin' && await kill(dir, 0) === null) { log(`left the old check folder ${dir}: could not make sure nothing of it still runs`); continue }
