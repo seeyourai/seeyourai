@@ -1,15 +1,18 @@
-// A check, run by the worker when a job's agent asks for it (docs/WORKERS-CHECK.md). A job on a Mac cannot listen on a port or start a
-// browser, so it cannot look at what it built. The worker runs local servers and a headless browser for it, apart from the agent, in
+// A check, run by the worker when a job's agent asks for it (docs/WORKERS-CHECK.md). A job cannot by itself listen on a port and start a
+// browser everywhere, so it cannot look at what it built. The worker runs local servers and a headless browser for it, apart from the agent, in
 // a sandbox of its own, and gives the job the output and the files.
 //
-//   - who:     every repo job on a trusted Mac with a browser, never on outside input (planCheck). The repo declares nothing
+//   - who:     every repo job on a trusted Mac or Linux computer with a browser, never on outside input (planCheck). The repo declares nothing
 //   - what:    the built-in one (`look`: open these pages, look.ts), a command the job names (`run`), or the repo's own (`check.run` in
 //              .seeyourai/job.json as it was when the job started). The agent can change the code any of them runs, so the command
 //              is not the boundary, the sandbox is
 //   - where:   a throwaway copy of the checkout with the job's uncommitted files, without .git. Apart from the checkout, because
 //              the hunt for leftovers kills whatever is sandboxed and may write the folder: in the checkout, the agent's own commands
 //   - network: listen on and connect to 16 ports of this computer, its own while it runs (check-ports.ts). Nothing else: no proxy,
-//              no internet, no dashboard, no Unix socket. What it listens on is watched
+//              no internet, no dashboard, no Unix socket. What it listens on is watched. On Linux the loopback itself is the check's own
+//              (a network namespace), so there is nothing to claim or to watch, and the ports are always the same
+//   - sandbox: macOS: setup's profile (job-sandbox.ts). Linux: setup's sandbox (setup-bwrap.ts), never the looser one; at the end its
+//              PID namespace is ended whole, and it dies with the worker
 //   - secrets: none: setup's environment and read limits, plus the one browser it may read
 //   - time:    job.json's timeout (5 min by default, 15 at most); one at a time in a job
 //
@@ -25,9 +28,10 @@ import { spawn } from 'node:child_process'
 import { basename, dirname, extname, join } from 'node:path'
 import type { JobBrowser } from './browser-check.ts'
 import { guardGroup, removeCheckFolder, shaderFolder } from './check-cleanup.ts'
-import { claimCheckPorts, lookAtListeners, watchListeners, type Look, type PortClaim } from './check-ports.ts'
+import { blockPorts, claimCheckPorts, lookAtListeners, watchListeners, type Look, type PortClaim } from './check-ports.ts'
 import { CHECK_SHIM, SHIM_ENV } from './check-shim.ts'
 import { collectOutputs, makeOutputDir, OUTPUT_DIR_NAME, type OutputLeftOut } from './job-outputs.ts'
+import { linuxCard } from './gpu-check.ts'
 import { JOB_TMP_NAME } from './job-command.ts'
 import { BEFORE_DIR_NAME } from './job-restart.ts'
 import { niceArgv } from './job-priority.ts'
@@ -36,8 +40,10 @@ import { DEFAULT_CHECK_TIMEOUT_S, parseJobSetup, setupRunProblem, type JobCheck 
 import { JOB_TAG_ENV, trackJob } from './job-sweep.ts'
 import { LOOK_LIMITS, lookWords, parseLook, placeLook, type LookAsk } from './look.ts'
 import type { ToolResult } from './job-tools.ts'
-import { killSandboxedWriters } from './sandbox-survivors.ts'
+import { endNamespace, killSandboxedWriters, watchNamespace } from './sandbox-survivors.ts'
+import { SETUP_INFO_FD } from './setup-bwrap.ts'
 import { JOB_JSON_PATH, SETUP_DIR_NAME, setupEnv, type JobJsonRead } from './setup-phase.ts'
+import { withSetupFilter } from './setup-seccomp.ts'
 import { limitedCommand, lineSplitter, tailLog } from './step-limits.ts'
 import { maskTerminal } from './terminal-feed.ts'
 
@@ -68,23 +74,26 @@ const NAMED_PORTS = 4
 export type CheckPlan = { kind: 'none' } | { kind: 'skip'; note: string; todo: string } | { kind: 'run'; repo?: JobCheck; noRepo: string }
 
 /**
- * Does this job get the check tool? Every repo job on a trusted Mac with a browser does; the repo has nothing to declare. Its file is
- * read as it was before the agent started, for its own check. `wanted`: the job said --needs browser. Pure.
+ * Does this job get the check tool? Every repo job on a trusted Mac or Linux computer with a browser does; the repo has nothing to declare. Its file is
+ * read as it was before the agent started, for its own check. `wanted`: the job said --needs browser. `noSandbox`: why this
+ * Linux computer cannot run one (checkSandboxRefusal). Pure.
  */
-export function planCheck(o: { jobJson: JobJsonRead; repo: boolean; trustedComputer: boolean; platform: string; browser: boolean; wanted: boolean; tools: boolean; instance: boolean }): CheckPlan {
+export function planCheck(o: { jobJson: JobJsonRead; repo: boolean; trustedComputer: boolean; platform: string; browser: boolean; wanted: boolean; tools: boolean; instance: boolean; noSandbox?: string | null }): CheckPlan {
   const parsed = o.jobJson.kind === 'text' ? parseJobSetup(o.jobJson.text) : null
   const repo = parsed?.ok ? parsed.check : undefined
   const [why, todo = ''] = o.instance ? ['an instance does not get it', 'Use a job instead (seeyourai job run --needs browser --repo URL).']
     : !o.repo ? ['the job has no --repo', 'Start it again with --repo URL.']
     : !o.trustedComputer ? ['it runs only on a computer the owner marked trusted, and never for a job on outside input']
-    : o.platform !== 'darwin' ? ['it runs on macOS only (on Linux, run the servers and the browser in one script)']
+    : !runsOn(o.platform) ? ['it runs on macOS and Linux only']
     : !o.tools ? ['the job has no tools of its own to ask for it with']
     : !o.browser ? [NO_SHELL]
+    : o.noSandbox ? [`this computer's sandbox cannot run it: ${o.noSandbox}`]
     : []
   if (!why) return { kind: 'run', ...(repo ? { repo } : {}), noRepo: o.jobJson.kind === 'bad' ? o.jobJson.error : parsed && !parsed.ok ? parsed.error : `${JOB_JSON_PATH} names no check` }
-  // Said only where it was asked for, or where a browser is all that is missing: most jobs elsewhere never wanted it.
-  return repo || (o.wanted && o.platform === 'darwin') || why === NO_SHELL ? { kind: 'skip', note: `The browser check is not available to this job: ${why}`, todo } : { kind: 'none' }
+  // Said only where it was asked for, or where a browser or the sandbox is all that is missing: most jobs elsewhere never wanted it.
+  return repo || (o.wanted && runsOn(o.platform)) || why === NO_SHELL || (o.noSandbox && why.endsWith(o.noSandbox)) ? { kind: 'skip', note: `The browser check is not available to this job: ${why}`, todo } : { kind: 'none' }
 }
+const runsOn = (platform: string) => platform === 'darwin' || platform === 'linux'
 const NO_SHELL = 'this computer has no usable headless browser (bunx playwright install chromium-headless-shell)'
 
 export interface CheckOutcome {
@@ -103,17 +112,20 @@ export interface CheckOutcome {
 
 /** What a run uses of this computer. Tests put stand-ins here; everything else runs the real ones. */
 export interface CheckParts {
+  platform: string
   claim: () => Promise<PortClaim>
   look: Look
   command: typeof sandboxedCommand
   copy: typeof runSandboxed
   limit: typeof limitedCommand
   gpu: () => boolean
+  card: typeof linuxCard
   killWriters: typeof killSandboxedWriters
   /** Call `fn` once after `ms`; returns how to cancel. */
   timer: (ms: number, fn: () => void) => () => void
 }
 const REAL: CheckParts = {
+  platform: process.platform, card: linuxCard,
   claim: () => claimCheckPorts(), look: lookAtListeners, command: sandboxedCommand, copy: runSandboxed, limit: limitedCommand, gpu: () => checkGpu(process), killWriters: killSandboxedWriters,
   timer: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t) },
 }
@@ -130,6 +142,8 @@ export interface CheckRun {
   browser: JobBrowser
   /** What setup may not read, the jobs root among it: the check's own copy is opened again by its sandbox. */
   readDeny: string[]
+  /** Linux: the toolchain folders it may read, as setup's; nothing else of the home is there. */
+  toolDirs?: string[]
   path: string
   /** The system's cache folder, for the job's shader folder (asked only with the graphics chip). Without it, shaders are compiled at every start. */
   cacheDir?: () => Promise<string | null>
@@ -138,7 +152,7 @@ export interface CheckRun {
   parts?: Partial<CheckParts>
 }
 
-/** May a check use the graphics chip? On every Mac with Apple silicon. The one place that decides it: the sandbox, CHECK_GPU and the look follow. */
+/** May a check use the graphics chip? On every Mac with Apple silicon. This and, on Linux, linuxCard (gpu-check.ts: with a card whose files may be opened) decide it in runCheck: the sandbox, CHECK_GPU and the look follow. */
 export const checkGpu = (o: { platform: string; arch: string }): boolean => o.platform === 'darwin' && o.arch === 'arm64'
 
 /** The check's environment: setup's (nothing of the worker's but PATH), its ports, its browser and the port help for Node. */
@@ -177,6 +191,7 @@ async function folderAt(path: string): Promise<string | null> {
 /** Run the check once. It never throws: whatever goes wrong is a check that did not pass, with the reason. */
 export async function runCheck(o: CheckRun): Promise<CheckOutcome> {
   const parts = { ...REAL, ...o.parts }
+  const linux = parts.platform === 'linux'
   const t0 = Date.now()
   const kept = tailLog(CHECK_LIMITS.logBytes, CHECK_LIMITS.logLines) // the end is what says why it failed
   const line = (text: string) => kept.add(text.replace(/\r/g, ''))
@@ -206,8 +221,8 @@ export async function runCheck(o: CheckRun): Promise<CheckOutcome> {
 
     const names = (await readdir(o.jobDir)).filter(n => !NOT_COPIED.has(n))
     if (names.length) {
-      // -c: clones on APFS, so a big node_modules takes no room and little time. -P: a link is copied as the link it is.
-      const copied = await parts.copy(['/bin/cp', '-cRpP', ...names.map(n => join(o.jobDir, n)), work], { cwd: base, readDeny: o.readDeny, readAllow: [o.jobDir], writeDirs: [base], env: { PATH: '/usr/bin:/bin' }, execAny: true, timeoutMs: CHECK_LIMITS.copyMs })
+      // -c (macOS only): clones on APFS, so a big node_modules takes no room and little time. -P: a link is copied as the link it is.
+      const copied = await parts.copy(['/bin/cp', linux ? '-RpP' : '-cRpP', ...names.map(n => join(o.jobDir, n)), work], { cwd: base, readDeny: o.readDeny, readAllow: [o.jobDir], writeDirs: [base], env: { PATH: '/usr/bin:/bin' }, execAny: true, timeoutMs: CHECK_LIMITS.copyMs })
       if (!copied.ran) return end(`not run: ${copied.error}`)
       if (copied.code !== 0) return end(`not run: the checkout could not be copied (${maskTerminal(copied.stderr.trim().split('\n').at(-1) ?? '', { head: 200 }).text || `cp exited ${copied.code}`})`)
     }
@@ -215,18 +230,20 @@ export async function runCheck(o: CheckRun): Promise<CheckOutcome> {
     await makeOutputDir(work)
     if (o.signal?.aborted) return end(STOPPED)
 
-    const claimed = await parts.claim()
+    const claimed: PortClaim = linux ? { ok: true, ports: blockPorts(0), release: async () => {} } : await parts.claim()
     if (!claimed.ok) return end(`not run: ${claimed.error}`)
     ports = claimed
     // A browser uses several processors at once, so its CPU seconds pass faster than the clock.
     const limited = await parts.limit(o.look ? await placeLook(base, o.look, o.check.timeoutSec) : o.check.run, o.check.timeoutSec * 4)
     if (!limited.ok) return end(`not run: ${limited.error}`)
-    const gpu = parts.gpu()
-    const cache = gpu ? await o.cacheDir?.().catch(() => null) : null
+    const { card, why: noCard } = linux ? await parts.card() : { card: null }
+    if (noCard) line(`[check] 3D is drawn in software: ${noCard}`)
+    const gpu = linux ? card !== null : parts.gpu()
+    const cache = gpu && !linux ? await o.cacheDir?.().catch(() => null) : null
     const shaders = cache ? await shaderFolder(o.root, o.jobId, cache) : null
     const shared = shaders ? [shaders.open] : []
     const cmd = await parts.command(limited.argv, {
-      cwd: work, readDeny: o.readDeny, readAllow: [o.browser.readPath, ...(shaders ? [shaders.dir] : [])], writeDirs: [base, ...shared], pinned: [base, work, ...shared], execAny: true, browser: true, gpu, ports: ports.ports,
+      cwd: work, readDeny: o.readDeny, readAllow: [o.browser.readPath, ...(shaders ? [shaders.dir] : [])], writeDirs: [base, ...shared], pinned: [base, work, ...shared], execAny: true, browser: true, ...(linux ? {} : { gpu }), ...(card ? { card } : {}), ...(linux && o.toolDirs ? { toolDirs: o.toolDirs } : {}), ports: ports.ports,
       env: checkEnv({ path: o.path, base, work, ports: ports.ports, browser: o.browser, gpu, shaders: shaders?.dir }),
     })
     if (!cmd.ok) return end(`not run: ${cmd.error}`)
@@ -236,18 +253,22 @@ export async function runCheck(o: CheckRun): Promise<CheckOutcome> {
     const argv = niceArgv(cmd.argv)
     // A tag of its own: with the job's, the hunt for the check's leftovers would take the agent's own commands for them.
     const tag = `${o.jobId}.check`
-    const child = spawn(argv[0]!, argv.slice(1), { cwd: work, env: { ...cmd.env, [JOB_TAG_ENV]: tag }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const start = (...more: ('pipe' | number)[]) => spawn(argv[0]!, argv.slice(1), { cwd: work, env: { ...cmd.env, [JOB_TAG_ENV]: tag }, detached: true, stdio: ['ignore', 'pipe', 'pipe', ...more] })
+    // Linux: as a setup step is started and ended (setup-phase.ts).
+    const child = linux ? withSetupFilter(fd => start('pipe', fd)) : start()
+    const namespace = linux ? watchNamespace(child.stdio[SETUP_INFO_FD] as unknown as AsyncIterable<unknown>).catch(() => null) : null
     live = !!child.pid
     const sweeper = child.pid ? trackJob({ rootPid: child.pid, dir: base, id: tag, ...(o.log ? { log: o.log } : {}) }) : null
     let killedFor: string | null = null
     killGroup = () => { try { if (child.pid) process.kill(-child.pid, 'SIGKILL') } catch { /* none left */ } }
     // What listens where it must not may have left the group: then everything in the check's sandbox goes at once, not at the end.
     const kill = (why: string, all = false) => { killedFor ??= why; killGroup(); if (all) void parts.killWriters(base!, wallStart).catch(() => null) }
-    if (child.pid && !(unguard = guardGroup(child.pid))) kill('stopped: the worker could not start the process that ends a check when the worker dies')
+    // On Linux bwrap ends with the worker, and all of the sandbox with bwrap (--die-with-parent).
+    if (!linux && child.pid && !(unguard = guardGroup(child.pid))) kill('stopped: the worker could not start the process that ends a check when the worker dies')
     const cancelTimer = parts.timer(o.check.timeoutSec * 1000, () => kill(`timed out after ${o.check.timeoutSec}s`))
     const onAbort = () => kill(STOPPED)
     o.signal?.addEventListener('abort', onAbort)
-    const watch = watchListeners({ ports: ports.ports, look: parts.look, onBad: why => kill(`ended at once: ${why}`, true) })
+    const watch = linux ? null : watchListeners({ ports: ports.ports, look: parts.look, onBad: why => kill(`ended at once: ${why}`, true) })
 
     const out = lineSplitter(line)
     const errs = lineSplitter(line)
@@ -260,8 +281,8 @@ export async function runCheck(o: CheckRun): Promise<CheckOutcome> {
     // Whatever it left running goes, in its group or out of it, before its files are read. The watch looks on until then.
     killGroup()
     await sweeper?.sweep().catch(() => 0)
-    const survivors = await parts.killWriters(base, wallStart)
-    watch.stop()
+    const survivors = namespace ? await namespace.then(async n => (n && await endNamespace(n) ? 0 : null)).catch(() => null) : await parts.killWriters(base, wallStart)
+    watch?.stop()
     if (survivors === null) return end('the worker could not make sure that nothing the check started is still running; no further check runs in this job', { stuck: true })
     live = false
     await closed

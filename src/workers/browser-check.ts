@@ -82,22 +82,32 @@ export async function findJobBrowser(o: BrowserCheck): Promise<JobBrowser | null
   return executable ? found(executable, executable) : null
 }
 
-/** Can it start in a check's sandbox? A full Chromium wants a Unix socket, which is closed there. */
+/** Can it start in a check's sandbox? On a Mac a full Chromium wants a Unix socket, which is closed there; one rule for both systems. */
 export const isHeadlessShell = (b: JobBrowser): boolean => /^chrome-headless-shell(\.exe)?$/.test(basename(b.executable))
+
+/**
+ * Can a check on this computer use it? On Linux its sandbox holds only what is mounted: Playwright's whole folder, or one from PATH that
+ * stands in a folder that is there anyway (`mounted`). Of any other only the program itself would be there, without the files it needs.
+ */
+export const startsInCheck = (b: JobBrowser, platform: string, mounted: string[]): boolean =>
+  isHeadlessShell(b) && (platform !== 'linux' || b.readPath !== b.executable || ['/usr', ...mounted].some(d => b.executable.startsWith(`${d}/`)))
 
 export async function hasUsableBrowser(o: BrowserCheck): Promise<boolean> {
   return (await findJobBrowser(o)) !== null
 }
 
 /** The browser paragraph a job gets in its instructions; undefined when the job has no browser. */
-export function browserJobNote(o: { browser: JobBrowser | null | undefined; trusted: boolean; platform: string; /** The job has the check tool (check-phase.ts): `run` is the repo's own check. */ check?: { run?: string } }): string | undefined {
+export function browserJobNote(o: { browser: JobBrowser | null | undefined; trusted: boolean; platform: string; /** Its own commands may start the browser too: always on a job with one, but where the check tool found it. */ own?: boolean; /** The job has the check tool (check-phase.ts): `run` is the repo's own check. */ check?: { run?: string } }): string | undefined {
   const browser = o.browser
   if (!browser) return undefined
   const media = o.trusted && browser.mediaChrome ? ` For media commands, SEEYOURAI_MEDIA_CHROME can be set to ${JSON.stringify(browser.mediaChrome)}.` : ''
   if (o.check) {
+    const yourself = o.platform === 'linux'
+      ? o.own ? ` Your own commands may start it too (${JSON.stringify(browser.executable)}), with its servers in the same command, on 127.0.0.1.` : ' Your own commands have no browser here.'
+      : ' Your own commands cannot start a browser or listen on a port here (EPERM, which Bun reports as EADDRINUSE).'
     return 'Look at what you changed on a page before you call done: the mcp__job__check tool opens it in a real headless browser and gives you pictures, console errors and failed requests, for example {"look": {"serve": "dist", "pages": [{"path": "/"}]}}.' +
       (o.check.run ? ` With no arguments it runs the repo's own check (${JSON.stringify(o.check.run.slice(0, 200))}).` : '') +
-      ' Your own commands cannot start a browser or listen on a port here (EPERM, which Bun reports as EADDRINUSE).' + media
+      yourself + media
   }
   const canBind = o.trusted && o.platform === 'linux'
   return `Use ${JSON.stringify(browser.executable)} as the headless browser executable (Playwright's executablePath).` +

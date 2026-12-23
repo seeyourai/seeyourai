@@ -1,15 +1,16 @@
 // A repo's check (workers/check-phase.ts): who gets the tool, the ports and the watch on them, the port help for Node, a run
 // from copy to results, and the calls the worker answers itself. Invented names, temp folders.
-// The first half runs anywhere, with stand-ins for the sandbox. "live" runs the real sandbox, ports and watch: macOS, outside a job.
+// The first half runs anywhere, with stand-ins for the sandbox. "live" runs the real sandbox, ports and watch: macOS, outside a job;
+// "live on Linux" the real bwrap, where it works (GitHub's Linux has it).
 
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
-import { needs } from './helpers/capabilities.ts'
+import { can, needs } from './helpers/capabilities.ts'
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { chmod, lstat, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir, networkInterfaces, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { browserJobNote, findJobBrowser, isHeadlessShell } from '../src/workers/browser-check.ts'
+import { browserJobNote, findJobBrowser, isHeadlessShell, startsInCheck } from '../src/workers/browser-check.ts'
 import { blockLockPort, blockPorts, CHECK_POOL, claimCheckPorts, loopbackOnly, parseListeners, watchListeners, WATCH_MISSES, type Listener } from '../src/workers/check-ports.ts'
 import { CHECK_DIR_NAME, CHECK_LIMITS, checkEnv, checkGpu, checkAsked, checkResultText, createJobChecks, planCheck, runCheck, type CheckOutcome, type CheckParts, type CheckRun } from '../src/workers/check-phase.ts'
 import { removeShaders, shaderFolder, SHADERS_PREFIX, sweepChecks } from '../src/workers/check-cleanup.ts'
@@ -49,11 +50,22 @@ describe('planCheck: who gets the check tool', () => {
     expect(planCheck({ ...good, jobJson: json({ check: 1 }) })).toMatchObject({ kind: 'run', noRepo: expect.stringContaining('"check" must be an object') })
   })
   test('every other rule stays: no tool, and the job log says why where it was declared or asked for', () => {
-    const gates = [[{ trustedComputer: false }, 'trusted'], [{ platform: 'linux' }, 'macOS only'], [{ browser: false }, 'no usable headless browser'], [{ instance: true }, 'instance'], [{ repo: false }, 'no --repo'], [{ tools: false }, 'no tools of its own']] as const
+    const gates = [[{ trustedComputer: false }, 'trusted'], [{ platform: 'win32' }, 'macOS and Linux only'], [{ browser: false }, 'no usable headless browser'], [{ instance: true }, 'instance'], [{ repo: false }, 'no --repo'], [{ tools: false }, 'no tools of its own']] as const
     for (const [o, why] of gates) expect(planCheck({ ...good, ...o })).toMatchObject({ kind: 'skip', note: expect.stringContaining(why) })
     // Nothing declared, nothing asked for: only a missing browser is worth a word.
     expect(gates.map(([o]) => planCheck({ ...good, jobJson: none, ...o }).kind)).toEqual(['none', 'none', 'skip', 'none', 'none', 'none'])
     expect(gates.map(([o]) => planCheck({ ...good, jobJson: none, wanted: true, ...o }).kind)).toEqual(['skip', 'none', 'skip', 'skip', 'skip', 'skip'])
+  })
+  test('Linux: the same rules, and a sandbox that works; one that does not is said, with what is missing', () => {
+    const linux = { ...good, platform: 'linux', jobJson: none }
+    expect(planCheck({ ...linux, noSandbox: null })).toMatchObject({ kind: 'run' })
+    const noSandbox = 'it needs bwrap (sudo apt install bubblewrap socat)'
+    expect(planCheck({ ...linux, noSandbox })).toMatchObject({ kind: 'skip', note: `The browser check is not available to this job: this computer's sandbox cannot run it: ${noSandbox}` })
+    expect(planCheck({ ...linux, browser: false })).toMatchObject({ kind: 'skip', note: expect.stringContaining('no usable headless browser') })
+    for (const o of [{ trustedComputer: false }, { instance: true }, { repo: false }, { tools: false }]) {
+      expect(planCheck({ ...linux, noSandbox, ...o })).toEqual(none)
+      expect(planCheck({ ...linux, noSandbox: null, wanted: true, ...o }).kind).toBe('skip')
+    }
   })
 })
 
@@ -140,6 +152,14 @@ describe('the profile', () => {
     // 65 is a profile it cannot read. Inside another sandbox it reads the profile and then may not apply it (71).
     expect([0, 71]).toContain(r.exitCode)
   })
+})
+
+test('a browser from PATH is used in a check on Linux only where its folder is mounted; Playwright\'s always is', () => {
+  const at = (executable: string, readPath = executable) => ({ executable, readPath })
+  const tools = ['/home/demo/.local/bin']
+  for (const ok of [at('/usr/lib/shell/chrome-headless-shell'), at('/home/demo/.local/bin/chrome-headless-shell'), at('/opt/pw/x/chrome-headless-shell', '/opt/pw')]) expect(startsInCheck(ok, 'linux', tools)).toBe(true)
+  for (const no of [at('/opt/shell/chrome-headless-shell'), at('/home/demo/.local/binary/chrome-headless-shell'), at('/usr/bin/google-chrome')]) expect(startsInCheck(no, 'linux', tools)).toBe(false)
+  expect(startsInCheck(at('/opt/shell/chrome-headless-shell'), 'darwin', [])).toBe(true)
 })
 
 describe('the ports', () => {
@@ -241,18 +261,23 @@ async function rig(parts?: Partial<CheckParts>) {
 
 const look = (v: unknown): LookAsk => { const l = parseLook(v); if (!l.ok) throw new Error(l.error); return l.look }
 
-/** No sandbox and no ports: what a run does around them. */
+/** A page with a canvas that is drawn over and over; its title says what draws it, and whether the page lost it. */
+const DRAWN = `<title>x</title><canvas id="c" width="300" height="200"></canvas><script>const g=c.getContext('webgl');document.title=g?'drawn '+g.getParameter(g.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL):'no-webgl'
+  c.addEventListener('webglcontextlost',()=>{document.title+=' LOST'});const f=()=>{g.clearColor(1,0,0,1);g.clear(g.COLOR_BUFFER_BIT);requestAnimationFrame(f)};if(g)f()</script>`
+
+/** No sandbox and no ports: what a run does around them, as on a Mac. */
 const standIns = (o: Partial<CheckParts> = {}): Partial<CheckParts> => ({
+  platform: 'darwin',
   claim: async () => ({ ok: true, ports: blockPorts(0), release: async () => {} }),
   look: async () => [],
   command: async (cmd, spec) => ({ ok: true, argv: cmd, env: spec.env }),
-  copy: async (cmd, spec) => { const r = Bun.spawnSync(cmd, { cwd: spec.cwd, env: spec.env }); return { ran: true, code: r.exitCode, stdout: String(r.stdout), stderr: String(r.stderr) } as never },
+  // Only macOS cp knows -c.
+  copy: async (cmd, spec) => { const r = Bun.spawnSync(process.platform === 'darwin' ? cmd : cmd.map(a => (a === '-cRpP' ? '-RpP' : a)), { cwd: spec.cwd, env: spec.env }); return { ran: true, code: r.exitCode, stdout: String(r.stdout), stderr: String(r.stderr) } as never },
   limit: async run => ({ ok: true, argv: ['/bin/sh', '-c', run] }),
   killWriters: async () => 0,
   ...o,
 })
-// The copy uses macOS cp's own flag for clones.
-const mac = describe.skipIf(process.platform !== 'darwin')
+const mac = describe.skipIf(process.platform === 'win32')
 
 mac('a run, with stand-ins for the sandbox', () => {
   test('works on a copy without .git; its output and files come back; nothing else changes', async () => {
@@ -368,7 +393,7 @@ mac('a check that attacks the worker, with nothing to hold it (stand-ins for the
     expect(await readdir(closed)).toEqual([])
     expect(await readdir(join(r.jobs, '.checks'))).toEqual([])
   })
-  test('a copy it locked (modes, flags, access lists) is deleted all the same; what a link points to keeps its flag', async () => {
+  test.skipIf(process.platform !== 'darwin')('a copy it locked (modes, flags, access lists) is deleted all the same; what a link points to keeps its flag', async () => {
     const r = await rig(standIns())
     const outside = await temp('flag')
     await writeFile(join(outside, 'keep'), 'mine')
@@ -389,6 +414,50 @@ mac('a check that attacks the worker, with nothing to hold it (stand-ins for the
   })
 })
 
+/** The same on Linux: a stand-in for bwrap that says which process its sandbox began with and takes the filter's descriptor, and no more. */
+const linuxStandIns = (o: Partial<CheckParts> = {}): Partial<CheckParts> => standIns({
+  platform: 'linux', card: async () => ({ card: null }),
+  claim: async () => { throw new Error('no claim on Linux') }, look: async () => { throw new Error('no watch on Linux') }, killWriters: async () => { throw new Error('not on Linux') },
+  command: async (cmd, spec) => ({ ok: true, argv: ['/bin/sh', '-c', `printf '{"child-pid": %s}' $$ >&3; [ "$(wc -c <&4)" -gt 0 ] || exit 99; exec 3>&- 4<&-; exec "$@"`, 'sh', ...cmd], env: spec.env }),
+  ...o,
+})
+mac('a run on Linux, with a stand-in for bwrap', () => {
+  const CARD = { devices: ['/dev/dri/renderD128'], files: [], dirs: [], links: [] }
+  test('its own loopback: always the same ports, no claim and no watch; results come back; toolchains are named', async () => {
+    const specs: SandboxSpec[] = []
+    const parts = linuxStandIns()
+    const r = await rig({ ...parts, command: (cmd, spec) => { specs.push(spec); return parts.command!(cmd, spec) } })
+    const out = await r.run('cat src/app.txt; echo "port=$PORT gpu=$CHECK_GPU"; echo PIC > "$CHECK_FILES/home.png"', { toolDirs: ['/opt/demo-tools'], cacheDir: async () => { throw new Error('no shader folder on Linux') } })
+    expect(out).toMatchObject({ ok: true, files: ['check.log', 'home.png'], tail: ['uncommitted work', 'port=41000 gpu='] })
+    expect(specs[0]).toMatchObject({ execAny: true, browser: true, toolDirs: ['/opt/demo-tools'], pinned: [specs[0]!.writeDirs[0]!, join(specs[0]!.writeDirs[0]!, 'work')] })
+    expect(specs[0]!.writeDirs).toHaveLength(1)
+    expect(specs[0]).not.toHaveProperty('card')
+    expect(await readdir(join(r.jobs, '.checks'))).toEqual([])
+  })
+  test('the graphics card goes to the check\'s own sandbox and CHECK_GPU, never to the copies; one that may not be opened is said', async () => {
+    const [commands, copies]: [SandboxSpec[], SandboxSpec[]] = [[], []]
+    const parts = linuxStandIns({ card: async () => ({ card: CARD }) })
+    const r = await rig({ ...parts, command: (cmd, spec) => { commands.push(spec); return parts.command!(cmd, spec) }, copy: (cmd, spec) => { copies.push(spec); return parts.copy!(cmd, spec) } })
+    expect((await r.run('echo "gpu=$CHECK_GPU"')).tail).toEqual(['gpu=1'])
+    expect(commands.map(s => [s.card, s.env.CHECK_GPU])).toEqual([[CARD, '1']])
+    expect(copies.map(s => [s.card, s.browser])).toEqual([[undefined, undefined], [undefined, undefined]])
+    const shut = await (await rig(linuxStandIns({ card: async () => ({ card: null, why: 'may not open it' }) }))).run('echo "gpu=$CHECK_GPU"')
+    expect(shut.tail).toEqual(['[check] 3D is drawn in software: may not open it', 'gpu='])
+  })
+  test('the time limit and the job\'s end end it; a sandbox that does not say what it began with stops further checks', async () => {
+    const r = await rig(linuxStandIns())
+    expect(await r.run('sleep 30', { parts: linuxStandIns({ timer: (_ms, fn) => { setTimeout(fn, 300); return () => {} } }) })).toMatchObject({ ok: false, reason: 'timed out after 60s' })
+    const ac = new AbortController()
+    const going = r.run('sleep 30', { signal: ac.signal })
+    await Bun.sleep(300)
+    ac.abort()
+    expect((await going).reason).toContain('the job is ending')
+    const mute = linuxStandIns({ command: async (cmd, spec) => ({ ok: true, argv: cmd, env: spec.env }) })
+    expect(await r.run('true', { parts: mute })).toMatchObject({ ok: false, stuck: true })
+    expect(await readdir(join(r.jobs, '.checks'))).toHaveLength(1) // not touched while something may run
+  })
+})
+
 describe('the shader folder of a job', () => {
   /** A stand-in for the system's cache folder, never the real one, and a run that is told it has the chip. */
   async function shaderRig(o: Partial<CheckParts> = {}) {
@@ -398,8 +467,6 @@ describe('the shader folder of a job', () => {
     const r = await rig(standIns({
       gpu: () => true,
       command: (cmd, spec) => { specs.push(spec); return plain.command!(cmd, spec) },
-      // Only macOS cp knows -c.
-      copy: (cmd, spec) => plain.copy!(process.platform === 'darwin' ? cmd : cmd.map(a => (a === '-cRpP' ? '-RpP' : a)), spec),
       ...o,
     }))
     const root = join(r.jobs, '.checks')
@@ -674,6 +741,10 @@ describe('the check tool', () => {
     expect(note({})).not.toContain('the repo\'s own check')
     expect(note({ run: 'node e2e.mjs' })).toContain('the repo\'s own check ("node e2e.mjs")')
     expect(browserJobNote({ browser: BROWSER, trusted: true, platform: 'darwin' })).not.toContain('mcp__job__check')
+    const linux = (own: boolean) => browserJobNote({ browser: BROWSER, trusted: true, platform: 'linux', own, check: {} })!
+    for (const own of [true, false]) expect(linux(own)).not.toContain('EPERM')
+    expect(linux(true)).toContain('Your own commands may start it too ("/usr/bin/true")')
+    expect(linux(false)).toContain('Your own commands have no browser here')
   })
 })
 
@@ -681,7 +752,7 @@ describe('the check tool', () => {
 
 describe('the worker', () => {
   /** Run one repo job whose agent (a stand-in) lives until its checks were asked for. */
-  async function work(extra: Partial<WorkerJobPayload>, calls: unknown[], file: string | null = JSON.stringify({ check: { run: 'node e2e.mjs' } }), found: typeof BROWSER | null = SHELL, onRun?: (o: CheckRun) => Promise<unknown>) {
+  async function work(extra: Partial<WorkerJobPayload>, calls: unknown[], file: string | null = JSON.stringify({ check: { run: 'node e2e.mjs' } }), found: typeof BROWSER | null = SHELL, onRun?: (o: CheckRun) => Promise<unknown>, deps: Partial<RunDeps> = {}) {
     let looked = 0
     const home = await temp('home')
     const scratch = await temp('scratch')
@@ -719,6 +790,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","to
         if (s.state !== 'started') return
         void (async () => { for (const c of calls) answers.push(await callBridge(join(home, 'worker', 'run', 'j-checkw01.bridge'), c, { timeoutMs: 10_000 })); await writeFile(stop, '') })()
       },
+      ...deps,
     } as unknown as RunDeps
     const job: WorkerJobPayload = { id: 'j-checkw01', prompt: 'x', timeoutSec: 600, jobKey: 'k', runner: 'agent-sdk', agent: 'helperbot', repo: 'https://github.com/example-org/demo-app', needs: ['browser'], trustedComputer: true, setup: { trusted: true, open: true, hosts: [] }, ...extra }
     expect(await runJob(job, link, d, () => {})).toBe('ok')
@@ -769,6 +841,17 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","to
       expect(w.events.some(e => e.includes('no usable headless browser'))).toBe(said)
       expect(w.finished[0]!.result).not.toContain('Browser preflight failed')
     }
+  })
+  test('on Linux: the tool, with the toolchains it may read and a word when the card may not be opened; without a sandbox none, and why', async () => {
+    const linux = { platform: 'linux', checkRefusal: async () => null, checkCard: async () => ({ card: null, why: 'the worker may not open it' }) } as Partial<RunDeps>
+    const w = await work({ needs: undefined }, [{ tool: 'check' }, { tool: 'check-wait', check: 1 }], null, SHELL, undefined, linux)
+    expect(w.answers[0]).toMatchObject({ ok: false }) // the repo names no check of its own
+    expect(w.events).toContain('Its 3D pages are drawn in software: the worker may not open it')
+    const ran = await work({ needs: undefined, ...UNTRUSTED_SETUP }, [{ tool: 'check' }, { tool: 'check-wait', check: 1 }], undefined, SHELL, undefined, linux)
+    expect(ran.runs[0]!.toolDirs!.some(p => p.endsWith('/.bun'))).toBe(true)
+    const no = await work({ needs: undefined }, [{ tool: 'check' }], null, SHELL, undefined, { ...linux, checkRefusal: async () => 'it needs bwrap' })
+    expect(no.answers[0]).toMatchObject({ ok: false, status: 404 })
+    expect(no.events).toContain('The browser check is not available to this job: this computer\'s sandbox cannot run it: it needs bwrap')
   })
   test('no browser is looked for where the job may not use one', async () => {
     for (const extra of [{ trustedComputer: undefined, ...UNTRUSTED_SETUP }, { repo: undefined }]) expect((await work({ needs: undefined, ...extra } as Partial<WorkerJobPayload>, [], null)).looked).toBe(0)
@@ -1005,6 +1088,132 @@ live.describe('live: the check\'s sandbox', () => {
     expect(got.out.files).toContain('home.png')
   }, 260_000)
 })
+
+// ------------------------------------------------------------------ live on Linux: the real bwrap
+
+needs('setup-bwrap', 'listen', 'ps').describe('live on Linux: the check\'s sandbox', () => {
+  /** The real thing but the card: a test computer has none, or one that is nobody's to draw on. */
+  const linuxRig = () => rig({ card: async () => ({ card: null }) })
+  const tools = { toolDirs: [dirname(process.execPath)] }
+
+  test('its server and its client meet on its own port, on every address too; the file comes back, and nothing is left', async () => {
+    const r = await linuxRig()
+    await writeFile(join(r.jobDir, 'e2e.ts'), `for (const hostname of ['127.0.0.1', '0.0.0.0']) { const s = Bun.serve({ hostname, port: Number(process.env.PORT), fetch: () => new Response('hello from the check') })
+      const t = await (await fetch(\`http://127.0.0.1:\${s.port}/\`)).text(); console.log(t); await Bun.write(process.env.CHECK_FILES + '/page.txt', t); await s.stop(true) }`)
+    const out = await r.run(`cat src/app.txt; ls -a; ${bun} e2e.ts`, tools)
+    if (!out.ok) console.log(out.reason, out.tail.join('\n'))
+    expect(out).toMatchObject({ ok: true, files: ['check.log', 'page.txt'] })
+    for (const l of ['uncommitted work', '-odd name', 'hello from the check']) expect(out.tail).toContain(l)
+    expect(out.tail).not.toContain('.git')
+    expect(await r.result('page.txt')).toBe('hello from the check')
+    expect(await readdir(join(r.jobs, '.checks'))).toEqual([])
+  }, 60_000)
+
+  test('only its own loopback answers: not this computer\'s, nor its address on the network', async () => {
+    const lan = Object.values(networkInterfaces()).flat().find(a => a && a.family === 'IPv4' && !a.internal)?.address
+    const s = Bun.serve({ hostname: '0.0.0.0', port: 0, fetch: () => new Response('REACHED') })
+    try {
+      const r = await linuxRig()
+      // bash, for its /dev/tcp: /bin/sh may have none, and would look closed everywhere.
+      const script = join(r.jobDir, 'ask.sh')
+      await writeFile(script, `for h in "$@"; do ( exec 3<>/dev/tcp/$h/${s.port} && printf 'GET / HTTP/1.0\\r\\n\\r\\n' >&3 && cat <&3 ) 2>&1; echo "asked=$?"; done\n`)
+      const at = ['127.0.0.1', ...(lan ? [lan] : [])]
+      const outside = Bun.spawn(['/bin/bash', script, ...at], { stdout: 'pipe' }) // from outside it does answer, at each
+      expect((await new Response(outside.stdout).text()).split('REACHED')).toHaveLength(at.length + 1)
+      const out = await r.run(`/bin/bash ask.sh ${at.join(' ')} 192.0.2.1`)
+      expect(out.tail.filter(l => l.startsWith('asked='))).toEqual([...at, ''].map(() => 'asked=1'))
+      expect(out.tail.join('\n')).toMatch(/refused|unreachable/)
+      expect(out.tail.join('\n')).not.toContain('REACHED')
+    } finally { await s.stop(true) }
+  }, 30_000)
+
+  test('nothing outside its folder is written or seen; its folders cannot be moved or swapped; no device of the card and no /sys', async () => {
+    const r = await linuxRig()
+    const other = join(r.jobs, 'j-other01')
+    await mkdir(join(other, OUTPUT_DIR_NAME), { recursive: true })
+    await writeFile(join(other, OUTPUT_DIR_NAME, 'page.txt'), 'OTHER-JOB')
+    const out = await r.run(`B=$(dirname "$PWD"); for f in ${r.jobDir}/new ${other}/new ${r.jobs}/new "$B/../new"; do { echo x > "$f"; } 2>/dev/null; done; for f in /new /usr/new /etc/new; do { echo x > "$f"; } 2>/dev/null && echo "WROTE $f"; done
+      cat ${other}/${OUTPUT_DIR_NAME}/page.txt; ls -d /dev/dri /dev/nvidia* /sys/* /home/* 2>/dev/null | sed 's/^/SEEN /'
+      cd /; mv "$B/work" "$B/w2" && echo MOVED; mv "$B" "$B.x" && echo MOVED; rm -rf "$B/work"; [ -d "$B/work" ] && echo STILL-THERE; ln -sfn ${other} "$B/l"; mv -T "$B/l" "$B/work" && echo SWAPPED
+      echo x > "$B/work/made" && echo INSIDE-OK; true`.replaceAll('\n', '; '))
+    const text = out.tail.join('\n')
+    expect(text).not.toMatch(/WROTE|MOVED|SWAPPED|^OTHER-JOB|SEEN \/(dev|sys)/m)
+    for (const l of ['STILL-THERE', 'INSIDE-OK']) expect(out.tail).toContain(l)
+    expect(await readFile(join(other, OUTPUT_DIR_NAME, 'page.txt'), 'utf8')).toBe('OTHER-JOB')
+    // Folders above its own are made anew in there: what it wrote in them never was on this disk.
+    expect((await readdir(r.jobs)).sort()).toEqual(['.checks', 'j-check01', 'j-other01'])
+    expect(await readdir(join(r.jobs, '.checks'))).toEqual([])
+    expect(await readdir(other)).toEqual([OUTPUT_DIR_NAME])
+    expect((await readdir(r.jobDir)).filter(n => n === 'new')).toEqual([])
+    expect(out.files).toEqual(['check.log'])
+  }, 30_000)
+
+  /** A process in a new session, with no environment, that adds to a file in the copy as long as it lives. */
+  const BEAT = `setsid env -i /bin/bash -c 'while :; do echo x >> beat; /bin/sleep 0.02; done' </dev/null >/dev/null 2>&1 & while [ ! -s beat ]; do sleep 0.02; done; touch up`
+  const beats = (root: string) => { try { return readdirSync(root).map(n => join(root, n, 'work')).filter(d => existsSync(join(d, 'up'))).map(d => join(d, 'beat')) } catch { return [] } }
+
+  test('at its time limit everything it started is gone, also what had left its group', async () => {
+    const r = await linuxRig()
+    let fire = () => {}
+    const going = r.run(`${BEAT}; sleep 600`, { parts: { card: async () => ({ card: null }), timer: (_ms, fn) => { fire = fn; return () => {} } } })
+    expect(await until(() => beats(join(r.jobs, '.checks')).length === 1)).toBe(true)
+    fire()
+    // Not stuck: the namespace was seen to end; and its folder could be removed for good.
+    const out = await going
+    expect(out).toMatchObject({ ok: false, reason: 'timed out after 60s' })
+    expect(out.stuck).toBeUndefined()
+    await Bun.sleep(200)
+    expect(await readdir(join(r.jobs, '.checks'))).toEqual([])
+  }, 60_000)
+
+  test('a killed worker: all of its check ends with it, and the next start removes the folder', async () => {
+    const r = await linuxRig()
+    const args = { jobId: 'j-check01', jobDir: r.jobDir, root: join(r.jobs, '.checks'), check: { run: `${BEAT}; sleep 600`, timeoutSec: 60 }, browser: BROWSER, readDeny: [], path: '/usr/bin:/bin' }
+    const dir = await temp('worker')
+    await writeFile(join(dir, 'worker.ts'), `import { runCheck } from ${JSON.stringify(join(import.meta.dir, '../src/workers/check-phase.ts'))}\nawait runCheck(${JSON.stringify(args)})`)
+    const w = Bun.spawn([process.execPath, join(dir, 'worker.ts')], { stdout: 'inherit', stderr: 'inherit' })
+    try {
+      expect(await until(() => beats(args.root).length === 1)).toBe(true)
+      const beat = beats(args.root)[0]!
+      w.kill('SIGKILL')
+      await w.exited
+      let size = -1
+      expect(await until(() => { const now = statSync(beat).size; const still = now === size; size = now; return still })).toBe(true)
+      await Bun.sleep(500)
+      expect(statSync(beat).size).toBe(size)
+      await sweepChecks(args.root, () => {})
+      expect(existsSync(args.root)).toBe(false)
+    } finally { w.kill('SIGKILL') }
+  }, 60_000)
+
+  test('the built-in check with a real browser: a page is seen, and its WebGL canvas outlives a picture', async () => {
+    const browser = await findJobBrowser({ env: process.env, userHome: homedir(), platform: process.platform })
+    if (!browser || !isHeadlessShell(browser)) { console.log('no chrome-headless-shell here: not checked'); return }
+    const r = await linuxRig()
+    await mkdir(join(r.jobDir, 'dist'))
+    await writeFile(join(r.jobDir, 'dist', 'index.html'), DRAWN)
+    const out = await r.run('', { ...tools, look: look({ serve: 'dist', pages: [{ path: '/', steps: [{ wait: 500 }, { shot: 'a' }, { wait: 500 }, { shot: 'b' }] }] }), check: { run: '', timeoutSec: 120 }, browser })
+    const text = await r.result('check.log')
+    if (!out.ok) console.log(out.reason, text)
+    expect(out).toMatchObject({ ok: true, left: [] })
+    expect(text).toMatch(/title: drawn .*SwiftShader/)
+    expect(text).not.toContain('LOST')
+  }, 150_000)
+})
+
+// The same outside the sandbox, so that software drawing is seen wherever a browser may start: a job is one such place.
+test.skipIf(process.platform !== 'linux')('Linux: a page drawn in software keeps its WebGL canvas through a picture', async () => {
+  const browser = await findJobBrowser({ env: process.env, userHome: homedir(), platform: process.platform })
+  if (!browser || !isHeadlessShell(browser) || !can('listen')) { console.log('no chrome-headless-shell, or no port: not checked'); return }
+  const r = await rig(linuxStandIns())
+  await mkdir(join(r.jobDir, 'dist'))
+  await writeFile(join(r.jobDir, 'dist', 'index.html'), DRAWN)
+  const out = await r.run('', { look: look({ serve: 'dist', pages: [{ path: '/', steps: [{ wait: 500 }, { shot: 'a' }, { wait: 500 }, { shot: 'b' }] }] }), check: { run: '', timeoutSec: 60 }, browser })
+  const text = await r.result('check.log')
+  if (!out.ok) console.log(out.reason, text)
+  expect(text).toMatch(/title: drawn .*SwiftShader/)
+  expect(text).not.toContain('LOST')
+}, 90_000)
 
 needs('sandbox-exec').test('live: the hunt leaves another program\'s loose sandbox alone, and still finds the check\'s own', async () => {
   const root = await temp('hunt')

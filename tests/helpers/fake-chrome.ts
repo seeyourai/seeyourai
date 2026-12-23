@@ -19,6 +19,7 @@ function answer(m: { id: number; method: string; params: Record<string, any>; se
   const event = (method: string, params: object) => say({ method, params, sessionId })
   appendFileSync(log, `${JSON.stringify([m.method, m.params])}\n`)
   switch (m.method) {
+    case 'SystemInfo.getInfo': return ok({ gpu: { auxAttributes: { glRenderer: process.env.FAKE_RENDERER ?? '' } } })
     case 'Target.createBrowserContext': return ok({ browserContextId: `c${++n}` })
     case 'Target.createTarget': return ok({ targetId: `t${n}` })
     case 'Target.attachToTarget': return ok({ sessionId: `s${n}` })

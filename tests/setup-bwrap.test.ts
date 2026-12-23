@@ -214,6 +214,34 @@ function filtered(filter: Buffer, call: { nr: number; arch: number; arg0?: bigin
   throw new Error('ran off the end')
 }
 
+describe('the arguments of a check (check-phase.ts)', () => {
+  const at = '/sys/dev/char/226:128'
+  const card = { devices: ['/dev/dri/renderD128'], files: [`${at}/uevent`, `${at}/device/vendor`], dirs: [`${at}/device/drm/renderD128`], links: [{ at: `${at}/device/subsystem`, to: '../../../../bus/pci' }] }
+  /** Every place an argument puts something at, `--dev-bind` and `--dir` among them. */
+  const places = (a: string[]) => a.flatMap((x, i) => x === '--dev-bind' ? [a[i + 2]!] : x === '--dir' ? [a[i + 1]!] : []).concat(mounts(a).map(m => m.at))
+  test('the browser read-only, its copy writable, the pinned folders mounts of their own, no network, no proxy', async () => {
+    const [base, browser] = [await temp('base'), await temp('browser')]
+    await mkdir(join(base, 'work'))
+    const a = setupBwrapArgs({ cwd: join(base, 'work'), readDeny: [], readAllow: [browser], writeDirs: [base], pinned: [base, join(base, 'work')], browser: true, env: {} })
+    expect(mounts(a).filter(m => m.kind === '--bind').map(m => m.at)).toEqual([base, join(base, 'work')])
+    expect(mounts(a)).toContainEqual({ kind: '--ro-bind', src: browser, at: browser })
+    for (const n of ['--unshare-net', '--unshare-pid', '--unshare-ipc', '--die-with-parent', '--seccomp']) expect(a).toContain(n)
+    expect(places(a)).not.toContain(SETUP_PROXY_SOCKET)
+    expect(places(a).filter(p => p.startsWith('/sys') || p.startsWith('/dev'))).toEqual(['/dev'])
+    expect(a).not.toContain('--dev-bind')
+  })
+  test('the card: each device and file by its own name; never card*, all of /dev or all of /sys; and nothing of it for setup', () => {
+    const plain = { cwd: '/', readDeny: [], writeDirs: [], env: {} }
+    const a = setupBwrapArgs({ ...plain, browser: true, card })
+    expect(a.flatMap((x, i) => x === '--dev-bind' ? [a[i + 2]] : [])).toEqual(['/dev/dri/renderD128'])
+    expect(places(a).filter(p => p.startsWith('/sys')).sort()).toEqual([`${at}/device/drm/renderD128`, `${at}/device/subsystem`, `${at}/device/vendor`, `${at}/uevent`])
+    expect(mounts(a).filter(m => m.src.startsWith('/sys')).every(m => m.kind === '--ro-bind-try')).toBe(true)
+    expect(a.join(' ')).not.toMatch(/\/dev\/dri\/card|-bind(-try)? \/(dev|sys) /)
+    expect(a.indexOf('--dev-bind')).toBeGreaterThan(a.indexOf('--dev')) // on the new /dev, not under it
+    expect(setupBwrapArgs(plain).join(' ')).not.toMatch(/\/sys|dev-bind|fonts/)
+  })
+})
+
 describe('the system-call filter', () => {
   const X64 = 0xc000003e, ARM64 = 0xc00000b7, I386 = 0x40000003, ARM = 0x40000028
   // From the kernel's tables (asm/unistd_64.h, asm-generic/unistd.h).

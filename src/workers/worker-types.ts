@@ -16,6 +16,8 @@ import { browserPreflight } from './browser-preflight.ts'
 import type { SendTerminal } from './terminal-feed.ts'
 import type { TakeOverOrder, TakeOverReport } from './take-over-view.ts'
 import type { runCheck } from './check-phase.ts'
+import type { linuxCard } from './gpu-check.ts'
+import type { checkSandboxRefusal } from './job-sandbox.ts'
 import { type SelfCheckRun } from './worker-self-check.ts'
 import { type WorkerInfo } from './worker-commands.ts'
 import type { StewardLoopDeps } from './steward-loop.ts'
@@ -110,6 +112,9 @@ export interface RunDeps {
   browserPreflight?: typeof browserPreflight
   /** Tests: a stand-in for running a check. */
   runCheck?: typeof runCheck
+  /** Tests: does the sandbox of a check work here, and which graphics card is there (Linux)? */
+  checkRefusal?: typeof checkSandboxRefusal
+  checkCard?: typeof linuxCard
   /** Bots' folders on this computer: a job may not read them, and cleanup never touches them. */
   botDirs: string[]
   /** Where this job's folder goes (default `<home>/jobs`); the runner for this computer's own jobs gives each slot its own root. */

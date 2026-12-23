@@ -1,4 +1,5 @@
-// The Linux sandbox of a job's setup step (setup-phase.ts), which may run ANY program the repo names.
+// The Linux sandbox of a job's setup step (setup-phase.ts), which may run ANY program the repo names. A job's check (check-phase.ts)
+// runs in it too, with no proxy, one browser more to read and, where there is one, the graphics card (`card`).
 //
 // It starts from an EMPTY disk and mounts back only what an install needs, instead of hiding places on the real one: a
 // read-only mount does not stop a program from connecting to a Unix socket on it, so a socket nobody thought of would be a way
@@ -26,9 +27,10 @@
 // (closedInTools). One made in such a folder WHILE setup runs is not. See docs/WORKERS.md, "Setup before the agent".
 
 import { spawn } from 'node:child_process'
-import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, openSync, readlinkSync, realpathSync } from 'node:fs'
 import { lstat, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { LinuxCard } from './gpu-check.ts'
 import { SETUP_REFUSAL } from './setup-platform.ts'
 import { setupFilter, SETUP_SECCOMP_FD, withSetupFilter } from './setup-seccomp.ts'
 
@@ -56,6 +58,14 @@ export interface SetupBwrapSpec {
   proxySocket?: string
   /** This bwrap has --disable-userns (bwrapDisablesUserns). */
   disableUserns?: boolean
+  /** More places it may read, each mounted read-only at its real path (a check's browser). */
+  readAllow?: string[]
+  /** Folders in `writeDirs` that it must not move or remove: each is a mount of its own, which the kernel holds in place. */
+  pinned?: string[]
+  /** A browser runs in it: also the system's font settings. */
+  browser?: boolean
+  /** A check only: the graphics card it may draw with (gpu-check.ts). */
+  card?: LinuxCard
 }
 
 const real = (p: string): string => { try { return realpathSync(p) } catch { return p } }
@@ -116,7 +126,14 @@ export function setupBwrapArgs(s: SetupBwrapSpec): string[] {
     else a.push('--ro-bind', d, d)
   }
   for (const f of ETC) a.push('--ro-bind-try', `/etc/${f}`, `/etc/${f}`)
+  if (s.browser) a.push('--ro-bind-try', '/etc/fonts', '/etc/fonts')
   a.push('--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp', '--tmpfs', '/var/tmp', '--tmpfs', '/run', '--symlink', '/run', '/var/run')
+  if (s.card) {
+    for (const d of s.card.devices) a.push('--dev-bind', d, d)
+    for (const f of s.card.files) a.push('--ro-bind-try', f, f)
+    for (const d of s.card.dirs) a.push('--dir', d)
+    for (const l of s.card.links) a.push('--symlink', l.to, l.at)
+  }
 
   const deny = s.readDeny.map(real)
   // Each at its real path only, with the link to it made again: under a second name what is closed below would be open.
@@ -129,7 +146,8 @@ export function setupBwrapArgs(s: SetupBwrapSpec): string[] {
     if (lstatSync(p).isDirectory()) a.push('--tmpfs', p)
     else a.push('--ro-bind', '/dev/null', p)
   }
-  for (const p of s.writeDirs) a.push('--bind', real(p), real(p))
+  for (const p of s.readAllow ?? []) a.push('--ro-bind', real(p), real(p))
+  for (const p of new Set([...s.writeDirs, ...s.pinned ?? []].map(real))) a.push('--bind', p, p)
   for (const p of s.writeDeny ?? []) if (existsSync(p)) a.push('--ro-bind', real(p), real(p))
   if (s.proxySocket) a.push('--ro-bind', s.proxySocket, SETUP_PROXY_SOCKET)
   // Last: the empty disk itself becomes read-only (the mounts on it keep their own setting).
@@ -164,9 +182,19 @@ export function noSandboxError(setup: boolean, platform: string = process.platfo
 export const bwrapDisablesUserns = (help: string): boolean => /(^|\s)--disable-userns(\s|$)/m.test(help)
 
 /** Run the sandbox once with nothing of setup's in it. It ends well only when the system-call filter is on in there. */
-export function trySetupBwrap(args: string[], env: Record<string, string | undefined>, timeoutMs = 15_000): Promise<{ code: number | null; stderr: string }> {
+export const trySetupBwrap = (args: string[], env: Record<string, string | undefined>, timeoutMs = 15_000) =>
+  runSetupBwrap(['bwrap', ...args, '--', '/usr/bin/grep', '-q', '^Seccomp:[[:space:]]*2$', '/proc/self/status'], env, timeoutMs)
+
+/** Run one whole command line of this sandbox, with its system-call filter, to its end. What it writes on stdout is dropped. */
+export function runSetupBwrap(argv: string[], env: Record<string, string | undefined>, timeoutMs?: number): Promise<{ code: number | null; stderr: string }> {
   return new Promise(res => {
-    const c = withSetupFilter(fd => spawn('bwrap', [...args, '--', '/usr/bin/grep', '-q', '^Seccomp:[[:space:]]*2$', '/proc/self/status'], { env, timeout: timeoutMs, killSignal: 'SIGKILL', stdio: ['ignore', 'ignore', 'pipe', 'ignore', fd] }))
+    // A real /dev/null for what bwrap reports (SETUP_INFO_FD): Bun leaves an 'ignore' there closed, and bwrap then takes that number for
+    // something of its own, writes its report into it and never ends.
+    const none = openSync('/dev/null', 'w')
+    let c
+    try {
+      c = withSetupFilter(fd => spawn(argv[0]!, argv.slice(1), { env, ...(timeoutMs ? { timeout: timeoutMs } : {}), killSignal: 'SIGKILL', stdio: ['ignore', 'ignore', 'pipe', none, fd] }))
+    } finally { closeSync(none) }
     let stderr = ''
     c.stderr!.setEncoding('utf8').on('data', (t: string) => { stderr += t })
     c.on('error', e => res({ code: null, stderr: e.message }))

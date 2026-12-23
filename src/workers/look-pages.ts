@@ -119,17 +119,45 @@ interface Browser {
   close(): void
 }
 
-async function startBrowser(executable: string, last: number, gpu: boolean): Promise<Browser> {
+const SOFTWARE = '--enable-unsafe-swiftshader'
+/**
+ * How the browser draws 3D: the flags to try, best first. On a Mac one way: Metal where the check may use the graphics chip. Software
+ * WebGL stays allowed beside it: a browser whose graphics process cannot start goes over to it by itself, and without this flag such a
+ * page would have no WebGL at all. On Linux it does not go over by itself, so each way is tried (startBest): the card through
+ * Mesa's OpenGL, through Vulkan (NVIDIA's own driver), then software, chosen by name: left to choose, it loses the page's canvas at the first picture.
+ */
+export function drawingWays(platform: string, gpu: boolean): string[][] {
+  if (platform !== 'linux') return [[...(gpu ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] : []), SOFTWARE]]
+  const card = ['--enable-gpu', '--ignore-gpu-blocklist']
+  return [...(gpu ? [['--use-angle=gl-egl', ...card], ['--use-angle=vulkan', '--enable-features=Vulkan', '--disable-vulkan-surface', ...card]] : []), ['--use-angle=swiftshader', SOFTWARE]]
+}
+
+/** Is this what draws a graphics card, and not a program that stands in for one, or nothing? */
+export const drawsOnCard = (renderer: unknown): boolean => typeof renderer === 'string' && renderer !== '' && !/swiftshader|llvmpipe|softpipe|lavapipe|swrast|software/i.test(renderer)
+
+/** Start the browser the first way that really draws on the card; the last way is taken as it is. `say`: a line for the report. */
+async function startBest(executable: string, last: number, ways: string[][], say: (text: string) => void): Promise<Browser> {
+  for (const way of ways.slice(0, -1)) {
+    let b: Browser | null = null
+    try {
+      b = await startBrowser(executable, last, way)
+      const { gpu } = await within(b.send('SystemInfo.getInfo'), Math.min(last, Date.now() + BROWSER_MS), 'no word of its graphics')
+      if (drawsOnCard(gpu?.auxAttributes?.glRenderer)) return b
+    } catch { /* the next way */ }
+    b?.close()
+  }
+  if (ways.length > 1) say('the browser could not draw on this computer\'s graphics card: 3D was drawn in software')
+  return startBrowser(executable, last, ways.at(-1)!)
+}
+
+async function startBrowser(executable: string, last: number, drawing: string[]): Promise<Browser> {
   const profile = await mkdtemp(join(tmpdir(), 'look-'))
   const child: ChildProcess = spawn(executable, [
     '--headless', '--remote-debugging-pipe', '--no-sandbox', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--disable-component-update', '--disable-breakpad', '--disable-crash-reporter',
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
     '--hide-scrollbars', '--mute-audio', '--force-color-profile=srgb', '--use-mock-keychain',
-    // Metal where the check may use the graphics chip. Software WebGL stays allowed beside it: a browser whose graphics process cannot
-    // start goes over to it by itself, and without this flag such a page would have no WebGL at all.
-    ...(gpu ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] : []), '--enable-unsafe-swiftshader',
-    'about:blank',
+    ...drawing, 'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] })
   const to = child.stdio[3] as NodeJS.WritableStream
   const from = child.stdio[4] as NodeJS.ReadableStream
@@ -431,7 +459,7 @@ async function step(s: LookStep, d: Doing): Promise<void> {
 // ------------------------------------------------------------------ all of it
 
 /** Look at every page of the request. True when each opened and did its steps. */
-export async function lookPages(requestFile: string, o: { env: Record<string, string | undefined>; parts?: Partial<LookParts> }): Promise<boolean> {
+export async function lookPages(requestFile: string, o: { env: Record<string, string | undefined>; platform?: string; parts?: Partial<LookParts> }): Promise<boolean> {
   const parts: LookParts = { serveFolder, answering, write: t => { process.stdout.write(t) }, ...o.parts }
   const { look, work, ms } = JSON.parse(await readFile(requestFile, 'utf8')) as LookFile
   const until = Date.now() + ms
@@ -441,13 +469,14 @@ export async function lookPages(requestFile: string, o: { env: Record<string, st
   let site: Awaited<ReturnType<typeof startSite>> | null = null
   let browser: Browser | null = null
   const report: string[] = []
+  let ways = drawingWays(o.platform ?? process.platform, o.env.CHECK_GPU === '1')
   let good = 0
   try {
     site = await startSite({ serve: look.serve, work, port: Number(PORT), until, parts })
     for (const page of look.pages) {
       if (Date.now() >= until) { report.push(`NOT LOOKED AT ${page.path}: the check's time was over`); continue }
       // A browser that ended with one page is started again for the next.
-      browser ??= await startBrowser(CHECK_BROWSER, last, o.env.CHECK_GPU === '1')
+      browser ??= await startBest(CHECK_BROWSER, last, ways, t => { report.push(t); ways = ways.slice(-1) })
       const r = await lookAt(browser, page, { base: site.base, files: CHECK_FILES, until, last })
       if (r.ok) good++
       else if (!await within(browser.send('Browser.getVersion'), Math.min(last, Date.now() + 5_000), '').then(() => true, () => false)) { browser.close(); browser = null }
