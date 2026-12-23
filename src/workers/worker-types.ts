@@ -1,5 +1,6 @@
 // The shapes the worker's pieces pass around: what it keeps of its primary, its dependencies, the job it is handed.
 
+import type { GroupMembers } from './job-groups.ts'
 import type { CarriedVerdict } from './job-verdict.ts'
 import type { Tailnet } from '../access/index.ts'
 import { probeCert } from './worker-trust.ts'
@@ -134,6 +135,8 @@ export interface RunDeps {
   beat?: (fn: () => void) => () => void
   /** The same, for the setup before the run starts (its own, so a test driving the run's beat is not caught by it). */
   setupBeat?: (fn: () => void) => () => void
+  /** Tests: who is in a process group, for what an earlier run of the worker left (workers/job-groups.ts; default ps and lsof). */
+  groupMembers?: GroupMembers
   /** Wait before asking again after the primary could not be reached. */
   pause?: (ms: number) => Promise<void>
   log?: (line: string) => void

@@ -55,6 +55,7 @@ import { keepForLater, outboxBundle, outboxDir } from './late-delivery.ts'
 import { collectOutputs, makeOutputDir, MAX_LEFT_OUT, OUTPUT_DIR_NAME, outputsTaskLine, type OutputLeftOut } from './job-outputs.ts'
 import { noteJobAccount } from './claude-account-users.ts'
 import { trackJob, JOB_TAG_ENV, type JobSweeper } from './job-sweep.ts'
+import { createJobGroups, type JobGroups } from './job-groups.ts'
 import { chooseJobSandbox, pathWithSandbox, type JobSandboxChoice } from './job-sandbox-apparmor.ts'
 import { JobLink, RunDeps, WorkerJobPayload } from './worker-types.ts'
 import { HEARTBEAT_MS, INIT_WAIT_MS, INSTANCE_LOST_MS, allowHostsOf, defaultSelfRun, oneLine, retry, runDir } from './worker-kit.ts'
@@ -143,17 +144,59 @@ async function removePackageDir(d: RunDeps, id: string, log: (l: string) => void
   await rmdir(root).catch(() => {}) // only when empty
 }
 
-/**
- * Folders (and packages, temp folders and settings files) a worker that was stopped hard left behind: nothing
- * runs yet, so every job-id folder in the jobs root is old. Skipped while another run holds the
- * machine's job lock.
- */
-export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Promise<void> {
+/** The process groups of this worker's jobs, written down while they run (a folder of its own: `local-jobs/pids` is the dashboard's). */
+export const workerJobGroups = (d: Pick<RunDeps, 'home' | 'groupMembers'>, log: (l: string) => void): JobGroups =>
+  createJobGroups({ dir: join(d.home, 'worker', 'job-pids'), hold: true, log, ...(d.groupMembers ? { members: d.groupMembers } : {}) })
+
+/** End what the jobs of an earlier run of this worker (or only job `only`) left running; returns those that may still run. */
+export async function endLeftRunning(d: Pick<RunDeps, 'home' | 'jobsRoot'>, groups: JobGroups, only?: string): Promise<Set<string>> {
   const root = d.jobsRoot ?? workerJobsRoot(d.home)
+  return groups.endLeft([await realpath(root).catch(() => root)], only)
+}
+
+/** Remove one folder (`isPkg`: an unpacked package) an earlier run left, or keep it when it holds git work. */
+async function sweepFolder(d: RunDeps, name: string, base: string, isPkg: boolean, log: (l: string) => void): Promise<void> {
+  if (isPkg) await unlockForRemoval(join(base, name)).catch(() => {})
+  // A folder a stopped worker left may hold an instance's git work that exists nowhere else: keep it (3 days, at most 5), never delete it.
+  if (!isPkg && !await refuseRemoval(d.home, name, d.botDirs, base)) {
+    const w = await findUnsavedWork(join(base, name), d.scanGit ? { git: d.scanGit } : {})
+    if (w.keep) {
+      const k = await keepJobDir(d.home, name, d.botDirs, base)
+      log(k.kept ? `kept a folder left by an earlier run, it holds git work (${w.why}): ${k.dir}, for ${KEEP_DAYS} days` : `left a folder from an earlier run in place, it holds git work (${w.why}) and could not be moved aside: ${k.why}`)
+      return
+    }
+  }
+  const r = await removeJobDir(d.home, name, d.botDirs, base)
+  if (r.removed) log(`removed a folder left by an earlier run: ${join(base, name)}`)
+  else if (r.why !== 'not there') log(`could not remove ${join(base, name)}: ${r.why}`)
+}
+
+/**
+ * Before job `id` starts here: when an earlier run of it is still written down, end what that left and clear its folder. Returns why the
+ * job must not start beside it, or null.
+ */
+export async function clearEarlierRun(d: RunDeps, groups: JobGroups, id: string, log: (l: string) => void): Promise<string | null> {
+  if (!groups.recorded(id)) return null
+  if ((await endLeftRunning(d, groups, id)).has(id)) return 'what an earlier run of this job started on this worker may still run, so it was not started there again'
+  const root = d.jobsRoot ?? workerJobsRoot(d.home)
+  for (const isPkg of [false, true]) await sweepFolder(d, id, isPkg ? join(root, '.package') : root, isPkg, log)
+  return null
+}
+
+/**
+ * What a worker that was stopped hard left behind: first the programs of its jobs, then the folders (and packages, temp folders
+ * and settings files). No job runs yet, so every job-id folder in the jobs root is old, but that of a job that may still run,
+ * which stays as it is. Skipped while another run holds the machine's job lock.
+ */
+export async function sweepLeftovers(d: RunDeps, log: (l: string) => void, groups: JobGroups = workerJobGroups(d, log)): Promise<void> {
+  const root = d.jobsRoot ?? workerJobsRoot(d.home)
+  // Before any folder is moved or removed: a leftover is known by where it stands.
+  const mayRun = await endLeftRunning(d, groups)
   for (const id of await pruneKept(d.home, d.botDirs, { rootDir: root }).catch(() => [] as string[])) log(`removed a kept checkout that was past its time: ${id}`)
-  for (const t of await listCommandTmps(root, d.tmpBase)) await removeCommandTmp({ home: d.home, id: t.id, botDirs: d.botDirs, jobsRoot: root, base: d.tmpBase, log })
+  for (const t of await listCommandTmps(root, d.tmpBase)) if (!mayRun.has(t.id)) await removeCommandTmp({ home: d.home, id: t.id, botDirs: d.botDirs, jobsRoot: root, base: d.tmpBase, log })
   for (const [base, isPkg] of [[root, false], [join(root, '.package'), true]] as const) {
     for (const name of await readdir(base).catch(() => [] as string[])) {
+      if (mayRun.has(name.replace(/\.grok$/, ''))) continue
       const g = !isPkg && /^(j-[a-z0-9]+)\.grok$/.exec(name)
       if (g) {
         const r = await removeGrokHome(base, g[1]!)
@@ -161,20 +204,7 @@ export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Prom
         else log(`could not remove ${join(base, name)}: ${r.why}`)
         continue
       }
-      if (!JOB_ID_RE.test(name)) continue
-      if (isPkg) await unlockForRemoval(join(base, name)).catch(() => {})
-      // A folder a stopped worker left may hold an instance's git work that exists nowhere else: keep it (3 days, at most 5), never delete it.
-      if (!isPkg && !await refuseRemoval(d.home, name, d.botDirs, base)) {
-        const w = await findUnsavedWork(join(base, name), d.scanGit ? { git: d.scanGit } : {})
-        if (w.keep) {
-          const k = await keepJobDir(d.home, name, d.botDirs, base)
-          log(k.kept ? `kept a folder left by an earlier run, it holds git work (${w.why}): ${k.dir}, for ${KEEP_DAYS} days` : `left a folder from an earlier run in place, it holds git work (${w.why}) and could not be moved aside: ${k.why}`)
-          continue
-        }
-      }
-      const r = await removeJobDir(d.home, name, d.botDirs, base)
-      if (r.removed) log(`removed a folder left by an earlier run: ${join(base, name)}`)
-      else if (r.why !== 'not there') log(`could not remove ${join(base, name)}: ${r.why}`)
+      if (JOB_ID_RE.test(name)) await sweepFolder(d, name, base, isPkg, log)
     }
   }
   // Each session is in the folder of the account its job ran on.
@@ -186,7 +216,7 @@ export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Prom
   // The copies of checks that were running (check-phase.ts): nothing in them is anybody's work.
   await sweepChecks(join(root, CHECKS_ROOT_NAME), log)
   for (const name of await readdir(runDir(d.home)).catch(() => [] as string[])) {
-    if (/^j-[a-z0-9]+\.(settings\.json|key|claude|bridge|bundle|pack\.bundle|start|account)$/.test(name)) await rm(join(runDir(d.home), name), { recursive: true, force: true }).catch(() => {})
+    if (/^j-[a-z0-9]+\.(settings\.json|key|claude|bridge|bundle|pack\.bundle|start|account)$/.test(name) && !mayRun.has(name.slice(0, name.indexOf('.')))) await rm(join(runDir(d.home), name), { recursive: true, force: true }).catch(() => {})
   }
 }
 
