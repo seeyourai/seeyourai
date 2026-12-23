@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { shortHostName } from '../lib/system/system-info.ts'
 import { open, readFile, statfs } from 'node:fs/promises'
-import { arch, cpus, freemem, platform, release, totalmem, uptime } from 'node:os'
+import { arch, cpus, freemem, platform, release, totalmem, uptime, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { assets } from '../lib/core/assets.ts'
 import { findHarnessBin } from '../harness/index.ts'
@@ -17,6 +17,8 @@ import { hasGpu } from './gpu-check.ts'
 import { readSelfCheck } from './worker-self-check.ts'
 import { commandProof, describeCommand, OFFICIAL_RELEASE_SOURCE, WORKER_BUSY, WORKER_EXTRA_COMMANDS, type WorkerCommandClaim, type WorkerInfo } from './worker-commands.ts'
 import { failureReason } from './worker-update-failure.ts'
+import { terminalSwitch } from './terminal-switch.ts'
+import { logName } from './terminal-rules.ts'
 import { boundInspect, INSPECT_LOG_LINES, INSPECT_LOG_READ_BYTES, lastLines, type WorkerInspect } from './worker-inspect.ts'
 import { semverOrder } from '../lib/core/semver-order.ts'
 import { execCapture } from '../lib/core/proc.ts'
@@ -116,6 +118,11 @@ function workerToolBin(d: RunDeps, id: AiToolId): string | null {
 const workerAccountViews = new WeakMap<WorkerManageDeps | RunDeps, ReturnType<typeof claudeAccountViews>>()
 const accountStatusOf = (d: RunDeps): AccountStatusOpts => ({ home: d.home, env: d.env, userHome: d.userHome, claude: () => workerToolBin(d, 'claude-code'), now: d.now ?? Date.now })
 
+/** Which user a terminal here would be, and this computer's own switch, so the primary's page can say so before it asks. */
+function workerTerminalInfo(home: string): Pick<WorkerInfo, 'terminal'> {
+  try { return { terminal: { user: logName(userInfo().username), setting: terminalSwitch(home) } } } catch { return {} }
+}
+
 export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
   // The commands this release knows beyond the first set, so the primary sends only what it can answer (a test may say otherwise).
   if (d.manage?.collectInfo) { const info = await d.manage.collectInfo(); return { ...info, commands: info.commands ?? [...WORKER_EXTRA_COMMANDS] } }
@@ -169,6 +176,7 @@ export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
     collectedAt: now(),
     ...await readSelfCheck(d.home).then(r => r ? { selfCheck: { status: r.status, version: r.version, ...(r.reason ? { reason: r.reason } : {}) } } : {}),
     commands: [...WORKER_EXTRA_COMMANDS],
+    ...workerTerminalInfo(d.home),
     browser: await hasUsableBrowser({ env: d.env, userHome: d.userHome, platform: platform() }),
     gpu: await hasGpu({ platform: platform(), arch: arch() }),
     ...await findJobApiKey({ home: d.home }).then(key => key ? { jobsApiKey: true } : {}, () => ({})),
@@ -223,7 +231,7 @@ export async function finishManagement(
   d: Pick<RunDeps, 'fetch' | 'tailnet' | 'resolve' | 'signal' | 'pause' | 'now'>,
   log: (line: string) => void, startAuditFailed = false,
 ): Promise<'revoked' | void> {
-  const audited = await auditManagement(home, claim, result.ok ? 'done' : 'failed', (d.now ?? Date.now)(), log, result.error)
+  const audited = claim.kind === 'terminal' || await auditManagement(home, claim, result.ok ? 'done' : 'failed', (d.now ?? Date.now)(), log, result.error)
   const f = primaryFetch(primary, d.fetch)
   const payload = JSON.stringify({ ...result, nonce, auditWriteFailed: startAuditFailed || !audited })
   for (let attempt = 0; attempt < 3 && !d.signal?.aborted; attempt++) {
@@ -324,7 +332,8 @@ export async function runManagementCommand(
   d: RunDeps,
   log: (l: string) => void,
 ): Promise<'revoked' | void> {
-  const audited = await auditManagement(d.home, cmd, 'started', (d.now ?? Date.now)(), log)
+  // A terminal writes its own two lines, at its start and its end (worker-terminal.ts).
+  const audited = cmd.kind === 'terminal' || await auditManagement(d.home, cmd, 'started', (d.now ?? Date.now)(), log)
   const finish = (result: ManagementResult) => finishManagement(d.home, primary, cmd, nonce, result, d, log, !audited)
   try { await authorizeWorkerCommand(d.home, primary, cmd, nonce, d) }
   catch (e) {
@@ -377,6 +386,13 @@ export async function runManagementCommand(
         await setWorkerPaused(d.home, false)
         await reportWorkerInfo(primary, d)
         return finish({ ok: true, result: { resumed: true } })
+      }
+      case 'terminal': {
+        // Answered once the shell is there (or refused); the session then runs beside this loop, over its own connection.
+        if (!d.terminal) return finish({ ok: false, error: 'terminal_failed' })
+        const { kind: _k, id: _i, ...order } = cmd
+        const r = await d.terminal.open(order)
+        return finish(r.ok ? { ok: true, result: { opened: true } } : { ok: false, error: r.error })
       }
       case 'claude-account': {
         // The primary's owner asked, over the signed command path; a running job stays on the account it started with.

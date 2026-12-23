@@ -10,6 +10,9 @@ import { durationWords } from './run-rows.ts'
 /** The page of the computer a job or clone names (a worker's name, or `this-computer` for this one). */
 export const computerHref = (name: string): string => `/machines/${encodeURIComponent(name)}`
 
+/** A terminal on that computer: this one's is the Terminal page, a worker's has a page of its own. */
+export const computerTerminalHref = (name: string): string => name === LOCAL_WORKER ? '/terminal' : `${computerHref(name)}/terminal`
+
 /** The computer a clone runs on: its worker, or this one. */
 export const cloneComputer = (c: Pick<InstanceBrief, 'on'>): string => c.on || LOCAL_WORKER
 

@@ -173,6 +173,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
           ...(cmd.action ? { action: cmd.action } : {}),
           ...(cmd.version ? { version: cmd.version } : {}),
           ...(cmd.source ? { source: cmd.source } : {}),
+          ...(cmd.order ?? {}),
         },
       }, nostore)
     } finally {

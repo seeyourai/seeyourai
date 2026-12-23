@@ -1298,6 +1298,12 @@ export function terminalSocketUrl(bot: string, cols: number, rows: number): stri
   return `${scheme}://${location.host}/ws/terminal/${encodeURIComponent(bot)}?cols=${cols}&rows=${rows}`
 }
 
+/** The owner's terminal on a worker (workers/terminal-door.ts), for the session `api.workerTerminal` opened. */
+export function workerTerminalSocketUrl(worker: string, session: string): string {
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
+  return `${scheme}://${location.host}/ws/worker-terminal/${encodeURIComponent(worker)}?session=${encodeURIComponent(session)}`
+}
+
 /** ws(s)://<this origin>/ws/browser/<bot>: owner-only live view of the agent's headless browser. */
 export function browserSocketUrl(bot: string): string {
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
@@ -2005,6 +2011,11 @@ export const api = {
   workerInfo: (name: string) => postJSON<{ worker: string; info: WorkerInstanceInfo; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/info?wait=25`, {}),
   /** Read-only health of a worker; refused (with the reason) for a worker on a release without it. */
   workerInspect: (name: string) => postJSON<{ worker: string; inspect: WorkerInspectResult; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/inspect?wait=25`, {}),
+  /** Open a terminal on a worker: answers once the worker has a shell ready. `key` is this page's alone: keep it in memory only (never in an address or storage). */
+  workerTerminal: (name: string) => requestJSON<{ session: string; key: string }>(`/api/workers/${encodeURIComponent(name)}/terminal`, { method: 'POST', json: { cols: 80, rows: 24 }, action: `open a terminal on ${name}` }),
+  workerTerminalEnd: (name: string) => postJSON<{ ok: true }>(`/api/workers/${encodeURIComponent(name)}/terminal/end`, {}),
+  /** On the worker itself: end the terminal its primary's owner has open there. */
+  ownTerminalEnd: () => postJSON<WorkerServiceState>('/api/worker-service/terminal-end', {}),
   workerUpdate: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/update`, {}),
   /** Install-wide: workers follow this computer's release on their own. Changing it is the owner's. */
   setWorkerAutoUpdate: (enabled: boolean) => postJSON<{ enabled: boolean }>('/api/workers/auto-update', { enabled }),
@@ -2122,6 +2133,8 @@ export interface WorkerServiceState {
   lastPollAt?: number | null
   /** The service runs but has heard nothing from its primary for minutes: it is not taking jobs. */
   stuck?: string
+  /** The primary's owner's terminal on this computer: since when one is open. */
+  terminal?: { setting: 'on' | 'off' | 'default'; since: number | null }
   /** The visitor is the owner's signed-in session (joining needs it). */
   isOwner?: boolean
   /** This computer's old primary.json is no longer accepted. */
@@ -2163,6 +2176,8 @@ export interface WorkerInstance {
   autoRoute?: boolean
   connected: boolean
   lastSeen: number | null
+  /** The owner's terminal there: since when one is open, and (owner sessions only) whether one can be opened and as which user. Absent from an older computer. */
+  terminal?: { since: number | null; state?: 'ok' | 'away' | 'old' | 'off' | 'untrusted'; user?: string }
   info: WorkerInstanceInfo | null
   /** Where its auto-update to this computer's release stands (absent from an older computer). */
   /** Whether the release it runs passed a tiny real job on that machine (absent from an older computer). */

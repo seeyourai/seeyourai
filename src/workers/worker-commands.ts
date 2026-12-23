@@ -10,14 +10,14 @@ import { loadWorkers, WORKER_NAME_RE } from './worker-tokens.ts'
 import { inspectRefusal, parseWorkerInspect } from './worker-inspect.ts'
 import { failureReason } from './worker-update-failure.ts'
 
-export type WorkerCommandKind = 'info' | 'update' | 'restart' | 'agent' | 'resume' | 'inspect' | 'claude-account'
+export type WorkerCommandKind = 'info' | 'update' | 'restart' | 'agent' | 'resume' | 'inspect' | 'claude-account' | 'terminal'
 
 /**
  * The commands a worker says it knows beyond the first set (info, update, restart, agent, resume), in its info
  * report. The primary sends one of these only to a worker that listed it: an older worker would not
  * read the offer at all, so it is told to update instead of left waiting.
  */
-export const WORKER_EXTRA_COMMANDS = ['inspect', 'claude-account'] as const
+export const WORKER_EXTRA_COMMANDS = ['inspect', 'claude-account', 'terminal'] as const
 export type WorkerCommandStatus = 'queued' | 'running' | 'done' | 'failed'
 
 export interface WorkerAgentInfo {
@@ -42,6 +42,8 @@ export interface WorkerInfo {
   selfCheck?: { status: 'running' | 'passed' | 'failed'; version: string; reason?: string }
   /** The commands it knows beyond the first set (WORKER_EXTRA_COMMANDS); absent from an older worker. */
   commands?: string[]
+  /** The owner's terminal there (worker-terminal.ts): the user it runs as, and that computer's own switch. Absent from an older worker. */
+  terminal?: { user: string; setting: TerminalSwitch }
   /** A headless browser a job could drive is installed (workers/browser-check.ts); absent from an older worker (= not known, so none). */
   browser?: boolean
   /** It has a real graphics device (workers/gpu-check.ts); absent from an older worker (= not known). */
@@ -75,7 +77,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     const { totalBytes, freeBytes } = record(v)
     return number(totalBytes) && number(freeBytes) ? { totalBytes, freeBytes } : null
   }
-  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, claudeAccounts, agents, uptimeSec, collectedAt, selfCheck, commands, browser, gpu, jobsApiKey, memoryAvailableBytes, load1, cpuBusy } = record(value)
+  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, claudeAccounts, agents, uptimeSec, collectedAt, selfCheck, commands, terminal, browser, gpu, jobsApiKey, memoryAvailableBytes, load1, cpuBusy } = record(value)
   const { platform, release, arch } = record(os)
   const mem = bytes(memory)
   const storage = bytes(disk)
@@ -102,9 +104,12 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
   // Lenient too: a list that is not short plain names is left out (the worker is then taken as knowing none).
   const known = Array.isArray(commands) && commands.length <= 32 && commands.every(c => typeof c === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(c))
     ? commands as string[] : undefined
+  const term = record(terminal)
+  const shell = typeof term.user === 'string' && isLogName(term.user) && ['on', 'off', 'default'].includes(term.setting as string)
+    ? { user: term.user, setting: term.setting as TerminalSwitch } : undefined
   return { version, os: { platform, release, arch }, cpuCores, memory: mem, disk: storage,
     harnesses: { claude, antigravity, grok, codex, ollama }, ...(setup ? { aiSetup: setup } : {}), ...(accounts ? { claudeAccounts: accounts } : {}), agents: agentInfo, uptimeSec, collectedAt, ...(check ? { selfCheck: check } : {}),
-    ...(known ? { commands: known } : {}), ...(typeof browser === 'boolean' ? { browser } : {}), ...(typeof gpu === 'boolean' ? { gpu } : {}),
+    ...(known ? { commands: known } : {}), ...(shell ? { terminal: shell } : {}), ...(typeof browser === 'boolean' ? { browser } : {}), ...(typeof gpu === 'boolean' ? { gpu } : {}),
     ...(jobsApiKey === true ? { jobsApiKey } : {}),
     ...(number(memoryAvailableBytes) ? { memoryAvailableBytes } : {}), ...(number(load1) ? { load1 } : {}),
     ...(number(cpuBusy) && cpuBusy <= 1 ? { cpuBusy } : {}) }
@@ -122,6 +127,8 @@ export type WorkerCommandSpec =
   | { kind: 'inspect' }
   /** Which of its Claude accounts new work there uses (ai-setup/claude-accounts.ts), by the id the worker reported. */
   | { kind: 'claude-account'; account: string }
+  /** The owner's terminal (terminal-relay.ts): connect back for this one session, with this one-time secret, and give it a shell. */
+  | ({ kind: 'terminal' } & TerminalOrder)
 
 export interface WorkerCommand {
   id: string
@@ -132,6 +139,8 @@ export interface WorkerCommand {
   action?: 'start' | 'stop'
   /** The Claude account to use first. */
   account?: string
+  /** A terminal's order. It holds the secret, so publicWorkerCommand leaves it out. */
+  order?: TerminalOrder
   /** An update to this exact release (worker auto-update), from this release source. */
   version?: string
   source?: string
@@ -160,6 +169,9 @@ import { COMMAND_TIMEOUT_MS } from './worker-command-words.ts'
 import { parseAiSetup, parseClaudeAccounts } from '../ai-setup/validate.ts'
 import type { AiSetup, ClaudeAccountView, WorkerHarnessInfo } from '../ai-setup/view.ts'
 import { BOT_NAME_RE } from '../agents/view.ts'
+import { isLogName, TERMINAL_LIMITS, TERMINAL_SECRET_RE, TERMINAL_SESSION_RE, terminalSize } from './terminal-rules.ts'
+import type { TerminalOrder } from './terminal-relay.ts'
+import type { TerminalSwitch } from './terminal-switch.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 
 export const commandsDir = (home: string): string => join(home, 'worker-commands')
@@ -201,13 +213,20 @@ function accountRefusal(worker: string, info: Pick<WorkerInfo, 'version' | 'comm
     : `${worker} is on an older release (v${info.version}) that holds one Claude account. Update it first: seeyourai worker update ${worker}`
 }
 
+/** The same for `terminal`. */
+function terminalRefusal(worker: string, info: Pick<WorkerInfo, 'version' | 'commands'> | null): string | null {
+  if (!info) return `${worker} has not reported to this computer yet, so a terminal cannot be opened there`
+  return info.commands?.includes('terminal') ? null
+    : `${worker} is on an older release (v${info.version}) that has no terminal. Update this computer first: seeyourai worker update ${worker}`
+}
+
 export function isCommandFinal(s: WorkerCommandStatus): boolean {
   return s === 'done' || s === 'failed'
 }
 
 export type WorkerCommandClaim = { id: string } & WorkerCommandSpec
 export const WORKER_BUSY = 'busy, a job is running'
-const commandErrors = ['command_failed', 'invalid_info', 'worker_revoked', 'command_timed_out', 'worker_not_connected', 'authorization_failed', 'worker_paused', WORKER_BUSY, 'downgrade_refused', 'foreign_release_source', 'command_cancelled', 'claude_account_unknown', 'claude_account_signed_out'] as const
+const commandErrors = ['command_failed', 'invalid_info', 'worker_revoked', 'command_timed_out', 'worker_not_connected', 'authorization_failed', 'worker_paused', WORKER_BUSY, 'downgrade_refused', 'foreign_release_source', 'command_cancelled', 'claude_account_unknown', 'claude_account_signed_out', 'terminal_off', 'terminal_untrusted', 'terminal_busy', 'terminal_failed'] as const
 export type WorkerCommandError = typeof commandErrors[number]
 
 export function workerCommandError(value: unknown): WorkerCommandError {
@@ -226,6 +245,12 @@ export function parseCommandSpec(value: unknown): WorkerCommandSpec | null {
     const { account } = value as Record<string, unknown>
     return typeof account === 'string' && CLAUDE_ACCOUNT_ID_RE.test(account) ? { kind, account } : null
   }
+  if (kind === 'terminal') {
+    const { session, secret, cols, rows, trusted, by } = value as Record<string, unknown>
+    if (typeof session !== 'string' || !TERMINAL_SESSION_RE.test(session) || typeof secret !== 'string' || !TERMINAL_SECRET_RE.test(secret) || typeof trusted !== 'boolean' || !isLogName(by)) return null
+    const size = terminalSize(cols, rows)
+    return size.cols === cols && size.rows === rows ? { kind, session, secret, ...size, trusted, by } : null
+  }
   if (kind === 'update') {
     const { version, source } = value as Record<string, unknown>
     if (version === undefined) return source === undefined ? { kind } : null
@@ -243,12 +268,14 @@ export function parseCommandClaim(value: unknown): WorkerCommandClaim | null {
   return spec && typeof id === 'string' && WORKER_CMD_ID_RE.test(id) ? { id, ...spec } : null
 }
 
+const orderParts = (o: TerminalOrder) => [o.session, o.secret, o.cols, o.rows, o.trusted, o.by]
+
 export function commandProof(enrollment: string, nonce: string, claim: WorkerCommandClaim, deliveryNonce: string): string {
   return createHmac('sha256', enrollment).update(JSON.stringify(['worker-command-v2', nonce, deliveryNonce, claim.id, claim.kind,
-    claim.kind === 'agent' ? [claim.agent, claim.action] : claim.kind === 'claude-account' ? [claim.account] : claim.kind === 'update' && claim.version ? [claim.version, claim.source ?? ''] : []])).digest('base64url')
+    claim.kind === 'agent' ? [claim.agent, claim.action] : claim.kind === 'claude-account' ? [claim.account] : claim.kind === 'terminal' ? orderParts(claim) : claim.kind === 'update' && claim.version ? [claim.version, claim.source ?? ''] : []])).digest('base64url')
 }
 
-export function publicWorkerCommand({ enrollment: _, deliveryNonce: _nonce, ...command }: WorkerCommand): Omit<WorkerCommand, 'enrollment' | 'deliveryNonce'> {
+export function publicWorkerCommand({ enrollment: _, deliveryNonce: _nonce, order: _order, ...command }: WorkerCommand): Omit<WorkerCommand, 'enrollment' | 'deliveryNonce' | 'order'> {
   return command
 }
 
@@ -275,6 +302,18 @@ export interface WorkerCommandServiceOpts {
   now?: () => number
   log?: (line: string) => void
 }
+
+/** The lines of the owner's terminals (terminal-relay.ts), in the same log as every other command to a worker. False = not written. */
+export async function terminalAudit(home: string, line: string, at = Date.now()): Promise<boolean> {
+  try {
+    await mkdir(commandsDir(home), { recursive: true, mode: 0o700 })
+    await appendFile(commandAuditPath(home), `${new Date(at).toISOString()} ${line}\n`, { mode: 0o600 })
+    return true
+  } catch { return false }
+}
+
+/** How long a command may wait to be taken. */
+const lifeOf = (c: Pick<WorkerCommand, 'kind'>): number => c.kind === 'terminal' ? TERMINAL_LIMITS.orderMs : COMMAND_TIMEOUT_MS
 
 export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerCommandService {
   const dir = commandsDir(o.home)
@@ -356,6 +395,8 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
   const enrolledNow = async () => new Set((await loadWorkers(o.authDirPath)).workers.map(w => w.tokenHash))
 
   const auditCommand = async (cmd: WorkerCommand) => {
+    // A terminal writes its own two lines, at its start and its end (terminal-relay.ts).
+    if (cmd.kind === 'terminal') return
     const fields = `worker=${cmd.worker} id=${cmd.id} action=${describeCommand(cmd)} status=${cmd.status}${cmd.error ? ` error=${cmd.error}` : ''}`
     try {
       await mkdir(dir, { recursive: true, mode: 0o700 })
@@ -376,12 +417,14 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
     enqueue: c => serial(async () => {
       const worker = c.worker.trim().toLowerCase()
       if (!WORKER_NAME_RE.test(worker)) return { ok: false, error: 'bad worker name', status: 400 }
-      const spec = parseCommandSpec(c)
-      if (!spec) return { ok: false, error: 'invalid worker command', status: 400 }
+      const parsed = parseCommandSpec(c)
+      if (!parsed) return { ok: false, error: 'invalid worker command', status: 400 }
+      const { kind, ...rest } = parsed
+      const spec = parsed.kind === 'terminal' ? { kind, order: rest as TerminalOrder } : parsed
       const enrolled = (await loadWorkers(o.authDirPath)).workers.find(w => w.name === worker)
       if (!enrolled) return { ok: false, error: `no worker called '${worker}' (seeyourai worker list)`, status: 404 }
-      if (spec.kind === 'inspect' || spec.kind === 'claude-account') {
-        const refused = (spec.kind === 'inspect' ? inspectRefusal : accountRefusal)(worker, (await loadCachedInfo(worker, enrolled.tokenHash))?.info ?? null)
+      if (spec.kind === 'inspect' || spec.kind === 'claude-account' || spec.kind === 'terminal') {
+        const refused = (spec.kind === 'inspect' ? inspectRefusal : spec.kind === 'terminal' ? terminalRefusal : accountRefusal)(worker, (await loadCachedInfo(worker, enrolled.tokenHash))?.info ?? null)
         if (refused) return { ok: false, error: refused, status: 409 }
       }
       let id = newCommandId()
@@ -410,7 +453,7 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
         const pending = [...commands.values()].filter(c => c.worker === worker && c.enrollment === enrollment)
         const ts = now()
         if (pending.some(c => c.status === 'running')) return null
-        const next = pending.find(c => c.status === 'queued' && ts - c.createdAt < COMMAND_TIMEOUT_MS)
+        const next = pending.find(c => c.status === 'queued' && ts - c.createdAt < lifeOf(c))
         if (!next) return null
         // The authorization request acknowledges delivery. A lost offer leaves the command queued.
         const command: WorkerCommand = { ...next, deliveryNonce: randomBytes(16).toString('hex') }
@@ -427,6 +470,8 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
           // A pinned update must come back as sent. An older worker reads no version and takes the newest official release.
           (claim.kind === 'update' && claim.version !== undefined && (c.version !== claim.version || c.source !== claim.source)) ||
           isCommandFinal(c.status) || now() - (c.startedAt ?? c.createdAt) >= COMMAND_TIMEOUT_MS ||
+          // A terminal's order is good for seconds, counted from when the owner asked, and only exactly as it was sent.
+          (c.kind === 'terminal' && (claim.kind !== 'terminal' || !c.order || now() - c.createdAt >= lifeOf(c) || JSON.stringify(orderParts(c.order)) !== JSON.stringify(orderParts(claim)))) ||
           !(await enrolledNow()).has(enrollment)) return false
       if (c.status === 'queued') {
         commands.set(c.id, { ...c, status: 'running', startedAt: now() })
@@ -497,7 +542,7 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
         }
         // Queued and never taken: the worker did not connect in time (it is told on the card, not run later).
         const error = !enrolled.has(c.enrollment) ? 'worker_revoked'
-          : ts - (c.startedAt ?? c.createdAt) >= COMMAND_TIMEOUT_MS ? (c.status === 'queued' ? 'worker_not_connected' : 'command_timed_out') : null
+          : ts - (c.startedAt ?? c.createdAt) >= (c.status === 'queued' ? lifeOf(c) : COMMAND_TIMEOUT_MS) ? (c.status === 'queued' ? 'worker_not_connected' : 'command_timed_out') : null
         if (error) await recordResult({ ...c, status: 'failed', finishedAt: ts, error })
       }
     }),

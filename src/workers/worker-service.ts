@@ -14,6 +14,8 @@ import { localTailnet, type Tailnet } from '../access/index.ts'
 import { botRefs } from '../agents/index.ts'
 import { runWorker } from './worker-agent.ts'
 import type { RunDeps } from './worker-types'
+import type { WorkerTerminal } from './worker-terminal.ts'
+import { terminalSwitch } from './terminal-switch.ts'
 
 export interface WorkerServiceOpts {
   home: string
@@ -54,6 +56,8 @@ export interface WorkerServiceOpts {
   /** Check a real job works on each new release before taking work (the daemon turns it on; tests leave it off, so no real Claude Code starts). */
   selfCheck?: RunDeps['selfCheck']
   runLoop?: typeof runWorker
+  /** Tests: another shell and connection for the owner's terminal. */
+  terminalParts?: RunDeps['terminalParts']
   /** This computer's Steward, for the primary's owner (the daemon gives it). */
   steward?: RunDeps['steward']
 }
@@ -133,6 +137,8 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
   let runningPromise: Promise<void> | null = null
   /** Every job running now (a worker may run several); `currentJob` in the status is the first of them. */
   const currentJobs = new Set<string>()
+  /** The owner's terminal of the run going on now. */
+  let terminal: WorkerTerminal | null = null
   let lastError: string | null = null
   let retryAt: number | null = null
   const stallMs = o.stallMs ?? WORKER_STALL_MS
@@ -209,6 +215,8 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
           port: o.port,
           ...o.manage,
         },
+        ...(o.terminalParts ? { terminalParts: o.terminalParts } : {}),
+        onTerminal: t => { if (current()) terminal = t },
         onConnected: () => { if (current()) lastError = null },
         onJobLoop: e => {
           if (!current()) return
@@ -330,6 +338,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
       lastError,
       ...(retryAt !== null ? { retryAt } : {}),
       lastPollAt,
+      terminal: { setting: terminalSwitch(o.home), since: terminal?.now()?.since ?? null },
       ...(controller !== null && quietFor() !== null ? { stuck: `no answer from the primary for ${ago(quietFor()!)}` } : {}),
     }
   }
@@ -347,5 +356,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
     return { ok: true, name: r.name, url: r.url }
   }
 
-  return { start, stop, status, startIfReady, join }
+  const endTerminal = async () => await terminal?.end('worker-end') ?? false
+
+  return { start, stop, status, startIfReady, join, endTerminal }
 }

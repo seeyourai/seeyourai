@@ -75,7 +75,7 @@ export const FRESH_PROOF_MS = 5 * 60 * 1000
 export const LOCAL_WINDOW_MS = 12 * 60 * 60 * 1000
 
 /** The things that ask for a sign-in under FRESH_PROOF_MS old even inside the window at the computer: who gets in, and permission checks. */
-export type AlwaysAsk = 'sign-in-secret' | 'sign-in-method' | 'sign-in-setting' | 'new-device' | 'let-in' | 'device-access' | 'worker-invite' | 'terminal-https' | 'sign-out-everywhere' | 'bypass'
+export type AlwaysAsk = 'sign-in-secret' | 'sign-in-method' | 'sign-in-setting' | 'new-device' | 'let-in' | 'device-access' | 'worker-invite' | 'worker-terminal' | 'terminal-https' | 'sign-out-everywhere' | 'bypass'
 
 export type FreshAlwaysRule = {
   id: AlwaysAsk
@@ -104,6 +104,7 @@ export const FRESH_PROOF_ALWAYS_RULES: readonly FreshAlwaysRule[] = [
     { methods: ['POST'], match: /^\/api\/devices\/(?:scope|capability|short-signin\/(?:add|remove|init))$/ },
   ] },
   { id: 'worker-invite', label: 'invite a new worker computer', routes: [{ methods: ['POST'], match: /^\/api\/workers\/invite$/ }] },
+  { id: 'worker-terminal', label: 'open a terminal on a worker computer', routes: [{ methods: ['POST'], match: /^\/api\/workers\/[^/]+\/terminal$/ }] },
   { id: 'terminal-https', label: 'switch the Terminal on or off, or change HTTPS-only', routes: [{ methods: ['POST'], match: /^\/api\/access\/(?:terminal|https-only)$/ }] },
   { id: 'sign-out-everywhere', label: 'sign out everywhere', routes: [{ methods: ['POST'], match: /^\/api\/(?:access\/logout-all|devices\/revoke-owners)$/ }] },
   { id: 'bypass', label: 'switch an agent, or every agent, to skip all permission checks' },
@@ -167,6 +168,9 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'full', methods: '*', match: /^\/api\/terminal(?:\/.*)?$/, label: 'terminal API' },
   { minScope: 'full', methods: '*', match: /^\/api\/terminal-access$/, label: 'terminal access check' },
   { minScope: 'full', methods: '*', match: /^\/ws\/terminal\/.+$/, label: 'terminal websocket' },
+  // A terminal on another computer: the owner's alone. Ending one (.../terminal/end) only stops something, so it stays with the other worker routes.
+  { minScope: 'owner', methods: '*', match: /^\/api\/workers\/[^/]+\/terminal$/, label: 'open a terminal on a worker' },
+  { minScope: 'owner', methods: '*', match: /^\/ws\/worker-terminal\/.+$/, label: 'worker terminal websocket' },
   { minScope: 'full', methods: '*', match: new RegExp(`^/api/bot/${BOT}/send-command$`), label: 'agent send-command (tmux)' },
 
   // Instances (clones of an agent that run a process): the list (id, agent, task, title, card, state, where) is what a

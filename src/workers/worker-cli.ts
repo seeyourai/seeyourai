@@ -1,7 +1,7 @@
 // `seeyourai worker <verb>` (docs/WORKERS.md). Two sides:
 //
 //   on the primary, by the owner:  invite [<name>] [--address <host>] | list | slots <name> [N] | auto-route <name>|--this-computer [yes|no] | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | approve <name> | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent>
-//   on the worker computer:        join [<primary> <code> | '<link>'] | status | start | stop | run | leave
+//   on the worker computer:        join [<primary> <code> | '<link>'] | status | start | stop | terminal on|off|status | run | leave
 //
 // Management uses a signed-in dashboard session obtained at the local terminal.
 
@@ -34,6 +34,7 @@ import { suggestWorkerNames } from './worker-name.ts'
 import { approveWorker, loadApprovals, openRequests, otherAccountWords, revokeApproval } from './worker-approvals.ts'
 import { runSandboxCli } from './worker-sandbox-cli.ts'
 import { sandboxStateLine, UNINSTALL_COMMAND, SANDBOX_PROFILE, type SandboxState } from './job-sandbox-apparmor.ts'
+import { setTerminalSwitch, terminalSwitch } from './terminal-switch.ts'
 import { existsSync } from 'node:fs'
 import { runWorker } from './worker-agent.ts'
 import type { RunDeps } from './worker-types'
@@ -80,7 +81,7 @@ export interface WorkerCliDeps {
   peek?: Parameters<typeof joinPrimaryWithCode>[1]['peek']
 }
 
-const USAGE = "usage: seeyourai worker local [status|on|off] | auto-update [status|on|off] | invite <name> [--address <host>] | list | slots <worker> [1-10] | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code> | '<link>'] | status | start | stop | run | leave | sandbox install|uninstall\n"
+const USAGE = "usage: seeyourai worker local [status|on|off] | auto-update [status|on|off] | invite <name> [--address <host>] | list | slots <worker> [1-10] | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code> | '<link>'] | status | start | stop | terminal on|off|status | run | leave | sandbox install|uninstall\n"
 
 function fmtBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
@@ -195,7 +196,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
   const aDir = authDir(d.home)
   const now = d.now ?? Date.now
   const env = d.env ?? process.env
-  if (inAgentSession(env) && verb && (['invite', 'join', 'leave', 'approve', 'revoke', 'remove', 'rm', 'trust', 'untrust'].includes(verb) || ((verb === 'slots' || verb === 'auto-route') && rest.length > 1) || (verb === 'sandbox' && (rest[0] === 'install' || rest[0] === 'uninstall')) || (verb === 'local' && rest[0] !== undefined && rest[0] !== 'status') || (verb === 'auto-update' && (rest[0] === 'on' || rest[0] === 'off')))) {
+  if (inAgentSession(env) && verb && (['invite', 'join', 'leave', 'approve', 'revoke', 'remove', 'rm', 'trust', 'untrust'].includes(verb) || ((verb === 'slots' || verb === 'auto-route') && rest.length > 1) || (verb === 'terminal' && rest[0] === 'on') || (verb === 'sandbox' && (rest[0] === 'install' || rest[0] === 'uninstall')) || (verb === 'local' && rest[0] !== undefined && rest[0] !== 'status') || (verb === 'auto-update' && (rest[0] === 'on' || rest[0] === 'off')))) {
     d.write(`${cliOwnerRefusal(env, true, 'change worker enrollment')}\n`)
     return 1
   }
@@ -595,6 +596,23 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
         `${svc?.currentJobs && svc.currentJobs.length > 1 ? `Current jobs: ${svc.currentJobs.join(', ')}` : `Current job: ${svc?.currentJob ?? 'none'}`}${svc?.instances ? ` (and ${svc.instances} live instance${svc.instances === 1 ? '' : 's'})` : ''}`,
         '',
       ].join('\n'))
+      return 0
+    }
+    case 'terminal': {
+      // This computer's own say over the owner's terminal (docs/WORKERS.md#a-terminal-on-a-worker). Off is anybody's here; on is the owner's.
+      const action = rest[0] ?? 'status'
+      if (rest.length > 1 || !['on', 'off', 'status'].includes(action)) { d.write('usage: seeyourai worker terminal [status | on | off]\n'); return 1 }
+      if (action === 'on') {
+        const why = d.ownerCheck ? await d.ownerCheck("let the primary's owner open a terminal on this computer") : 'the owner must run this at a terminal'
+        if (why) { d.write(`seeyourai: ${why}\n`); return 1 }
+      }
+      if (action === 'on' || action === 'off') await setTerminalSwitch(d.home, action)
+      const set = terminalSwitch(d.home)
+      d.write(set === 'off' ? "Terminal: OFF. The primary's owner cannot open a terminal here; one that is open ends within seconds. Turn it on: seeyourai worker terminal on\n"
+        : set === 'on' ? "Terminal: ON. The primary's owner can open a terminal here, as you. Turn it off: seeyourai worker terminal off\n"
+        : "Terminal: on only while the primary marks this computer trusted (nothing was set here). Turn it off for good: seeyourai worker terminal off\n")
+      const since = action === 'off' ? null : (d.service ? await d.service.status() : null)?.terminal?.since
+      if (since) d.write(`Open now, since ${new Date(since).toLocaleTimeString()}.\n`)
       return 0
     }
     case 'stop': {

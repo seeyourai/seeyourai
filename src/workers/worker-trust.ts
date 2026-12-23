@@ -166,9 +166,11 @@ export function pinFingerprint(pin: string): string {
 }
 
 /** TLS options for fetch that trust exactly this certificate, and check its key again every time. */
-export function pinnedTls(cert: string, pin: string): { ca: string; checkServerIdentity: (host: string, peer: { raw?: Buffer }) => Error | undefined } {
+export function pinnedTls(cert: string, pin: string): { ca: string; rejectUnauthorized: true; checkServerIdentity: (host: string, peer: { raw?: Buffer }) => Error | undefined } {
   return {
     ca: cert,
+    // Said, not left to the default: NODE_TLS_REJECT_UNAUTHORIZED=0 in the environment would turn both checks off.
+    rejectUnauthorized: true,
     // The host name is not what is trusted (a tailnet address, a self-signed certificate): the key is.
     checkServerIdentity: (_host, peer) => {
       try { return peer.raw && spkiPin(peer.raw) === pin ? undefined : new Error('the primary’s certificate key does not match the pin') }

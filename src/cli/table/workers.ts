@@ -53,6 +53,8 @@ const worker: Command = {
     '   On a worker',
     '  seeyourai worker status | start | stop | leave   check, resume, pause, or',
     '     leave the primary',
+    "  seeyourai worker terminal on | off | status   may the primary's owner open a",
+    '     terminal here (default: only while the primary marks it trusted)',
     '  seeyourai worker sandbox install | uninstall   Linux, Ubuntu with',
     "     AppArmor: let jobs run Claude Code's Bash sandbox (prints the root",
     '     script; at a terminal runs it with sudo, asks for your password)',

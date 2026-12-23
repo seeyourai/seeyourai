@@ -387,6 +387,8 @@ const MEMBER_RULE_REVIEW: Record<string, string> = {
   'terminal API': 'refused: Terminal is Full and above',
   'terminal access check': 'refused: Terminal',
   'terminal websocket': 'refused: Terminal',
+  'open a terminal on a worker': 'refused: the owner\'s alone',
+  'worker terminal websocket': 'refused: the owner\'s alone',
   'agent send-command (tmux)': 'refused: types into an agent',
   'instances list': 'refused: not a member thing',
   'end an instance': 'refused: owner',
@@ -748,7 +750,7 @@ describe('chat sockets: what the gate says (the open socket is re-asked by the s
     const r = await rig()
     const opens = async (path: string, held = false) => !(await r.call(path, asAlex(r), { headers: ws(path).headers, gateOnly: true, held })).gated
     expect(await opens(`/ws/chat/helperbot/${r.alex.id}`)).toBe(true)
-    for (const p of [`/ws/chat/gardenbot/${r.alex.id}`, '/ws/chat/helperbot/main', `/ws/chat/helperbot/${r.blake.id}`, '/ws/chat/helperbot%40demo-host/voice', '/ws/terminal/helperbot', '/ws/browser/helperbot']) {
+    for (const p of [`/ws/chat/gardenbot/${r.alex.id}`, '/ws/chat/helperbot/main', `/ws/chat/helperbot/${r.blake.id}`, '/ws/chat/helperbot%40demo-host/voice', '/ws/terminal/helperbot', '/ws/worker-terminal/demo-linux', '/ws/browser/helperbot']) {
       expect([p, await opens(p)]).toEqual([p, false])
     }
   })

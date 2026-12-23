@@ -16,7 +16,7 @@ import { assets, compiledBinary, launcherOf } from '../lib/core/assets.ts'
 import { join } from 'node:path'
 import { daemonUnit, createDaemonTick, everyMinute, spawnTick, type DaemonTick, createBackgroundWatch, isInstalledCopy, type BackgroundWatch } from '../service/index.ts'
 import { CRON_WAITS, daemonServiceInstalled, installDaemonService, retireTickJob } from '../service/app.ts'
-import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, createLocalJobRunner, createWorkerAutoUpdater, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, loadApprovals, type LocalJobRunner, moveOnRepoRefusal, moveWaitingJobs, notePeerPort, OFFICIAL_RELEASE_SOURCE, probeCert, probedEndpoint, RESERVED_WORKER_NAMES, workerAutoUpdateOn, workerEndpoint, workerOfAddress, workerStewardSocket, type WorkerServiceOpts } from '../workers/app.ts'
+import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, computerTrustedFor, createLocalJobRunner, createWorkerAutoUpdater, createTerminalRelay, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, loadApprovals, type LocalJobRunner, matchWorkerTerminalWs, moveOnRepoRefusal, moveWaitingJobs, notePeerPort, OFFICIAL_RELEASE_SOURCE, pageSocket, probeCert, probedEndpoint, type RelayPeer, type RelaySocket, RESERVED_WORKER_NAMES, terminalAudit, workerAutoUpdateOn, workerEndpoint, workerOfAddress, workerSocket, workerStewardSocket, type WorkerServiceOpts } from '../workers/app.ts'
 import { isWorkerPath, workersAt } from '../workers/index.ts'
 import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { botsDirOf } from '../lib/core/declared.ts'
@@ -276,6 +276,14 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const jobs = opts.jobs ?? localJobs({ ...opts, localActive: () => localRunnerRef?.active() ?? false, localPending: id => !localStaysOff && (localRunnerRef?.pending(id) ?? true), loopMs: opts.jobSweepMs ?? 15_000 })
   const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)
   const stewards = opts.stewards ?? localWorkerStewards(opts, workerCommands)
+  // The owner's terminals on the workers: the sessions and their limits (workers/terminal-relay.ts); the sockets are below.
+  const workerTerminals = createTerminalRelay({
+    audit: line => { console.error(`daemon: ${line}`); return terminalAudit(homeOf(opts), line) },
+    workerStill: async (name, enrollment, trusted) => {
+      if (!(await workersAt(homeOf(opts)).list()).some(w => w.name === name && w.tokenHash === enrollment) || remote.computers.hiddenAs({ name })) return 'worker-removed'
+      return !trusted || await computerTrustedFor(homeOf(opts), name, enrollment) ? true : 'turned-off'
+    },
+  })
   // Instances you can talk to: the daemon answers their tool calls and hands them their mail, twice a second.
   const instances = opts.instances ?? (opts.seeyouraiHome ? createInstanceService({ home: opts.seeyouraiHome, exclusive: jobs.exclusive, jobs, lookUp: brainLookup(opts.seeyouraiHome), ...(opts.botsDir ? { botsDir: opts.botsDir } : {}) }) : undefined)
   let instanceBusy = false
@@ -466,12 +474,12 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   // agents or name (access/people-routes) ends each of their devices' chats this way, and the sweep re-asks the gate at once.
   const chatWs = chatWebSocketHandler()
   // Then every other kind (agent-browser live view, remote chats) is asked again whether it is still admitted, at once.
-  const sessionSockets = { closeHandle: (handle: string, why: string) => { const n = terminals.closeHandle(handle, why) + chatWs.closeHandle(handle, why); void sweepSockets(); return n } }
+  const sessionSockets = { closeHandle: (handle: string, why: string) => { const n = terminals.closeHandle(handle, why) + chatWs.closeHandle(handle, why) + workerTerminals.closeHandle(handle); void sweepSockets(); return n } }
   // Owner grants waiting to be told (access/owner-notice): at once after a grant, and on the sweep below.
   const ownerNoticeSend = opts.ownerNoticeSend ?? ownerNoticeSender({ push, seeyouraiHome: opts.seeyouraiHome ?? defaultHarnessHome(), botsDir: opts.botsDir, log: l => console.error(`daemon: ${l}`) })
   const ownerNotices = { drain: () => drainOwnerNotices(authDir(opts.seeyouraiHome), ownerNoticeSend) }
   const insights = localComputerInsights(opts)
-  const web = webRoute({ ...opts, verifyHost, insights, ownerNotices, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, instances, workQueue, ...(background ? { background } : {}), workerCommands, identifyNode, ...(identifyOtherAccount ? { identifyOtherAccount } : {}), terminals: sessionSockets, workerService, localRunner, tlsServing: () => Boolean(https?.server()), browserManager: agentBrowsers, stewards, browserHub })
+  const web = webRoute({ ...opts, verifyHost, insights, ownerNotices, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, instances, workQueue, ...(background ? { background } : {}), workerCommands, workerTerminals, identifyNode, ...(identifyOtherAccount ? { identifyOtherAccount } : {}), terminals: sessionSockets, workerService, localRunner, tlsServing: () => Boolean(https?.server()), browserManager: agentBrowsers, stewards, browserHub })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -481,7 +489,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
 
   // Both WebSocket kinds share one handler; `kind` picks the dispatch.
   // `admitted` asks again whether the request that opened the socket would still be let in.
-  type WsData = (ChatSocketData | RemoteChatSocketData | TerminalSocketData | BrowserSocketData) & { admitted: () => Promise<boolean>; refusal?: () => Promise<{ code: number; reason: string } | undefined> }
+  type WsData = (ChatSocketData | RemoteChatSocketData | TerminalSocketData | BrowserSocketData | (RelaySocket & { peer?: RelayPeer })) & { admitted: () => Promise<boolean>; refusal?: () => Promise<{ code: number; reason: string } | undefined> }
   const sockets = new Set<ServerWebSocket<WsData>>()
   // A worker's Steward is not read here: such a socket has its own source (chatUpgrade).
   const remoteChatWs = remoteChatWebSocketHandler((addr, thread, o) => remote.proxy.read(addr, thread, o), { pollMs: opts.remoteChatPollMs })
@@ -600,6 +608,22 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     const offered = (req.headers.get('sec-websocket-protocol') ?? '').split(',').some(p => p.trim() === WINDOW_WS_PROTOCOL)
     return s.upgrade(req, { data, ...(offered ? { headers: { 'sec-websocket-protocol': WINDOW_WS_PROTOCOL } } : {}) }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
   }
+  // The owner's terminal on a worker (workers/terminal-door.ts): the page's socket, and the worker's own connection for it
+  // (on the worker port only: the other listeners refuse its path). false = neither path; undefined = upgraded.
+  const relayUpgrade = async (req: Request, url: URL, peer: string | undefined, g: Admitted, s: Upgrader, again: () => Promise<RouteCtx | null>): Promise<Response | undefined | false> => {
+    const ctx = { peerIp: peer, ...g }
+    const name = matchWorkerTerminalWs(url.pathname)
+    if (name !== null && (req.headers.get('origin') === null || !isOwnOrigin(req, peer, declaredHosts()))) {
+      return Response.json({ error: 'refused: a terminal opens only from this dashboard', reason: 'origin' }, { status: 403, headers: { 'cache-control': 'no-store' } })
+    }
+    const r = name !== null
+      ? await pageSocket(workerTerminals, homeOf(opts), name, url.searchParams.get('session') ?? '', new Request(req.url, { headers: req.headers }), ctx, again)
+      : await workerSocket(workerTerminals, req, url, ctx)
+    if (r === null) return false
+    if ('refused' in r) return r.refused
+    const offered = (req.headers.get('sec-websocket-protocol') ?? '').split(',').some(p => p.trim() === WINDOW_WS_PROTOCOL)
+    return s.upgrade(req, { data: r, ...(offered ? { headers: { 'sec-websocket-protocol': WINDOW_WS_PROTOCOL } } : {}) }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
+  }
   // Live view of an agent's headless browser, /ws/browser/<bot> (browser/hub.ts).
   // Full or Owner (requireFullDevice: signed-in Full-or-above session; loopback is NOT owner) + own Origin.
   const browserUpgrade = async (
@@ -639,21 +663,29 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     return s.upgrade(req, { data, ...(offered ? { headers: { 'sec-websocket-protocol': WINDOW_WS_PROTOCOL } } : {}) }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
   }
   const websocket = {
+    // Nothing sent here is bigger: keys, sizes, and a terminal's output in pieces. A bigger message ends its socket.
+    maxPayloadLength: 1024 * 1024,
     open(ws: ServerWebSocket<WsData>) {
       sockets.add(ws)
+      if (ws.data.kind === 'relay') {
+        ws.data.peer = { send: d => { ws.send(d) }, queued: () => ws.getBufferedAmount(), close: (code, reason) => ws.close(code, reason) }
+        return ws.data.join(ws.data.peer)
+      }
       if (ws.data.kind === 'terminal') terminals.open(ws as ServerWebSocket<TerminalSocketData>)
       else if (ws.data.kind === 'browser') void browserHub.open(ws as ServerWebSocket<BrowserSocketData>)
       else if (ws.data.kind === 'remote-chat') remoteChatWs.open(ws as ServerWebSocket<RemoteChatSocketData>)
       else void chatWs.open(ws as ServerWebSocket<ChatSocketData>)
     },
     message(ws: ServerWebSocket<WsData>, msg: string | Buffer) {
+      if (ws.data.kind === 'relay') return ws.data.peer && ws.data.message(ws.data.peer, msg)
       if (ws.data.kind === 'terminal') terminals.message(ws as ServerWebSocket<TerminalSocketData>, msg)
       else if (ws.data.kind === 'browser') void browserHub.message(ws as ServerWebSocket<BrowserSocketData>, msg)
       else if (ws.data.kind === 'remote-chat') remoteChatWs.message()
       else chatWs.message()
     },
-    close(ws: ServerWebSocket<WsData>) {
+    close(ws: ServerWebSocket<WsData>, code: number = 1006) {
       sockets.delete(ws)
+      if (ws.data.kind === 'relay') return ws.data.peer && ws.data.left(ws.data.peer, code)
       if (ws.data.kind === 'terminal') terminals.close(ws as ServerWebSocket<TerminalSocketData>)
       else if (ws.data.kind === 'browser') browserHub.close(ws as ServerWebSocket<BrowserSocketData>)
       else if (ws.data.kind === 'remote-chat') remoteChatWs.close(ws as ServerWebSocket<RemoteChatSocketData>)
@@ -710,6 +742,11 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     if (chat !== false) return chat
     const term = await terminalUpgrade(req, url, peer, g, s, admitted)
     if (term !== false) return term
+    const relayed = await relayUpgrade(req, url, peer, g, s, async () => {
+      const fresh = await reGate()
+      return 'response' in fresh || (await door(fresh)) !== null ? null : { peerIp: peer, ...fresh }
+    })
+    if (relayed !== false) return relayed
     const br = await browserUpgrade(req, url, peer, g, s, reGate)
     if (br !== false) return br
     const mine = own({ peerIp: peer, ...g })
@@ -948,9 +985,11 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     }
   }
   const stopSocketSweep = startPeriodic(async () => {
-    // A grant made at a terminal (another process) is told here, within a few seconds.
-    await ownerNotices.drain().catch(() => {})
+    // Who may go on is asked first: a notice that is slow to send must not keep a terminal or a socket open.
+    await workerTerminals.tick().catch(e => console.error('daemon: worker terminals:', e))
     await sweepSockets()
+    // A grant made at a terminal (another process) is told here, within a few seconds. Not waited for: the next sweep only comes when this one is over.
+    void ownerNotices.drain().catch(() => {})
   }, opts.socketSweepMs ?? 3000, undefined, opts.socketSweepClock)
   const renewTimer = setInterval(() => void refreshCert('daily').then(refreshOwnUrl), 24 * 60 * 60 * 1000)
   renewTimer.unref?.()
@@ -1037,7 +1076,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     appApiPort: appApi?.port,
     // Live: the port may open late (tailnet came up) or close (nothing needs it).
     get workerPort() { return workerServer?.port },
-    leaveJobs: async () => { await localRunner?.stop() },
+    // The primary's owner may have a terminal open here: what runs in it is ended too, never left behind.
+    leaveJobs: async () => { workerTerminals.close(); await Promise.all([localRunner?.stop(), workerService?.endTerminal?.()]) },
     stop: () => {
       clearInterval(renewTimer)
       stopTlsWatch()
@@ -1058,6 +1098,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       stopPortal?.()
       stopMemoryInbox?.()
       stopSkillUsage?.()
+      workerTerminals.close()
       void workerService?.stop()
       void localRunner?.stop()
       stopWorkerRetry?.()

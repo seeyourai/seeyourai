@@ -139,6 +139,7 @@ const rows: Row[] = [
   ['GET', '/api/bot/helperbot/history', false],
   ['GET', '/api/terminal', false],
   ['GET', '/ws/terminal/x', false],
+  ['POST', '/api/workers/demo-linux/terminal', false], ['POST', '/api/workers/demo-linux/terminal/end', false], ['GET', '/ws/worker-terminal/demo-linux', false],
   ['POST', '/mcp', false],
   ['GET', '/api/people', false],
   ['POST', '/api/devices/approve', false],
@@ -203,7 +204,7 @@ describe("the 'member' level in scope-policy", () => {
   // One real path per ROUTE_SCOPE_RULES label: a new rule has to be given an example here.
   const EXAMPLES: Record<string, string> = {}
   const examples: [string, string][] = [
-    ['terminal API', '/api/terminal'], ['terminal access check', '/api/terminal-access'], ['terminal websocket', '/ws/terminal/x'],
+    ['terminal API', '/api/terminal'], ['terminal access check', '/api/terminal-access'], ['terminal websocket', '/ws/terminal/x'], ['open a terminal on a worker', '/api/workers/demo-linux/terminal'], ['worker terminal websocket', '/ws/worker-terminal/demo-linux'],
     ['agent send-command (tmux)', '/api/bot/helperbot/send-command'], ['instances list', '/api/instances'], ['end an instance', '/api/instances/i-0123abcd/end'],
     ['computers let in', '/api/access/hosts'], ['people the owner lets in', '/api/people'], ['access trust settings', '/api/access/pin'], ['device management', '/api/devices/approve'], ['fingerprint key status', '/api/devices/key/status'], ['fingerprint key enrol and proof', '/api/devices/key/enroll/begin'], ['remove a fingerprint key', '/api/devices/key/remove'],
     ["the agent's brain changes", '/api/brain-changes/c-0123abcd/accept'], ['memory held for the owner', '/api/brain-changes/held'], ["the owner's view of the brain", '/api/brain-view/note'], ['withdraw a proposed rule', '/api/brain-changes/c-0123abcd/withdraw'], ["approve a schedule's check", '/api/schedules/check-approval'], ['passkey enrolment', '/auth/register/begin'],

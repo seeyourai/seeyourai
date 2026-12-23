@@ -108,7 +108,8 @@ the agent reads it.
   Add worker refuses until sign-in is on.
 - Enrolling a worker grants the primary management control over it (querying
   system/agent info, running `seeyourai update`, restarting its dashboard service, and starting or
-  stopping agents declared on it).
+  stopping agents declared on it). If you also mark it **trusted**, or allow it at that computer, the
+  primary's owner can open [a terminal on it](#a-terminal-on-a-worker).
 - The worker has Claude Code installed and logged in. A job runs on **the worker's own Claude
   login**, not on an API key.
 - On Linux, Claude Code's sandbox needs `bubblewrap` (the `bwrap` program) and `socat`:
@@ -546,6 +547,8 @@ The trust is for jobs **you or your own agents** start. A job its starter labels
 
 **Its Steward too:** the mark also lets you, signed in as Owner on the primary, talk to that worker's Steward from the primary's dashboard. The worker can refuse it with its own switch. See [From your primary](STEWARD.md#from-your-primary).
 
+**A terminal too:** the mark lets you, as Owner in the primary's dashboard, open [a terminal on that worker](#a-terminal-on-a-worker), also for computers you marked earlier. The worker can refuse it with its own switch.
+
 How it travels: the primary decides when it hands out the job and sends `trustedComputer: true` with it. A worker keeps no list of its own, so it cannot mark itself; a primary on an older release sends nothing, and the job runs with the strict rules.
 
 **The risk, plainly:** an agent with network can be steered by what it reads (a README, an issue, a web page, a package's install script) into sending your code, or anything else the job can read, to somewhere you did not intend. On a trusted computer, nothing stands between the job and the internet except the files it cannot read. Only mark computers you own, and run jobs there only on repos you own or would run yourself.
@@ -864,7 +867,7 @@ A job, its setup step and everything they start run at a lower priority than the
 
 ## Managing workers
 
-Because enrolling a worker places it under the primary's management, the primary can inspect and manage it over the same outbound worker channel (the worker dials out; no arbitrary shell or file transfer is allowed):
+Because enrolling a worker places it under the primary's management, the primary can inspect and manage it over the same outbound worker channel (the worker dials out). These commands are a fixed list: none carries a command line or a file. A shell is a separate thing, for the owner in the dashboard only: [A terminal on a worker](#a-terminal-on-a-worker).
 
 ```sh
 seeyourai worker info demo-linux                 # version, OS, CPU/RAM/disk, harnesses, agents, uptime
@@ -886,6 +889,63 @@ seeyourai worker agent demo-linux start helperbot
   - Clones never finish on their own, so when only clones hold an update back it waits until every clone has been quiet for 30 minutes (`WORKER_CLONE_GRACE_MIN` in the install config), then each is told in its thread that it ends in 5 minutes, and ended with the reason "update". A message to a clone during those 5 minutes withdraws the notice and the quiet time starts over, but a clone that stays active for more than 24 hours after the update became pending (`WORKER_CLONE_MAX_WAIT_HOURS`) is told and ended anyway. The worker takes the update only from the official releases and never to an older release; if the primary runs a test build, nothing is asked. `seeyourai worker list` and the worker's card show where each one stands. When an update fails, both also show why: the last useful line the update printed on the worker, as one short line with secrets masked (a worker on an older release sends no reason). A failed update is tried again an hour later, three times at most per release. Turn it off for the whole install with `seeyourai worker auto-update off` (owner at terminal) or the switch on the **Computers** page. Computers that are not enrolled workers are never asked.
 - **Self-check after an update.** The first time a worker starts on a release it has not checked, and before it takes any job, it runs a tiny job on its own machine through the normal job path ("Reply with the single word PONG.", 2-minute limit, Claude Code). That catches what a test environment cannot: a broken setup in the worker's real home. If it passes, the list and card say "self-check passed on v…". If it fails, the worker pauses (the same pause as `seeyourai worker stop`), the list and card say "self-check failed on v…: <reason>", and you get one alert through your agents' operator channel. Nothing is rolled back (an update keeps no previous build and a worker never takes an older release). The worker stays connected for commands but takes no jobs; if Claude Code on that computer is signed out or out of plan, the reason says so. To resume, press **Resume** on the worker's card (owner only), or run `seeyourai worker start` on that computer: both clear the pause and check again. A worker you paused yourself with `seeyourai worker stop` is resumed on that computer only. A worker paused by a failed self-check also takes `update` (the way out when a newer release carries a better check; after it the self-check runs again and, when it passes, the pause is lifted). A paused worker takes only `resume`, `info`, `inspect` and, in that case, `update`; anything else is refused as `worker_paused`, which is different from `authorization_failed`. The primary's auto-update waits on a paused worker and does not count that as a failed attempt.
 - Every management action is logged on both sides (`<home>/worker-commands/audit.log` on the primary, `<home>/worker/manage.log` on the worker).
+
+## A terminal on a worker
+
+To install a package or fix something on a worker you are not sitting at, open its page
+(**Computers**, then the worker) and press **Terminal**. It is a login shell in the home folder of the
+user the worker runs as, and it can do anything that user can do there, `sudo` with their password
+included. On this computer's own page the button opens the Terminal page.
+
+**Who.** Only the owner, in a dashboard session with full access, with a sign-in less than 5 minutes
+old, each time one is opened. Agents, clones, jobs, other people, devices without the Terminal, other
+computers and the command line cannot. The primary looks again every 3 seconds while it is open: sign
+out, revoke the device or lower its access, and the terminal ends. Only the page that opened it can use
+it: the page gets a key that is in no address, no log and no storage, so another page with the same
+sign-in cannot take it over, and a page that was reloaded cannot come back to it.
+
+**What that does not stop.** A program that runs as you on the primary and is not sandboxed can forge a
+signed-in session (it can read or change the files that hold them, see [SECURITY](SECURITY.md)). With
+this feature that reaches further than the primary: to a shell on every worker you marked trusted, or
+that allows the terminal itself. An agent that runs commands without the sandbox is such a program. For a
+worker where that is too much, run `seeyourai worker terminal off` on it.
+
+**The worker has its own say.** It is on for a worker you marked **trusted** on the primary, and off
+for every other. A person at the worker changes that there, and their "off" cannot be overruled:
+
+```sh
+seeyourai worker terminal status   # may one be opened here, and is one open now
+seeyourai worker terminal off      # never, whatever the primary says; ends one that is open
+seeyourai worker terminal on       # allowed, also when the primary does not mark this computer trusted
+```
+
+`on` is for a person: an agent's session is refused. The setting is `WORKER_TERMINAL` in the worker's
+`<home>/config`, so a program that runs as the same user there can change it. A worker on a release
+without this says so: update it first.
+
+**How it connects.** The primary puts a signed order on the command channel above. It is good for 30
+seconds, once, for that worker and that session. The worker checks it, then makes one connection **out**
+to the primary's worker port, with the pinned certificate, its own token and signature, and the one-time
+secret from the order. The worker listens on nothing. Your browser talks only to the primary, which
+passes the bytes on.
+
+**When it ends.** You close the page or press **End** (a lost connection has 30 seconds to come back);
+15 minutes without a key; 4 hours in all; the worker stops, updates, leaves or is revoked; the primary's
+dashboard stops; or a person at the worker ends it on that computer's own dashboard. There is one at a
+time per worker. The shell and everything still in its session is ended with it. Three things can outlive
+it: what made a session of its own (`tmux`, a service you started); a program of another user
+(`sudo`) that ignores the hang-up (the worker's log then says `still_running=`); and, when the worker
+itself crashes or is killed, what ignores the hang-up, such as a program started with `nohup`: nothing is
+left to end it, so look for it yourself.
+
+**What is kept.** One line at the start and one at the end on both computers: who (the device's name),
+when, how long and why it ended or could not start, with only the first characters of the session's id
+(`<home>/worker-commands/audit.log` on the primary, `<home>/worker/manage.log` on the worker). Never what was typed or shown. Very fast output is skipped, and
+says so, rather than held in memory. While one is open, the worker's page shows "Terminal open since 14:05"
+with **End**, on the primary and on the worker's own dashboard.
+
+To update See Your AI itself, use the **Update** button, not `seeyourai update` typed here: the update
+restarts the worker's dashboard, which ends this terminal with the update still in it.
 
 ## Stopping and revoking
 
