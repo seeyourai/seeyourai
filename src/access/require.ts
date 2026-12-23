@@ -103,12 +103,12 @@ export function isFullSession(ctx: RouteCtx, now: number = Date.now(), o: { held
 }
 
 /** Is this a signed-in session at Owner (the owner scope)? Full no longer means owner. */
-export function isOwnerSession(ctx: RouteCtx, now: number = Date.now()): boolean {
+export function isOwnerSession(ctx: RouteCtx, now: number = Date.now(), o: { held?: boolean } = {}): boolean {
   if (ctx.scope === 'member' || ctx.person) return false
   if (!(ctx.access === 'full' && ctx.via === 'session' && (!ctx.scope || ctx.scope === 'owner'))) return false
   // A session made on localhost has a cookie every localhost port is sent: it is Owner only while its sign-in is fresh,
-  // or the owner at the computer itself, inside the window (the gate says so: `localWindow`).
-  return !ctx.local || ctx.localWindow === true || (ctx.proofAt !== undefined && now - ctx.proofAt >= 0 && now - ctx.proofAt < FRESH_PROOF_MS)
+  // or the owner at the computer itself, inside the window (the gate says so: `localWindow`). `held`: as in isFullSession.
+  return !ctx.local || o.held === true || ctx.localWindow === true || (ctx.proofAt !== undefined && now - ctx.proofAt >= 0 && now - ctx.proofAt < FRESH_PROOF_MS)
 }
 
 /** The refusal for a Full-only action, as ownerSessionRefusal is for Owner: sign-in must be required. */
@@ -138,8 +138,8 @@ export function requireFullSession(ctx: RouteCtx): Response | null {
     : no(`only a signed-in session may do this. ${ctx.signInHave?.text ?? ''}`.trim(), 403, { reason: why, ...signInPart(ctx) })
 }
 
-export function ownerSessionRefusal(ctx: RouteCtx): OwnerRefusal | null {
-  if (isOwnerSession(ctx) && ctx.signIn === true) return null
+export function ownerSessionRefusal(ctx: RouteCtx, o: { held?: boolean } = {}): OwnerRefusal | null {
+  if (isOwnerSession(ctx, Date.now(), o) && ctx.signIn === true) return null
   if (ctx.via === 'perimeter' || (ctx.via === 'session' && ctx.signIn === false)) return 'sign-in-off'
   // A signed-in Full (or lower) device: a session, but not Owner.
   return ctx.via === 'session' ? 'needs-owner' : 'no-session'

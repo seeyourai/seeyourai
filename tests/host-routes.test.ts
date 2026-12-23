@@ -76,6 +76,9 @@ const HARMLESS: Record<string, string[]> = {
   'the health checks: a fault on an agent names that agent, and nothing more': ['/api/machine'],
   'a default for every agent, the model and effort of the Steward too: never what it may do': ['/api/install-defaults'],
   'a terminal of its own, and may this caller open one (docs/STEWARD.md says what that means)': ['/api/terminal', '/api/terminal-access', '/api/terminal/spawn'],
+  'a terminal on another computer: the owner\'s signed-in session opens it, and it names a computer, never an agent (workers/terminal-door.ts); ending one only stops it': [
+    '/api/workers/*/terminal', '/api/workers/*/terminal/end', '/ws/worker-terminal/*', '/api/worker-service/terminal-end',
+  ],
   'only a start of other paths': ['/api/*'],
   'another program\'s: Ollama, the portal, and the app API on its own port (which refuses the Steward)': ['/api/show', '/api/tags', '/api/v2/checkin', '/api/v2/leave', '/api/v2/pair', '/api/app/v1'],
 }

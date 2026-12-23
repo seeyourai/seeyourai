@@ -85,7 +85,7 @@ const ALWAYS_ASK: [string, string][] = [
   ['POST', '/api/devices/approve'], ['POST', '/api/devices/grant-owner'],
   ['POST', '/api/access/logout-all'], ['POST', '/api/devices/revoke-owners'],
   ['POST', '/api/access/hosts'], ['DELETE', '/api/access/hosts/demo-linux'], ['POST', '/api/people'], ['POST', '/api/people/p-00000001'],
-  ['POST', '/api/devices/scope'], ['POST', '/api/devices/capability'], ['POST', '/api/workers/invite'], ['POST', '/api/access/terminal'], ['POST', '/api/access/https-only'],
+  ['POST', '/api/devices/scope'], ['POST', '/api/devices/capability'], ['POST', '/api/workers/invite'], ['POST', '/api/workers/demo-linux/terminal'], ['POST', '/api/access/terminal'], ['POST', '/api/access/https-only'],
   ['POST', '/api/devices/short-signin/add'], ['POST', '/api/devices/short-signin/remove'], ['POST', '/api/devices/short-signin/init'],
 ]
 

@@ -25,7 +25,10 @@ import { IDENTITY_DEADLINE_MS, boundedIdentity, latePrimarySender, loadPrimary, 
 import { packageOf, startOf, runJob, sweepLeftovers, trackAsking } from './worker-run-job.ts'
 import { reportWorkerInfo, runManagementCommand } from './worker-manage.ts'
 import { stewardLoop } from './steward-loop.ts'
-import { REPORT_EVERY_MS, WORKER_RETRY_MS, allowHostsOf, currentHarnessVersion, isWorkerPaused, pollDeadlineMs, retry, setWorkerPaused } from './worker-kit.ts'
+import { createWorkerTerminal, dialPrimary } from './worker-terminal.ts'
+import { openShell } from './terminal-shell.ts'
+import { switchAllows, terminalSwitch } from './terminal-switch.ts'
+import { REPORT_EVERY_MS, WORKER_RETRY_MS, allowHostsOf, appendManageLog, currentHarnessVersion, isWorkerPaused, pollDeadlineMs, retry, setWorkerPaused } from './worker-kit.ts'
 
 /** What a job is taken to still need on disk while it is young: its clone, its packages and what it builds arrive over its first minutes. */
 export const JOB_DISK_BYTES = 3 * 1024 ** 3
@@ -112,6 +115,22 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
     if (!release) return
     void sweepLeftovers(d, log).catch(e => log(`housekeeping failed: ${e instanceof Error ? e.message : String(e)}`)).finally(release)
   })
+
+  const clock = d.now ?? Date.now
+  // The owner's terminal: beside the loops, over a connection of its own. It ends with this run, whatever ends it.
+  const terminal = createWorkerTerminal({
+    shell: d.terminalParts?.shell ?? openShell, dial: d.terminalParts?.dial ?? dialPrimary(primary, clock), userHome: d.userHome, now: clock,
+    ...(d.terminalParts?.every ? { every: d.terminalParts.every } : {}),
+    audit: line => { log(line); return appendManageLog(d.home, line, clock()).then(() => true, () => { log('terminal: audit_write_failed'); return false }) },
+    allowed: async o => {
+      const p = await loadPrimary(d.home)
+      if (loopAc.signal.aborted || !p || p.token !== primary.token || await isWorkerPaused(d.home)) return 'worker-stopped'
+      return switchAllows(terminalSwitch(d.home), o.trusted)
+    },
+  })
+  const endTerminal = () => { void terminal.end('worker-stopped') }
+  loopAc.signal.addEventListener('abort', endTerminal)
+  if (d.manage) d.onTerminal?.(terminal)
 
   let outcome: RunOutcome = { stopped: 'signal' }
   const setOutcome = (o: RunOutcome) => { if (!loopAc.signal.aborted) { outcome = o; loopAc.abort() } }
@@ -378,7 +397,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         continue
       }
       if (loopAc.signal.aborted) return
-      const finish = await runManagementCommand(claim, nonce, primary, { ...d, signal: loopAc.signal }, log)
+      const finish = await runManagementCommand(claim, nonce, primary, { ...d, signal: loopAc.signal, terminal }, log)
       if (finish === 'revoked') { setOutcome({ stopped: 'revoked' }); return }
     }
   }
@@ -403,6 +422,8 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
     d.signal?.removeEventListener('abort', onParentAbort)
     stopReports()
     loopAc.abort()
+    await terminal.end('worker-stopped')
+    d.onTerminal?.(null)
     await late
     // Revoked: nothing kept for this primary is sent any more.
     if ('stopped' in outcome && outcome.stopped === 'revoked') await dropAllLate(d.home)

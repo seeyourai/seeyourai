@@ -19,6 +19,10 @@ export function commandErrorWords(error: string | undefined, worker: string, rea
     case 'command_cancelled': return `withdrawn before ${worker} took it`
     case 'claude_account_unknown': return `${worker} does not have that Claude account any more, or its folder is missing`
     case 'claude_account_signed_out': return `that Claude account is not signed in on ${worker}: sign it in there first`
+    case 'terminal_off': return `the terminal is turned off on ${worker}. Turn it on there, at that computer: seeyourai worker terminal on`
+    case 'terminal_untrusted': return `${worker} opens a terminal only while this computer marks it trusted. Mark it trusted, or allow it there: seeyourai worker terminal on`
+    case 'terminal_busy': return `a terminal is already open on ${worker}: end it first`
+    case 'terminal_failed': return `the terminal could not be started on ${worker}. Its log says why: seeyourai worker inspect ${worker}`
     case 'command_failed': return `the command failed on ${worker}${reason ? `: ${reason}` : ''}`
     default: return error ?? `the command failed on ${worker}`
   }

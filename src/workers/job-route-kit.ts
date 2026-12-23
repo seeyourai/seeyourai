@@ -9,6 +9,8 @@ import { workerHoldWords } from './worker-list.ts'
 import { isFinal, withRunRecord, type Job } from './job-store.ts'
 import { hostname } from 'node:os'
 import type { WorkerCommandService } from './worker-commands.ts'
+import type { TerminalRelay } from './terminal-relay.ts'
+import type { TerminalSwitch } from './terminal-switch.ts'
 import type { WorkerStewards } from './steward-hub.ts'
 import type { InstanceCallerDeps } from './job-caller.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
@@ -36,6 +38,8 @@ export interface WorkerServiceStatus {
   retryAt?: number
   /** When the primary last answered a job poll (ms); null = not yet in this run of the dashboard. Absent from an older worker. */
   lastPollAt?: number | null
+  /** The owner's terminal on this computer: its own switch, and since when one is open. Absent from an older dashboard. */
+  terminal?: { setting: TerminalSwitch; since: number | null }
   /** Set while the service runs but its job loop has heard nothing from the primary for minutes, outside a job: it is not taking jobs. */
   stuck?: string
 }
@@ -44,6 +48,8 @@ export interface WorkerServiceControl {
   status: () => Promise<WorkerServiceStatus>
   start: () => Promise<{ ok: true } | { ok: false; error: string }>
   stop: () => Promise<void>
+  /** End the terminal the primary's owner has open here. False when none was open. */
+  endTerminal?: () => Promise<boolean>
   /** Join the primary a join link names, then start taking work from it. */
   join?: (link: string) => Promise<{ ok: true; name: string; url: string } | { ok: false; error: string }>
 }
@@ -68,6 +74,8 @@ export interface JobRouteOpts {
   /** This computer's own job runner (workers/local-jobs-service.ts); absent = not available here. */
   localJobs?: LocalJobRunner
   workerCommands?: WorkerCommandService
+  /** The owner's terminals on the workers (terminal-relay.ts); absent = not available here. */
+  terminals?: TerminalRelay
   /** The workers' Stewards the owner talks to from here (steward-hub.ts); absent = not available here. */
   stewards?: WorkerStewards
   /** Tell the owner (the operator channel of this computer's agents); false = no channel. Tests give a fake. */

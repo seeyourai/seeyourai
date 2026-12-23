@@ -7,6 +7,8 @@
 //
 // An expand button makes it full screen (phones mainly): see enterFull.
 //
+// Where it goes is a TerminalSource: an agent's session (the default), or a shell on a worker (views/WorkerTerminalPage.tsx).
+//
 // TerminalModes is what the page shows: "Watch & type" (the line view it always had, passed in
 // as children) or "Full terminal". Whether this browser may use it is the server's call
 // (GET /api/terminal-access, and again on the socket); a refusal is shown with what to do.
@@ -16,6 +18,7 @@ import type { Terminal } from '@xterm/xterm'
 import { api, ApiError, reconnectAfterSignIn, terminalSocketProtocols, terminalSocketUrl, type TermAccess } from '../api.ts'
 import { initialTerminalMode, refusalButton } from '../terminal-signin.ts'
 import { keyBytes, withCtrl, type RowKey } from '../terminal-key-row.ts'
+import { isTerminalReply } from '../../workers/view.ts'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
@@ -115,7 +118,37 @@ function loadXterm(): Promise<Xterm> {
   return xterm
 }
 
-function FullTerminal({ name }: { name: string }) {
+/** Where a full terminal connects, and what it says of it. */
+export interface TerminalSource {
+  url: (cols: number, rows: number) => string
+  /** Under the terminal while it is open: typing, and only watching. */
+  typingLine: string
+  watchingLine: string
+  /** The card over it while only watching. */
+  lockTitle: string
+  lockText: string
+  /** A shell of its own, that ends with this page (absent: closing only detaches). */
+  own?: {
+    /** What this page shows for itself in the first frame of every connection (workers/terminal-relay.ts). */
+    key: string
+    /** Told to the server when the page is left, so it ends at once. */
+    leaveCode: number
+    /** A lost connection is tried again for this long before it is given up. */
+    resumeMs: number
+    /** It ended, with the words for it. */
+    onEnded: (why: string) => void
+  }
+}
+
+const agentSource = (name: string): TerminalSource => ({
+  url: (cols, rows) => terminalSocketUrl(name, cols, rows),
+  typingLine: 'typing into the session · closing this only detaches',
+  watchingLine: 'view only · closing this only detaches, the agent keeps running',
+  lockTitle: `Tap to type into ${name}'s session`,
+  lockText: `Keys go straight to the agent, as if you were at its terminal. It goes back to view only after ${Math.round(TYPING_IDLE_MS / 60_000)} minutes without a key.`,
+})
+
+export function FullTerminal({ name, source = agentSource(name) }: { name: string; source?: TerminalSource }) {
   const host = useRef<HTMLDivElement | null>(null)
   const sock = useRef<WebSocket | null>(null)
   const term = useRef<Terminal | null>(null)
@@ -130,6 +163,10 @@ function FullTerminal({ name }: { name: string }) {
   const idle = useRef<ReturnType<typeof setTimeout> | null>(null)
   const box = useRef<HTMLDivElement | null>(null)
   const [full, setFull] = useState(false)
+  /** A line of the server's own about this terminal (a paste that was too big). */
+  const [note, setNote] = useState<string | null>(null)
+  const src = useRef(source)
+  src.current = source
 
   const frame = (m: object) => {
     const ws = sock.current
@@ -146,8 +183,12 @@ function FullTerminal({ name }: { name: string }) {
   }
   const send = (d: string) => {
     if (!typingRef.current) return
-    if (idle.current) clearTimeout(idle.current)
-    idle.current = setTimeout(() => setMode(false), TYPING_IDLE_MS)
+    // What xterm answers a program by itself is no key: it does not keep typing on.
+    if (!isTerminalReply(d)) {
+      if (idle.current) clearTimeout(idle.current)
+      idle.current = setTimeout(() => setMode(false), TYPING_IDLE_MS)
+      setNote(null)
+    }
     frame({ t: 'in', d })
   }
   const sticky = (on: boolean) => { ctrl.current = on; setCtrlOn(on) }
@@ -175,31 +216,66 @@ function FullTerminal({ name }: { name: string }) {
       setStatus({ state: 'connecting' })
       typingRef.current = false
       setTyping(false)
-      const ws = new WebSocket(terminalSocketUrl(name, t.cols, t.rows), terminalSocketProtocols())
       const controller = new AbortController()
       const { signal } = controller
+      const own = src.current.own
       let opened = false
-      ws.binaryType = 'arraybuffer'
-      sock.current = ws
-      ws.onopen = () => { opened = true; setStatus({ state: 'open' }) }
-      ws.onmessage = e => t.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data as ArrayBuffer))
-      ws.onclose = e => {
-        setStatus({
-          state: 'closed',
-          why: e.code === 4403 ? (e.reason || 'Terminal was turned off for this device.')
-            : e.code === 4401 ? 'Signed out.'
-            : e.reason || (e.code === 1006 ? 'Could not connect: the agent may have stopped, or this device is not allowed.' : 'Closed.'),
-        })
-        if (opened || e.code !== 1006) return
-        // A failed upgrade hides its HTTP response from WebSocket. The access check can still
-        // read the refusal if the proof expired since the first check.
-        void reconnectAfterSignIn('/api/terminal-access', 'open Terminal', signal).then(ok => { if (ok === 'signed-in' && !signal.aborted) setAttempt(a => a + 1) })
+      let lostAt = 0
+      let again: ReturnType<typeof setTimeout> | null = null
+      const connect = () => {
+        const ws = new WebSocket(src.current.url(t.cols, t.rows), terminalSocketProtocols())
+        ws.binaryType = 'arraybuffer'
+        sock.current = ws
+        ws.onopen = () => {
+          const first = !opened
+          opened = true
+          lostAt = 0
+          setStatus({ state: 'open' })
+          if (!own) return
+          ws.send(JSON.stringify({ t: 'key', key: own.key }))
+          ws.send(JSON.stringify({ t: 'size', cols: t.cols, rows: t.rows }))
+          // Opening a shell is asking to type in it; a connection that came back goes on as it was.
+          if (first) setMode(true)
+          else if (typingRef.current) frame({ t: 'interactive', on: true })
+        }
+        ws.onmessage = e => {
+          if (typeof e.data !== 'string') { t.write(new Uint8Array(e.data as ArrayBuffer)); return }
+          if (!own) { t.write(e.data); return }
+          try { const m = JSON.parse(e.data) as { t?: unknown; text?: unknown }; if (m.t === 'note' && typeof m.text === 'string') setNote(m.text) } catch { /* not ours */ }
+        }
+        ws.onclose = e => {
+          if (own) {
+            const lost = e.code < 4000 && e.code !== 1000
+            lostAt ||= performance.now()
+            if (lost && performance.now() - lostAt < own.resumeMs) {
+              setStatus({ state: 'connecting' })
+              again = setTimeout(connect, 1000)
+              return
+            }
+            own.onEnded(e.code === 4401 ? 'You were signed out, so the terminal ended.' : e.reason || 'The connection was lost, so the terminal ended.')
+            return
+          }
+          setStatus({
+            state: 'closed',
+            why: e.code === 4403 ? (e.reason || 'Terminal was turned off for this device.')
+              : e.code === 4401 ? 'Signed out.'
+              : e.reason || (e.code === 1006 ? 'Could not connect: the agent may have stopped, or this device is not allowed.' : 'Closed.'),
+          })
+          if (opened || e.code !== 1006) return
+          // A failed upgrade hides its HTTP response from WebSocket. The access check can still
+          // read the refusal if the proof expired since the first check.
+          void reconnectAfterSignIn('/api/terminal-access', 'open Terminal', signal).then(ok => { if (ok === 'signed-in' && !signal.aborted) setAttempt(a => a + 1) })
+        }
       }
+      connect()
+      // Closed, reloaded or left: said at once, so a shell of its own ends now and not when it is missed.
+      const onHide = () => { if (own) sock.current?.close(own.leaveCode) }
+      addEventListener('pagehide', onHide)
       const typed = t.onData(d => {
         if (ctrl.current) { sticky(false); send(withCtrl(d)) } else send(d)
       })
       const resized = t.onResize(({ cols, rows }) => {
-        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'size', cols, rows }))
+        frame({ t: 'size', cols, rows })
       })
       const ro = new ResizeObserver(() => { try { fit.fit() } catch { /* not laid out */ } })
       ro.observe(el)
@@ -209,8 +285,14 @@ function FullTerminal({ name }: { name: string }) {
         if (idle.current) clearTimeout(idle.current)
         typed.dispose()
         resized.dispose()
-        ws.onclose = null
-        ws.close()
+        removeEventListener('pagehide', onHide)
+        if (again) clearTimeout(again)
+        const ws = sock.current
+        if (ws) {
+          ws.onclose = null
+          if (own) ws.close(own.leaveCode)
+          else ws.close()
+        }
         t.dispose()
         sock.current = null
         term.current = null
@@ -227,6 +309,12 @@ function FullTerminal({ name }: { name: string }) {
     history.pushState({ ...(history.state ?? {}), termFull: true }, '')
     void box.current?.requestFullscreen?.().catch(() => { /* the fixed layer is enough */ })
   }
+  // A shell of its own fills a phone's screen from the start.
+  useEffect(() => {
+    if (!src.current.own || !touch()) return
+    enterFull()
+    return () => { if (history.state?.termFull) history.back() }
+  }, [])
   const leaveFull = () => {
     if (history.state?.termFull) history.back()
     else setFull(false)
@@ -264,7 +352,7 @@ function FullTerminal({ name }: { name: string }) {
       <div className={`row between gap-2 flex-wrap ${full ? '' : 'mb-2'}`}>
         <span className="tiny faint row gap-1.5">
           <span className={`st ${status.state === 'open' ? 'ok' : 'off'}`} />
-          {status.state === 'open' ? (typing ? 'typing into the session · closing this only detaches' : 'view only · closing this only detaches, the agent keeps running')
+          {status.state === 'open' ? (note ?? (typing ? source.typingLine : source.watchingLine))
             : status.state === 'closed' ? status.why : 'connecting…'}
         </span>
         <span className="row gap-2">
@@ -275,6 +363,7 @@ function FullTerminal({ name }: { name: string }) {
             </span>
           )}
           {typing && status.state === 'open' && <Button size="sm" variant="outline" className="term-lock" onClick={() => setMode(false)}>Stop typing</Button>}
+          {source.own && <Button size="sm" variant="outline" className="term-end" onClick={() => { if (sock.current?.readyState === WebSocket.OPEN) sock.current.close(source.own!.leaveCode); source.own!.onEnded('You ended the terminal.') }}>End</Button>}
           {status.state === 'closed' && <Button size="sm" variant="outline" onClick={() => setAttempt(a => a + 1)}>Reconnect</Button>}
           {full
             ? <Button size="sm" variant="outline" className="term-close" aria-label="Close full screen" onClick={leaveFull}><X /></Button>
@@ -287,8 +376,8 @@ function FullTerminal({ name }: { name: string }) {
           // Over the terminal, so a tap never lands in it (nor opens a phone's keyboard) by accident.
           <div className="term-viewonly absolute inset-x-0 bottom-0 flex justify-center p-3 bg-[linear-gradient(to_top,rgb(0_0_0/0.8),transparent)]">
             <Card className="gap-2 px-4 py-3 max-w-sm w-full text-center">
-              <p className="small"><strong>Tap to type into {name}'s session</strong></p>
-              <p className="tiny faint">Keys go straight to the agent, as if you were at its terminal. It goes back to view only after {Math.round(TYPING_IDLE_MS / 60_000)} minutes without a key.</p>
+              <p className="small"><strong>{source.lockTitle}</strong></p>
+              <p className="tiny faint">{source.lockText}</p>
               <Button className="term-start" onClick={() => setMode(true)}>Start typing</Button>
             </Card>
           </div>

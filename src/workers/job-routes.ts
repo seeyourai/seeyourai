@@ -11,6 +11,7 @@
 //   POST /api/worker/jobs/<id>/tool    (x-job-key) {tool: ask|wait|helper|land|propose|note|link|done, ...}   (workers/job-tools.ts)
 //   POST /api/worker/jobs/<id>/pack    (x-job-key, x-commits, x-base)  a running job's commits so far, for its helper (workers/job-helper.ts) or its landing (workers/job-landing.ts)
 //   GET  /api/worker/jobs/<id>/start   (x-job-key)   the commits a helper is to review
+//   GET  /api/worker/terminal/<session> (websocket, x-terminal-secret)   the worker's one connection for a terminal it was ordered to open
 //   GET  /api/worker/jobs/<id>/inbox?after=N&wait=25  (x-job-key)   → {messages, ended}   a live instance's messages (docs/WORKERS.md)
 //
 // THIS computer's routes, for its own bots (loopback) and its signed-in owner; never a worker
@@ -37,9 +38,12 @@
 //   POST /api/workers/<name>/cancel-invite                 POST /api/workers/<name>/revoke
 //   POST /api/workers/<name>/approve {nodeId}              a computer on another person's Tailscale account may join as <name> (workers/worker-approvals.ts)
 //   POST /api/workers/<name>/decline {nodeId}              ...or may not: its request and the invite go
+//   POST /api/workers/<name>/terminal {cols, rows} → {session}   the owner's shell there, asked for a fresh sign-in each time (workers/terminal-door.ts); its bytes: /ws/worker-terminal/<name>
+//   POST /api/workers/<name>/terminal/end                  end the one that is open
 //   GET|POST /api/workers/auto-update {enabled}           do enrolled workers follow this computer's release (workers/worker-auto-update.ts)
 // On a computer that is (or becomes) a worker, the owner's session only:
 //   POST /api/worker-service/join {link}                   (the link from the primary's Add worker)
+//   POST /api/worker-service/terminal-end                  end the terminal its primary's owner has open here
 
 import { no } from '../lib/core/refusal.ts'
 import type { RouteCtx } from '../access/index.ts'

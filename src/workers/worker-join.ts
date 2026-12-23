@@ -65,7 +65,7 @@ async function joinPrimaryLocked(link: string, d: JoinDeps): Promise<{ ok: true;
 }
 
 /** Said once, when a computer joins. */
-export const STEWARD_JOIN_NOTE = "Once its owner marks this computer trusted there, they can talk to this computer's Steward from that dashboard. To turn that off: Settings, Steward, on this computer."
+export const STEWARD_JOIN_NOTE = "Once its owner marks this computer trusted there, they can talk to this computer's Steward from that dashboard. To turn that off: Settings, Steward, on this computer. They can then also open a terminal here, as you; to refuse that: seeyourai worker terminal off"
 
 type Refuse = (error: string) => Promise<{ ok: false; error: string }>
 

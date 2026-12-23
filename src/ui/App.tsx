@@ -18,6 +18,7 @@ import { BrainView } from './views/BrainView.tsx'
 import { ReportsView } from './views/ReportsView.tsx'
 import { UsageView } from './views/UsageView.tsx'
 import { ComputerPage } from './views/ComputerPage.tsx'
+import { WorkerTerminalPage } from './views/WorkerTerminalPage.tsx'
 import { MachinesView } from './views/MachinesView.tsx'
 import { AboutYouView, AgentSettingsView } from './views/AgentSettingsView.tsx'
 import { TerminalView } from './views/TerminalView.tsx'
@@ -66,6 +67,8 @@ export interface Route {
   job?: string
   /** A computer's page: its name (a worker's name, or `this-computer`). */
   computer?: string
+  /** That computer's terminal (views/WorkerTerminalPage.tsx). */
+  terminal?: true
   /** A card's page: the card's id (its bot is `bot`). */
   task?: string
   /** A schedule's page: the schedule's name (its bot is `bot`). */
@@ -116,6 +119,9 @@ export function parseRoute(pathname: string): Route {
   // /schedules/<bot>/<name>: one schedule (links.ts scheduleHref). /schedules/week is an old address, sent on below.
   const sched = /^\/schedules\/([^/]+)\/([^/]+)\/?$/.exec(p)
   if (sched) return { kind: 'schedule', tab: 'schedules', bot: decodeURIComponent(sched[1]!), schedule: decodeURIComponent(sched[2]!) }
+  // /machines/<name>/terminal: a shell on that computer (computer-page.ts computerTerminalHref).
+  const shell = /^\/machines\/([^/]+)\/terminal\/?$/.exec(p)
+  if (shell) return { kind: 'computer', tab: 'machines', computer: decodeURIComponent(shell[1]!), terminal: true }
   // /machines/<name>: one computer (computer-page.ts computerHref).
   const computer = /^\/machines\/([^/]+)\/?$/.exec(p)
   if (computer) return { kind: 'computer', tab: 'machines', computer: decodeURIComponent(computer[1]!) }
@@ -201,6 +207,7 @@ function Dashboard() {
           : route.kind === 'job' && route.job ? <JobPage key={route.job} id={route.job} />
           : route.kind === 'task' && route.bot && route.task ? <TaskPage key={`${route.bot}/${route.task}`} bot={route.bot} id={route.task} />
           : route.kind === 'schedule' && route.bot && route.schedule ? <ScheduleDetailView key={`${route.bot}/${route.schedule}`} bot={route.bot} name={route.schedule} />
+          : route.kind === 'computer' && route.computer && route.terminal ? <WorkerTerminalPage key={route.computer} name={route.computer} />
           : route.kind === 'computer' && route.computer ? <ComputerPage key={route.computer} name={route.computer} />
           : route.kind === 'new' ? <NewBotView made={route.bot} />
           : route.kind === 'setup' ? <SetupView on={route.on} model={route.model} bot={route.bot} />

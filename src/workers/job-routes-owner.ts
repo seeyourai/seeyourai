@@ -59,6 +59,7 @@ import { JobRouteOpts, body, configOf, jobView, primaryName, requireOwnerTermina
 import { allowsApiKeyPlacement, createJob, jobAgentDecl, localJobsRefusedWords, memoryOf } from './job-start.ts'
 import { notOnOf, placeJob, placementCandidates, placementRequest } from './job-placement.ts'
 import { notWords, ruledOut } from './placement.ts'
+import { terminalDoor, terminalState } from './terminal-door.ts'
 import { aboutOf } from '../harness/which.ts'
 
 export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts, clone?: CloneCaller): Promise<Response | null> {
@@ -97,6 +98,11 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
         autoRoute: w.autoRoute !== false,
         busy: open.filter(j => j.worker === w.name && !j.instance && !j.clone && (j.status === 'claimed' || j.status === 'running')).length,
         connected: cached.connected,
+        // The owner's terminal there: since when one is open (every device that sees this page, so anybody can end it), and for the owner whether one can be opened, and as whom.
+        terminal: {
+          since: o.terminals?.on(w.name)?.since ?? null,
+          ...(isOwnerSession(ctx) ? { state: terminalState(cached.info, cached.connected, await computerTrustedFor(homeOf(o), w.name, w.tokenHash)), ...(cached.info?.terminal ? { user: cached.info.terminal.user } : {}) } : {}),
+        },
         lastSeen: cached.lastSeen,
         info: isOwnerSession(ctx) ? cached.info : null,
         // Owner only: it names releases, as info does.
@@ -243,7 +249,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     // Its trusted mark goes with it: a computer enrolled again under this name is a new one, strict until the owner marks it.
     const unmarked = await forgetTrustedComputer(homeOf(o), name)
     // So are its cost buckets: they would keep counting in the plan meter, and a worker enrolled again under this name would inherit them.
-    if (gone) planMeterAt(homeOf(o)).forget(name)
+    if (gone) { planMeterAt(homeOf(o)).forget(name); o.terminals?.endOn(name, 'worker-removed') }
     // And what was kept of its Steward's chat (steward-hub.ts).
     await forgetWorkerSteward(homeOf(o), name)
     if (unmarked) (o.log ?? ((l: string) => console.error(l)))(`daemon: TRUSTED COMPUTERS: '${name}' unmarked (revoked)`)
@@ -316,6 +322,8 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     const { connected } = await o.workerCommands.cachedInfo(name, enq.command.enrollment)
     return Response.json({ ok: true, command: publicWorkerCommand(enq.command), connected }, { status: 202, ...nostore })
   }
+  const term = await terminalDoor(req, url, ctx, o, homeOf(o))
+  if (term) return term
   const wm = /^\/api\/workers\/([^/]+)\/(update|restart|agent|resume)$/.exec(p)
   if (wm) {
     if (req.method !== 'POST') return no('POST only', 405)
@@ -399,6 +407,12 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     if (!o.workerService) return no('worker service is not available', 404)
     const r = await o.workerService.start()
     return r.ok ? Response.json({ ok: true, ...(await o.workerService.status()) }, nostore) : no(r.error, 409)
+  }
+  if (p === '/api/worker-service/terminal-end') {
+    // The terminal the primary's owner has open on this computer: any device that sees it may end it.
+    if (req.method !== 'POST') return no('POST only', 405)
+    if (!o.workerService?.endTerminal) return no('worker service is not available', 404)
+    return await o.workerService.endTerminal() ? Response.json({ ok: true, ...(await o.workerService.status()) }, nostore) : no('no terminal is open here', 404)
   }
   if (p === '/api/worker-service/stop') {
     if (req.method !== 'POST') return no('POST only', 405)
