@@ -57,6 +57,8 @@ export interface SandboxSpec {
   pinned?: string[]
   /** With `execAny`: also what a headless Chromium needs to talk to its own processes (BROWSER_RULES). */
   browser?: boolean
+  /** With `browser`: also this Mac's graphics chip (GPU_RULES). Only a check asks for it (check-phase.ts). */
+  gpu?: boolean
 }
 
 export type SandboxKind = 'seatbelt' | 'bwrap'
@@ -130,6 +132,17 @@ export const BROWSER_RULES = [
   '(allow ipc-posix-shm-read* (ipc-posix-name "apple.shm.notification_center"))',
 ]
 
+/**
+ * What Chromium needs beyond BROWSER_RULES to draw with Metal on Apple silicon, both or neither (with the first alone its graphics
+ * process dies): the graphics driver's device client, and the system's service that compiles shaders. The cost: whatever runs in the
+ * check, not only the browser, can call the graphics driver in the kernel and hand that service shaders, so a flaw in either is
+ * within its reach. That is why only a check gets them, never setup or the job's own session.
+ */
+export const GPU_RULES = [
+  '(allow iokit-open (iokit-user-client-class "AGXDeviceUserClient"))',
+  '(allow mach-lookup (xpc-service-name "com.apple.MTLCompilerService"))',
+]
+
 const isPort = (p: unknown): p is number => Number.isInteger(p) && (p as number) > 0 && (p as number) < 65536
 
 /** The rules for `ports`: listen on them and connect to them, TCP, and nothing else. */
@@ -158,6 +171,7 @@ export function seatbeltProfile(spec: SandboxSpec, exec: ExecAllow): string {
       '(deny process-info* (target others))', '(deny signal (target others))',
       '(deny iokit-open)', '(deny mach-register)', '(deny ipc-posix-shm*)', '(deny ipc-sysv*)',
       ...(spec.browser ? BROWSER_RULES : []),
+      ...(spec.browser && spec.gpu ? GPU_RULES : []),
     ] : []),
     ...(spec.execAny ? [] : ['(deny process-exec*)', `(allow process-exec ${[...exec.literals.map(d => `(literal ${q(d)})`), ...exec.subpaths.map(d => `(subpath ${q(d)})`)].join(' ')})`]),
     ...spec.readDeny.map(p => `(deny file-read* (subpath ${q(p)}))`),

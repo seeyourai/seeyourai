@@ -50,7 +50,7 @@ A TARGET is a CSS selector, or else words that show on the page or an `aria-labe
 
 A wrong step or value is refused before anything runs, naming the page and the step. A step that fails is named in the report, with a picture of that moment, and the other pages go on; the check then has not passed. Console errors and failed requests are reported and do not fail it.
 
-The built-in check may take 10 minutes in all. WebGL works without a graphics card and is slow: a 3D page can take most of a minute.
+The built-in check may take 10 minutes in all. WebGL uses the Mac's graphics chip on Apple silicon. On an Intel Mac, or when the browser cannot start its graphics, it is drawn in software, which is slow: a 3D page can take most of a minute.
 
 ## Your own command
 
@@ -66,7 +66,8 @@ import { join } from 'node:path'
 import { startServer } from './server.mjs' // yours: listens on 127.0.0.1 and the port it is given
 
 const server = await startServer(Number(process.env.PORT))
-const browser = await chromium.launch({ executablePath: process.env.CHECK_BROWSER })
+const metal = process.env.CHECK_GPU ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] : []
+const browser = await chromium.launch({ executablePath: process.env.CHECK_BROWSER, args: [...metal, '--enable-unsafe-swiftshader'] })
 const page = await browser.newPage()
 await page.goto(`http://127.0.0.1:${process.env.PORT}/`)
 await page.screenshot({ path: join(process.env.CHECK_FILES, 'home.png') })
@@ -77,9 +78,10 @@ server.close()
 ## The rules, for all three
 
 - **Where:** a throwaway copy of the job's folder as it is at that moment, uncommitted files and `node_modules` included, `.git` left out. What the command changes there is thrown away.
-- **What a command is given:** `PORT` and `CHECK_PORTS` (four ports to name), `CHECK_BROWSER` (the browser's executable; `PLAYWRIGHT_BROWSERS_PATH` is set too when it is Playwright's) and `CHECK_FILES` (the folder for what it gives back). Its other twelve ports are for tools that ask for "any free port": Node programs, and the `workerd` that wrangler starts, get one of them by themselves. Bun and other programs do not, so give them a port from `CHECK_PORTS`. Launch the browser with `--no-sandbox` (Playwright's default), as one sandbox cannot start inside another. Use `chrome-headless-shell`, which Playwright picks for headless runs; a full Chromium wants a Unix socket, which is closed.
+- **What a command is given:** `PORT` and `CHECK_PORTS` (four ports to name), `CHECK_BROWSER` (the browser's executable; `PLAYWRIGHT_BROWSERS_PATH` is set too when it is Playwright's), `CHECK_FILES` (the folder for what it gives back) and, on Apple silicon, `CHECK_GPU=1` (the graphics chip is open to it). Its other twelve ports are for tools that ask for "any free port": Node programs, and the `workerd` that wrangler starts, get one of them by themselves. Bun and other programs do not, so give them a port from `CHECK_PORTS`. Launch the browser with `--no-sandbox` (Playwright's default), as one sandbox cannot start inside another. Use `chrome-headless-shell`, which Playwright picks for headless runs; a full Chromium wants a Unix socket, which is closed.
 - **What comes back:** pictures, short videos and text (`.png .jpg .jpeg .webp .gif .webm .mp4 .txt .log .json`), at most 20 files, 10 MB each and 30 MB in all, with the whole output in `check.log` (its last 2 MB or 100,000 lines, long lines cut), in `.seeyourai-check/` in the job's folder (git-ignored, replaced by each check).
 - **Network:** listen on and connect to its own 16 ports (from 41000 to 41127, a block for each running check on the computer), and nothing else: no internet, no proxy, no dashboard, no other local service, no Unix socket.
+- **The graphics chip:** on Apple silicon a check may use it, with nothing to ask for. Its sandbox opens two things more for that: the graphics driver, and the system's service that compiles shaders. The cost: code in the check can call the graphics driver in the kernel, so a flaw in that driver, or in that service, is within its reach. Setup and the job's own session get neither. For your own browser, pass the flags in the example above; `--enable-unsafe-swiftshader` lets it draw in software when the chip does not start.
 - **The rest is setup's sandbox:** the same closed files, plus the one browser it may read; a fresh `HOME`, none of the worker's environment; writes in its copy only; the same process limit; and at its end, at its time limit or when the job ends, everything it started is killed. It cannot move, remove or mount over the folders the worker reads afterwards, and its results are gathered in a folder it never could write. If the worker itself is killed, a small guard process ends the check's process group at once; what had left that group is killed when the worker next starts. One check at a time in a job, 40 in all.
 - **Listen on 127.0.0.1 only. This is a watch, not a wall.** macOS's sandbox cannot keep a server to this computer: one bound to `0.0.0.0` is reachable from your network and your tailnet. So the worker looks several times a second at what listens on the check's ports, and anything on another address than `127.0.0.1` or `::1` ends the check at once, with the reason. Until it is seen, for a moment, another computer could reach it and read what the check can read. A Node server started with no address is put on `127.0.0.1`; other programs must be told. If the worker itself is killed, the check ends with it, except a process that left the check's group: that one runs on, and may listen on the network, until the worker starts again and ends it.
 - **Never open a check's port in your own browser.** A browser sends the dashboard's cookie to every port of `localhost` ([SECURITY.md](SECURITY.md)). The dashboard never links to one; look at the pictures the job brings back.

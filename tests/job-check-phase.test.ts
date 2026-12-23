@@ -11,13 +11,13 @@ import { homedir, networkInterfaces, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { browserJobNote, findJobBrowser, isHeadlessShell } from '../src/workers/browser-check.ts'
 import { blockLockPort, blockPorts, CHECK_POOL, claimCheckPorts, loopbackOnly, parseListeners, watchListeners, WATCH_MISSES, type Listener } from '../src/workers/check-ports.ts'
-import { CHECK_DIR_NAME, CHECK_LIMITS, checkEnv, checkAsked, checkResultText, createJobChecks, planCheck, runCheck, type CheckOutcome, type CheckParts, type CheckRun } from '../src/workers/check-phase.ts'
+import { CHECK_DIR_NAME, CHECK_LIMITS, checkEnv, checkGpu, checkAsked, checkResultText, createJobChecks, planCheck, runCheck, type CheckOutcome, type CheckParts, type CheckRun } from '../src/workers/check-phase.ts'
 import { sweepChecks } from '../src/workers/check-cleanup.ts'
 import { CHECK_SHIM } from '../src/workers/check-shim.ts'
-import { toolServerCommand } from '../src/workers/job-command.ts'
+import { jobEnv, jobSettings, toolServerCommand } from '../src/workers/job-command.ts'
 import { parseLook, type LookAsk } from '../src/workers/look.ts'
 import { OUTPUT_DIR_NAME } from '../src/workers/job-outputs.ts'
-import { BROWSER_RULES, guardedCheckArgv, sandboxKind, seatbeltProfile } from '../src/workers/job-sandbox.ts'
+import { BROWSER_RULES, GPU_RULES, guardedCheckArgv, sandboxKind, seatbeltProfile, type SandboxSpec } from '../src/workers/job-sandbox.ts'
 import { createJobToolsServer } from '../src/workers/job-tools-server.ts'
 import type { GitExec } from '../src/workers/repo.ts'
 import { setupDenyExtras, type JobJsonRead } from '../src/workers/setup-phase.ts'
@@ -98,6 +98,26 @@ describe('the profile', () => {
       for (const r of [...BROWSER_RULES, 'network-bind', 'network-inbound', 'chromium']) expect(t).not.toContain(r)
     }
   })
+  test('the graphics chip: exactly two rules more, and only for a browser that is given it', () => {
+    const lines = (o: Partial<SandboxSpec>) => seatbeltProfile({ ...spec, ...o }, none).split('\n')
+    const without = lines({ browser: true })
+    expect(lines({ browser: true, gpu: true }).filter(l => !without.includes(l))).toEqual([
+      '(allow iokit-open (iokit-user-client-class "AGXDeviceUserClient"))',
+      '(allow mach-lookup (xpc-service-name "com.apple.MTLCompilerService"))',
+    ])
+    // A browser without it, setup, git; and the flag alone opens nothing.
+    for (const o of [{ browser: true }, { loopbackPort: 4100 }, { execAny: false }, { gpu: true }, { gpu: true, execAny: false, browser: true }]) {
+      for (const r of [...GPU_RULES, 'AGX', 'MTLCompiler']) expect(lines(o).join('\n')).not.toContain(r)
+    }
+  })
+  test('the job\'s own session gets none of it, nor the variable', () => {
+    const s = JSON.stringify(jobSettings({ jobDir: '/w/c', privateDirs: ['/w/private'], browser: SHELL, trustedComputer: true, withTools: true, platform: 'darwin' }))
+    expect(s).not.toMatch(/AGX|MTLCompiler|CHECK_GPU/)
+    expect(jobEnv({ PATH: '/bin', CHECK_GPU: '1' })).not.toHaveProperty('CHECK_GPU')
+  })
+  test('which computers have it: Apple silicon', () => {
+    expect([['darwin', 'arm64'], ['darwin', 'x64'], ['linux', 'arm64'], ['linux', 'x64']].map(([platform, arch]) => checkGpu({ platform: platform!, arch: arch! }))).toEqual([true, false, false, false])
+  })
   test('pinned folders cannot be moved or removed, after every rule that lets it write; nothing is mounted or linked in from outside', () => {
     const t = seatbeltProfile({ ...spec, pinned: ['/w/c', '/w/c/work'] }, none)
     const deny = t.indexOf('(deny file-write-unlink (literal "/w/c") (literal "/w/c/work"))')
@@ -116,7 +136,7 @@ describe('the profile', () => {
   })
   test('macOS takes it: sandbox-exec compiles the whole pool\'s rules', () => {
     if (sandboxKind() !== 'seatbelt') return
-    const r = Bun.spawnSync(['/usr/bin/sandbox-exec', '-p', seatbeltProfile({ ...spec, ports: blockPorts(0), browser: true, pinned: ['/w/c', '/w/c/work'] }, none), '/usr/bin/true'])
+    const r = Bun.spawnSync(['/usr/bin/sandbox-exec', '-p', seatbeltProfile({ ...spec, ports: blockPorts(0), browser: true, gpu: true, pinned: ['/w/c', '/w/c/work'] }, none), '/usr/bin/true'])
     // 65 is a profile it cannot read. Inside another sandbox it reads the profile and then may not apply it (71).
     expect([0, 71]).toContain(r.exitCode)
   })
@@ -270,6 +290,17 @@ mac('a run, with stand-ins for the sandbox', () => {
     const e = checkEnv({ path: '/bin', base: '/b', work: '/b/work', ports: blockPorts(0), browser: { executable: '/c/chromium-1/x/chrome', readPath: '/c/chromium-1' } })
     expect(e.PLAYWRIGHT_BROWSERS_PATH).toBe('/c')
     expect(e.CHECK_SPARE_PORTS!.split(' ')).toHaveLength(12)
+  })
+
+  test('only the check\'s own command gets the graphics chip, never the copies around it; CHECK_GPU says the same as the sandbox', async () => {
+    const parts = standIns()
+    const [commands, copies]: [SandboxSpec[], SandboxSpec[]] = [[], []]
+    const r = await rig({ ...parts, command: (cmd, spec) => { commands.push(spec); return parts.command!(cmd, spec) }, copy: (cmd, spec) => { copies.push(spec); return parts.copy!(cmd, spec) } })
+    expect((await r.run('true')).ok).toBe(true)
+    const gpu = checkGpu(process)
+    expect(commands.map(s => [s.gpu, s.browser, s.env.CHECK_GPU])).toEqual([[gpu, true, gpu ? '1' : undefined]])
+    expect(copies.map(s => [s.gpu, s.browser])).toEqual([[undefined, undefined], [undefined, undefined]])
+    expect(checkEnv({ path: '/bin', base: '/b', work: '/b/work', ports: blockPorts(0), browser: BROWSER, gpu: false })).not.toHaveProperty('CHECK_GPU')
   })
 
   test('a failure, the time limit, the job\'s end and a wide listener each end it with the reason', async () => {
@@ -790,6 +821,14 @@ live.describe('live: the check\'s sandbox', () => {
     expect(desk).toContain('no console errors, no failed requests, nothing wider than the page')
     for (const x of ['no sound', 'GET /none.json: 404', 'WIDER THAN THE PAGE: 2000 of 1280 pixels (div#wide)']) expect(bad).toContain(x)
   }, 260_000)
+  test('the built-in check draws WebGL on the graphics chip where it has one, not in software', async () => {
+    const r = await rig()
+    await mkdir(join(r.jobDir, 'dist'))
+    await writeFile(join(r.jobDir, 'dist', 'index.html'), `<title>none</title><script>const g=document.createElement('canvas').getContext('webgl');document.title=g?g.getParameter(g.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL):'no-webgl'</script>`)
+    const got = await realLook(r, { serve: 'dist', pages: [{ path: '/' }] })
+    if (!got) return
+    expect(got.text).toMatch(checkGpu(process) ? /title: .*Metal/ : /title: .*SwiftShader/)
+  }, 260_000)
   test('the built-in check: the job\'s own server, on its port', async () => {
     const r = await rig()
     await writeFile(join(r.jobDir, 'serve.ts'), `Bun.serve({ hostname: '127.0.0.1', port: Number(process.env.PORT), fetch: q => new URL(q.url).pathname === '/' ? new Response(Bun.file('index.html')) : new Response('', { status: 404 }) })`)
@@ -810,7 +849,7 @@ needs('sandbox-exec').test('live: the hunt leaves another program\'s loose sandb
   const ready = 'echo ready; exec /bin/sleep 6025'
   // The framework's own: everything allowed but reading a few folders, so it may write `base` as well.
   const loose = Bun.spawn(guardedCheckArgv(ready, homedir()), { stdout: 'pipe' })
-  const own = Bun.spawn(['/usr/bin/sandbox-exec', '-p', seatbeltProfile({ cwd: base, readDeny: [], writeDirs: [base], pinned: [base], env: {}, execAny: true, browser: true, ports: blockPorts(0) }, { literals: [], subpaths: [] }), '/bin/sh', '-c', ready], { stdout: 'pipe' })
+  const own = Bun.spawn(['/usr/bin/sandbox-exec', '-p', seatbeltProfile({ cwd: base, readDeny: [], writeDirs: [base], pinned: [base], env: {}, execAny: true, browser: true, gpu: true, ports: blockPorts(0) }, { literals: [], subpaths: [] }), '/bin/sh', '-c', ready], { stdout: 'pipe' })
   try {
     for (const p of [loose, own]) await p.stdout.getReader().read()
     expect(await killSandboxedWriters(base, since)).toBe(1)
