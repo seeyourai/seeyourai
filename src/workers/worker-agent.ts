@@ -22,7 +22,7 @@ import { parseCapacityHeader, type WorkerCapacity } from './worker-tokens.ts'
 import { jobSlotsHeld, MAX_JOB_SLOTS, tryAllJobSlots, tryJobSlot } from './worker-maintenance.ts'
 import { JobLink, PrimaryFile, RunDeps, RunOutcome, WorkerJobPayload } from './worker-types.ts'
 import { IDENTITY_DEADLINE_MS, boundedIdentity, latePrimarySender, loadPrimary, primaryFetch, primaryLink, refusals } from './worker-primary.ts'
-import { packageOf, startOf, runJob, sweepLeftovers, trackAsking } from './worker-run-job.ts'
+import { clearEarlierRun, endLeftRunning, packageOf, startOf, runJob, sweepLeftovers, trackAsking, workerJobGroups } from './worker-run-job.ts'
 import { reportWorkerInfo, runManagementCommand } from './worker-manage.ts'
 import { stewardLoop } from './steward-loop.ts'
 import { createWorkerTerminal, dialPrimary } from './worker-terminal.ts'
@@ -88,10 +88,32 @@ export async function roomForAnotherJob(o: {
 }
 
 /** `seeyourai worker run`: ask for work, run it, report, until revoked or stopped. */
-export async function runWorker(d: RunDeps): Promise<RunOutcome> {
-  const primary = await loadPrimary(d.home)
+export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
+  const primary = await loadPrimary(d0.home)
   if (!primary) return { error: "this computer has not joined a primary: seeyourai worker join '<link>'" }
-  const log = d.log ?? ((l: string) => process.stderr.write(`worker: ${l}\n`))
+  const log = d0.log ?? ((l: string) => process.stderr.write(`worker: ${l}\n`))
+  // Each program of a job is written down while it runs, so that a worker that comes back after a kill ends what the old one left (job-groups.ts).
+  const groups = workerJobGroups(d0, log)
+  const d: RunDeps = {
+    ...d0,
+    onState: s => {
+      if ((s.state === 'setup-started' || s.state === 'started') && s.pid) {
+        // A job goes on without its record (a full disk): only a killed worker would miss it.
+        try { groups.record(s.job, s.pid) } catch (e) { log(`job ${s.job}: could not write down its process group: ${e instanceof Error ? e.message : String(e)}`) }
+      } else if (s.state === 'cleaned') groups.forget(s.job)
+      d0.onState?.(s)
+    },
+  }
+  /** runJob, once nothing is left of an earlier run of that job here. */
+  const runClear = async (job: WorkerJobPayload, link: JobLink, rd: RunDeps): Promise<'ok' | 'revoked'> => {
+    const why = await clearEarlierRun(rd, groups, job.id, log)
+    if (why) {
+      log(`job ${job.id}: not started: ${why}`)
+      await link.finish({ status: 'failed', result: `The job did not start: ${why}.`, reason: why, exitCode: null }).catch(() => {})
+      return 'ok'
+    }
+    try { return await runJob(job, link, rd, log) } finally { groups.letGo(job.id) }
+  }
   const identityDeadline = () => (d.identityDeadline ?? AbortSignal.timeout)(IDENTITY_DEADLINE_MS)
   const first = await boundedIdentity(primary, d, d.signal ?? new AbortController().signal, identityDeadline())
   // Stopped while asking (or left behind by the service as stuck): start nothing.
@@ -99,7 +121,9 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   if (first === 'mismatch') return { error: 'the primary no longer matches the enrolled Tailscale node' }
   if (first === 'unknown') return { error: 'Tailscale cannot confirm the primary yet (is Tailscale running and signed in?)' }
   const f = primaryFetch(primary, d.fetch)
-  if (jobSlotsHeld(d.home) === 0) await sweepLeftovers(d, log)
+  // Before the first request for work, and whoever holds a job slot: a job that runs, here or in another process, is never taken for a leftover.
+  if (jobSlotsHeld(d.home) === 0) await sweepLeftovers(d, log, groups)
+  else await endLeftRunning(d, groups)
 
   const loopAc = new AbortController()
   const onParentAbort = () => loopAc.abort(d.signal?.reason)
@@ -118,7 +142,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
     // Every slot held while it sweeps (none free: a job runs, so nothing is touched), so no job can start in the middle of it.
     const release = tryAllJobSlots(d.home)
     if (!release) return
-    void sweepLeftovers(d, log).catch(e => log(`housekeeping failed: ${e instanceof Error ? e.message : String(e)}`)).finally(release)
+    void sweepLeftovers(d, log, groups).catch(e => log(`housekeeping failed: ${e instanceof Error ? e.message : String(e)}`)).finally(release)
   })
 
   const clock = d.now ?? Date.now
@@ -322,7 +346,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
           ...(typeof j.agent === 'string' ? { agent: j.agent } : {}), ...(packageOf(j.package) ? { package: packageOf(j.package)! } : {}),
         }
         d.onJobLoop?.('instance-start')
-        const run = runJob(ip, primaryLink(primary, ip, d), { ...d, primaryNodeId: primary.primaryNodeId, signal: loopAc.signal, onState: s => d.onState?.({ ...s, instance: true }) }, log)
+        const run = runClear(ip, primaryLink(primary, ip, d), { ...d, primaryNodeId: primary.primaryNodeId, signal: loopAc.signal, onState: s => d.onState?.({ ...s, instance: true }) })
           .then(out => { if (out === 'revoked') setOutcome({ stopped: 'revoked' }) }, e => log(`instance ${j.instance}: ${e instanceof Error ? e.message : String(e)}`))
           .finally(() => { instances.delete(run); d.onJobLoop?.('instance-end') })
         instances.add(run)
@@ -382,7 +406,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
           }
           await dropLate(d.home, payload.id)
           const link = trackAsking(direct, (on, review) => { if (on) asking.add(payload.id); else asking.delete(payload.id); if (on && review) reviewed.add(payload.id); else reviewed.delete(payload.id) })
-          out = await runJob(payload, link, { ...d, primaryNodeId: primary.primaryNodeId, leftPrimary: async () => (await loadPrimary(d.home))?.token !== primary.token, signal: AbortSignal.any([loopAc.signal, mine.signal]), lateKept: kickLate, lateEnrollment: enrollment }, log)
+          out = await runClear(payload, link, { ...d, primaryNodeId: primary.primaryNodeId, leftPrimary: async () => (await loadPrimary(d.home))?.token !== primary.token, signal: AbortSignal.any([loopAc.signal, mine.signal]), lateKept: kickLate, lateEnrollment: enrollment })
         } finally { asking.delete(payload.id); reviewed.delete(payload.id); slotRelease(); d.onJobLoop?.('job-end') }
         if (out === 'revoked') setOutcome({ stopped: 'revoked' })
       })().catch(async err => {

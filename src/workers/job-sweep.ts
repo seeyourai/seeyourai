@@ -105,6 +105,23 @@ function protectedPids(table: Proc[]): Set<number> {
 export interface Seen { key: string; started: number; /** When it was first seen. */ at: number; /** The process that started it; null = the job's first process. */ up: Seen | null }
 
 /**
+ * The processes that carry job `id`'s tag in their environment and began at or after `since` (ms): those that stand in one of `dirs`, and
+ * the others. Never this process or one above it. Null: the processes could not be listed.
+ */
+export async function taggedProcesses(id: string, dirs: readonly string[], since: number): Promise<{ inside: number[]; elsewhere: number[] } | null> {
+  const table = await processTable()
+  if (!table.length) return null
+  const keep = protectedPids(table)
+  const tagged = [...await pidsWithTag(id, new Set(table.filter(p => p.started >= since && !keep.has(p.pid)).map(p => p.pid)))]
+  if (!tagged.length) return { inside: [], elsewhere: [] }
+  const at = new Set<number>()
+  for (const dir of dirs) for (const pid of await pidsInFolder(dir, tagged)) at.add(pid)
+  // On macOS ps shows arguments and environment as one line: one that names the tag in its arguments (a search for it) is not known to carry it.
+  if (process.platform !== 'linux') for (const [pid, args] of await argvOf(tagged)) if (args.includes(`${JOB_TAG_ENV}=${id}`)) at.delete(pid)
+  return { inside: tagged.filter(p => at.has(p)), elsewhere: tagged.filter(p => !at.has(p)) }
+}
+
+/**
  * The words of a command line, each between single spaces, so a command compares with the arguments of the shell that carries it:
  * the shell's quoting is no word, and what ps writes for a byte it does not print (\012 for a line break) is a gap, as that byte is.
  * Claude Code gives the first command of a pipe an empty input: that is not of the command either.
