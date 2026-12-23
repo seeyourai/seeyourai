@@ -104,6 +104,29 @@ function limitsOf(m: AccountMeter, at: number, now: number): PlanLimits | null {
 
 const FAILED_KEPT_MS = 5 * 60_000
 
+const keptFile = (home: string, id: string): string => join(home, 'cache', `plan-limits-${id}.json`)
+
+function keep(home: string, id: string, what: object): void {
+  try {
+    const file = keptFile(home, id)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileAtomicSync(file, JSON.stringify(what))
+  } catch { /* read again next time */ }
+}
+
+/** Saves a reading of an added account, so it can be looked at without asking again. */
+export function keepAccountMeter(home: string, id: string, meter: AccountMeter, at: number): void {
+  if (meter.usage) keep(home, id, { at, meter })
+}
+
+/** The last reading saved of an added account, and when it was taken; null = none. */
+export function keptAccountMeter(home: string, id: string): { at: number; meter: AccountMeter } | null {
+  try {
+    const c = JSON.parse(readFileSync(keptFile(home, id), 'utf8')) as { at?: number; meter?: AccountMeter }
+    return typeof c.at === 'number' && c.meter ? { at: c.at, meter: c.meter } : null
+  } catch { return null }
+}
+
 /**
  * The plan of the added account THIS process runs on (a clone's plan hook, or `seeyourai limits` in it), told by its Claude
  * folder. null = it is on none, and the first account's meter (planLeft.claude) is the right one. `cacheOnly` never waits.
@@ -115,7 +138,7 @@ export async function sessionPlanLeft(o: {
   const dir = o.env.CLAUDE_CONFIG_DIR
   if (!dir || dirname(dir) !== claudeAccountsRoot(o.home) || !CLAUDE_ACCOUNT_ID_RE.test(basename(dir))) return null
   const now = (o.now ?? Date.now)()
-  const file = join(o.home, 'cache', `plan-limits-${basename(dir)}.json`)
+  const file = keptFile(o.home, basename(dir))
   let kept: PlanLimits | null = null
   // Asking starts Claude Code, and each process of a clone's turns is a new one: one that gave no answer is kept too, for a few minutes.
   let failedAt = 0
@@ -130,19 +153,13 @@ export async function sessionPlanLeft(o: {
   if (o.cacheOnly) return old('what is left of this Claude account has not been read yet')
   const NONE = 'Claude Code did not say what is left of this Claude account'
   if (!o.fresh && now - failedAt < FAILED_KEPT_MS) return old(NONE)
-  const save = (what: object): void => {
-    try {
-      mkdirSync(dirname(file), { recursive: true })
-      writeFileAtomicSync(file, JSON.stringify(what))
-    } catch { /* read again next time */ }
-  }
   const bin = process.env.SEEYOURAI_TEST_SANDBOX === '1' ? null : o.claude()
   const meter = bin ? await claudeAccountMeter({ bin, configDir: dir, env: o.env }) : null
   const read = meter && limitsOf(meter, now, now)
   if (!read) {
-    if (bin) save({ ...last, failedAt: now })
+    if (bin) keep(o.home, basename(dir), { ...last, failedAt: now })
     return old(NONE)
   }
-  save({ at: now, meter })
+  keepAccountMeter(o.home, basename(dir), meter, now)
   return { ok: true, ...read }
 }
