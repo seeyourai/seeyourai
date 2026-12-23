@@ -135,8 +135,11 @@ export interface CheckRun {
   parts?: Partial<CheckParts>
 }
 
+/** May a check use the graphics chip? On every Mac with Apple silicon. The one place that decides it: the sandbox, CHECK_GPU and the look follow. */
+export const checkGpu = (o: { platform: string; arch: string }): boolean => o.platform === 'darwin' && o.arch === 'arm64'
+
 /** The check's environment: setup's (nothing of the worker's but PATH), its ports, its browser and the port help for Node. */
-export function checkEnv(o: { path: string; base: string; work: string; ports: readonly number[]; browser: JobBrowser }): Record<string, string> {
+export function checkEnv(o: { path: string; base: string; work: string; ports: readonly number[]; browser: JobBrowser; gpu?: boolean }): Record<string, string> {
   const named = o.ports.slice(0, NAMED_PORTS)
   return {
     ...setupEnv({ path: o.path, home: join(o.base, 'home'), tmp: join(o.base, 'tmp') }),
@@ -144,6 +147,7 @@ export function checkEnv(o: { path: string; base: string; work: string; ports: r
     CHECK_PORTS: named.join(' '),
     CHECK_BROWSER: o.browser.executable,
     CHECK_FILES: join(o.work, OUTPUT_DIR_NAME),
+    ...(o.gpu ? { CHECK_GPU: '1' } : {}),
     // A Playwright browser is read from its cache; a browser from PATH is named by CHECK_BROWSER alone.
     ...(o.browser.readPath !== o.browser.executable ? { PLAYWRIGHT_BROWSERS_PATH: dirname(o.browser.readPath) } : {}),
     // Watching files by the system's events needs a service the sandbox closes.
@@ -211,9 +215,10 @@ export async function runCheck(o: CheckRun): Promise<CheckOutcome> {
     // A browser uses several processors at once, so its CPU seconds pass faster than the clock.
     const limited = await parts.limit(o.look ? await placeLook(base, o.look, o.check.timeoutSec) : o.check.run, o.check.timeoutSec * 4)
     if (!limited.ok) return end(`not run: ${limited.error}`)
+    const gpu = checkGpu(process)
     const cmd = await parts.command(limited.argv, {
-      cwd: work, readDeny: o.readDeny, readAllow: [o.browser.readPath], writeDirs: [base], pinned: [base, work], execAny: true, browser: true, ports: ports.ports,
-      env: checkEnv({ path: o.path, base, work, ports: ports.ports, browser: o.browser }),
+      cwd: work, readDeny: o.readDeny, readAllow: [o.browser.readPath], writeDirs: [base], pinned: [base, work], execAny: true, browser: true, gpu, ports: ports.ports,
+      env: checkEnv({ path: o.path, base, work, ports: ports.ports, browser: o.browser, gpu }),
     })
     if (!cmd.ok) return end(`not run: ${cmd.error}`)
     if (o.signal?.aborted) return end(STOPPED)

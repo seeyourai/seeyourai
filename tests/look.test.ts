@@ -165,24 +165,25 @@ describe('looking at pages', () => {
   let dir = ''
   beforeAll(async () => { dir = await temp('run') })
   let n = 0
-  async function look(ask: unknown, o: { ms?: number; answering?: () => Promise<string | null> } = {}) {
+  async function look(ask: unknown, o: { ms?: number; gpu?: string; answering?: () => Promise<string | null> } = {}) {
     const at = join(dir, `r${++n}`)
     const [files, work, log] = [join(at, 'files'), join(at, 'work'), join(at, 'asked')]
     await mkdir(files, { recursive: true })
     await mkdir(join(work, 'dist'), { recursive: true })
     await writeFile(log, '')
     const chrome = join(at, 'chrome-headless-shell')
-    await writeFile(chrome, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(import.meta.dir, 'helpers', 'fake-chrome.ts'))} ${JSON.stringify(log)} "$@"\n`)
+    await writeFile(chrome, `#!/bin/sh\nprintf '%s\\n' "$@" > ${JSON.stringify(join(at, 'flags'))}\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(import.meta.dir, 'helpers', 'fake-chrome.ts'))} ${JSON.stringify(log)} "$@"\n`)
     await chmod(chrome, 0o755)
     await writeFile(join(at, 'request.json'), JSON.stringify({ look: good(ask), work, ms: o.ms ?? 30_000 }))
     let out = ''
     const served: string[] = []
     const ok = await lookPages(join(at, 'request.json'), {
-      env: { PORT: '41000', CHECK_BROWSER: chrome, CHECK_FILES: files },
+      env: { PORT: '41000', CHECK_BROWSER: chrome, CHECK_FILES: files, CHECK_GPU: o.gpu },
       parts: { write: t => { out += t }, serveFolder: (root, port) => { served.push(`${root.slice(work.length + 1)} ${port}`); return { stop: () => { served.push('stopped') } } }, answering: o.answering ?? (async () => null) },
     })
     const asked = (await readFile(log, 'utf8')).trim().split('\n').filter(Boolean).map(l => JSON.parse(l) as [string, Record<string, unknown>])
-    return { ok, out, served, files: (await readdir(files)).sort(), asked, inputs: asked.filter(a => a[0].startsWith('Input.')).map(a => a[1]) }
+    const flags = (await readFile(join(at, 'flags'), 'utf8').catch(() => '')).split('\n')
+    return { ok, out, served, flags, files: (await readdir(files)).sort(), asked, inputs: asked.filter(a => a[0].startsWith('Input.')).map(a => a[1]) }
   }
 
   test('a clean page: its picture, its title, and one line that says nothing is wrong; opened once', async () => {
@@ -194,6 +195,15 @@ describe('looking at pages', () => {
     expect(r.out).toContain('no console errors, no failed requests, nothing wider than the page')
     expect(r.out).toContain('1 of 1 page opened and did every step')
     expect(r.asked.filter(a => a[0] === 'Page.navigate').map(a => a[1].url)).toEqual(['http://127.0.0.1:41000/'])
+  }, 20_000)
+
+  test('the graphics chip only where the check has it; software drawing stays allowed, so the browser can fall back to it', async () => {
+    const metal = ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist']
+    for (const [gpu, want] of [['1', metal], [undefined, []]] as const) {
+      const { flags } = await look({ serve: 'dist', pages: [{ path: '/' }] }, { gpu })
+      expect(flags.filter(f => metal.includes(f))).toEqual([...want])
+      expect(flags).toContain('--enable-unsafe-swiftshader')
+    }
   }, 20_000)
 
   test('what is wrong with a page is told: errors, failed requests, dialogs, too wide', async () => {

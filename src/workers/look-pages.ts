@@ -119,14 +119,16 @@ interface Browser {
   close(): void
 }
 
-async function startBrowser(executable: string, last: number): Promise<Browser> {
+async function startBrowser(executable: string, last: number, gpu: boolean): Promise<Browser> {
   const profile = await mkdtemp(join(tmpdir(), 'look-'))
   const child: ChildProcess = spawn(executable, [
     '--headless', '--remote-debugging-pipe', '--no-sandbox', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--disable-component-update', '--disable-breakpad', '--disable-crash-reporter',
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
     '--hide-scrollbars', '--mute-audio', '--force-color-profile=srgb', '--use-mock-keychain',
-    '--enable-unsafe-swiftshader', // WebGL without a graphics device, which the sandbox closes
+    // Metal where the check may use the graphics chip. Software WebGL stays allowed beside it: a browser whose graphics process cannot
+    // start goes over to it by itself, and without this flag such a page would have no WebGL at all.
+    ...(gpu ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] : []), '--enable-unsafe-swiftshader',
     'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] })
   const to = child.stdio[3] as NodeJS.WritableStream
@@ -445,7 +447,7 @@ export async function lookPages(requestFile: string, o: { env: Record<string, st
     for (const page of look.pages) {
       if (Date.now() >= until) { report.push(`NOT LOOKED AT ${page.path}: the check's time was over`); continue }
       // A browser that ended with one page is started again for the next.
-      browser ??= await startBrowser(CHECK_BROWSER, last)
+      browser ??= await startBrowser(CHECK_BROWSER, last, o.env.CHECK_GPU === '1')
       const r = await lookAt(browser, page, { base: site.base, files: CHECK_FILES, until, last })
       if (r.ok) good++
       else if (!await within(browser.send('Browser.getVersion'), Math.min(last, Date.now() + 5_000), '').then(() => true, () => false)) { browser.close(); browser = null }
