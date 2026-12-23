@@ -63,7 +63,10 @@ jobs:
       - name: Git identity for tests that commit
         run: git config --global user.name ci && git config --global user.email ci@example.com
       - run: bun install --frozen-lockfile
+      # The check needs about 2.4 GB, and Node allows itself about a quarter of the machine: too little on the macOS runner, where it crashed.
       - run: bun run typecheck
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
       - name: Tests
         env:
           # These may not be skipped here (tests/helpers/capabilities.ts). Not a SEEYOURAI_ name: tests/preload.ts removes those.
