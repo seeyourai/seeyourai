@@ -6,6 +6,7 @@
 // Read-only renderings of endpoints that already existed; the "last 7 days" line is totalled by the jobs route.
 
 import { useState, type ReactNode } from 'react'
+import { jobsHref } from '../activity-view.ts'
 import { Link } from '../components/bot-parts.tsx'
 import { computerHref, computerStatus } from '../computer-page.ts'
 import { LOCAL_WORKER, MAX_LOCAL_AT_ONCE } from '../../lib/core/local-worker.ts'
@@ -858,7 +859,7 @@ export function MachinesView() {
       <h1 className="page m-0">Computers</h1>
       <div className="grid cols4 pairs" data-testid="network-stats">
         <Stat n={known ? `${sum.online}/${sum.of}` : '…'} k="computers online" tone={known ? (sum.online === sum.of ? 'ok' : 'warn') : undefined} />
-        <Stat n={jobs.data ? sum.jobs : '…'} k="jobs running" />
+        <Link to={jobsHref()} className="block text-inherit no-underline" data-testid="jobs-running-link"><Stat n={jobs.data ? sum.jobs : '…'} k="jobs running" /></Link>
         <Stat n={clones.data ? sum.clones : '…'} k="clones running" />
       </div>
       <Section

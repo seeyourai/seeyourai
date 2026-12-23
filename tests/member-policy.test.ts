@@ -234,6 +234,12 @@ describe("the 'member' level in scope-policy", () => {
     for (const r of ROUTE_SCOPE_RULES) expect([r.label, r.label in EXAMPLES]).toEqual([r.label, true])
   })
 
+  test('the Jobs page\'s read is one of the job routes, refused like them', () => {
+    expect(classifyRoute('GET', '/api/jobs/overview')).toBe(classifyRoute('GET', '/api/jobs'))
+    expect(scopeAllows('member', 'GET', '/api/jobs/overview')).toBe(false)
+    expect(memberAllows(alex, 'GET', U('/api/jobs/overview'))).toBe(false)
+  })
+
   test('scopeAllows refuses a member every method on an example of every rule', () => {
     for (const r of ROUTE_SCOPE_RULES) {
       for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']) {

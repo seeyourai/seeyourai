@@ -32,6 +32,19 @@ seeyourai job fetch j-abc123            # run inside a checkout of the same repo
 
 Further reading: [How work flows](HOW-WORK-FLOWS.md) is the idea and the pictures. The rest of this page is the reference.
 
+## All jobs on one page
+
+**Activity**, then **Jobs** (`/activity?view=jobs`), lists every job on every computer; the same tab in one agent's Activity lists its own. Under an agent in the side menu, tap "3 running · 3 queued" and then **All its jobs**; on **Computers**, tap **Jobs running**.
+
+- **Needs an answer** is on top when a job waits on a question, or stopped on one today.
+- **Running now**, by computer, with how full it is, and for each job its agent, how long it has run, its model and the last thing it did. Memory and CPU are shown to the owner only.
+- **Waiting**, in the order they start, with the reason. Jobs that wait for the same reason say it once, on the first; the others say how many are ahead.
+- **Finished lately** is today, then **Show more**, up to the newest 300 of the last 30 days. A failed one says why.
+
+Pick an agent or a computer to narrow it; the choice is in the address. Tap a job to open its page, where you answer or cancel it. Clones are not listed: they have their own rows under their agent.
+
+![The Jobs tab on a phone](media/jobs-page-phone.webp)
+
 ## When it goes wrong
 
 Each entry is what you see, why, and what to do. `seeyourai job status <id>` and `seeyourai job logs <id>` show the reason a job ended.

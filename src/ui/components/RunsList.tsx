@@ -2,19 +2,50 @@
 // agent, a card or a computer. Shows only what the record has: an unknown cost says so. The list
 // is the same everywhere; `hide` leaves out the one fact the page already names.
 
-import { api, relative } from '../api.ts'
+import type { ReactNode } from 'react'
+import { api } from '../api.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { jobHref } from '../job-detail.ts'
-import { awayLine, packageLine, runLine, runsOf, runState, runWhatParts, type RunHide } from '../run-rows.ts'
+import { awayLine, packageLine, runLine, runsOf, runState, runWhatParts, whenLine, type RunHide } from '../run-rows.ts'
 import { Badge } from '@/components/ui/badge'
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '@/components/ui/item'
 import { Section } from './Section.tsx'
 import { Link } from './bot-parts.tsx'
 import { computerHref } from '../computer-page.ts'
-import { placedWords } from '../../workers/view.ts'
+import { placedWords, type RunRecordJob } from '../../workers/view.ts'
+import { computerLabel } from '../../lib/core/local-worker.ts'
 
 const SHOWN = 20
 export type RunsFilter = { agent: string; card?: string } | { worker: string }
+
+/** One job as a row that opens its page: its state, what it is, and the lines under it. The Runs lists and the Jobs page draw the same one. */
+export function RunRow({ j, title, under, className = '', children }: { j: RunRecordJob; title: ReactNode; /** The state the heading over the rows says already: a row has a badge only when it is another. */ under?: string; className?: string; children: ReactNode }) {
+  const st = runState(j)
+  const open = () => navigate(jobHref(j.id))
+  return (
+    <Item id={`run-${j.id}`} role="listitem" variant="muted" size="sm" data-testid={`run-${j.id}`} className={`cursor-pointer hover:bg-muted/70 ${className}`} onClick={open}
+      tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open() } }}>
+      <ItemContent className="min-w-0">
+        <ItemTitle className="flex-wrap">
+          {st.text !== under && <Badge variant={st.tone}>{st.text}</Badge>}
+          <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
+        </ItemTitle>
+        {children}
+      </ItemContent>
+    </Item>
+  )
+}
+
+/** "on demo-linux", to that computer's page (a tap on it does not open the row). */
+export const ComputerLink = ({ name }: { name: string }) => (
+  <Link to={computerHref(name)} className="linkish inline-flex min-h-6 items-center" data-testid="run-computer" onClick={e => e.stopPropagation()}>on {computerLabel(name)}</Link>
+)
+
+/** Why it does not go on by itself now (run-rows.ts awayLine); nothing when there is no such reason. */
+export function AwayLine({ j }: { j: RunRecordJob }) {
+  const line = awayLine(j)
+  return line && <ItemDescription className="line-clamp-none text-xs text-warn" data-testid="run-away">{line}</ItemDescription>
+}
 
 export function RunsList({ filter, hide, title = 'Runs', testid = 'runs' }: { filter: RunsFilter; hide: RunHide; title?: string; testid?: string }) {
   const poll = usePoll(() => api.jobs({ ...filter, limit: `${SHOWN}` }), 15_000, [JSON.stringify(filter)])
@@ -32,28 +63,18 @@ export function RunsList({ filter, hide, title = 'Runs', testid = 'runs' }: { fi
       ) : (
         <ItemGroup className="gap-1.5">
           {runs.slice(0, SHOWN).map(j => {
-            const st = runState(j)
             const what = runWhatParts(j, hide)
             return (
-              <Item key={j.id} id={`run-${j.id}`} role="listitem" variant="muted" size="sm" data-testid={`run-${j.id}`} className="cursor-pointer hover:bg-muted/70" onClick={() => navigate(jobHref(j.id))}
-                tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(jobHref(j.id)) } }}>
-                <ItemContent>
-                  <ItemTitle className="flex-wrap">
-                    <Badge variant={st.tone}>{st.text}</Badge>
-                    <span className="min-w-0 [overflow-wrap:anywhere]">
-                      {what.text.join(' · ')}
-                      {what.computer && <>{what.text.length > 0 && ' · '}<Link to={computerHref(what.computer.name)} className="linkish inline-flex min-h-6 items-center" data-testid="run-computer" onClick={e => e.stopPropagation()}>on {what.computer.label}</Link></>}
-                    </span>
-                  </ItemTitle>
-                  <ItemDescription className="text-xs" data-testid="run-line">{runLine(j)}</ItemDescription>
-                  {awayLine(j) && <ItemDescription className="text-xs text-warn" data-testid="run-away">{awayLine(j)}</ItemDescription>}
-                  {j.placed && <ItemDescription className="text-xs" data-testid="run-placed">{placedWords(j.placed)}</ItemDescription>}
-                  {packageLine(j) && <ItemDescription className="text-xs" data-testid="run-package">{packageLine(j)}</ItemDescription>}
-                  <ItemDescription className="text-xs text-faint">
-                    {relative(new Date(j.endedAt ?? j.startedAt ?? j.createdAt).toISOString())}{j.reason && j.outcome !== 'done' ? ` · ${j.reason}` : ''}
-                  </ItemDescription>
-                </ItemContent>
-              </Item>
+              <RunRow key={j.id} j={j} title={<>
+                {what.text.join(' · ')}
+                {what.computer && <>{what.text.length > 0 && ' · '}<ComputerLink name={what.computer.name} /></>}
+              </>}>
+                <ItemDescription className="text-xs" data-testid="run-line">{runLine(j)}</ItemDescription>
+                <AwayLine j={j} />
+                {j.placed && <ItemDescription className="text-xs" data-testid="run-placed">{placedWords(j.placed)}</ItemDescription>}
+                {packageLine(j) && <ItemDescription className="text-xs" data-testid="run-package">{packageLine(j)}</ItemDescription>}
+                <ItemDescription className="text-xs text-faint">{whenLine(j)}</ItemDescription>
+              </RunRow>
             )
           })}
         </ItemGroup>

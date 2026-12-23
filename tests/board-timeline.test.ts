@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { FEED_KINDS, type FeedEvent, type FeedKind } from '../src/board/feed-event.ts'
-import { activityHref, activityViewOf } from '../src/ui/activity-view.ts'
+import { activityHref, activityViewOf, jobsFilterOf, jobsHref } from '../src/ui/activity-view.ts'
 import { byLabel, cardHref, dayLabel, detailsOf, feedUrl, groupByDay, joinPages, olderCursor, sentenceOf, statusEvents } from '../src/ui/board-timeline.ts'
 
 const ev = (kind: FeedKind, o: Partial<FeedEvent> = {}): FeedEvent =>
@@ -298,6 +298,24 @@ describe("Activity's views", () => {
     expect(activityHref('tasks')).toBe('/activity')
     expect(activityHref('tasks', 'helperbot')).toBe('/bot/helperbot/activity')
     expect(activityHref('messages', 'helperbot@demo-mac')).toBe('/bot/helperbot%40demo-mac/activity?view=messages')
+  })
+
+  test('the Jobs view has an address, with its filters in it', () => {
+    expect(jobsHref()).toBe('/activity?view=jobs')
+    expect(jobsHref({ agent: 'helper bot', computer: 'demo-mac' })).toBe('/activity?view=jobs&agent=helper+bot&computer=demo-mac')
+    expect(jobsHref({ agent: 'gardenbot', computer: 'demo-mac' }, 'helperbot')).toBe('/bot/helperbot/activity?view=jobs&computer=demo-mac')
+    for (const f of [{}, { agent: 'helper bot' }, { agent: 'a', computer: 'this-computer' }]) {
+      expect(activityViewOf(jobsHref(f))).toBe('jobs')
+      expect(jobsFilterOf(`${jobsHref(f)}#x`)).toEqual(f)
+    }
+  })
+
+  test('Jobs is a tab at both scopes, and not for an agent on another computer', async () => {
+    const { ActivityView } = await import(`../src/ui/${'views/ActivityView.tsx'}`)
+    const tabs = (props: object) => [...renderToStaticMarkup(createElement(ActivityView, props)).matchAll(/role="tab" [^>]*>(\w+)</g)].map(m => m[1])
+    expect(tabs({})).toEqual(['Tasks', 'Messages', 'Jobs'])
+    expect(tabs({ bot: 'helperbot' })).toEqual(['Tasks', 'Messages', 'Jobs'])
+    expect(tabs({ bot: 'helperbot@demo-mac', readOnly: true })).toEqual(['Tasks', 'Messages'])
   })
 
   test('a bare Activity page renders Tasks selected and starts reading the timeline', async () => {

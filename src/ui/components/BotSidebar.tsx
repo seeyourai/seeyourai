@@ -97,7 +97,7 @@ function CloneItem({ c, route, isOwner, onPick, unread = 0 }: { c: InstanceBrief
 /** "2 running · 9 queued" under an agent: tap to list them (a queued line says what it waits behind); a line opens that job. Jobs only (clones have their own rows). Folded to pictures, it is not shown. */
 function JobsRow({ agent, jobs, isOwner, onPick, openJob }: { /** The job whose page is open. */ openJob?: string | undefined; agent: string; isOwner: boolean; jobs: AgentJob[]; onPick: () => void }) {
   const [open, setOpen] = useState(false)
-  const { shown, more, boardHref } = jobListOf(agent, jobs)
+  const { shown, more, allHref } = jobListOf(agent, jobs)
   const now = Date.now()
   return (
     <>
@@ -122,7 +122,10 @@ function JobsRow({ agent, jobs, isOwner, onPick, openJob }: { /** The job whose 
               </JobRowMenu>
             ))}
           </ul>
-          {more > 0 && <div className="py-1 text-xs text-dim">and {more} more{jobs.some(j => j.queued) ? ' queued' : ''} · <Link to={boardHref} className="linkish" onClick={onPick}>Board</Link></div>}
+          <div className="flex min-h-11 flex-wrap items-center gap-x-1 text-xs text-dim">
+            {more > 0 && <span>and {more} more{jobs.some(j => j.queued) ? ' queued' : ''} ·</span>}
+            <Link to={allHref} className="linkish inline-flex min-h-11 items-center" data-testid="sidebar-all-jobs" onClick={onPick}>All its jobs</Link>
+          </div>
         </li>
       )}
     </>

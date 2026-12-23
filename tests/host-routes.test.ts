@@ -22,7 +22,7 @@ const JOB = 'j-0123abcdef'
 /** Lists of agents. Asked for real: this computer sees the Steward in each, another computer does not. */
 const LISTS = [
   '/api/activity', '/api/board/work', '/api/boards', '/api/bot-groups', '/api/bot-states', '/api/bots', '/api/brain-folder', '/api/buzz', '/api/calendar', '/api/chat/search', '/api/computer/insights',
-  '/api/exposure', '/api/fleet', '/api/fleet/requests', '/api/gap-notice', '/api/identity', '/api/instances', '/api/jobs', '/api/jobs/usage', '/api/links', '/api/mail', '/api/mailgraph',
+  '/api/exposure', '/api/fleet', '/api/fleet/requests', '/api/gap-notice', '/api/identity', '/api/instances', '/api/jobs', '/api/jobs/overview', '/api/jobs/usage', '/api/links', '/api/mail', '/api/mailgraph',
   '/api/notify/feed', '/api/notify/settings', '/api/schedules', '/api/schedules/checks-waiting', '/api/schedules/runs', '/api/setup', '/api/terminal/sessions',
 ]
 /** Built from the same roster (rosterFor), and empty in this made-up home: asked for real too, but only that it is not in the answer. */
