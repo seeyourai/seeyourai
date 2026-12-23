@@ -4,8 +4,8 @@
 // What a row says and the order is bot-list.ts.
 
 import { api, type BotBrief, type BotList } from './api.ts'
-import { leadFirst, listOrder, needYouCount, oneList, rowFacts, splitStewards, type RowFacts } from './bot-list.ts'
-import { homeGroups, withRemembered, type HomeGroup } from './home-list.ts'
+import { computerGroups, leadFirst, needYouCount, rowFacts, type RowFacts } from './bot-list.ts'
+import { withRemembered, type HomeGroup } from './home-list.ts'
 import { pollStore, useSharedPoll, type PollStore } from './shared-poll.ts'
 
 export const BOTS_MS = 15_000
@@ -46,12 +46,9 @@ export function useBotList() {
     ? withRemembered(list.data, peers.data?.peers, (host, bot, seenAt): BotBrief =>
       ({ bot: `${bot}@${host}`, running: false, channels: [], remote: { host, bot, reachable: false, source: 'last-known', seenAt } }))
     : null
-  const groups: HomeGroup<BotBrief>[] = listed
-    ? homeGroups(listed, peers.data?.peers).map(g => ({ ...g, bots: leadFirst(listOrder(g.bots, factsOf)) }))
-    : []
-  // The one list for the column down the left: every computer's bots together (bot-list.ts oneList).
-  // The workers' Stewards stand apart, each under its computer's name.
-  const { agents: bots, stewards } = splitStewards(oneList(groups, factsOf))
+  // By computer (bot-list.ts computerGroups): the list down the left draws these as they are; Home puts the lead first in its own.
+  const computers: HomeGroup<BotBrief>[] = listed ? computerGroups(listed, peers.data?.peers, factsOf) : []
+  const groups = computers.map(g => ({ ...g, bots: leadFirst(g.bots) }))
   const needCount = needYouCount(groups.flatMap(g => g.bots.map(factsOf)))
-  return { list, peers, states, work, waiting, stateOf, groups, bots, stewards, factsOf, needCount }
+  return { list, peers, states, work, waiting, stateOf, groups, computers, factsOf, needCount }
 }

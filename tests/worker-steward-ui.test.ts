@@ -4,13 +4,13 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement, type ComponentType } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { isOpenBot, lastLine, rowFacts, rowHref, rowWord, splitStewards, type ListBot } from '../src/ui/bot-list.ts'
+import { computerGroups, isOpenBot, lastLine, listLayout, rowFacts, rowHref, rowWord, splitStewards, type ListBot } from '../src/ui/bot-list.ts'
 import { homeGroups, offlineItems, withRemembered } from '../src/ui/home-list.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
 type Any = ComponentType<any>
 const { WorkerStewardScreen, NO_FILES } = (await ui('components/WorkerStewardChat.tsx')) as { WorkerStewardScreen: Any; NO_FILES: string }
-const { StewardGroup } = (await ui('components/BotSidebar.tsx')) as { StewardGroup: Any }
+const { ComputerGroup } = (await ui('components/BotSidebar.tsx')) as { ComputerGroup: Any }
 const { SidebarProvider } = (await ui('components/ui/sidebar.tsx')) as { SidebarProvider: Any }
 const { FromPrimaryCard } = (await ui('components/HostSwitchRow.tsx')) as { FromPrimaryCard: Any }
 const { ChatThread } = (await ui('components/ChatThread.tsx')) as { ChatThread: Any }
@@ -48,10 +48,15 @@ describe('the list', () => {
     expect(isOpenBot(steward('demo-linux', 'ready'), route)).toBe(true)
     expect(isOpenBot(steward('demo-mac', 'ready'), route)).toBe(false)
   })
-  test('in the sidebar: the computer and whether it is online, over the row', () => {
-    const draw = (s: State) => renderToStaticMarkup(createElement(SidebarProvider, null, createElement(StewardGroup, { b: steward('demo-linux', s) }, 'ROW')))
-    expect(draw('ready')).toMatch(/demo-linux.*online.*ROW/s)
-    expect(draw('offline')).toMatch(/demo-linux.*offline.*ROW/s)
+  test("in the sidebar: under its computer's name, which says when it is offline; its row shows either way", () => {
+    const draw = (s: State) => {
+      const factsOf = (b: ListBot) => rowFacts(b, null, null, null)
+      const c = listLayout(computerGroups({ bots: [{ bot: 'helperbot', running: true }, steward('demo-linux', s)] }, null, factsOf), { factsOf, unreadOf: () => 0, now: Date.parse(AT) }).others[0]
+      return renderToStaticMarkup(createElement(SidebarProvider, null, createElement(ComputerGroup, { c, onToggle() {}, row: (b: ListBot) => b.bot, folds: null })))
+    }
+    expect(draw('ready')).toMatch(/demo-linux.*steward@demo-linux/s)
+    expect(draw('ready')).not.toContain('offline')
+    expect(draw('offline')).toMatch(/demo-linux.*offline.*steward@demo-linux/s)
   })
 })
 

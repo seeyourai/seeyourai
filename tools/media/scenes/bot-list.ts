@@ -1,7 +1,7 @@
 // The bot list down the left of a wide screen (components/BotSidebar.tsx), on the board machine
-// (stages.ts `board`): Home with how many bots need you, then the bots by computer, a bot that
+// (stages.ts `board`): Home with how many bots need you, then this computer's bots, a bot that
 // needs you first (researchbot, open, and helperbot have cards for you, homebot can't hear Telegram),
-// then those working (codebot on demo-mac), each with one line: the card it is on, else its last message.
+// then those working, then each other computer's under its name, each with one line: the card it is on, else its last message.
 // Open, on researchbot's page (its row is the current one), and folded to pictures only.
 // The phone's Menu opening the same list is menu-open-phone (scenes/home.ts).
 
@@ -14,10 +14,10 @@ const listed = `${drawn} && document.querySelectorAll('[data-testid="sidebar-bot
   && !!document.querySelector('[data-testid="sidebar-bot"] a[aria-current="page"]')
   && ${tabOpen()} && !!document.querySelector('[data-testid="bot-title"] [data-testid="bot-picture-status"]')`
 
-/** The list holds bots from other computers, each tagged, and no per-computer heading. */
-const oneListed = `${drawn} && document.querySelectorAll('[data-testid="sidebar-host"]').length >= 2
-  && !document.querySelector('[data-testid="sidebar-section"]')?.textContent.includes('Agents ·')
-  && [...document.querySelectorAll('[data-testid="sidebar-host"]')].some(e => e.textContent.includes('offline'))`
+/** Another computer that answers is open under its name; one that is offline says so in its heading. */
+const grouped = `${drawn} && document.querySelectorAll('[data-testid="sidebar-computer"]').length === 2
+  && !!document.querySelector('[data-testid="sidebar-computer"] [data-testid="sidebar-bot"]')
+  && document.querySelector('[data-testid="sidebar-computer-trouble"]')?.textContent === 'offline'`
 
 export const scenes: Scene[] = [
   shot('sidebar-brand-default-desktop', 'The sidebar header with the default name, See Your AI: the mark and name at their usual size', 'bots', {
@@ -62,22 +62,19 @@ export const scenes: Scene[] = [
       await page.waitForFunction(`getComputedStyle(document.querySelector('[data-testid="sidebar-bot"]:hover [data-testid="bot-row-more"]')).opacity === '1'`)
     },
   }),
-  // ONE list for every computer: demo-mac's codebot answers, demo-linux's buildbot is offline (dimmed, below); no heading per computer, a muted tag after the name of a bot elsewhere.
-  shot('bot-list-one-desktop', 'The one agent list on a wide screen: this computer\'s agents and those on other computers together, no heading per computer, a small muted tag (demo-mac) after the name of an agent elsewhere, and the one on the offline computer dimmed (demo-linux (offline))', 'bots', {
+  // demo-mac's codebot answers, so its group is open; demo-linux is offline: said in its heading, and opened here so the dimmed row shows.
+  shot('bot-list-one-desktop', "The agent list on a wide screen with other computers: this computer's agents first, then demo-mac's under its name, then demo-linux, whose heading says it is offline, opened to show its dimmed agent", 'bots', {
     path: '/', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
-    // The offline computer's agent sits in the Stopped section (closed by default): open it so the dimmed row shows.
-    ready: `${drawn} && !!document.querySelector('[data-testid="sidebar-stopped-toggle"]')`,
-    act: `document.querySelector('[data-testid="sidebar-stopped-toggle"]').click()`,
-    then: oneListed,
+    ready: grouped,
+    act: `document.querySelector('[data-testid="sidebar-computer"][data-host="demo-linux"] button').click()`,
+    then: `!!document.querySelector('[data-host="demo-linux"] [data-testid="sidebar-bot"]')`,
   }),
-  shot('bot-list-one-phone', "The phone's Menu open: the same one agent list, tags after the names of agents on other computers, the offline one dimmed", 'bots', {
+  shot('bot-list-one-phone', "The phone's Menu open: the same list, each other computer's agents under its name", 'bots', {
     path: '/', size: [390, 844], motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: `${drawn} && !!document.querySelector('.menu-btn')`,
     act: async page => {
       await page.locator('.menu-btn').click()
-      await page.waitForFunction(`!!document.querySelector('[data-slot="sidebar"][data-mobile="true"] [data-testid="sidebar-stopped-toggle"]')`)
-      await page.locator('[data-testid="sidebar-stopped-toggle"]').click()
-      await page.waitForFunction(`[...document.querySelectorAll('[data-slot="sidebar"][data-mobile="true"] [data-testid="sidebar-host"]')].some(e => e.textContent.includes('demo-linux')) && document.getAnimations().every(a => a.playState !== 'running')`)
+      await page.waitForFunction(`${grouped} && document.getAnimations().every(a => a.playState !== 'running')`)
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     },
   }),
