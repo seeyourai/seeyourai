@@ -21,7 +21,7 @@ import { AiSetupSection, PeerAiSetup } from '../components/AiSetupSection.tsx'
 import type { AiSetup } from '../../ai-setup/view.ts'
 import { usePoll, type Async } from '../hooks.ts'
 import { useMayReadClones } from '../useClones.ts'
-import { factsOfInfo, metNeeds } from '../../workers/view.ts'
+import { factsOfInfo, metNeeds, type Unreachable, unreachableWords } from '../../workers/view.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -215,6 +215,12 @@ function InspectPanel({ inspect: i, onClose }: { inspect: WorkerInspectResult; o
   )
 }
 
+/** "Cannot reach git.example.com since 14:05": repo jobs of that host go to other computers for now. */
+function CannotReach({ list }: { list?: Unreachable[] }) {
+  const words = unreachableWords(list, Date.now())
+  return words && <div role="status" className="small mt-1.5 text-warn [overflow-wrap:anywhere]" data-testid="cannot-reach">{words[0]!.toUpperCase()}{words.slice(1)}</div>
+}
+
 /**
  * A worker. On its own it is a card; `embedded` (the same machine is listed as a computer) it is the
  * Worker section of that computer's card, and `alias` is the name the owner gave it when it differs.
@@ -356,6 +362,7 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
             </div>
           )
         })()}
+        <CannotReach list={worker.unreachable} />
         <WorkerSlotsRow worker={worker} isOwner={isOwner} onChanged={onChanged} />
         {info ? (
           <div className="mt-2.5 flex flex-col gap-1.5 text-xs text-dim">
@@ -581,6 +588,7 @@ export function LocalJobsPanel() {
             <div className="mt-3" data-testid="local-jobs-auto">
               <div className="small">{autoWords(st)}</div>
               <div className="tiny faint">A new job starts only while memory in use and the load stay under these shares with one more job (about 2 GB and one core) added, and never more than the count at once; the rest wait, and say why.</div>
+              <CannotReach list={st.unreachable} />
               {st.waiting && <div role="status" className="tiny mt-1 text-warn" data-testid="local-jobs-waiting">{st.waiting}</div>}
               <div className="row mt-2 gap-3 flex-wrap">
                 {numberInput('maxAtOnce', 'Jobs at once, up to', 'Most jobs this computer runs at once', 1, MAX_LOCAL_AT_ONCE, 1, atOnceOf)}

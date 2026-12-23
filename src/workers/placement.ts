@@ -4,7 +4,7 @@
 //   - a named tool or model must be there on that computer, and so must everything the job needs (workers/needs.ts);
 //   - a computer the job rules out (`job run --not`) is never looked at, at the start or on any move;
 //   - a computer the owner keeps out of automatic routing (`worker auto-route`) is never picked, only named, and the pick says so;
-//   - a computer that could not read the job's repo lately is passed over, and the pick says so (workers/repo-access.ts);
+//   - a computer that could not read the job's repo, or reach its host, lately is passed over, and the pick says so (workers/repo-access.ts). When only such a host fault is in the way, it is tried again there (job-placement.ts);
 //   - a tier means a model per tool (modelForTier); it is a MINIMUM: the asked tier first, a more capable one only
 //     when no computer can run the asked one, so the cheapest that satisfies the request wins;
 //   - a computer that is off, full or not connected is never picked while one that can take it now fits; a worker away
@@ -77,6 +77,8 @@ export interface PlacementCandidate {
   localModel?: boolean
   /** It could not read the job's repo in the last 24 hours. */
   noRepoAccess?: true
+  /** It could not reach the host of the job's repo in the last 10 minutes. */
+  noHost?: true
   /** The owner keeps it out of automatic routing: only a job that names it runs there. */
   notAuto?: true
 }
@@ -218,9 +220,9 @@ function pickNeeding(req: PlacementRequest, all: readonly PlacementCandidate[], 
     if (!candidates.length) return { ok: false, error: `Every computer that could take the job is kept for jobs that name it, so it was not started (${autoSkipped.join('; ')}). Name one with --on, or let one take such jobs again: seeyourai worker auto-route <name> yes` }
   }
   // A computer that could not read the repo is passed over, and the pick (or the refusal) says so.
-  const repoSkipped = candidates.filter(c => c.noRepoAccess).map(c => `skipped ${nameOf(c)}: it could not download this repo in the last 24 hours`)
+  const repoSkipped = candidates.filter(c => c.noHost || c.noRepoAccess).map(c => `skipped ${nameOf(c)}: it could not ${c.noHost ? 'reach the host of this repo in the last 10 minutes' : 'download this repo in the last 24 hours'}`)
   if (repoSkipped.length) {
-    candidates = candidates.filter(c => !c.noRepoAccess)
+    candidates = candidates.filter(c => !c.noHost && !c.noRepoAccess)
     if (!candidates.length) return { ok: false, error: `No computer can download this repo, so the job was not started (${[...autoSkipped, ...repoSkipped].join('; ')}). Give one access and name it with --on, which tries it again` }
   }
   // What the job needs of the computer: one that lacks any of it is never a candidate, whatever else it has.

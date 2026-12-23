@@ -36,7 +36,7 @@ import { browserPreflight } from './browser-preflight.ts'
 import { applyStart, bundleLostWhy, bundleNote, headOf, KEEP_DAYS, leftOutWords, skippedWords, makeJobBundle, startedAt, makeUnfinishedBundle, sandboxedGit, untrustedConfig, untrustedGitDir, type KeptCheckout, type MadeBundle } from './job-bundle.ts'
 import type { DiffStat } from './diff-stat.ts'
 import { mainTaskNote } from './main-note.ts'
-import { prepareJobWorktree, pruneJobWorktree, type Upstream } from './repo.ts'
+import { HostUnreachable, prepareJobWorktree, pruneJobWorktree, type Upstream } from './repo.ts'
 import { parseStreamLine } from './stream-events.ts'
 import { createLineMask, createTerminalFeed, maskTerminal, NO_FEED } from './terminal-feed.ts'
 import { typedMessage } from './instance.ts'
@@ -254,7 +254,8 @@ interface Setup {
   /** The next batch number; the run goes on from here. Take it only after stop(): a setup report still queued
    *  numbers itself when it is sent, and the primary drops a batch numbered below one it already has. */
   nextSeq(): number
-  step(text: string): void
+  /** `fetched`: it says that the repo's host was reached. */
+  step(text: string, fetched?: true): void
   /** The one line a `--with-main` job says when main was not merged in (main-note.ts). */
   note(text: string): void
   stopped: null | 'gone' | 'revoked' | 'cancel'
@@ -281,10 +282,10 @@ function startSetup(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: s
       if (st.stopped) ac.abort()
     })
   }
-  st.step = raw => {
+  st.step = (raw, fetched) => {
     const text = maskTerminal(raw, { head: 500, secrets: [job.jobKey] }).text
     log(`job ${job.id}: ${oneLine(text, 200)}`)
-    send([{ type: 'progress', text: text.slice(0, 500) }])
+    send([{ type: 'progress', text: text.slice(0, 500), ...(fetched ? { fetched } : {}) }])
   }
   // The step already says it in the log; this puts it on the job while it runs (`job status`).
   st.note = mainNote => send([{ type: 'progress', text: mainNote, mainNote: true }])
@@ -453,14 +454,14 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   /** Whatever leaves this job loses its secrets while it is still whole, and is cut only after. */
   const mask = (text: string, max = MAX_RESULT_BYTES) => maskTerminal(text, { head: max, secrets: [secret, job.jobKey] }).text
 
-  const failEarly = async (rawMsg: string, rawReason?: string) => {
+  const failEarly = async (rawMsg: string, rawReason?: string, more: { unreachable?: true } = {}) => {
     const msg = mask(rawMsg)
     const reason = rawReason === undefined ? undefined : mask(rawReason)
     log(`job ${job.id}: failed — ${oneLine(msg, 160)}`)
     if (setup.stopped === 'gone' || setup.stopped === 'revoked') { d.onState?.({ job: job.id, state: 'finished', detail: setup.stopped }); return }
     feed.note(msg)
     await feed.end(TERMINAL_END_MS)
-    await link.finish({ status: 'failed', result: msg, ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: null }).catch(() => {})
+    await link.finish({ status: 'failed', result: msg, ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: null, ...more }).catch(() => {})
     d.onState?.({ job: job.id, state: 'finished', detail: 'failed' })
   }
   const failBrowser = async (why: string, todo = '') => {
@@ -646,7 +647,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e)
         if (setup.stopped) return await stoppedInSetup()
-        await failEarly(msg, msg)
+        await failEarly(msg, msg, e instanceof HostUnreachable ? { unreachable: true } : {})
         return 'ok'
       }
       if (setup.stopped) return await stoppedInSetup()

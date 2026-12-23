@@ -70,8 +70,8 @@ export interface LocalJobRunner {
 }
 
 export interface LocalJobRunnerOpts {
-  /** A job about to end here may go to a worker instead (a repo this computer may not read); true = it went. */
-  moveElsewhere?: (id: string, jobKey: string, end: Parameters<JobLink['finish']>[0]) => Promise<boolean>
+  /** A job about to end here may go to a worker instead (a repo this computer may not read, a host it cannot reach); true = it went. Else the reason it ends with, when that is not its own. */
+  moveElsewhere?: (id: string, jobKey: string, end: Parameters<JobLink['finish']>[0]) => Promise<boolean | { reason: string }>
   home: string
   jobs: JobService
   /** Execute a claimed job (defaults to the sandboxed worker runner). */
@@ -159,9 +159,10 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
     },
     terminal: async batch => ((await o.jobs.putTerminal(id, LOCAL_WORKER, jobKey, { ...batch })).ok ? 'ok' : 'off'),
     finish: async body => {
-      // Moved to a worker (a repo this computer may not read): nothing ends here.
-      if (await o.moveElsewhere?.(id, jobKey, body).catch(e => { log(`job ${id}: not moved: ${e instanceof Error ? e.message : String(e)}`); return false })) return
-      await o.jobs.finish(id, LOCAL_WORKER, jobKey, body)
+      // Moved to a worker (a repo this computer may not read, a host it cannot reach): nothing ends here.
+      const went = await o.moveElsewhere?.(id, jobKey, body).catch(e => { log(`job ${id}: not moved: ${e instanceof Error ? e.message : String(e)}`); return false })
+      if (went === true) return
+      await o.jobs.finish(id, LOCAL_WORKER, jobKey, went ? { ...body, ...went } : body)
     },
     fetchPackage: () => o.jobs.getPackage(id, LOCAL_WORKER, jobKey),
     sendBundle: async b => { const r = await o.jobs.putBundle(id, LOCAL_WORKER, jobKey, { file: b.file }, b.commits, undefined, b.unfinished); return r.ok ? { ok: true as const } : { ok: false as const, error: r.error } },

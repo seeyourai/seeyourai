@@ -12,6 +12,7 @@ import { tryMachineLock } from '../lib/core/machine-lock.ts'
 import { maskSecrets } from '../lib/core/mask-secrets.ts'
 import { execCapture, execGroup } from '../lib/core/proc.ts'
 import { mainConflictNote, mainNotMerged } from './main-note.ts'
+import { repoHost } from './trusted-repos.ts'
 
 export type GitExec = (cmd: string[], opts?: { timeoutMs?: number; signal?: AbortSignal; /** Set over the environment for this command (checkoutGitEnv). */ env?: Record<string, string> }) => Promise<{ code: number; stdout: string; stderr: string }>
 
@@ -37,7 +38,8 @@ const MAINTAIN_NOW = ['-c', 'maintenance.autoDetach=false', '-c', 'gc.autoDetach
 /** Git here never asks anyone anything: no password prompt, no ssh question (an unknown host key or a passphrase fails at once). StrictHostKeyChecking is left as the worker set it. */
 export function gitEnv(base: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
   const ssh = base.GIT_SSH_COMMAND?.trim() || 'ssh'
-  return { ...base, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: /\bBatchMode=/.test(ssh) ? ssh : `${ssh} -o BatchMode=yes` }
+  // LC_ALL: what git says of a failure is read here (access refused, no connection), so in the one language it is known in.
+  return { ...base, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: /\bBatchMode=/.test(ssh) ? ssh : `${ssh} -o BatchMode=yes` }
 }
 
 const defaultGitExec: GitExec = async (cmd, opts = {}) => {
@@ -52,12 +54,6 @@ const defaultGitExec: GitExec = async (cmd, opts = {}) => {
 
 /** A URL with its user:password part hidden, for anything shown or logged. */
 export const hideUrlAuth = (s: string): string => s.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/gi, '$1***@')
-
-/** The host of a repo URL, to show in a command to paste: a plain host name only, else null. */
-function sshHost(url: string): string | null {
-  const host = /^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? new URL(url).hostname : url.replace(/^[^@]*@/, '').replace(/:.*$/, '')
-  return /^[a-z0-9][a-z0-9.-]*$/i.test(host) ? host : null
-}
 
 export const CHECKOUT_TIMEOUT_MS = 15 * 60_000
 
@@ -130,6 +126,22 @@ export async function withCloneLock<T>(cloneDir: string, o: { signal?: AbortSign
 /** A git failure that comes from two git processes on one folder (a ref or file lock), so one more try can pass. */
 export const isLockError = (text: string): boolean => /cannot lock ref|unable to create '[^']*\.lock'|could not lock|another git process|file exists/i.test(text)
 
+/**
+ * What ssh and git (curl's words, for https) print when no connection to the host was made at all, on macOS and Linux: the name not
+ * found, no way there, refused, or no answer in time. Each from the start of its line, so that a repo's
+ * name is never taken for one. (A server that prints exactly these words gets its job tried once more elsewhere, and no more.) Whatever a host that answered says (a key, a permission, a repo that is not there) is not one.
+ */
+const NO_CONNECTION: readonly RegExp[] = [
+  /^ssh: Could not resolve hostname /im,
+  /^ssh: connect to (?:host|address) \S+ port \d+: (?:Connection refused|(?:Connection|Operation) timed out|No route to host|(?:Network|Host) is (?:unreachable|down)|Network unreachable|Can(?:'t|not) assign requested address)/im,
+  /^(?:Connection timed out during banner exchange|banner exchange: Connection to \S+ port \d+: (?:Connection|Operation) timed out|Connection to \S+ port \d+ timed out|kex_exchange_identification: read: (?:Connection|Operation) timed out)/im,
+  /^fatal: unable to access '[^'\n]*': (?:Could(?: not|n't) resolve (?:host|proxy)|Recv failure: (?:Connection|Operation) timed out|Resolving timed out|Connection timed out|Could(?: not|n't) connect to server|Failed to connect to (?![^\n]*permission denied))/im,
+]
+export const isNoConnection = (text: string): boolean => NO_CONNECTION.some(re => re.test(text))
+
+/** The shared copy could not be fetched because this computer got no connection to the repo's host: a fault of its network, not of the job. */
+export class HostUnreachable extends Error {}
+
 /** Git's progress, not a reason: "Cloning into", "From <url>", and the ref lines (" * [new branch] a -> b", "   1a2b..3c4d  x -> y"). A rejected ref ("! ") stays. */
 const GIT_PROGRESS = /^(cloning into|from )|^([*+=t-] )?(\[[^\]]+\]|[0-9a-f]{7,}\.{2,3}[0-9a-f]{7,})\s.*->/i
 
@@ -154,8 +166,8 @@ export async function prepareJobWorktree(o: {
   ref?: string
   allowLocal?: boolean
   exec?: GitExec
-  /** Each setup step, in words, as it happens (the job's log shows them). */
-  onStep?: (text: string) => void
+  /** Each setup step, in words, as it happens (the job's log shows them). `fetched`: this one says that the repo's host was reached. */
+  onStep?: (text: string, fetched?: true) => void
   /** Own limit for each clone or fetch (default 15 min), apart from the job's. */
   checkoutTimeoutMs?: number
   /** Stops setup: a git command running is ended and nothing further starts. */
@@ -176,7 +188,7 @@ export async function prepareJobWorktree(o: {
   const raw = o.exec ?? defaultGitExec
   const limit = o.checkoutTimeoutMs ?? CHECKOUT_TIMEOUT_MS
   const now = o.now ?? Date.now
-  const step = (t: string) => o.onStep?.(hideUrlAuth(t))
+  const step = (t: string, fetched?: true) => o.onStep?.(hideUrlAuth(t), fetched)
   const stopped = () => { if (o.signal?.aborted) throw new Error('setup stopped: the job is no longer wanted') }
   const git = async (cmd: string[], bounded = false) => { stopped(); const r = await raw(cmd, bounded ? { timeoutMs: limit, ...(o.signal ? { signal: o.signal } : {}) } : o.signal ? { signal: o.signal } : undefined); stopped(); return r }
   // A command on the job's checkout: none of the worker's own git settings (CHECKOUT_GIT_ENV).
@@ -184,10 +196,11 @@ export async function prepareJobWorktree(o: {
   const gitFail = (what: string, r: { code: number; stdout: string; stderr: string }) => {
     const out = maskSecrets(gitErrorLines(hideUrlAuth((r.stderr || r.stdout).trim())).slice(-3).join(' / ')).slice(-400) || `exit ${r.code}`
     const hint = /host key verification failed/i.test(out)
-      ? ` (that computer does not trust the git host's key: ${sshHost(vUrl.url) ? `in a terminal there, run \`ssh -T git@${sshHost(vUrl.url)}\` once and check what it asks` : 'add the host to its known_hosts'})`
+      ? ` (that computer does not trust the git host's key: ${repoHost(vUrl.url) ? `in a terminal there, run \`ssh -T git@${repoHost(vUrl.url)}\` once and check what it asks` : 'add the host to its known_hosts'})`
       : /permission denied|could not read username|terminal prompts disabled|authentication failed/i.test(out)
       ? ' (that computer needs its own git credentials or ssh key for this repo)' : ''
-    return new Error(r.code === 124 ? `${what} timed out after ${Math.round(limit / 60_000)} min: ${out}` : `${what} failed: ${out}${hint}`)
+    if (r.code === 124) return new Error(`${what} timed out after ${Math.round(limit / 60_000)} min: ${out}`)
+    return new (isNoConnection(r.stderr) ? HostUnreachable : Error)(`${what} failed: ${out}${hint}`)
   }
   const cloneDir = repoCloneDir(o.home, vUrl.url)
   // One job at a time changes or copies the shared copy, across job processes (a second one waits, then finds it current).
@@ -206,7 +219,7 @@ export async function prepareJobWorktree(o: {
         await rm(cloneDir, { recursive: true, force: true }).catch(() => {})
         throw gitFail('git clone', cl)
       }
-      step(`Fetched in ${Math.round((now() - t0) / 1000)} s`)
+      step(`Fetched in ${Math.round((now() - t0) / 1000)} s`, true)
     }
     // A clone just made is current, so no "Updating" line; the fetch still runs once, since a bare clone keeps branches
     // under refs/heads and the job's checkout reads them as refs/remotes/origin.
@@ -217,7 +230,7 @@ export async function prepareJobWorktree(o: {
     // A ref lock lost to another git process: once more, after a short wait.
     if (ft.code !== 0 && isLockError(`${ft.stderr}\n${ft.stdout}`)) { await sleep(500 + Math.floor(Math.random() * 500)); ft = await fetchShared() }
     if (ft.code !== 0) throw gitFail('git fetch', ft)
-    if (!justCloned) step(`Updated in ${Math.round((now() - t1) / 1000)} s`)
+    if (!justCloned) step(`Updated in ${Math.round((now() - t1) / 1000)} s`, true)
     // The copy would grow without end otherwise. A failure here costs the job nothing.
     await git(['git', '-C', cloneDir, ...MAINTAIN_NOW], true)
   })

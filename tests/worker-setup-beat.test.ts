@@ -168,7 +168,7 @@ describe('setup beats and speaks', () => {
 
 describe('git never prompts', () => {
   test('no terminal prompt, ssh in batch mode, and the worker\'s own ssh command is kept', () => {
-    expect(gitEnv({})).toMatchObject({ GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' })
+    expect(gitEnv({})).toMatchObject({ LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' })
     expect(gitEnv({ GIT_SSH_COMMAND: 'ssh -i /k/id' }).GIT_SSH_COMMAND).toBe('ssh -i /k/id -o BatchMode=yes')
     expect(gitEnv({ GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }).GIT_SSH_COMMAND).toBe('ssh -o BatchMode=yes')
     expect(gitEnv({}).GIT_SSH_COMMAND).not.toContain('StrictHostKeyChecking')

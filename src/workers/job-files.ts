@@ -47,11 +47,11 @@ import { inQuietHours, LAND_UNKNOWN, noticeKind, noticeText, summaryText } from 
 import type { BuiltPackage } from '../link/agent-package.ts'
 import { jobManifestOf } from './package-manifest.ts'
 import { notWords, ruledOut, updatingWords, type WorkerUpdate } from './placement.ts'
-import { claim, dialsOf, finish, finishLate, isFinal, movable, moveJob, requeueJob, waitingMovable, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, planHolds, requestCancel, startsOver, sweep, takeEvents, takesSlot, withRunRecord, type GoesOnFrom, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type LocalOk, type Step, queueWaitMs } from './job-store.ts'
+import { claim, dialsOf, finish, finishLate, isFinal, movable, moveJob, moveUnreached, reachMovable, requeueJob, waitingMovable, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, planHolds, requestCancel, startsOver, sweep, takeEvents, takesSlot, withRunRecord, type GoesOnFrom, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type LocalOk, type Step, queueWaitMs } from './job-store.ts'
 import { checkLandingFile, endLandProcess, LAND_LIMITS, landDir, type LandingEntry, landingFor, landRefusal, landRunnerAlive, landText, loadLandings, runLanding, writeLandInputs, type LandResult, type StartOf } from './job-landing.ts'
 import { hasNews, lateAnswers, NEWS_LIMITS, newComments, newsLine, newsText, type LandNews, type LandSeen } from './land-news.ts'
 import { processStart } from '../service/index.ts'
-import { noteRepoAccess, repoRefused } from './repo-access.ts'
+import { noteHostReach, noteRepoAccess, repoRefused } from './repo-access.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { digest, randomToken, timingSafeEqual } from '../lib/core/secrets.ts'
 
@@ -220,6 +220,11 @@ export interface JobService {
    */
   move(id: string, worker: string, jobKey: string | null, to: { computer: string; placed: string }, note: string): Promise<Step>
   /**
+   * The worker got no connection to `host`, the host of the job's repo, before any agent started: the job is queued on another computer, once
+   * (job-store.ts reachMovable). As for moveWaiting, everything is asked again inside the chain, `still` last (it must not call this service).
+   */
+  moveUnreached(id: string, worker: string, jobKey: string | null, host: string, to: { computer: string; placed: string }, note: string, still: (job: Job) => Promise<string | null>): Promise<Step>
+  /**
    * A job that waits on `from`, never taken by any worker, goes to `to.computer`'s queue (workers/job-queue-move.ts chose it). One step
    * inside the chain claimNext uses: everything is asked again there, `still` last (why not, or null; it must not call this service).
    * `to.cap`: the most jobs that computer runs at once (absent for this computer, whose own runner says).
@@ -233,6 +238,8 @@ export interface JobService {
   restarted(id: string, o: { kept: KeptCheckout | null; stays?: { computer: string; dir: string; why: string }; not: string | null }): Promise<Step>
   /** The worker could not read the job's repo (workers/repo-access.ts): remembered, once the job's key is checked. */
   repoUnreadable(id: string, worker: string, jobKey: string | null): Promise<boolean>
+  /** The worker got no connection to the host of the job's repo: remembered for a while, once the job's key is checked. */
+  hostUnreachable(id: string, worker: string, jobKey: string | null): Promise<boolean>
   /** A job's tool call (workers/job-tools.ts): only with the job's own key, only about that job. */
   tool(id: string, worker: string, jobKey: string | null, call: unknown): Promise<ToolResult>
   /** The AI plan of `worker` has room again, for a job queued again for its limit (job-limit.ts): it may start there. `why`: a line for its log. */
@@ -343,6 +350,8 @@ export function createJobService(o: JobServiceOpts): JobService {
   /** Best effort: a memory that cannot be written never changes how a job ends. */
   const noteRepo = (job: Job, readable: boolean): Promise<void> =>
     noteRepoAccess(o.home, job.worker, job.repo!, readable, now()).catch(e => log(`job ${job.id}: repo access not remembered: ${e instanceof Error ? e.message : String(e)}`))
+  const noteReach = (job: Job, reached: boolean, at = now()): Promise<void> =>
+    noteHostReach(o.home, job.worker, job.repo!, reached, at).catch(e => log(`job ${job.id}: whether its repo's host was reached is not remembered: ${e instanceof Error ? e.message : String(e)}`))
   const serial = <T>(fn: () => Promise<T>): Promise<T> => {
     const run = chain.then(fn)
     chain = run.catch(() => {})
@@ -1301,6 +1310,8 @@ export function createJobService(o: JobServiceOpts): JobService {
     })
   }
 
+  const unreachedThere = (job: Job): string => `${job.unreached!.worker} could not reach ${job.unreached!.host} for it before`
+
   const svc: JobService = {
     create: c => serial(async () => {
       if (!(await enrolledNow()).has(c.worker)) {
@@ -1520,8 +1531,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       const gone = async (b: { worker: string; trusted?: true; enrollment?: string } | undefined) => !!b?.trusted && !(await computerTrustedFor(o.home, b.worker, b.enrollment).catch(() => false))
       if (lost && await gone(lost)) { const { trusted: _t, enrollment: _e, ...rest } = lost; claimed.interrupted = { ...claimed.interrupted!, lost: rest } }
       if (limit && await gone(limit)) { const { trusted: _t, enrollment: _e, ...rest } = limit; claimed.interrupted = { ...claimed.interrupted!, limit: rest } }
-      // It may have waited longer for its plan than its package is good for. The file first: when the record is not written, this is done again.
-      if (limit && claimed.package) {
+      // It may have waited longer, for its plan or on a second computer, than its package is good for. The file first: when the record is not written, this is done again.
+      if ((limit || claimed.unreached) && claimed.package) {
         try {
           if (!agentStillHere(o.home, job)) throw new Error('its agent is no longer on this computer')
           const good = renewPackage(await readFile(pkgFile(job.id)), { jobId: job.id, now: now() })
@@ -1529,7 +1540,7 @@ export function createJobService(o: JobServiceOpts): JobService {
           claimed.package = { ...claimed.package, sha256: good.sha256, bytes: good.bytes }
           claimed.packageAt = now()
         } catch (e) {
-          const ended = finish(claimed, worker, { status: 'failed', reason: 'its agent package could not be made good again', result: `the job waited until its AI plan had room, and its agent package could not be made good again: ${e instanceof Error ? e.message : String(e)}`, exitCode: null }, now())
+          const ended = finish(claimed, worker, { status: 'failed', reason: 'its agent package could not be made good again', result: `the job was queued again, and its agent package could not be made good again: ${e instanceof Error ? e.message : String(e)}`, exitCode: null }, now())
           if (ended.ok) { await save(ended.job); wake() }
           return null
         }
@@ -1711,6 +1722,7 @@ export function createJobService(o: JobServiceOpts): JobService {
         await mkdir(dir, { recursive: true, mode: 0o700 })
         await appendFile(evFile(id), take.map(e => JSON.stringify(e) + '\n').join(''), { mode: 0o600 })
       }
+      if (job.repo && take.some(e => e.type === 'progress' && e.fetched)) await noteReach(job, true)
       const heard = heardTakeOver(step.job.job, cleanReport(takeOver), now())
       let next = heard.job
       if (next !== job) await save(next)
@@ -1825,6 +1837,8 @@ export function createJobService(o: JobServiceOpts): JobService {
         if (!step.ok) { log(`job ${id}: the worker's end report REFUSED: ${step.error}`); return step }
         await save(step.job)
         if (step.job.repo && (step.job.status === 'done' || repoRefused(body))) await noteRepo(step.job, step.job.status === 'done')
+        // An older worker does not say that a fetch worked: this one did, just after the job was taken.
+        if (step.job.repo && step.job.status === 'done') await noteReach(step.job, true, step.job.claimedAt)
         wake()
         return { ok: true, job: await planNotice(await toCard(step.job)) }
       })
@@ -1864,11 +1878,35 @@ export function createJobService(o: JobServiceOpts): JobService {
       await noteRepo(job, false)
       return true
     }),
+    hostUnreachable: (id, worker, jobKey) => serial(async () => {
+      const job = await read(id)
+      if (!job?.repo || job.worker !== worker || isFinal(job.status) || !(await keyOk(job, jobKey))) return false
+      await noteReach(job, false)
+      return true
+    }),
+    moveUnreached: (id, worker, jobKey, host, to, note, still) => serial(async () => {
+      const job = await read(id)
+      if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
+      if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
+      const why = reachMovable(job, worker)
+        ?? (to.computer === worker ? 'it is there already' : ruledOut(job.notOn, to.computer) ? `the job says ${notWords(job.notOn!)}` : null)
+        ?? (!(await enrolledNow()).has(to.computer) ? `${to.computer} takes no jobs now` : null)
+        // As for a job that waits: this computer's own jobs read no inbox.
+        ?? (to.computer === LOCAL_WORKER && (await readInbox(id)).length ? 'a message waits for it, and jobs on this computer read none' : null)
+        ?? await still(job)
+      if (why) return { ok: false, error: why, status: 409 }
+      const moved = moveUnreached(await addEvent(job, { type: 'note', text: note }), to.computer, to.placed, host, now())
+      await save(moved)
+      await terminals.reset(id).catch(() => {})
+      log(`job ${id}: moved from ${worker} to ${to.computer}: ${note}`)
+      wake()
+      return { ok: true, job: moved }
+    }),
     move: (id, worker, jobKey, to, note) => serial(async () => {
       const job = await read(id)
       if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
       if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
-      const why = movable(job, worker) ?? (ruledOut(job.notOn, to.computer) ? `the job says ${notWords(job.notOn!)}` : null)
+      const why = movable(job, worker) ?? (ruledOut(job.notOn, to.computer) ? `the job says ${notWords(job.notOn!)}` : job.unreached?.worker === to.computer ? unreachedThere(job) : null)
       if (why) return { ok: false, error: why, status: 409 }
       const noted = await addEvent(job, { type: 'progress', text: note })
       const moved = moveJob(noted, to.computer, to.placed, now())
@@ -1886,6 +1924,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (why) return no(why)
       if (to.computer === from) return no('it is there already')
       if (ruledOut(job.notOn, to.computer)) return no(`the job says ${notWords(job.notOn!)}`)
+      if (job.unreached?.worker === to.computer) return no(unreachedThere(job))
       if (!(await enrolledNow()).has(to.computer)) return no(`${to.computer} takes no jobs now`)
       if (planHolds(job, to.computer, now())) return no(`the AI plan of ${to.computer} refused it, and is not back`)
       const there = (await all()).filter(j => j.worker === to.computer && !isFinal(j.status) && !j.clone && !j.instance && !j.away && !(j.status === 'queued' && planHolds(j, j.worker, now())))

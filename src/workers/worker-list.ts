@@ -9,6 +9,8 @@ import type { WorkerCapacity } from './worker-tokens.ts'
 import { factsOfInfo, metNeeds, type JobNeed } from './needs.ts'
 import { selfCheckWords } from './worker-self-check.ts'
 import { jobsDir } from './job-files.ts'
+import type { Unreachable } from './lost-words.ts'
+import { unreachableFrom } from './repo-access.ts'
 import { WORKER_NAME_RE } from './worker-tokens.ts'
 import { aboutOfJob } from '../harness/which.ts'
 
@@ -20,7 +22,7 @@ export const CONNECTED_MS = 60_000
  */
 export const BRIEFLY_AWAY_MS = 10 * 60_000
 
-export interface WorkerLine { connected: boolean; lastSeen: number | null; jobId: string | null; /** Jobs open on it now (live instances left out). */ busy: number; /** "memory 41% · CPU 12%" from its last report. */ usage: string | null; version: string | null; harnesses: string[]; selfCheck: string | null; /** The `--needs` words it meets (workers/needs.ts). */ needs: JobNeed[] }
+export interface WorkerLine { connected: boolean; lastSeen: number | null; jobId: string | null; /** Jobs open on it now (live instances left out). */ busy: number; /** "memory 41% · CPU 12%" from its last report. */ usage: string | null; version: string | null; harnesses: string[]; selfCheck: string | null; /** The `--needs` words it meets (workers/needs.ts). */ needs: JobNeed[]; /** What its jobs cannot reach now (repo-access.ts). */ unreachable?: Unreachable[] }
 
 const ACTIVE = new Set(['claimed', 'running'])
 
@@ -36,6 +38,7 @@ export async function workerLines(home: string, workers: ReadonlyArray<{ name: s
     } catch { /* torn or unreadable: skip */ }
   }
   const polled = await readSeen(home)
+  const cut = await unreachableFrom(home, now)
   for (const w of workers) {
     let version: string | null = null
     let harnesses: string[] = []
@@ -60,7 +63,7 @@ export async function workerLines(home: string, workers: ReadonlyArray<{ name: s
     seen = Math.max(seen, polled[w.tokenHash] ?? 0)
     const active = jobs.filter(j => j.worker === w.name && ACTIVE.has(j.status)).sort((a, b) => b.beatAt - a.beatAt)[0]
     if (active) seen = Math.max(seen, active.beatAt)
-    out.set(w.name, { connected: seen > 0 && now - seen < CONNECTED_MS, lastSeen: seen || null, jobId: active?.id ?? null, busy: jobs.filter(j => j.worker === w.name && ACTIVE.has(j.status) && !j.instance).length, usage, version, harnesses, selfCheck, needs })
+    out.set(w.name, { connected: seen > 0 && now - seen < CONNECTED_MS, lastSeen: seen || null, jobId: active?.id ?? null, busy: jobs.filter(j => j.worker === w.name && ACTIVE.has(j.status) && !j.instance).length, usage, version, harnesses, selfCheck, needs, ...(cut.has(w.name) ? { unreachable: cut.get(w.name)! } : {}) })
   }
   return out
 }

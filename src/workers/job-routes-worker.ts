@@ -9,6 +9,7 @@ import { setupGrantFor } from './setup-phase.ts'
 import { JOB_ID_RE, startOfJob, startsOver } from './job-store.ts'
 import { startsOverBrief } from './job-limit.ts'
 import { moveOnRepoRefusal, moveOnSetupRefusal } from './job-setup-move.ts'
+import { moveOnUnreachable } from './job-reach-move.ts'
 import { verifiedBodies } from './worker-auth.ts'
 import { WORKER_API } from './enrolled.ts'
 import { alertSelfCheckOnce } from './worker-self-check.ts'
@@ -274,9 +275,12 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
   // The worker may not read this repo: once, before any agent started, the job goes to another computer.
   const blind = await moveOnRepoRefusal(o, m[1]!, worker, key, b)
   if (blind.moved) return Response.json({ ok: true, status: blind.job.status }, nostore)
+  // Its computer gets no connection to the repo's host: once, before any agent started, the job goes to another computer.
+  const cut = await moveOnUnreachable(o, m[1]!, worker, key, b)
+  if (cut.moved) return Response.json({ ok: true, status: cut.job.status }, nostore)
   // The worker's sandbox cannot run this repo's setup step (read from its job.json there, after placement): once, the job goes to a computer that can.
   const mv = await moveOnSetupRefusal(o, m[1]!, worker, key, b)
   if (mv.moved) return Response.json({ ok: true, status: mv.job.status }, nostore)
-  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, resultCut: b.resultCut, rawVerdict: b.rawVerdict, exitCode: b.exitCode, costUsd: b.costUsd, billing: b.billing, claudeAccount: b.claudeAccount, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, planLimit: b.planLimit, reason: mv.reason ?? b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat, filesLeft: b.filesLeft, mainNote: b.mainNote }, enrollment)
+  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, resultCut: b.resultCut, rawVerdict: b.rawVerdict, exitCode: b.exitCode, costUsd: b.costUsd, billing: b.billing, claudeAccount: b.claudeAccount, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, planLimit: b.planLimit, reason: cut.reason ?? mv.reason ?? b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat, filesLeft: b.filesLeft, mainNote: b.mainNote }, enrollment)
   return r.ok ? Response.json({ ok: true, status: r.job.status }, nostore) : no(r.error, r.status)
 }

@@ -1,4 +1,4 @@
-// What the dashboard and the terminal say of an open job that lost its worker (job-lost.ts), or whose AI plan hit its limit (job-limit.ts). Pure, with no Node: the pages use it.
+// What the dashboard and the terminal say of an open job that lost its worker (job-lost.ts), or whose AI plan hit its limit (job-limit.ts), and of a computer that cannot reach a host. Pure, with no Node: the pages use it.
 
 import { computerLabel } from '../lib/core/local-worker.ts'
 
@@ -9,6 +9,13 @@ export interface LostParts {
   away?: { at: number }
   interrupted?: { at: number; lost?: { worker: string; at: number }; limit?: { worker: string; at: number; times: number; most: number; holds: readonly { worker: string; until?: number }[] } }
 }
+
+/** A host that a computer's jobs got no connection to (repo-access.ts), and since when. */
+export interface Unreachable { host: string; since: number }
+
+/** "cannot reach git.example.com since 14:05"; null when there is nothing to say. */
+export const unreachableWords = (list: readonly Unreachable[] | undefined, now: number, tz?: string): string | null =>
+  list?.length ? `cannot reach ${list.map(u => `${u.host} since ${dayClock(u.since, now, tz)}`).join(', ')}` : null
 
 /** The plan there may have been reset a moment later than its tool said. */
 const RESET_SLACK_MS = 60_000

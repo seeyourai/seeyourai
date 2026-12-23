@@ -88,7 +88,7 @@ export const JOB_ID_RE = /^j-[a-z0-9]{6,32}$/
 export type JobEvent =
   | { type: 'text'; text: string }
   | { type: 'tool'; text: string }
-  | { type: 'progress'; text: string; /** `--with-main`: the line saying main was not merged in. */ mainNote?: true }
+  | { type: 'progress'; text: string; /** `--with-main`: the line saying main was not merged in. */ mainNote?: true; /** The repo's host was reached from the worker. */ fetched?: true }
   | { type: 'note'; text: string; /** A clone's note call with choices: the owner's thread shows it as a tap decision card. */ choices?: string[] }
   | { type: 'link'; url: string; label?: string }
   | { type: 'error'; text: string }
@@ -158,6 +158,8 @@ export interface Job {
   tier?: string
   /** Moved once, after its first computer refused its setup step (workers/setup-platform.ts): from where, and when. Never moved a second time. */
   moved?: { from: string; at: number }
+  /** Moved once because its computer got no connection to its repo's host, before any agent started (workers/job-reach-move.ts): which computer, which host, when. That computer is never chosen for it again. */
+  unreached?: { worker: string; host: string; at: number }
   /** Moved while it waited, never taken by any worker, to a computer with a free slot (workers/job-queue-move.ts): from where, when, and how many times in all. */
   requeued?: { from: string; at: number; times: number }
   /**
@@ -375,7 +377,8 @@ export const startsOver = (job: Pick<Job, 'interrupted'>): boolean => !!(job.int
 /** Until when a queued job may wait: its queue time from when it was queued, and for one that waits for a plan, from when that is back (a day in all). */
 export function queuedUntil(job: Job): number {
   const wait = queueWaitMs(job)
-  const from = job.interrupted?.at ?? job.createdAt
+  // Counted anew when it was moved for the network; not for a reviewer, whose wait is cut to the time its parent has.
+  const from = Math.max(job.interrupted?.at ?? job.createdAt, job.helper ? 0 : job.unreached?.at ?? 0)
   const limit = job.interrupted?.limit
   if (!limit) return from + wait
   if (limit.holds.some(h => h.until === undefined)) return limit.most
@@ -558,6 +561,21 @@ export function movable(job: Job, worker: string): string | null {
   return pinned(job)
 }
 
+/**
+ * May a job whose computer cannot reach its repo's host go to another one? null when yes. No agent started, so nothing was done that
+ * could be done twice; a reviewer may too, as the caller asks for the owner's trust in the new computer (workers/job-reach-move.ts).
+ */
+export function reachMovable(job: Job, worker: string): string | null {
+  if (job.worker !== worker) return 'not your job'
+  if (job.status !== 'claimed' && job.status !== 'running') return `the job is ${job.status}`
+  if (job.cancelRequested) return 'it was cancelled'
+  if (job.unreached) return 'it was moved for this once already'
+  if (job.toolUse || job.doneCall || job.pack || job.bundle || job.files?.length) return 'its agent had started'
+  if (job.takeOver) return 'its owner had taken it over'
+  if (job.runner === 'agent-sdk') return 'it is billed to an API key of the computer it was placed on'
+  return pinned(job)
+}
+
 /** Did whoever started it name its computer (`--on`, a card's label)? Then it runs there or nowhere. */
 export const namedComputer = (job: Pick<Job, 'placed' | 'asked'>): boolean => !job.placed || !!job.asked?.some(a => a.startsWith('host'))
 
@@ -582,7 +600,7 @@ export const MAX_QUEUE_MOVES = 3
 export function waitingMovable(job: Job, from: string): string | null {
   if (job.worker !== from) return `the job is not on ${from}`
   if (job.status !== 'queued') return `the job is ${job.status}`
-  const gaveBack = job.moved && !(startsOver(job) && job.interrupted!.at >= job.moved.at)
+  const gaveBack = job.moved && !(startsOver(job) && job.interrupted!.at >= job.moved.at) && !(job.unreached && job.unreached.at >= job.moved.at)
   if (gaveBack || job.claimedAt || job.claimedBy || job.jobKeyHash || job.startedAt || job.seq > 0) return 'a worker has had it'
   if (job.cancelRequested) return 'it was cancelled'
   if (job.runner === 'agent-sdk') return 'it is billed to an API key of the computer it was placed on'
@@ -598,6 +616,16 @@ export const requeueJob = (job: Job, to: string, placed: string, now: number): J
 export function moveJob(job: Job, to: string, placed: string, now: number): Job {
   const { mainNote: _mn, jobKeyHash: _k, claimedBy: _c, claimedAt: _a, startedAt: _s, beatAt: _b, steerable: _st, lateOk: _l, heldAt: _h, terminal: _te, stopCommand: _sc, takeable: _ta, takeOver: _to, pausedMs: _p, away: _aw, ...rest } = job
   return { ...rest, worker: to, status: 'queued', seq: 0, placed: placed.slice(0, 240), moved: { from: job.worker, at: now } }
+}
+
+/** The same for a job whose computer could not reach `host`. Its other move, for a setup step or a repo's access, is not used up by it. */
+export function moveUnreached(job: Job, to: string, placed: string, host: string, now: number): Job {
+  const { moved: _m, requeued: _r, ...rest } = moveJob(job, to, placed, now)
+  const { interrupted } = rest
+  return {
+    ...rest, ...(job.moved ? { moved: job.moved } : {}), unreached: { worker: job.worker, host, at: now },
+    ...(interrupted?.limit ? { interrupted: { ...interrupted, limit: { ...interrupted.limit, most: now + MAX_QUEUE_TTL_MS } } } : {}),
+  }
 }
 
 /** The most of a short field from the wire that is masked before it is cut to its own length. */
@@ -625,6 +653,7 @@ export function cleanEvent(raw: unknown): JobEvent | null {
     if (!text.trim()) return null
     ev = { type: type as Exclude<JobEvent['type'], 'link' | 'limit'>, text } as JobEvent
     if (ev.type === 'progress' && r.mainNote === true && mainNoteOf(text)) ev.mainNote = true
+    if (ev.type === 'progress' && r.fetched === true) ev.fetched = true
   }
   if (!ev) return null
   return Buffer.byteLength(JSON.stringify(ev)) > MAX_EVENT_BYTES ? null : ev
@@ -812,12 +841,12 @@ function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?:
     // No worker took it in time: it ends failed, saying who was last seen, instead of waiting for ever on a stale package.
     const wait = queueWaitMs(job)
     // A job that was interrupted counts its wait again, but its package does not start again: it ends no later than that.
-    // (One that waits for a plan gets its package made good again when it is taken: job-files.ts claimNext.)
+    // (One that waits for a plan, or was moved for the network, gets its package made good again when it is taken: job-files.ts claimNext.)
     const limit = job.interrupted?.limit
-    const packageGone = !!job.package && !limit && now - (job.packageAt ?? job.createdAt) > Math.max(PACKAGE_TTL_MS, wait)
+    const packageGone = !!job.package && !limit && !job.unreached && now - (job.packageAt ?? job.createdAt) > Math.max(PACKAGE_TTL_MS, wait)
     const over = now > queuedUntil(job)
     if (limit && over && planHolds(job, job.worker, now)) return end(job, 'failed', now, `the AI plan of ${job.worker} hit its limit while it ran, and had no room again within ${spanWords(limit.most - limit.at)}`)
-    const twice = job.interrupted?.lost ? `it lost its worker ${job.interrupted.lost.worker} and was queued again; ` : limit ? `the AI plan of ${limit.worker} hit its limit and it was queued again; ` : ''
+    const twice = job.interrupted?.lost ? `it lost its worker ${job.interrupted.lost.worker} and was queued again; ` : limit ? `the AI plan of ${limit.worker} hit its limit and it was queued again; ` : job.unreached ? `${job.unreached.worker} could not reach ${job.unreached.host} and it was queued again; ` : ''
     return packageGone || over ? end(job, 'failed', now, `${twice}no worker took it in ${spanWords(wait)}: ${updating ? `${job.worker} ${updating}` : seenLine(job.worker, workerSeen, now)}`) : job
   }
   // `aliveSince`: when this computer was last back from a stall of its own (it slept, or its loop ran late). Its silence is not the worker's.

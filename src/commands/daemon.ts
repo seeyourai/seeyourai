@@ -16,7 +16,7 @@ import { assets, compiledBinary, launcherOf } from '../lib/core/assets.ts'
 import { join } from 'node:path'
 import { daemonUnit, createDaemonTick, everyMinute, spawnTick, type DaemonTick, createBackgroundWatch, isInstalledCopy, type BackgroundWatch } from '../service/index.ts'
 import { CRON_WAITS, daemonServiceInstalled, installDaemonService, retireTickJob } from '../service/app.ts'
-import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, computerTrustedFor, createLocalJobRunner, createWorkerAutoUpdater, createTerminalRelay, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, loadApprovals, type LocalJobRunner, matchWorkerTerminalWs, moveOnRepoRefusal, moveWaitingJobs, notePeerPort, OFFICIAL_RELEASE_SOURCE, pageSocket, probeCert, probedEndpoint, type RelayPeer, type RelaySocket, RESERVED_WORKER_NAMES, terminalAudit, workerAutoUpdateOn, workerEndpoint, workerOfAddress, workerSocket, workerStewardSocket, type WorkerServiceOpts } from '../workers/app.ts'
+import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, computerTrustedFor, createLocalJobRunner, createWorkerAutoUpdater, createTerminalRelay, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, loadApprovals, type LocalJobRunner, matchWorkerTerminalWs, moveOnRepoRefusal, moveOnUnreachable, moveWaitingJobs, notePeerPort, OFFICIAL_RELEASE_SOURCE, pageSocket, probeCert, probedEndpoint, type RelayPeer, type RelaySocket, RESERVED_WORKER_NAMES, terminalAudit, workerAutoUpdateOn, workerEndpoint, workerOfAddress, workerSocket, workerStewardSocket, type WorkerServiceOpts } from '../workers/app.ts'
 import { isWorkerPath, workersAt } from '../workers/index.ts'
 import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { botsDirOf } from '../lib/core/declared.ts'
@@ -435,7 +435,12 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
         : undefined
   const localRunner: LocalJobRunner | undefined = opts.localRunner === false ? undefined : (opts.localRunner ?? (opts.seeyouraiHome ? createLocalJobRunner({
     home: opts.seeyouraiHome, jobs,
-    moveElsewhere: async (id, jobKey, body) => (await moveOnRepoRefusal({ botsDir: opts.botsDir ?? botsDirOf(opts.seeyouraiHome!), seeyouraiHome: opts.seeyouraiHome!, jobs, identify: identifyNode, workerCommands, hidden: c => remote.computers.hiddenAs(c) }, id, LOCAL_WORKER, jobKey, body)).moved,
+    moveElsewhere: async (id, jobKey, body) => {
+      const o = { botsDir: opts.botsDir ?? botsDirOf(opts.seeyouraiHome!), seeyouraiHome: opts.seeyouraiHome!, jobs, identify: identifyNode, workerCommands, hidden: (c: Parameters<typeof remote.computers.hiddenAs>[0]) => remote.computers.hiddenAs(c) }
+      if ((await moveOnRepoRefusal(o, id, LOCAL_WORKER, jobKey, body)).moved) return true
+      const r = await moveOnUnreachable(o, id, LOCAL_WORKER, jobKey, body)
+      return r.moved || (r.reason ? { reason: r.reason } : false)
+    },
   }) : undefined))
   localRunnerRef = localRunner
   const readJobSetup = opts.readAiSetup ?? localAiSetupReader({ home: homeOf(opts) })

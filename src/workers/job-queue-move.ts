@@ -28,7 +28,7 @@ import { stillRunsHere } from './job-start.ts'
 import { MAX_QUEUE_MOVES, planHolds, startsOver, waitingMovable, type Job, type LimitHold } from './job-store.ts'
 import { loadLocalJobs } from './local-jobs.ts'
 import { placedNote, updatingWords, type PlacementCandidate, type PlacementRequest } from './placement.ts'
-import { cannotRead } from './repo-access.ts'
+import { cannotReach, cannotRead } from './repo-access.ts'
 import { placedWords } from './run-record.ts'
 import { jobTrustedThere } from './trusted-computers.ts'
 import { workerHasRoom } from './worker-list.ts'
@@ -38,7 +38,7 @@ import { loadWorkers, workerCapacity, workerSlots } from './worker-tokens.ts'
 const NOT_TAKEN_MS = 60_000
 
 /** What the job asked of a computer when it was placed. */
-function requestOf(job: Job): PlacementRequest {
+export function requestOf(job: Job): PlacementRequest {
   const harness = job.harness ?? 'claude'
   // By its model, as it was started: a plan's cap for new work does not hold up a job that is already running.
   if (job.helper) return { ...asBefore(job), ...(job.model ? { model: job.model } : {}), harness }
@@ -48,18 +48,19 @@ function requestOf(job: Job): PlacementRequest {
 }
 
 /** The enrollment a computer has now (this computer has none: ''), or null when it takes no jobs nobody placed. */
-async function enrollmentOf(o: JobRouteOpts, computer: string): Promise<string | null> {
+export async function enrollmentOf(o: JobRouteOpts, computer: string): Promise<string | null> {
   if (computer === LOCAL_WORKER) return (await loadLocalJobs(homeOf(o))).autoRoute === false ? null : ''
   if (o.hidden?.({ name: computer })) return null
   const w = (await loadWorkers(authDir(homeOf(o)))).workers.find(x => x.name === computer)
   return w && w.autoRoute !== false ? w.tokenHash : null
 }
 
-/** Could this job have been started on that computer? Its starter's right to this one, no less trust than where it waits, its setup command, its repo. */
-async function allowedOn(o: JobRouteOpts, job: Job, computer: string): Promise<boolean> {
+/** Could this job have been started on that computer? Its starter's right to this one, no less trust than where it waits, its setup command, its repo and that repo's host. */
+export async function allowedOn(o: JobRouteOpts, job: Job, computer: string): Promise<boolean> {
   if (computer === LOCAL_WORKER && !await stillRunsHere(o, job.localOk)) return false
   if ((job.helper || await jobTrustedThere(homeOf(o), job)) && !await jobTrustedThere(homeOf(o), { ...job, worker: computer })) return false
   if (job.repo && (await cannotRead(homeOf(o), job.repo, (o.now ?? Date.now)())).has(computer)) return false
+  if (job.repo && (await cannotReach(homeOf(o), job.repo, (o.now ?? Date.now)())).has(computer)) return false
   return setupGoesToo(o, job, computer)
 }
 
@@ -163,7 +164,7 @@ export async function moveWaitingJobs(o: JobRouteOpts): Promise<Job[]> {
   const room = await computersWithRoom(o, all, open, now)
   const moved: Job[] = []
   for (const job of waiting) {
-    const other = (c: string) => c !== job.worker && c !== job.moved?.from
+    const other = (c: string) => c !== job.worker && c !== job.moved?.from && c !== job.unreached?.worker
     // For a reviewer when nobody has room: the computer its job waits on.
     const home = job.helper ? all.find(c => c.computer === open.find(p => p.id === job.parent)?.worker && other(c.computer) && !room.has(c.computer)) : undefined
     // Not to a computer whose plan refused it (a reviewer: refused the job it is for), nor to another one on that same account.
@@ -178,7 +179,7 @@ export async function moveWaitingJobs(o: JobRouteOpts): Promise<Job[]> {
     const untrusted = !!job.helper && !await jobTrustedThere(homeOf(o), job)
     const heldHere = planHolds(job, job.worker, now)
     const hereHasRoom = !untrusted && !heldHere && !!await hasRoomNow(o, here)
-    const since = Math.max(job.requeued?.at ?? job.interrupted?.at ?? job.createdAt, ...(job.interrupted?.limit?.holds ?? []).map(h => h.worker === job.worker && h.until ? h.until + NOT_TAKEN_MS : 0))
+    const since = Math.max(job.requeued?.at ?? job.interrupted?.at ?? job.createdAt, job.unreached?.at ?? 0, ...(job.interrupted?.limit?.holds ?? []).map(h => h.worker === job.worker && h.until ? h.until + NOT_TAKEN_MS : 0))
     if (hereHasRoom && now - since < NOT_TAKEN_MS) continue
     const may = async (c: string) => (!job.helper || reviewsThere(all.find(x => x.computer === c)!)) && await allowedOn(o, job, c)
     const fit: string[] = []
