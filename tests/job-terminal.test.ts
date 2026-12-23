@@ -547,7 +547,7 @@ describe('a whole job on a worker', () => {
   const INIT = '{"type":"system","subtype":"init","model":"claude-example-1","mcp_servers":[],"plugins":[],"tools":["Bash"],"skills":[],"slash_commands":[],"agents":[],"sandbox_enabled":true,"permissionMode":"dontAsk","apiKeySource":"none","claude_code_version":"2.1.337"}'
   const COMMAND = 'sleep 299; echo never'
   /** A stand-in for Claude Code: one command that hangs, then, once it ended, it reads what it was told and goes on. */
-  const job = async (o: { terminal?: JobLink['terminal']; report: (events: JobEvent[]) => { cancel: boolean; stopCommand?: { id: string; at: number } }; command?: string }) => {
+  const job = async (o: { terminal?: JobLink['terminal']; report: (events: JobEvent[]) => { cancel: boolean; stopCommand?: { id: string; at: number } }; command?: string; /** The answer of one more turn. */ again?: string }) => {
     const home = await temp('worker'), user = await temp('user')
     const bin = join(user, 'fake-claude')
     await writeFile(bin, `#!/bin/bash
@@ -565,7 +565,7 @@ echo "{\\"type\\":\\"user\\",\\"message\\":{\\"content\\":[{\\"type\\":\\"tool_r
 read -r -t 1 TOLD; echo "$TOLD" > ${user}/told.txt
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Going on without it"}]}}'
 echo '{"type":"result","subtype":"success","is_error":false,"result":"finished anyway"}'
-`)
+${o.again ? `echo '{"type":"result","subtype":"success","is_error":false,"result":"${o.again}"}'\n` : ''}`)
     await chmod(bin, 0o755)
     // Where this computer does not let a test list processes, a stand-in for ps that says what the stand-in above wrote down.
     const tools = join(user, 'tools')
@@ -606,6 +606,16 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"finished a
     expect(lines.at(-1)).toBe('Going on without it')
     expect(got.at(-1)!.running).toEqual([])
     expect(r.events).toContainEqual({ type: 'tool', text: `$ ${COMMAND}` })
+  }, 30_000)
+  test('the note about a stopped command that comes as the job ends its turn does not take the place of its answer', async () => {
+    let stop: { id: string; at: number } | undefined
+    const r = await job({
+      again: 'Nothing more to do.',
+      terminal: async b => { const c = b.running.find(x => x.stop); if (c && !stop) stop = { id: c.id, at: 1 }; return 'ok' },
+      report: () => ({ cancel: false, ...(stop ? { stopCommand: stop } : {}) }),
+    })
+    expect(r.told).toContain('The owner stopped this command')
+    expect(r.finished).toMatchObject([{ status: 'done', result: 'finished anyway\n\nNothing more to do.' }])
   }, 30_000)
   test('the job\'s log: a key at the place where a command\'s line is cut does not leave in part', async () => {
     for (const pad of [180, 188, 194]) {

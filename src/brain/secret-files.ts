@@ -2,7 +2,7 @@
 // person ('env file', 'GitHub token'); a value never leaves these functions.
 
 import { lstat, readFile } from 'node:fs/promises'
-import { sureSecretKinds, sureSecrets } from '../lib/core/mask-secrets.ts'
+import { eachSureSecret, sureSecretKinds, sureSecrets } from '../lib/core/mask-secrets.ts'
 
 const BY_NAME: { kind: string; is: (name: string, folders: string[]) => boolean }[] = [
   // .env, .env.local, helperbot.env; not the sample forms (.env.example, example.env).
@@ -19,6 +19,18 @@ export function secretByName(rel: string): string | null {
   const folders = rel.split('/')
   const name = folders.pop()!
   return BY_NAME.find(r => r.is(name, folders))?.kind ?? null
+}
+
+/** Names that often hold a sign-in in a code repository. Only for work that nobody looked at: elsewhere such a file may be there on purpose. */
+const IN_WORK = /^(\.npmrc|[._]netrc|\.git-credentials|\.envrc)$/i
+/** secretByName, and the names above: for what a job had not committed (workers/job-unfinished.ts). */
+export const secretByNameInWork = (rel: string): string | null =>
+  secretByName(rel) ?? (IN_WORK.test(rel.split('/').at(-1)!) || /(^|\/)\.aws\/credentials$/i.test(rel) ? 'sign-in file' : null)
+
+/** The sure secrets of a text one at a time, and Google API keys: a web page's key is public by design, so a brain may hold one, but nobody can tell which it is in work that was not looked at. */
+export function* secretsInWork(text: string): Generator<{ kind: string; value: string }> {
+  yield* eachSureSecret(text)
+  for (const [value] of text.matchAll(/\bAIza[A-Za-z0-9_-]{35}/g)) if (/\d/.test(value)) yield { kind: 'Google API key', value }
 }
 
 /** The kinds of secret a text holds, only the sure ones, joined for a message; null for none. */

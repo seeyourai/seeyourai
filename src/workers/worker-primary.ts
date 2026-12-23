@@ -198,10 +198,10 @@ export function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick
       const res = await f(`${base}/events`, { method: 'POST', headers, body: JSON.stringify(batch), signal: AbortSignal.timeout(20_000) })
       if (res.status === 401) return await refusalOf(res) === 'refused' ? { cancel: false } : 'revoked'
       if (res.status === 404 || res.status === 403) return 'gone'
-      const b = (await res.json().catch(() => null)) as { cancel?: unknown; stopCommand?: { id?: unknown; at?: unknown }; takeOver?: unknown } | null
+      const b = (await res.json().catch(() => null)) as { cancel?: unknown; timedOut?: unknown; stopCommand?: { id?: unknown; at?: unknown }; takeOver?: unknown } | null
       const order = cleanOrder(b?.takeOver)
       const s = b?.stopCommand
-      return { cancel: b?.cancel === true, ...(typeof s?.id === 'string' && TOOL_CALL_ID_RE.test(s.id) && typeof s.at === 'number' ? { stopCommand: { id: s.id, at: s.at } } : {}), ...(order ? { takeOver: order } : {}) }
+      return { cancel: b?.cancel === true, ...(b?.timedOut === true ? { timedOut: true as const } : {}), ...(typeof s?.id === 'string' && TOOL_CALL_ID_RE.test(s.id) && typeof s.at === 'number' ? { stopCommand: { id: s.id, at: s.at } } : {}), ...(order ? { takeOver: order } : {}) }
     },
     terminal: async batch => {
       const res = await f(`${base}/terminal`, { method: 'POST', headers, body: JSON.stringify(batch), signal: AbortSignal.timeout(15_000) })
@@ -232,7 +232,7 @@ export function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick
     },
     sendBundle: async b => {
       const data = await readFile(b.file)
-      const res = await f(`${base}/bundle`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-job-key': job.jobKey, 'x-commits': String(b.commits) }, body: data, signal: AbortSignal.timeout(5 * 60_000) })
+      const res = await f(`${base}/bundle`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-job-key': job.jobKey, 'x-commits': String(b.commits), ...(b.unfinished ? { 'x-unfinished': '1' } : {}) }, body: data, signal: AbortSignal.timeout(b.ms ?? 5 * 60_000) })
       if (res.ok) return { ok: true }
       // Not a refusal of the commits: the primary could not take them just now (it is starved, restarting, or did not vouch for this computer this time).
       // Read before the body below: refusalOf reads a copy, which a used body cannot give.

@@ -33,7 +33,7 @@ import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness } from './j
 import { PackageError, unlockForRemoval, unpackPackage, WEB_UNTRUSTED_LINE } from '../link/agent-package.ts'
 import { browserJobNote, findJobBrowser, isHeadlessShell } from './browser-check.ts'
 import { browserPreflight } from './browser-preflight.ts'
-import { applyStart, bundleLostWhy, bundleNote, headOf, KEEP_DAYS, makeJobBundle, sandboxedGit, untrustedConfig, untrustedGitDir, type KeptCheckout, type MadeBundle } from './job-bundle.ts'
+import { applyStart, bundleLostWhy, bundleNote, headOf, KEEP_DAYS, leftOutWords, skippedWords, makeJobBundle, makeUnfinishedBundle, sandboxedGit, untrustedConfig, untrustedGitDir, type KeptCheckout, type MadeBundle } from './job-bundle.ts'
 import type { DiffStat } from './diff-stat.ts'
 import { mainTaskNote } from './main-note.ts'
 import { prepareJobWorktree, pruneJobWorktree, type Upstream } from './repo.ts'
@@ -339,6 +339,18 @@ export const NOT_PACKED = 'your commits could not be packed: leave everything in
 /** Characters of the program's stderr that are kept: far more than the end that is shown. */
 const STDERR_KEPT = 16_000
 
+/** How long before its time limit a job is told of it; a tenth of the limit when that is less. */
+export const TIME_WARNING_MS = 5 * 60_000
+/** What it is told. */
+export const timeWarning = (leftMs: number): string =>
+  `Your time is nearly up: about ${leftMs < 90_000 ? `${Math.round(leftMs / 1000)} seconds` : `${Math.round(leftMs / 60_000)} minutes`} left. Commit what works now, then finish: call done and say what is not finished.`
+
+/**
+ * After the limit, what the job had not committed must be sent, or given up, within this long. The primary ends a job CANCEL_GRACE_MS
+ * (60 s) after the limit, and this worker hears of the limit up to a heartbeat (10 s) later: the last 10 s are for the end report.
+ */
+export const UNFINISHED_BY_MS = 40_000
+
 /** How long the end of a job waits for the last lines of its terminal to be sent. */
 const TERMINAL_END_MS = 3_000
 
@@ -383,6 +395,8 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d0: RunDeps, 
 
 async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void, setup: Setup, on: ReturnType<typeof accountOfJob>): Promise<'ok' | 'revoked'> {
   const now = d.now ?? Date.now
+  /** The primary counts a job's time limit from its claim, which is about now. */
+  const claimedAt = now()
   /** What the job's terminal shows, for whoever looks (workers/terminal-feed.ts): apart from the job's events, and nothing waits for it. */
   const feedDirs: string[] = []
   const feed = job.terminal && link.terminal
@@ -449,6 +463,10 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   const persistent = !!job.instance
   // A steerable job takes `job say` messages as further turns while it works; it is still a job: it has its timeout and ends with its result.
   const steer = !persistent && job.steerable === true && harness === 'claude' && !sdk && !!link.inbox
+  // Told when its time is nearly up. Not a helper (a reviewer): it has nothing to commit, and its answer is all that counts.
+  const warnable = !!job.repo && !persistent && !job.start
+  // A Claude Code job reads further turns on its input, with or without an inbox, so that it can be told.
+  const streamed = persistent || steer || (warnable && harness === 'claude' && !sdk)
   if (persistent && (harness !== 'claude' || sdk)) {
     await failEarly('a live instance runs on Claude Code from an agent package only (no API-key runner)')
     return 'ok'
@@ -726,10 +744,12 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       bridge = bridgeRunner(bdir, call => !isCheckCall(call) ? withTold(callWithCommits(call).then(r => heardDone(call, r)), call, toTell) : checks ? checks.tool(call) : Promise.resolve({ ok: false, error: 'this job has no check to run', status: 404 }))
     }
 
+    /** It called done: what it left uncommitted it left on purpose. */
+    let saidDone = false
     /** The job may say with its done call that it is blocked: its program still exits 0. */
     const heardDone = (call: unknown, r: ToolResult): ToolResult => {
       const c = call as { tool?: unknown; blocked?: unknown } | null
-      if (r.ok && c?.tool === 'done') saidBlocked = c.blocked === true
+      if (r.ok && c?.tool === 'done') { saidDone = true; saidBlocked = c.blocked === true }
       return r
     }
     /** What git may not read in the job's folder, while the job runs and after it: everything the job may not. Set before the job starts. */
@@ -890,7 +910,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           ambient: d.env,
           promptFile,
           ...(pluginDir ? { pluginDir } : {}),
-          ...(persistent || steer ? { streamInput: true } : {}),
+          ...(streamed ? { streamInput: true } : {}),
           ...(web ? { web: true } : {}),
           ...(toolServer ? { toolServer } : {}),
           ...(grok ? { grok } : {}),
@@ -947,7 +967,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         return code
       })
       child.stdin.on('error', () => {})
-      if (persistent || steer) child.stdin.write(userTurn(c.stdin ?? ''))
+      if (streamed) child.stdin.write(userTurn(c.stdin ?? ''))
       else if (c.stdin !== undefined) child.stdin.end(c.stdin)
       else child.stdin.end()
       d.onState?.({ job: job.id, state: 'started', pid: child.pid })
@@ -955,9 +975,11 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     }
     let workerStopped = false
     let killedFor: 'cancel' | 'revoked' | 'timeout' | 'guard' | 'lost' | null = null
+    let killedAt = 0
     const kill = (why: 'cancel' | 'revoked' | 'timeout' | 'guard' | 'lost') => {
       if (killedFor) return
       killedFor = why
+      killedAt = now()
       // The whole process group: the harness and anything it started.
       const child = live?.child
       try { if (child?.pid) process.kill(-child.pid, 'SIGKILL') } catch { try { child?.kill('SIGKILL') } catch { /* gone */ } }
@@ -968,6 +990,10 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     const held: string[] = []
     /** Messages written to the program that it may not have read yet: `seen` = a tool's result came after, where it reads them. */
     let written: { text: string; seen: boolean }[] = []
+    /** `warned`: told, once, that its time is nearly up; `warnDue`: a turn that answers only that may still come. */
+    let warned = false, warnDue = false
+    /** This program was told something else besides its task: a later answer may be to that. */
+    let toldMore = false
     const deliver = (text: string): void => {
       if (over.active() || !live) { held.push(text); return }
       if (session) written.push({ text, seen: false })
@@ -1013,7 +1039,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         const tell = `The owner stopped this command, it looked stuck: ${words} . That it failed is no mistake of yours. Do not run it again the same way: go on with the task, another way or with a time limit.`
         // While the owner has the job they see it themselves, and the session has the command's own end.
         if (over.active()) return
-        if (persistent || steer) { try { live?.child.stdin.write(userTurn(typedMessage('the owner', tell))) } catch { /* it is going away */ } } else toTell.push(tell)
+        if (streamed) { toldMore = true; try { live?.child.stdin.write(userTurn(typedMessage('the owner', tell))) } catch { /* it is going away */ } } else toTell.push(tell)
       }
       try {
         if (c.check) {
@@ -1046,7 +1072,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         if (res === 'gone') { kill('cancel'); batch = null; return true }
         batch = null
         d.onState?.({ job: job.id, state: 'reported' })
-        if (res.cancel) kill('cancel')
+        if (res.cancel) kill(res.timedOut ? 'timeout' : 'cancel')
         else {
           if (res.stopCommand) void stopCommand(res.stopCommand)
           if (session || job.takeOver) over.hear(res.takeOver)
@@ -1166,12 +1192,18 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         const whole = claude ? null : parseStreamLine(line, { whole: true })
         if (whole && whole.kind !== 'none') for (const ev of whole.events) if (ev.type === 'progress' || ev.type === 'error') feed.say(ev.text)
         // A steerable job is done when its turn is: closing its input lets Claude Code exit (a message after this is too late, and says so by the job ending).
-        if (steer && p.kind === 'result') {
+        if (streamed && !persistent && p.kind === 'result') {
           try { live?.child.stdin.end() } catch { /* gone */ }
           // Tell the primary the turn is over, so `job say` says so instead of queueing a message nobody will read. (Not while its owner has it: it goes on after.)
-          if (!over.active()) void Promise.resolve(link.inbox!(0, 0, undefined, true)).catch(() => {})
+          if (steer && !over.active()) void Promise.resolve(link.inbox!(0, 0, undefined, true)).catch(() => {})
         }
-        if (p.kind === 'result') { resultText = mask(p.text).slice(0, MAX_RESULT_BYTES); resultVerdict = carriedVerdict(p.text, resultText); resultCut = p.text.length > MAX_RESULT_BYTES; resultOk = p.ok; costUsd = spent(before.costUsd, p.costUsd); tokens = addTokens(before.tokens, p.tokens); limitHit = p.limit }
+        // What it is told (the warning, a message, a stopped command) may come as its last turn ends, and is then answered in a turn of its own.
+        // The finished answer always stays; the later one goes only when nothing but the warning can have been what it answers, else both are kept.
+        const again = !persistent && (warned || toldMore) && resultOk !== null
+        const toWarning = again && warnDue && !toldMore
+        if (p.kind === 'result') warnDue &&= resultOk === null
+        if (p.kind === 'result' && toWarning) costUsd = spent(before.costUsd, p.costUsd)
+        else if (p.kind === 'result') { const said = again && resultText ? `${resultText}\n\n${p.text}` : p.text; const masked = mask(said); resultText = masked.slice(0, MAX_RESULT_BYTES); resultVerdict = strictestCarried(again ? resultVerdict : undefined, carriedVerdict(said, resultText)); resultCut = (again && resultCut) || said.length > MAX_RESULT_BYTES; resultOk = p.ok; costUsd = spent(before.costUsd, p.costUsd); tokens = addTokens(before.tokens, p.tokens); limitHit = p.limit }
         for (const ev of p.events) {
           if (ev.type === 'progress') log(`job ${job.id}: ${oneLine(ev.text, 200)}`)
           else if (ev.type === 'error') log(`job ${job.id}: error: ${oneLine(ev.text, 200)}`)
@@ -1227,7 +1259,17 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     if (d.signal?.aborted) onAbort()
     const started = now()
     await setup.stop() // the run's own beat takes over
+    /** Told once, some minutes before the limit: by its input, or with its next tool result; a program with neither is not told. */
+    const limitMs = job.timeoutSec * 1000
+    const warnMs = limitMs - Math.min(TIME_WARNING_MS, limitMs / 10)
+    const warnOfTime = (): void => {
+      warned = true
+      const words = timeWarning(Math.max(1, limitMs - (now() - claimedAt - over.pausedMs())))
+      if (streamed) { deliver(typedMessage('the job runner', words)); warnDue = true }
+      else if ((harness === 'claude' || harness === 'ollama') && bridge) toTell.push(words)
+    }
     const stopBeat = (d.beat ?? ((fn: () => void) => { const t = setInterval(fn, HEARTBEAT_MS); return () => clearInterval(t) }))(() => {
+      if (warnable && !warned && !killedFor && !saidDone && resultOk === null && now() - claimedAt - over.pausedMs() > warnMs) warnOfTime()
       if (!persistent && now() - started - over.pausedMs() > job.timeoutSec * 1000) kill('timeout')
       if (persistent && now() - lastHeard > (d.instanceLostMs ?? INSTANCE_LOST_MS)) kill('lost')
       if (live && !initSeen && (harness === 'claude' || harness === 'ollama') && now() - live.startedAt > INIT_WAIT_MS) guardStop('no start-up report within 45 seconds')
@@ -1250,6 +1292,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
             after = Math.max(after, m.n)
             // Files that came with it are saved in the job's folder; the clone is told the paths like a chat attachment is.
             const saved = m.files?.length ? await saveInboxFiles(dir, m.n, m.files).catch(() => []) : []
+            toldMore = true
             deliver([m.text, ...saved].filter(Boolean).join('\n'))
           }
           if (r.ended) { kill('cancel'); return }
@@ -1302,6 +1345,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         ...(late.length ? [`These messages came for you in the meantime (you may have read the first of them already):\n${late.join('\n')}`] : []),
       ].join('\n\n')
       initSeen = false
+      warnDue = false
+      toldMore = false
       resultText = ''
       resultCut = false
       resultVerdict = undefined
@@ -1369,7 +1414,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       }
       let diffStat: DiffStat | undefined
       /** Commits that could not reach the primary now, moved to the outbox to go with the end, late (workers/late-delivery.ts). */
-      let lateBundle: { commits: number } | null = null
+      let lateBundle: { commits: number; keep?: true } | null = null
+      /** Only the time limit, and only without a done call: what the job had not committed is to come too. */
+      let unfinishedToo = false
       // A live instance without a repo may have cloned and committed in its own folder: keep that folder when it holds work that exists nowhere else.
       if (persistent && !job.repo) {
         const u = await keepUnsavedWork()
@@ -1391,7 +1438,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         let sent: { ok: true } | { ok: false; error: string; retry?: true } | null = null
         try {
           await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
-          made = await makeJobBundle({ jobDir: dir, ...(commandTmp ? { tmpDir: commandTmp } : {}), jobId: job.id, baseSha, ...(upstream ? { upstream } : {}), outFile: file, readDeny: packDeny })
+          made = await makeJobBundle({ jobDir: dir, ...(commandTmp ? { tmpDir: commandTmp } : {}), jobId: job.id, baseSha, ...(upstream ? { upstream } : {}), outFile: file, readDeny: packDeny, ...(d.scanGit ? { git: d.scanGit } : {}) })
           if (made.kind === 'ok') {
             sent = link.sendBundle ? await link.sendBundle({ file, commits: made.commits }).catch(e => ({ ok: false as const, error: e instanceof Error ? e.message : String(e), retry: true as const })) : { ok: false, error: 'this link cannot carry them' }
             log(`job ${job.id}: ${made.commits} commit(s), bundle ${made.bytes} bytes: ${sent.ok ? 'sent' : `not sent (${mask(sent.error)})`}`)
@@ -1399,16 +1446,18 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
             if (!sent.ok && sent.retry && job.late && d.lateEnrollment) {
               await mkdir(outboxDir(d.home), { recursive: true, mode: 0o700 })
               await rename(file, outboxBundle(d.home, job.id))
-              lateBundle = { commits: made.commits }
+              lateBundle = { commits: made.commits, ...(killedFor === 'timeout' && !saidDone ? { keep: true as const } : {}) }
             }
           } else if (made.kind !== 'none') log(`job ${job.id}: commits not sent: ${made.kind === 'failed' ? mask(made.why) : `bundle ${made.bytes} bytes is over the limit`}`)
         } catch (e) { made = { kind: 'failed', why: e instanceof Error ? e.message : String(e) } } finally { await rm(file, { force: true }).catch(() => {}) }
         const lost = made.kind === 'failed' || made.kind === 'toobig' || (made.kind === 'ok' && !!sent && !sent.ok)
         // Commits that wait to be delivered late are kept here too, until the primary has them: the report says they came back.
         const kept = lost ? await keepCheckout() : null
+        unfinishedToo = killedFor === 'timeout' && !saidDone && !lost
         if (lateBundle) sent = { ok: true }
         commitsNote = bundleNote(made, sent, job.id, kept)
         commitsLost = bundleLostWhy(made, sent, [secret], kept) ?? undefined
+        if (lateBundle?.keep) commitsNote += `\n\n[${leftOutWords('the primary could not be reached', kept)}]`
         // What the commits changed, only for commits that came back (workers/diff-stat.ts).
         if (made.kind === 'ok' && sent?.ok && made.stat) diffStat = made.stat
       }
@@ -1422,6 +1471,44 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         }
         if (sent || left.length) log(`job ${job.id}: ${sent} file(s) sent${left.length ? `, ${left.length} left out` : ''}`)
         if (left.length) filesLeft = left.slice(0, MAX_LEFT_OUT).map(l => ({ name: l.name, why: mask(l.why).slice(0, 200) }))
+      }
+      // Last, when the job's own commits and files are with the primary, and only in the time that is left: neither can be lost by it.
+      if (unfinishedToo) {
+        const file = join(runDir(d.home), `${job.id}.unfinished.bundle`)
+        const ms = () => killedAt + UNFINISHED_BY_MS - now()
+        let why = ''
+        /** Folders that were left out of it. */
+        let skipped = ''
+        /** It was sent, and no answer says whether it arrived. */
+        let unsure = false
+        try {
+          if (!job.unfinished) why = 'the primary runs an older version that does not know an unfinished commit'
+          else if (!listed) why = 'this computer could not say whether something of the job still runs and may change it'
+          else if (ms() <= 0) why = 'there was no time left for it'
+          else {
+            const made = await makeUnfinishedBundle({ jobDir: dir, ...(commandTmp ? { tmpDir: commandTmp } : {}), jobId: job.id, baseSha: baseSha!, ...(upstream ? { upstream } : {}), outFile: file, readDeny: packDeny, ...(d.scanGit ? { git: d.scanGit } : {}), timeoutSec: job.timeoutSec, secrets: [secret, job.jobKey], ms: ms() })
+            if (made.kind !== 'left') skipped = made.skipped ?? ''
+            if (made.kind === 'left') why = made.why
+            else if (made.kind === 'ok') {
+              const sent = !link.sendBundle ? { ok: false as const, error: 'this link cannot carry it' } : ms() <= 0 ? { ok: false as const, error: 'there was no time left for it' }
+                : await link.sendBundle({ file, commits: made.commits, unfinished: true, ms: ms() }).catch(e => ({ ok: false as const, error: e instanceof Error ? e.message : String(e), retry: true as const }))
+              unsure = !sent.ok && 'retry' in sent && !!sent.retry
+              if (sent.ok) {
+                commitsNote = bundleNote(made, sent, job.id)
+                diffStat = made.stat
+                log(`job ${job.id}: what it had not committed was sent as one more commit, marked unfinished`)
+              } else why = unsure ? sent.error : `it could not be sent (${sent.error})`
+            }
+          }
+        } catch (e) { why = e instanceof Error ? e.message : String(e) } finally { await rm(file, { force: true }).catch(() => {}) }
+        if (why || skipped) {
+          const kept = await keepCheckout()
+          const words = why ? leftOutWords(why, kept, unsure) : skippedWords(skipped, kept)
+          commitsNote += `\n\n[${words}]`
+          log(`job ${job.id}: ${mask(words)}`)
+          queue.push({ type: 'progress', text: mask(words, 500) })
+          await flush()
+        }
       }
       if (commitsLost) { log(`job ${job.id}: ${commitsLost}`); queue.push({ type: 'progress', text: commitsLost.slice(0, 500) }); await flush() }
       endedDone = status === 'done' && !saidBlocked && !commitsLost

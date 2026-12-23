@@ -30,7 +30,7 @@ export async function git(cwd: string, ...args: string[]): Promise<string> {
 }
 
 /** The worker's git without its sandbox (a sandbox cannot start inside the one these tests may run in). */
-export const gitHere: BundleGit = (args, o) => execCapture(['git', ...safeGitArgs(), ...args], { ...(o.cwd ? { cwd: o.cwd } : {}), env: { PATH: process.env.PATH, HOME: tmpdir(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', ...(o.isolate && o.cwd ? { GIT_DIR: join(o.cwd, '.git') } : {}) } })
+export const gitHere: BundleGit = (args, o) => execCapture(['git', ...safeGitArgs(), ...args], { ...(o.cwd ? { cwd: o.cwd } : {}), env: { PATH: process.env.PATH, HOME: tmpdir(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', ...(o.isolate && o.cwd ? { GIT_DIR: join(o.cwd, '.git') } : {}) }, stdin: o.stdin, bytes: o.bytes, maxBytes: o.maxBytes })
 
 export async function copiesWorld(o: { lookUp?: BrainLookup; prChecks?: PrCheckOpts } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'syai-copies-'))

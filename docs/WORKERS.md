@@ -87,7 +87,7 @@ A laptop closes, a computer restarts, the network drops: the primary hears nothi
 
 **The start-up check stopped the job.** The worker reads Claude Code's start-up report and ends the job at once, as failed, if more was loaded than the job asked for (another MCP server, a plugin, a skill or command that does not ship with Claude Code, no sandbox, a key from a helper program), or if the first event is not that report or it does not arrive within 45 seconds. The failure reason says what it found. "Claude Code 2.x added skills 'x'; update the allowlist" means a new release added something bundled: update seeyourai and run again. Otherwise remove what the worker's Claude Code loads (an extra plugin or hook).
 
-**A job timed out** ("timed out after 1800s", exit code 1). A job stops after 30 minutes unless you give `--timeout` (`90s`, `30m`, `2h`; the most is 2 hours). Run it again with a longer `--timeout`, or split the work.
+**A job timed out** ("timed out after 1800s", exit code 1). A job stops after 30 minutes unless you give `--timeout` (`90s`, `30m`, `2h`; the most is 2 hours). Run it again with a longer `--timeout`, or split the work. A repo job does not lose what it had not committed: see [When a repo job's time runs out](#when-a-repo-jobs-time-runs-out).
 
 **Ctrl-C on a `job run` does not stop the job.** It detaches: the job keeps running on the worker, and the command prints the `job status` and `job cancel` commands and exits 130.
 
@@ -486,6 +486,18 @@ the job says it is doing (joined into one note at most once a minute), any links
 (a pull request, say), and one closing note. Every note is signed by the job. The closing note
 **proposes** the card is done, and the agent or you move the card. One case moves it by itself: a
 job that [landed its change](#jobs-that-land-their-own-work). The worker never touches the board.
+
+### When a repo job's time runs out
+
+**It is told first.** 5 minutes before the limit (a tenth of the limit when that is less), the job is told once that time is nearly up: commit what works and finish. A Claude Code job reads this as a new message, on a worker or on this computer. An Ollama job hears it only with the result of its next `note`, `link` or `propose` call. Codex, Grok, Antigravity and Agent SDK jobs cannot be told, so they are not. A helper (a reviewer another job started) is not told either: it has nothing to commit. A job that had already given its answer when the message came keeps that answer as its result; if another message had come too, its later answer is added.
+
+**What it had not committed comes back.** When the limit ends the job, its programs are stopped first. Then the changes to tracked files, and the new files git does not ignore, become one last commit on the job's branch. Its subject starts `Unfinished:`. The job's own commits are sent first, by themselves, so they never wait for this one or depend on it; then they are sent again with it on top. `job status`, `job fetch`, the job's page, the card note and the end notice say that the last commit is unfinished. The job still ends as timed out, never as done. Nobody has checked that commit: read it before you use any of it. The job itself can neither land it nor have it reviewed, because it has ended by then.
+
+**When it is left out.** The job's own commits still come back, and the result says why. The unfinished commit is left out when a new or changed file is a secret by its name (`.env`, `.npmrc`, `.netrc`, a private key), when it holds a secret that the file did not hold before or one the job was given, when a file has a second hard link, when the files are over 50 MB or 5,000 in number, when there is too much to check (more than 1,000 secrets, or over 64 MB of what those files held before), when making it takes more than 20 seconds, when it cannot be made and sent within 40 seconds of the limit, when the primary could not be reached or runs an older version that would not mark it, when files are gone in a sparse checkout (where a file that was never written looks deleted), or when the worker cannot be sure that nothing of the job still runs. The worker then keeps the checkout for 3 days and says where. It does so too when the commit was sent and no answer came: then it may have arrived, and the job's status says the last commit is unfinished when it has. A git repository inside the checkout (a submodule too) is never included, nor are the empty files a Linux sandbox leaves behind (`.bashrc`, `.mcp.json`), nor the worker's own folders (`.seeyourai-*`).
+
+**A folder with a `.git` in it** is a repository of its own, so changes in it are never part of that commit. The rest still comes back; the result names the folder, and the checkout is kept for 3 days.
+
+Only the time limit does this: a cancelled job, or a job that had called `done`, gets no unfinished commit.
 
 ### Files a job brings back
 

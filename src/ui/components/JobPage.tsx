@@ -11,7 +11,7 @@ import { useSharedPoll } from '../shared-poll.ts'
 import { botTabHref, taskHref } from '../../lib/core/bot-tabs.ts'
 import { findCard, type Board } from '../../lib/core/board-model.ts'
 import { computerLabel } from '../../lib/core/local-worker.ts'
-import { diffStatSummary, filesFetchCommand, filesWords, manifestView, shownKind, sizeWords, takeOverLine, withRunRecord, type JobQuestion } from '../../workers/view.ts'
+import { diffStatSummary, filesFetchCommand, filesWords, manifestView, shownKind, sizeWords, takeOverLine, UNFINISHED_WORDS, withRunRecord, type JobQuestion } from '../../workers/view.ts'
 import { titleOf } from '../agent-jobs.ts'
 import { JOB_CAPS } from '../chat-caps.ts'
 import { cloneHref } from '../clones.ts'
@@ -90,6 +90,7 @@ function Made({ job }: { job: JobFull }) {
   return (
     <>
       {job.bundle && !job.bundleExpired && <p className="m-0 text-sm" data-testid="job-commits">{count(job.bundle.commits, 'commit')} came back{job.diffStat ? `: ${diffStatSummary(job.diffStat)}` : ''}.</p>}
+      {job.bundle?.unfinished && !job.bundleExpired && <p className="m-0 text-sm text-warn" data-testid="job-unfinished">Note: {UNFINISHED_WORDS}. Nobody has checked it.</p>}
       {commits && <p className="m-0 text-sm text-warn" data-testid="job-commits">{commits}</p>}
       {(files.length > 0 || job.filesLeft?.length || job.filesExpired) ? (
         <section className="flex flex-col gap-2" aria-label="Files" data-testid="job-files">

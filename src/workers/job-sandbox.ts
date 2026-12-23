@@ -29,6 +29,10 @@ export interface SandboxSpec {
   /** The whole environment of the command (nothing is inherited). */
   env: Record<string, string>
   timeoutMs?: number
+  /** As in execCapture (lib/core/proc.ts). */
+  stdin?: string
+  bytes?: boolean
+  maxBytes?: number
   /** Any program it can read may run (a job's setup step: a package manager and what it starts). Default: git only. */
   execAny?: boolean
   /** The one network connection it may open: to this port on loopback (the job's setup proxy, egress-proxy.ts). macOS only. */
@@ -220,7 +224,7 @@ export async function sandboxedCommand(cmd: string[], spec: SandboxSpec): Promis
 export async function runSandboxed(cmd: string[], spec: SandboxSpec): Promise<SandboxResult> {
   const c = await sandboxedCommand(cmd, spec)
   if (!c.ok) return { ran: false, error: c.error }
-  const r = await execCapture(c.argv, { cwd: spec.cwd, env: c.env, ...(spec.timeoutMs ? { timeoutMs: spec.timeoutMs } : {}) })
+  const r = await execCapture(c.argv, { cwd: spec.cwd, env: c.env, stdin: spec.stdin, bytes: spec.bytes, maxBytes: spec.maxBytes, ...(spec.timeoutMs ? { timeoutMs: spec.timeoutMs } : {}) })
   return { ran: true, ...r }
 }
 

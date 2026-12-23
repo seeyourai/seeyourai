@@ -42,7 +42,7 @@ export interface LateEntry {
   /** The end report, exactly as it would have been sent. */
   body: Record<string, unknown>
   /** Commits waiting in `<id>.bundle`; `sent` once the primary took them. */
-  bundle?: { commits: number; sent?: true }
+  bundle?: { commits: number; /** The kept checkout holds more than these commits (what the job had not committed): it stays. */ keep?: true; sent?: true }
   tries: number
   nextAt: number
 }
@@ -144,7 +144,8 @@ export async function dropAllLate(home: string): Promise<void> {
 /**
  * Try every kept end that is due: its commits first (when they did not get away), then the end report. Returns when the next
  * one is due (ms), or null when nothing is kept. `all`: also those that are not due yet (the primary has just answered again: it gives
- * a job away ten minutes after it last heard from this worker). `delivered(id, withCommits)` runs once the primary took the end.
+ * a job away ten minutes after it last heard from this worker). `delivered(id, withCommits)` runs once the primary took the end;
+ * `withCommits`: all of its work is there, and the kept checkout is not needed any more.
  */
 export async function deliverLate(o: { home: string; /** lateEnrollment() of the primary joined now. */ enrollment: string; send: LateSender; now: () => number; all?: boolean; log: (l: string) => void; delivered: (id: string, withCommits: boolean) => Promise<void> }): Promise<number | null> {
   let next: number | null = null
@@ -176,7 +177,7 @@ export async function deliverLate(o: { home: string; /** lateEnrollment() of the
     if (answer === 'ok') {
       o.log(`job ${e.id}: its end was delivered late, after a lost connection${e.bundle ? `, with ${e.bundle.commits} commit(s)` : ''}`)
       await drop(o.home, e.id)
-      await o.delivered(e.id, !!e.bundle?.sent).catch(() => {})
+      await o.delivered(e.id, !!e.bundle?.sent && !e.bundle.keep).catch(() => {})
       continue
     }
     if (answer === 'revoked') {

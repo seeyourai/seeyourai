@@ -10,8 +10,7 @@ const redacted = (kind: string) => `[redacted: ${kind}]`
 
 // What `\bsk-(?!ant-)[A-Za-z0-9_-]*?[A-Za-z0-9]{16,}` matches, in linear time: as a regex it rescans the rest of
 // the run from every `sk-` in it. Each run of key characters is walked once, its starts and long parts together.
-export function openAiKeys(s: string): string[] {
-  const out: string[] = []
+export function* openAiKeys(s: string): Generator<string> {
   for (const [run] of s.matchAll(/[A-Za-z0-9_-]+/g)) {
     const long = /[A-Za-z0-9]{16,}/g
     const start = /\bsk-(?!ant-)/g
@@ -20,24 +19,38 @@ export function openAiKeys(s: string): string[] {
       while (part && part.index < m.index + 3) part = long.exec(run)
       if (!part) break
       const end = part.index + part[0].length
-      out.push(run.slice(m.index, end))
+      yield run.slice(m.index, end)
       start.lastIndex = end
     }
   }
-  return out
+}
+// What `\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{7,}\.[A-Za-z0-9_-]{16,}` matches, in linear time: as a regex it reads the rest of a run
+// again from every `eyJ` in it. Here each run is looked at once as a token's first part, from the first `eyJ` in it.
+export function* jwts(s: string): Generator<string> {
+  if (!s.includes('.eyJ')) return
+  const rest = /\.eyJ[A-Za-z0-9_-]{7,}\.[A-Za-z0-9_-]{16,}/y
+  for (const m of s.matchAll(/[A-Za-z0-9_-]{13,}/g)) {
+    const at = m[0].search(/\beyJ[A-Za-z0-9_-]{10}/)
+    if (at < 0) continue
+    rest.lastIndex = m.index + m[0].length
+    const r = rest.exec(s)
+    if (r) yield m[0].slice(at) + r[0]
+  }
 }
 // `sure` marks a provider's own token shape or a private key block: what a check may stop a commit over.
 // Its pattern is tighter than the masking one where that one would also match prose or a placeholder.
-const SECRET_PATTERNS: { re: RegExp; label: string; sure?: RegExp | ((s: string) => string[]) }[] = [
+const SECRET_PATTERNS: { re: RegExp; label: string; sure?: RegExp | ((s: string) => Iterable<string>) }[] = [
   { re: /\bsk-ant-[A-Za-z0-9_-]{8,}/g, label: redacted('Anthropic key'), sure: /\bsk-ant-[A-Za-z0-9_-]{16,}/g },
   { re: /\bsk-[A-Za-z0-9_-]{16,}/g, label: redacted('OpenAI key'), sure: openAiKeys },
   { re: /\bghp_[A-Za-z0-9]{16,}/g, label: redacted('GitHub token'), sure: /\bghp_[A-Za-z0-9]{16,}/g },
+  { re: /\bgh[ousr]_[A-Za-z0-9]{30,}/g, label: redacted('GitHub token'), sure: /\bgh[ousr]_[A-Za-z0-9]{30,}/g },
   { re: /\bgithub_pat_[A-Za-z0-9_]{20,}/g, label: redacted('GitHub token'), sure: /\bgithub_pat_[A-Za-z0-9_]{20,}/g },
   { re: /\bxox[baprs]-[A-Za-z0-9-]{8,}/g, label: redacted('Slack token'), sure: /\bxox[baprs]-[A-Za-z0-9-]{8,}/g },
   { re: /\b[sr]k_(?:live|test)_[A-Za-z0-9]{8,}/g, label: redacted('Stripe key'), sure: /\b[sr]k_(?:live|test)_[A-Za-z0-9]{8,}/g },
   { re: /\bAKIA[0-9A-Z]{16}\b/g, label: redacted('AWS key'), sure: /\bAKIA[0-9A-Z]{16}\b/g },
+  { re: /\bxai-[A-Za-z0-9]{40,}/g, label: redacted('xAI key'), sure: /\bxai-[A-Za-z0-9]{40,}/g },
   { re: /\b\d{6,}:[A-Za-z0-9_-]{30,}\b/g, label: redacted('Telegram bot token'), sure: /\b\d{6,}:AA[A-Za-z0-9_-]{28,}/g },
-  { re: /\beyJ[A-Za-z0-9_-]{10,4000}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{6,}/g, label: redacted('JWT'), sure: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{7,}\.[A-Za-z0-9_-]{16,}/g },
+  { re: /\beyJ[A-Za-z0-9_-]{10,4000}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{6,}/g, label: redacted('JWT'), sure: jwts },
   { re: /\$argon2(?:id|i|d)\$[A-Za-z0-9$=,+/-]{20,}/g, label: redacted('password hash'), sure: /\$argon2(?:id|i|d)\$v=\d+\$[A-Za-z0-9$=,+/-]{20,}/g },
   // Generic "KEY=value" / "token: value" assignments with a long opaque value: the name stays.
   { re: /((?:api[_-]?key|secret|token|password|passwd|bearer)\s*[=:]\s*)([A-Za-z0-9_\-./+]{12,})/gi, label: '$1[redacted]' },
@@ -165,23 +178,34 @@ export function secretKinds(s: string): string[] {
 }
 
 // A private key block with key material after its header (also as written inside a JSON string), not the header line alone.
-const SURE_KEY_BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:\\[rn]|\s|[A-Za-z-]{1,40}: [^\n\r\\]*(?=[\n\r\\]))*[A-Za-z0-9+/]{16,}/
+// Each header is looked at only up to the next one, so many of them cost no more than one.
+const KEY_MATERIAL = /^(?:\\[rn]|\s|[A-Za-z-]{1,40}: [^\n\r\\]*(?=[\n\r\\]))*[A-Za-z0-9+/]{16,}/
+function* keyBlocks(s: string): Generator<string> {
+  const heads = s.matchAll(/-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/g)
+  for (let h = heads.next().value; h;) {
+    const after = heads.next().value
+    const body = KEY_MATERIAL.exec(s.slice(h.index + h[0].length, after?.index ?? s.length))
+    if (body) yield h[0] + body[0]
+    h = after
+  }
+}
 
 /**
  * Like `secretKinds`, only the sure ones (no assignment or long-random-string guess), for a check that stops
  * something. A value with no digit is a placeholder (`ghp_xxxx…`, `sk-ant-your-key-here`), not a token.
  * Gives the values too, to tell an old one from a new one: they are never to be shown or logged.
  */
-export function sureSecrets(s: string): { kind: string; value: string }[] {
-  const found: { kind: string; value: string }[] = []
+export const sureSecrets = (s: string): { kind: string; value: string }[] => [...eachSureSecret(s)]
+
+/** The same one at a time: a text can hold millions, so whoever reads a stranger's text stops when it has enough. */
+export function* eachSureSecret(s: string): Generator<{ kind: string; value: string }> {
   for (const { sure, label } of SECRET_PATTERNS) {
     if (!sure) continue
     const kind = label.replace(/^\[redacted: /, '').replace(/\]$/, '')
-    const values = typeof sure === 'function' ? sure(s) : Array.from(s.matchAll(sure), m => m[0])
-    for (const value of values) if (/\d/.test(value)) found.push({ kind, value })
+    if (typeof sure === 'function') { for (const value of sure(s)) if (/\d/.test(value)) yield { kind, value } }
+    else for (const [value] of s.matchAll(sure)) if (/\d/.test(value)) yield { kind, value }
   }
-  for (const m of s.matchAll(new RegExp(SURE_KEY_BLOCK, 'g'))) found.push({ kind: 'private key', value: m[0] })
-  return found
+  for (const value of keyBlocks(s)) yield { kind: 'private key', value }
 }
 
 /** The kinds of the sure secrets in `s`. */

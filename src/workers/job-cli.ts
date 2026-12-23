@@ -37,7 +37,8 @@ import { needsOf } from './needs.ts'
 import { normalizeComputerName } from './trusted-computers.ts'
 import { validateAllowHosts } from './job-command.ts'
 import { normalizeRepoUrl } from './trusted-repos.ts'
-import { commitsReadyLine, fetchFromRemote, fetchJobBundle, jobBundlePath } from './job-bundle.ts'
+import { UNFINISHED_WORDS } from './run-record.ts'
+import { commitsReadyLine, commitsWords, fetchFromRemote, fetchJobBundle, jobBundlePath } from './job-bundle.ts'
 import { diffStatBlock } from './diff-stat.ts'
 import { filesFetchCommand, filesWords } from './job-outputs.ts'
 import { runPackageCheck } from '../brain-care/app.ts'
@@ -275,7 +276,11 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       const r = await fetchJobBundle({ bundleFile: jobBundlePath(d.home, id), jobId: id, repoDir: resolve(d.cwd, f.v.into ?? '.'), ...(f.v.into ? {} : { allowSubdir: true }), ...(f.v.into || !job.repo ? {} : { expectRepo: job.repo }), remoteFetch: d.remoteFetch ?? fetchFromRemote })
       if (!r.ok) throw new Stop(`${id}: ${r.error}`)
       for (const b of r.branches) d.write(`${b.branch}  ${b.sha.slice(0, 12)}\n`)
-      d.write(`${job.bundle.commits} commit${job.bundle.commits === 1 ? '' : 's'} fetched. Review them (git log ${r.branches[0]!.branch}), then push with your own credentials, e.g. git push origin ${r.branches[0]!.branch}\n`)
+      if (job.bundle.unfinished) {
+        d.write(`${commitsWords(job.bundle.commits)} fetched, and ${UNFINISHED_WORDS}. Nobody has checked it, so do not push it as it is: read it (git show ${r.branches[0]!.branch}), then finish it or leave it out.\n`)
+        return 0
+      }
+      d.write(`${commitsWords(job.bundle.commits)} fetched. Review them (git log ${r.branches[0]!.branch}), then push with your own credentials, e.g. git push origin ${r.branches[0]!.branch}\n`)
       return 0
     }
     case 'answer': {

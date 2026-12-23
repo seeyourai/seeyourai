@@ -258,7 +258,7 @@ export interface Job {
   rawVerdict?: CarriedVerdict
   exitCode?: number | null
   /** The commits a `--repo` job made, packed by its worker and kept here (workers/job-bundle.ts): `seeyourai job fetch <id>` lands them as branch `job/<id>`. */
-  bundle?: { bytes: number; commits: number; sha256: string; branches: string[]; at: number }
+  bundle?: { bytes: number; commits: number; sha256: string; branches: string[]; at: number; /** The last commit is what the job had not committed when its time ran out (job-unfinished.ts). */ unfinished?: true }
   /** Why a repo job's commits did not come back (one plain sentence from the worker), shown by `job fetch` and `job status`. */
   commitsLost?: string
   /** What the commits changed (counts and the biggest files, never contents), worked out by the worker; set only with commits that came back. */
