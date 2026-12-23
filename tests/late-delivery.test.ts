@@ -35,6 +35,7 @@ import type { JobLink, PrimaryFile, WorkerJobPayload } from '../src/workers/work
 const T0 = Date.parse('2026-12-02T10:00:00Z')
 const W = 'demo-linux'
 const KEPT_REASON = `the worker disconnected; its work is kept on ${W} for 3 days and is delivered by itself when it reconnects`
+const NOT_AGAIN = '; it was not started again by itself: it was given network hosts, and what it did there must not happen twice'
 const spki = () => generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'der' }).toString('base64url')
 
 async function writeWorkers(home: string, workers: { name: string; secret: string }[]) {
@@ -57,10 +58,13 @@ async function primary(o: { loopMs?: number; notifier?: JobNotifier } = {}) {
   return { home, botDir, card, clock, logs, make, jobs: make(), enrollment }
 }
 
-/** Make and claim a job; `late`: the worker says it delivers late. */
+/**
+ * Make and claim a job; `late`: the worker says it delivers late. It was given a host, so it is not started again by itself when its
+ * worker is lost (tests/job-lost.test.ts has those that are): it ends, and its end may come late.
+ */
 async function claimed(p: Awaited<ReturnType<typeof primary>>, o: { late?: boolean; repo?: string; card?: boolean; jobs?: ReturnType<typeof createJobService> } = {}) {
   const jobs = o.jobs ?? p.jobs
-  const made = await jobs.create({ worker: W, prompt: 'do it', ...(o.repo ? { repo: o.repo } : {}), ...(o.card !== false ? { card: { bot: 'helperbot', id: p.card.id } } : {}) })
+  const made = await jobs.create({ worker: W, prompt: 'do it', allowHosts: ['example.com'], ...(o.repo ? { repo: o.repo } : {}), ...(o.card !== false ? { card: { bot: 'helperbot', id: p.card.id } } : {}) })
   if (!made.ok) throw new Error(made.error)
   const got = await jobs.claimNext(W, 0, 1, { late: o.late !== false }, p.enrollment)
   if (!got) throw new Error('not claimed')
@@ -85,7 +89,7 @@ describe('the primary does not blame a worker for its own stall (rule 1)', () =>
     expect((await p.jobs.get(j.id))!.status).toBe('running')
     p.clock.t += 15_000
     await p.jobs.sweepAll()
-    expect((await p.jobs.get(j.id))).toMatchObject({ status: 'failed', reason: KEPT_REASON })
+    expect((await p.jobs.get(j.id))).toMatchObject({ status: 'failed', reason: KEPT_REASON + NOT_AGAIN })
   })
   test('on time, the lost check is as before', async () => {
     const p = await primary({ loopMs: 15_000 })
@@ -128,9 +132,9 @@ describe('a job ended only by the lost check takes its end late (rule 2)', () =>
     await p.jobs.sweepAll()
     await p.jobs.flushNotices()
     const lost = (await p.jobs.get(j.id))!
-    expect(lost).toMatchObject({ status: 'failed', reason: KEPT_REASON, lost: { at: p.clock.t, enrollment: p.enrollment } })
+    expect(lost).toMatchObject({ status: 'failed', reason: KEPT_REASON + NOT_AGAIN, lost: { at: p.clock.t, enrollment: p.enrollment } })
     expect(lost.jobKeyHash).toBeUndefined()
-    expect(await notes(p)).toContain(`failed (${KEPT_REASON})`)
+    expect(await notes(p)).toContain(`failed (${KEPT_REASON}${NOT_AGAIN})`)
     expect(told).toHaveLength(1)
     // The worker is back two hours later with the end it kept.
     p.clock.t += 2 * 3600_000
@@ -208,7 +212,7 @@ describe('a job ended only by the lost check takes its end late (rule 2)', () =>
     const p = await primary()
     const route = async (path: string, body: unknown, ctx: object, headers: Record<string, string> = {}) => (await jobRoutes(new Request(`http://x${path}`, { method: body === undefined ? 'GET' : 'POST', ...(body === undefined ? {} : { body: JSON.stringify(body) }), headers }), new URL(`http://x${path}`), ctx as never, { seeyouraiHome: p.home, jobs: p.jobs, identify: async () => null, fromJob: async () => false, now: () => p.clock.t } as never))!
     const me = { via: 'worker', access: 'worker', worker: { name: W, tokenHash: p.enrollment } }
-    const made = await p.jobs.create({ worker: W, prompt: 'go' })
+    const made = await p.jobs.create({ worker: W, prompt: 'go', allowHosts: ['example.com'] })
     if (!made.ok) throw new Error(made.error)
     const next = (await (await route('/api/worker/next?wait=0', undefined, me, { 'x-worker-features': 'package,package-v2,job-tools,late-delivery' })).json()) as { job: { id: string; jobKey: string; late?: boolean } }
     expect(next.job.late).toBe(true)
@@ -278,7 +282,7 @@ describe('nothing else is revived (rule 3)', () => {
     p.clock.t += HEARTBEAT_LOST_MS + 1
     await p.jobs.sweepAll()
     const ended = (await p.jobs.get(j.id))!
-    expect(ended).toMatchObject({ status: 'failed', reason: 'the worker disconnected' })
+    expect(ended).toMatchObject({ status: 'failed', reason: 'the worker disconnected; it was not started again by itself: it was asked to stop' })
     expect(ended.lost).toBeUndefined()
     expect(await p.jobs.finish(j.id, W, j.key, end, p.enrollment)).toMatchObject({ ok: false, status: 409 })
     // Its timeout asks it to stop the same way (requestCancel with timedOut): the pure check.
@@ -299,7 +303,7 @@ describe('nothing else is revived (rule 3)', () => {
   })
   test('an older worker (no late-delivery): the old words, and nothing late', async () => {
     const { p, j } = await lostJob({ late: false })
-    expect((await p.jobs.get(j.id))).toMatchObject({ status: 'failed', reason: 'the worker disconnected' })
+    expect((await p.jobs.get(j.id))).toMatchObject({ status: 'failed', reason: `the worker disconnected${NOT_AGAIN}` })
     expect((await p.jobs.get(j.id))!.lost).toBeUndefined()
     expect(await p.jobs.finish(j.id, W, j.key, end, p.enrollment)).toMatchObject({ ok: false, status: 409 })
   })
@@ -639,7 +643,7 @@ describe('cancelling a job that waits for its late end declines it (review 3)', 
   })
   test('the agent that started it, the same', async () => {
     const p = await primary()
-    const made = await p.jobs.create({ worker: W, prompt: 'go', startedBy: 'helperbot', agent: 'helperbot' } as never)
+    const made = await p.jobs.create({ worker: W, prompt: 'go', allowHosts: ['example.com'], startedBy: 'helperbot', agent: 'helperbot' } as never)
     if (!made.ok) throw new Error(made.error)
     const got = (await p.jobs.claimNext(W, 0, 1, { late: true }, p.enrollment))!
     p.clock.t += HEARTBEAT_LOST_MS + 1
@@ -657,7 +661,7 @@ describe('a primary that sleeps past a job\'s timeout (review 4, 10)', () => {
   async function longSleep() {
     const p = await primary({ loopMs: 15_000 })
     await p.jobs.sweepAll()
-    const made = await p.jobs.create({ worker: W, prompt: 'go', timeoutSec: 600 })
+    const made = await p.jobs.create({ worker: W, prompt: 'go', allowHosts: ['example.com'], timeoutSec: 600 })
     if (!made.ok) throw new Error(made.error)
     const got = (await p.jobs.claimNext(W, 0, 1, { late: true }, p.enrollment))!
     await p.jobs.report(got.job.id, W, got.jobKey, 1, [])
@@ -672,7 +676,7 @@ describe('a primary that sleeps past a job\'s timeout (review 4, 10)', () => {
     expect((await p.jobs.get(id))).toMatchObject({ status: 'running' })
     expect((await p.jobs.get(id))!.cancelRequested).toBeUndefined()
     for (let i = 0; i < 5; i++) { p.clock.t += 15_000; await p.jobs.sweepAll() }
-    expect((await p.jobs.get(id))).toMatchObject({ status: 'failed', reason: KEPT_REASON, lost: { enrollment: p.enrollment } })
+    expect((await p.jobs.get(id))).toMatchObject({ status: 'failed', reason: KEPT_REASON + NOT_AGAIN, lost: { enrollment: p.enrollment } })
     expect(await p.jobs.finish(id, W, key, { status: 'done', result: 'Finished in time, there.' }, p.enrollment)).toMatchObject({ ok: true, job: { status: 'done' } })
   })
   test('heard from and still running past its timeout: timed out as before', async () => {
@@ -694,7 +698,7 @@ describe('a primary that sleeps past a job\'s timeout (review 4, 10)', () => {
     let jobs = p.jobs
     const until = T0 + 30 * 60_000 + HELD_MAX_MS + 2 * 60_000 // the 30 minutes it may run, the hour it may be held, two minutes
     while (p.clock.t < until) { p.clock.t += 30_000; jobs = p.make(); await jobs.sweepAll() }
-    expect((await jobs.get(j.id))).toMatchObject({ status: 'failed', reason: KEPT_REASON })
+    expect((await jobs.get(j.id))).toMatchObject({ status: 'failed', reason: KEPT_REASON + NOT_AGAIN })
     expect(await jobs.finish(j.id, W, j.key, { status: 'done', result: 'Done there.' }, p.enrollment)).toMatchObject({ ok: true, job: { status: 'done' } })
   })
   test('a clock that goes back lowers the primary\'s own mark; the job\'s end time is when it was lost', async () => {
@@ -707,7 +711,7 @@ describe('a primary that sleeps past a job\'s timeout (review 4, 10)', () => {
     p.clock.t -= 9 * 60_000
     for (let i = 0; i < 6; i++) { p.clock.t += 15_000; await p.jobs.sweepAll() }
     const lost = (await p.jobs.get(j.id))!
-    expect(lost).toMatchObject({ status: 'failed', reason: KEPT_REASON })
+    expect(lost).toMatchObject({ status: 'failed', reason: KEPT_REASON + NOT_AGAIN })
     const lostAt = lost.lost!.at
     p.clock.t += 3600_000
     const r = await p.jobs.finish(j.id, W, j.key, { status: 'done', result: 'ok' }, p.enrollment)

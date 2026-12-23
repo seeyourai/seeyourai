@@ -46,6 +46,7 @@ import { TAKE_OVER } from './take-over-view.ts'
 import { GROK_GIT_DENY, GROK_JOB_PROFILE, grokClosedGlobs, grokGlobOk, grokDenyEntries, makeGrokHome, realGrokDirs, removeGrokHome } from './grok-home.ts'
 import { saveInboxFiles } from './inbox-files.ts'
 import { findUnsavedWork, unsavedWorkWords } from './unsaved-work.ts'
+import { WORKER_LEFT, WORKER_STOPPED } from './job-lost.ts'
 import { BEFORE_DIR_NAME } from './job-restart.ts'
 import { keepJobDir, keptRoot, makeJobDir, makeJobTmpDir, pruneKept, putBackBefore, refuseRemoval, removeJobDir, takeBefore, workerJobsRoot } from './workspace.ts'
 import { closedCommandTmp, commandTmpRoot, fallbackTmpRoot, keepCommandTmp, listCommandTmps, makeCommandTmp, removeCommandTmp } from './job-tmp.ts'
@@ -1434,7 +1435,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       const reason = status === 'done' ? undefined
         : persistent && killedFor === 'lost' ? 'the instance lost its connection to the primary'
         : persistent && workerStopped ? 'the worker stopped, so the instance ended'
-        : workerStopped ? 'the worker stopped while the job ran (nobody cancelled it)'
+        : workerStopped ? (await d.leftPrimary?.().catch(() => false) ? WORKER_LEFT : WORKER_STOPPED)
         : killedFor === 'guard' ? guardWhy
         : killedFor === 'timeout' ? `timed out after ${job.timeoutSec}s`
         : killedFor ? undefined

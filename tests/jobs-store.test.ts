@@ -144,7 +144,8 @@ describe('time: lost workers, timeouts, revoked workers', () => {
 describe('events from the worker', () => {
   test('a batch must follow a claim, have a number, and only new numbers add events', () => {
     expect(takeEvents(queued(), W, 1, [], T0)).toMatchObject({ ok: false })
-    expect(takeEvents(claimed(), W, 0, [], T0)).toMatchObject({ ok: false, status: 400 })
+    expect(takeEvents(claimed(), W, 0, [{ type: 'note', text: 'n' }], T0)).toMatchObject({ ok: false, status: 400 })
+    expect(takeEvents(claimed(), W, -1, [], T0)).toMatchObject({ ok: false, status: 400 })
     expect(takeEvents(claimed(), W, 1.5, [], T0)).toMatchObject({ ok: false, status: 400 })
     expect(takeEvents(claimed(), 'other-box', 1, [], T0)).toMatchObject({ ok: false, status: 404 })
     const r = running()

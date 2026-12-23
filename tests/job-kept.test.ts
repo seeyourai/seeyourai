@@ -23,15 +23,31 @@ describe('keeping a checkout', () => {
     expect(await readdir(keptRoot(h))).toEqual(['j-aaaaaaaaaa'])
     expect(await readdir(join(h, 'jobs'))).toEqual(['.kept'])
   })
-  test('a folder of the same job that is kept already is never replaced', async () => {
+  test('a folder of the same job that is kept already is never replaced: both are kept, each with its own time', async () => {
+    const h = await home()
+    const t0 = Date.now()
+    const id = 'j-aaaaaaaaaa'
+    await job(h, id)
+    await keepJobDir(h, id, [], undefined, () => t0 - 2 * DAY)
+    await mkdir(join(h, 'jobs', id))
+    await writeFile(join(h, 'jobs', id, 'second.txt'), 'x')
+    const k = await keepJobDir(h, id, [], undefined, () => t0)
+    expect(k).toMatchObject({ kept: true, dir: expect.stringMatching(/\/\.kept\/j-aaaaaaaaaa$/) })
+    expect(await readdir(join(keptRoot(h), id))).toEqual(['second.txt'])
+    expect(await readdir(join(keptRoot(h), `${id}old1`))).toEqual(['work.txt'])
+    expect(await readdir(join(h, 'jobs'))).toEqual(['.kept'])
+    // The older one goes when its own time is up.
+    expect(await pruneKept(h, [], { now: t0 + 1.5 * DAY })).toEqual([`${id}old1`])
+    expect(await readdir(keptRoot(h))).toEqual([id])
+  })
+  test('something else at the kept name is not touched, and the job folder stays where it is', async () => {
     const h = await home()
     await job(h, 'j-aaaaaaaaaa')
-    await keepJobDir(h, 'j-aaaaaaaaaa', [])
-    await mkdir(join(h, 'jobs', 'j-aaaaaaaaaa'))
-    await writeFile(join(h, 'jobs', 'j-aaaaaaaaaa', 'other.txt'), 'x')
+    await mkdir(keptRoot(h))
+    await writeFile(join(keptRoot(h), 'j-aaaaaaaaaa'), 'a file')
     expect((await keepJobDir(h, 'j-aaaaaaaaaa', [])).kept).toBe(false)
-    expect(await readdir(join(keptRoot(h), 'j-aaaaaaaaaa'))).toEqual(['work.txt'])
-    expect(await readdir(join(h, 'jobs', 'j-aaaaaaaaaa'))).toEqual(['other.txt'])
+    expect(await readdir(keptRoot(h))).toEqual(['j-aaaaaaaaaa'])
+    expect(await readdir(join(h, 'jobs', 'j-aaaaaaaaaa'))).toEqual(['work.txt'])
   })
   test('at most 5 are kept: the oldest go first; past 3 days goes too', async () => {
     const h = await home()

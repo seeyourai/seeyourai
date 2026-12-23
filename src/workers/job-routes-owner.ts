@@ -32,7 +32,7 @@ import { readAutoMode } from './model-tiers.ts'
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import { typedMessage } from './instance.ts'
 import { answerHoldsSecret, SECRET_NOT_SENT } from './secret-ask.ts'
-import { isFinal, type Job, JOB_ID_RE } from './job-store.ts'
+import { isFinal, type Job, JOB_ID_RE, takesSlot } from './job-store.ts'
 import { TOOL_CALL_ID_RE, type TerminalPage } from './job-terminal-view.ts'
 import { selfCheckWords } from './worker-self-check.ts'
 import { planMeterAt } from '../plan/index.ts'
@@ -96,7 +96,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
         capacity: workerCapacity(w),
         capacityText: capacityWords(workerCapacity(w)),
         autoRoute: w.autoRoute !== false,
-        busy: open.filter(j => j.worker === w.name && !j.instance && !j.clone && (j.status === 'claimed' || j.status === 'running')).length,
+        busy: open.filter(j => j.worker === w.name && takesSlot(j)).length,
         connected: cached.connected,
         // The owner's terminal there: since when one is open (every device that sees this page, so anybody can end it), and for the owner whether one can be opened, and as whom.
         terminal: {

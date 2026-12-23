@@ -7,6 +7,7 @@ import { approvalFor, loadApprovals, otherAccountWords, requestApproval, type Wo
 import { jobTrustedComputer } from './trusted-computers.ts'
 import { setupGrantFor } from './setup-phase.ts'
 import { JOB_ID_RE } from './job-store.ts'
+import { secondStartBrief } from './job-lost.ts'
 import { moveOnRepoRefusal, moveOnSetupRefusal } from './job-setup-move.ts'
 import { verifiedBodies } from './worker-auth.ts'
 import { WORKER_API } from './enrolled.ts'
@@ -92,7 +93,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
   if (p === `${WORKER_API}next`) {
     if (req.method !== 'GET') return no('GET only', 405)
     const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())
-    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight'), late: said.includes('late-delivery'), start: said.includes('helper-start'), terminal: said.includes('terminal'), takeOver: said.includes('take-over'), withMain: said.includes('with-main') }
+    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight'), late: said.includes('late-delivery'), start: said.includes('helper-start'), terminal: said.includes('terminal'), takeOver: said.includes('take-over'), withMain: said.includes('with-main'), secondStart: said.includes('second-start') }
     // The owner's job-slot setting for this worker: how many jobs it may have open at once (default: Auto, up to 10). It is also told to the worker.
     const capacity = workerCapacity((await loadWorkers(aDir)).workers.find(w => w.tokenHash === enrollment))
     const slots = capacity.cap
@@ -107,7 +108,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
     if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store', ...told } })
     return Response.json({
       job: {
-        id: got.job.id, prompt: got.job.prompt, timeoutSec: got.job.timeoutSec, jobKey: got.jobKey,
+        id: got.job.id, prompt: got.job.interrupted?.lost ? `${secondStartBrief(got.job)}\n\n${got.job.prompt}` : got.job.prompt, timeoutSec: got.job.timeoutSec, jobKey: got.jobKey,
         ...(got.job.repo ? { repo: got.job.repo } : {}),
         ...(got.job.ref ? { ref: got.job.ref } : {}),
         ...(got.job.withMain ? { withMain: true } : {}),
@@ -160,6 +161,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
   if (p === `${WORKER_API}commands/next`) {
     if (req.method !== 'GET') return no('GET only', 405)
     if (!o.workerCommands) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
+    o.jobs.polled(worker)
     o.workerCommands.pollerEnter(enrollment)
     try {
       const cmd = await o.workerCommands.claimNext(worker, enrollment, waitOf(url))

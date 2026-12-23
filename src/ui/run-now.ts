@@ -1,7 +1,7 @@
 // The Run now part of a card's page: which job is the card's, what to say about it, and where a press will run.
 // Pure, so the tests compile it. (The button and the job: components/RunNowBox.tsx, workers/job-routes.ts.)
 
-import { cardWorker, displayStatus, type RunRecordJob as Job, type Tier, TIER_NAMES, withRunRecord } from '../workers/view.ts'
+import { cardWorker, displayStatus, lostLine, type RunRecordJob as Job, type Tier, TIER_NAMES, withRunRecord } from '../workers/view.ts'
 import { computerLabel } from '../lib/core/local-worker.ts'
 import { durationWords } from './run-rows.ts'
 
@@ -20,8 +20,9 @@ export function jobWords(job: Job, now: number): string {
   const where = computerLabel(j.worker)
   const from = j.startedAt ?? j.claimedAt
   const time = from !== undefined ? ` · ${durationWords((j.endedAt ?? now) - from)}` : ''
-  if (j.status === 'queued') return `Queued for ${where}`
-  if (isOpenJob(j)) return `Running on ${where}${time}`
+  const lost = lostLine(j)
+  if (j.status === 'queued') return `Queued for ${where}${lost ? ` (${lost})` : ''}`
+  if (isOpenJob(j)) return j.away ? `Waiting for ${where} (${lost})` : `Running on ${where}${time}${lost ? ` (${lost})` : ''}`
   if (j.outcome === 'blocked') return `Blocked on ${where}: needs an answer${time}`
   if (j.status === 'done') return `${j.unansweredQuestion ? 'Done, ended asking a question' : 'Done'} on ${where}${time}`
   if (displayStatus(j) === 'cancelled') return `Stopped on ${where}${j.reason && j.reason !== 'cancelled' ? ` (${j.reason})` : ''}`

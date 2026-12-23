@@ -900,19 +900,19 @@ describe('the card a job came from', () => {
     expect(await cardUsage(botDir, card.id)).toMatchObject({ slices: 1, costUsd: 0.25 })
   })
 
-  test('a lost worker ends the job and says so on the card', async () => {
+  test('a lost worker ends a job that may not start again, and says so on the card', async () => {
     const home = await authHome(true)
     await enrolled(home)
     const { botDir, card } = await botWithCard(home)
     const clock = { t: 1_700_000_100_000 }
     const jobs = createJobService({ home, authDirPath: authDir(home), botDir: async () => botDir, now: () => clock.t, log: () => {} })
-    const made = await jobs.create({ worker: 'worker-box', prompt: 'do it', card: { bot: 'helperbot', id: card.id } })
+    const made = await jobs.create({ worker: 'worker-box', prompt: 'do it', allowHosts: ['example.com'], card: { bot: 'helperbot', id: card.id } })
     if (!made.ok) throw new Error(made.error)
     await jobs.claimNext('worker-box')
     clock.t += 61_000
     await jobs.sweepAll()
-    expect(await jobs.get(made.job.id)).toMatchObject({ status: 'failed', reason: 'the worker disconnected' })
-    expect(notesOf((await loadBoard(botDir, 'helperbot')).tasks[0]!)).toContain('failed (the worker disconnected)')
+    expect(await jobs.get(made.job.id)).toMatchObject({ status: 'failed', reason: 'the worker disconnected; it was not started again by itself: it was given network hosts, and what it did there must not happen twice' })
+    expect(notesOf((await loadBoard(botDir, 'helperbot')).tasks[0]!)).toContain('failed (the worker disconnected; it was not started again by itself:')
   })
 
   test('a job for a worker that is not enrolled is refused', async () => {
@@ -2240,7 +2240,7 @@ describe('end to end: a primary daemon, a worker, a fake claude', () => {
     })
   }, 30_000)
 
-  needs('listen').test('a worker that stops while a job runs ends it as failed and says why: nobody cancelled it', async () => {
+  needs('listen').test('a worker that stops while a job runs says so, and the job is queued again: nobody cancelled it', async () => {
     await withPair(async h => {
       await enrolPair(h)
       expect(await h.job(['run', '--on', 'worker-box', '--detach', 'HANG please'])).toBe(0)
@@ -2250,7 +2250,7 @@ describe('end to end: a primary daemon, a worker, a fake claude', () => {
       await w.until('reported')
       ac.abort()
       expect(await w.done).toEqual({ stopped: 'signal' })
-      expect(await h.jobs.get(id)).toMatchObject({ status: 'failed', reason: 'the worker stopped while the job ran (nobody cancelled it)' })
+      expect(await h.jobs.get(id)).toMatchObject({ status: 'queued', interrupted: { lost: { worker: 'worker-box', stopped: true } } })
     })
   }, 30_000)
 

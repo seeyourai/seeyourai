@@ -146,7 +146,7 @@ function Now({ job, state, fixed, toTerminal }: { job: JobFull; state: TerminalS
   if (job.cancelRequested) return <p className={box} data-testid="job-doing">Cancelling…</p>
   if (job.takeOver) return <p className={box} data-testid="job-doing"><span className="min-w-0">{state?.mayStop ? takeOverLine(job.takeOver) : 'Its owner has taken over this job.'}</span>{look(state?.mayStop ? 'Write to it in Terminal' : 'Open Terminal')}</p>
   if (openQuestions(job).length) return <p className={`${box} text-warn`} data-testid="job-doing">Waiting for your answer.</p>
-  if (job.status !== 'queued' && !job.terminal) return <p className={box} data-testid="job-doing">Working.</p>
+  if (job.status !== 'queued' && !job.terminal && !job.away) return <p className={box} data-testid="job-doing">Working.</p>
   if (!line.span) return <p className={box} data-testid="job-doing">{line.text}</p>
   return (
     <p className={box} data-testid="job-doing">

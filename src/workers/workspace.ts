@@ -104,10 +104,24 @@ export async function pruneKept(home: string, botDirs: readonly string[], o: { r
   return gone
 }
 
+/** Give the kept folder of a job's earlier run a second name, one pruneKept knows as well. Throws when it cannot be moved: it is never replaced. */
+async function moveOlderAside(home: string, kroot: string, id: string, botDirs: readonly string[]): Promise<void> {
+  const why = await refuseRemoval(home, id, botDirs, kroot)
+  if (why) throw new Error(`an earlier folder of it is kept already, and stays: ${why}`)
+  for (let n = 1; n <= KEEP_MAX_FOLDERS; n++) {
+    const name = `${id}old${n}`
+    if (!JOB_ID_RE.test(name)) break // a name pruneKept would never remove
+    if (await lstat(join(kroot, name)).catch(() => null)) continue
+    return rename(join(kroot, id), join(kroot, name))
+  }
+  throw new Error('an earlier folder of it is kept already')
+}
+
 /**
  * Keep a finished job's folder instead of deleting it: move it (same disk, one rename) to `.kept/<id>`, stamp it now, and prune
- * older ones. The same refusals as removal apply first. A folder of this job that is kept already is never replaced: the rename fails
- * on one with anything in it. Returns where it is, or why it could not be kept.
+ * older ones. The same refusals as removal apply first. A folder of this job that is kept already (a job may be given to the same
+ * computer once more) is never replaced: it moves to `<id>old1` first, with its own time, and is pruned like the others. Returns where
+ * this one is, or why it could not be kept.
  */
 export async function keepJobDir(home: string, id: string, botDirs: readonly string[], rootDir?: string, now: () => number = Date.now): Promise<{ kept: true; dir: string } | { kept: false; why: string }> {
   const why = await refuseRemoval(home, id, botDirs, rootDir)
@@ -117,6 +131,7 @@ export async function keepJobDir(home: string, id: string, botDirs: readonly str
     if ((await lstat(kroot).catch(() => null))?.isSymbolicLink()) return { kept: false, why: `${kroot} is a symlink` }
     await mkdir(kroot, { recursive: true, mode: 0o700 })
     const dest = join(kroot, id)
+    if (await lstat(dest).catch(() => null)) await moveOlderAside(home, kroot, id, botDirs)
     await rename(join(rootDir ?? workerJobsRoot(home), id), dest)
     const t = new Date(now())
     await utimes(dest, t, t).catch(() => {})

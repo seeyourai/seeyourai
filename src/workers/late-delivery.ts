@@ -131,6 +131,11 @@ const drop = async (home: string, id: string) => {
   await rm(outboxBundle(home, id), { force: true }).catch(() => {})
 }
 
+/** This job is started here again: the end an earlier run of it kept is refused by now, and must not stand where the new run's would go. */
+export async function dropLate(home: string, id: string): Promise<void> {
+  if (JOB_ID_RE.test(id)) await drop(home, id)
+}
+
 /** Nothing kept here is sent any more (the worker was paused, resumed, revoked, left or joined): the entries go, the checkouts in `.kept/` stay. */
 export async function dropAllLate(home: string): Promise<void> {
   await rm(outboxDir(home), { recursive: true, force: true }).catch(() => {})
@@ -138,9 +143,10 @@ export async function dropAllLate(home: string): Promise<void> {
 
 /**
  * Try every kept end that is due: its commits first (when they did not get away), then the end report. Returns when the next
- * one is due (ms), or null when nothing is kept. `delivered(id, withCommits)` runs once the primary took the end.
+ * one is due (ms), or null when nothing is kept. `all`: also those that are not due yet (the primary has just answered again: it gives
+ * a job away ten minutes after it last heard from this worker). `delivered(id, withCommits)` runs once the primary took the end.
  */
-export async function deliverLate(o: { home: string; /** lateEnrollment() of the primary joined now. */ enrollment: string; send: LateSender; now: () => number; log: (l: string) => void; delivered: (id: string, withCommits: boolean) => Promise<void> }): Promise<number | null> {
+export async function deliverLate(o: { home: string; /** lateEnrollment() of the primary joined now. */ enrollment: string; send: LateSender; now: () => number; all?: boolean; log: (l: string) => void; delivered: (id: string, withCommits: boolean) => Promise<void> }): Promise<number | null> {
   let next: number | null = null
   for (const e0 of await readEntries(o.home, o.now(), o.log)) {
     let e = e0
@@ -155,7 +161,7 @@ export async function deliverLate(o: { home: string; /** lateEnrollment() of the
       await drop(o.home, e.id)
       continue
     }
-    if (e.nextAt > o.now()) { next = Math.min(next ?? e.nextAt, e.nextAt); continue }
+    if (e.nextAt > o.now() && !o.all) { next = Math.min(next ?? e.nextAt, e.nextAt); continue }
     let answer: LateAnswer = 'ok'
     if (e.bundle && !e.bundle.sent) {
       const data = await readPlain(outboxBundle(o.home, e.id)).catch(() => null)

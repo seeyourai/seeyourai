@@ -158,8 +158,13 @@ export interface Job {
   moved?: { from: string; at: number }
   /** Moved while it waited, never taken by any worker, to a computer with a free slot (workers/job-queue-move.ts): from where, when, and how many times in all. */
   requeued?: { from: string; at: number; times: number }
-  /** The dashboard on this computer restarted while it ran, and it went back to the queue here, once (workers/job-restart.ts). */
-  interrupted?: { at: number }
+  /**
+   * It went back to the queue while it ran, once: the dashboard on this computer restarted (workers/job-restart.ts), or its worker was
+   * `lost` (workers/job-lost.ts): which one, when it was last heard from, and how many messages only the first run had read.
+   */
+  interrupted?: { at: number; lost?: { worker: string; at: number; gone?: number; /** Its worker said itself that it stopped. */ stopped?: true; /** The owner trusted that computer, as this enrollment, when it took the job and when it lost it; asked again when the job is taken anew. */ trusted?: true; enrollment?: string; /** When that worker, too old to end the first run itself, first asked for work again. */ back?: number } }
+  /** Its worker is not heard from (job-lost.ts): since when, from when its ten minutes count, and when this computer last looked. Gone once the worker is back. */
+  away?: { at: number; from: number; looked: number }
   /** Interrupted like that, and its folder could not be moved to `.kept`: it is still here, and no start of the dashboard removes it. */
   leftAt?: string
   /** Whoever started it could have run it on this computer: by the owner's own right (`owner`), or because this computer is trusted (`trusted`). Absent = it could not, or nobody asked. Only a job nobody placed has it. */
@@ -486,11 +491,14 @@ export function movable(job: Job, worker: string): string | null {
   return pinned(job)
 }
 
+/** Did whoever started it name its computer (`--on`, a card's label)? Then it runs there or nowhere. */
+export const namedComputer = (job: Pick<Job, 'placed' | 'asked'>): boolean => !job.placed || !!job.asked?.some(a => a.startsWith('host'))
+
 /** Why a job stays on the computer it is on, whatever its state; null when the router chose it and may choose again. */
 function pinned(job: Job): string | null {
   if (job.instance || job.clone) return 'an instance or a clone is not moved'
-  if (job.interrupted) return 'it goes on where its earlier work is kept'
-  if (!job.placed || job.asked?.some(a => a.startsWith('host'))) return 'a computer was named for it'
+  if (job.interrupted && !job.interrupted.lost) return 'it goes on where its earlier work is kept'
+  if (namedComputer(job)) return 'a computer was named for it'
   return null
 }
 
@@ -500,13 +508,15 @@ export const MAX_QUEUE_MOVES = 3
 /**
  * May this job, still waiting on `from`, move to another computer's queue? null when yes. The safe part of a job's life is
  * from its creation until claim() turns `queued` into `claimed`: until then no worker was given it, its key or its package.
- * A job that went back to the queue after a worker had it (`moved`) is out: "never taken" cannot be said of it.
+ * A job that went back to the queue after a worker had it (`moved`) is out: "never taken" cannot be said of it. One that lost its
+ * worker since is in: that worker's key is worth nothing any more (job-lost.ts), and no other had it after.
  * Asked again inside the job service's one-at-a-time chain, where claim() runs too, so a job is moved or claimed, never both.
  */
 export function waitingMovable(job: Job, from: string): string | null {
   if (job.worker !== from) return `the job is not on ${from}`
   if (job.status !== 'queued') return `the job is ${job.status}`
-  if (job.moved || job.claimedAt || job.claimedBy || job.jobKeyHash || job.startedAt || job.seq > 0) return 'a worker has had it'
+  const gaveBack = job.moved && !(job.interrupted?.lost && job.interrupted.at >= job.moved.at)
+  if (gaveBack || job.claimedAt || job.claimedBy || job.jobKeyHash || job.startedAt || job.seq > 0) return 'a worker has had it'
   if (job.cancelRequested) return 'it was cancelled'
   if (job.helper) return 'a reviewer is not moved'
   if (job.runner === 'agent-sdk') return 'it is billed to an API key of the computer it was placed on'
@@ -520,7 +530,7 @@ export const requeueJob = (job: Job, to: string, placed: string, now: number): J
 
 /** The job as it is when queued on `to`: nothing of its first attempt's claim is kept. */
 export function moveJob(job: Job, to: string, placed: string, now: number): Job {
-  const { mainNote: _mn, jobKeyHash: _k, claimedBy: _c, claimedAt: _a, startedAt: _s, beatAt: _b, steerable: _st, lateOk: _l, heldAt: _h, terminal: _te, stopCommand: _sc, takeable: _ta, takeOver: _to, pausedMs: _p, ...rest } = job
+  const { mainNote: _mn, jobKeyHash: _k, claimedBy: _c, claimedAt: _a, startedAt: _s, beatAt: _b, steerable: _st, lateOk: _l, heldAt: _h, terminal: _te, stopCommand: _sc, takeable: _ta, takeOver: _to, pausedMs: _p, away: _aw, ...rest } = job
   return { ...rest, worker: to, status: 'queued', seq: 0, placed: placed.slice(0, 240), moved: { from: job.worker, at: now } }
 }
 
@@ -568,7 +578,8 @@ export function takeEvents(job: Job, worker: string, seq: number, raw: unknown[]
   if (isFinal(job.status)) return { ok: true, job: { job, take: [], cancel: true } }
   if (job.status === 'queued') return bad('the job was not claimed')
   const beat = { ...job, beatAt: now }
-  if (!Number.isInteger(seq) || seq < 1) return bad('seq must be a whole number from 1', 400)
+  // 0 is a heartbeat alone: it takes no number, so it may hold no events (they could not be told from a repeat).
+  if (!Number.isInteger(seq) || seq < 0 || (seq === 0 && raw.length > 0)) return bad('seq must be a whole number from 1 (0: a heartbeat with no events)', 400)
   if (seq <= job.seq) return { ok: true, job: { job: beat, take: [], cancel: !!job.cancelRequested || doneGraceOver(job, now) } }
   const take: JobEvent[] = []
   let bytes = job.eventBytes
@@ -594,15 +605,15 @@ export function takeEvents(job: Job, worker: string, seq: number, raw: unknown[]
   return { ok: true, job: { job: next, take, cancel: !!job.cancelRequested || doneGraceOver(job, now) } }
 }
 
-/** Stop it: a queued job ends now; a claimed or running one is told on its next heartbeat reply. */
+/** Stop it: a queued job ends now, and so does one whose worker is away; a claimed or running one is told on its next heartbeat reply. */
 export function requestCancel(job: Job, now: number, reason = 'cancelled', o: { timedOut?: boolean } = {}): Job {
   if (isFinal(job.status)) return job
-  if (job.status === 'queued') return end(job, o.timedOut ? 'failed' : 'cancelled', now, reason)
+  if (job.status === 'queued' || job.away) return end(job, o.timedOut ? 'failed' : 'cancelled', now, reason)
   return job.cancelRequested ? job : { ...job, cancelRequested: true, reason, cancelAt: now, ...(o.timedOut ? { timedOut: true as const } : {}) }
 }
 
 function end(job: Job, status: JobStatus, now: number, reason?: string, more: Partial<Job> = {}): Job {
-  const { jobKeyHash: _gone, takeOver: _over, ...rest } = job
+  const { jobKeyHash: _gone, takeOver: _over, away: _away, ...rest } = job
   const outcome: JobOutcome = status === 'done' ? 'done' : status === 'failed' ? 'failed' : 'interrupted'
   return { ...rest, outcome, ...more, status, endedAt: now, ...(reason ? { reason } : {}) }
 }
@@ -713,6 +724,16 @@ export function finishLate(job: Job, worker: string, body: Parameters<typeof fin
 export const lateOpen = (job: Job, worker: string, now: number): boolean =>
   !!job.lost && isFinal(job.status) && job.worker === worker && now - job.lost.at <= LATE_DELIVERY_MS
 
+/** Does it take one of its computer's job slots? Live copies have their own limits, and one whose worker went away takes none (a worker that still runs it asks only while it has another free). */
+export const takesSlot = (j: Pick<Job, 'status' | 'away' | 'instance' | 'clone'>): boolean => (j.status === 'claimed' || j.status === 'running') && !j.away && !j.instance && !j.clone
+
+/** Has a claimed or running job's worker been silent for too long? */
+export function workerSilent(job: Job, now: number, aliveSince = 0): boolean {
+  // A computer that stalls or restarts again and again must not hold a silent job open for ever.
+  const heldOut = aliveSince > (job.beatAt ?? job.claimedAt ?? 0) && job.heldAt !== undefined && now - job.heldAt > HELD_MAX_MS
+  return heldOut || now - Math.max(job.beatAt ?? job.claimedAt ?? now, aliveSince) > HEARTBEAT_LOST_MS
+}
+
 function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?: number | null, aliveSince = 0, updating?: string | null): Job {
   if (isFinal(job.status)) return job
   // A clone on this computer has no worker heartbeat and no timeout: its tmux session is its life, and the instance
@@ -726,14 +747,13 @@ function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?:
     const wait = queueWaitMs(job)
     // A job that was interrupted counts its wait again, but its package does not start again: it ends no later than that.
     const packageGone = !!job.package && now - job.createdAt > Math.max(PACKAGE_TTL_MS, wait)
-    return packageGone || now - (job.interrupted?.at ?? job.createdAt) > wait ? end(job, 'failed', now, `no worker took it in ${spanWords(wait)}: ${updating ? `${job.worker} ${updating}` : seenLine(job.worker, workerSeen, now)}`) : job
+    const twice = job.interrupted?.lost ? `it lost its worker ${job.interrupted.lost.worker} and was queued again; ` : ''
+    return packageGone || now - (job.interrupted?.at ?? job.createdAt) > wait ? end(job, 'failed', now, `${twice}no worker took it in ${spanWords(wait)}: ${updating ? `${job.worker} ${updating}` : seenLine(job.worker, workerSeen, now)}`) : job
   }
   // `aliveSince`: when this computer was last back from a stall of its own (it slept, or its loop ran late). Its silence is not the worker's.
   const started = job.claimedAt ?? job.createdAt
   const silent = aliveSince > (job.beatAt ?? job.claimedAt ?? 0)
-  // A computer that stalls or restarts again and again must not hold a silent job open for ever.
-  const heldOut = silent && job.heldAt !== undefined && now - job.heldAt > HELD_MAX_MS
-  if (heldOut || now - Math.max(job.beatAt ?? job.claimedAt ?? now, aliveSince) > HEARTBEAT_LOST_MS) {
+  if (workerSilent(job, now, aliveSince)) {
     // Only a job nobody asked to stop, on a worker that delivers late, may still get its end; it keeps its key's hash for that.
     const late = !!job.lateOk && !job.cancelRequested && !!job.jobKeyHash && dialsOf(job).lifetime !== 'open'
     const by = job.claimedBy ? { enrollment: job.claimedBy.enrollment, ...(job.claimedBy.trusted ? { trusted: true as const } : {}) } : {}

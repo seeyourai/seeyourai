@@ -58,8 +58,9 @@ export const stopPending = (at: number | null | undefined, now: number): boolean
 export interface NowLine { text: string; span?: string; more?: number; stuck?: true; stop?: RunningTool }
 
 /** What the job is doing now (`now` on the computer's clock): the command that has run longest, else another tool, else that it is between commands. */
-export function nowLine(job: Pick<JobFull, 'status' | 'worker' | 'takeOver'>, running: readonly RunningTool[], now: number): NowLine {
+export function nowLine(job: Pick<JobFull, 'status' | 'worker' | 'takeOver' | 'away'>, running: readonly RunningTool[], now: number): NowLine {
   if (jobEnded(job)) return { text: 'Ended. This is what its terminal showed.' }
+  if (job.away && job.status !== 'queued') return { text: `Waiting for ${job.worker} to be heard from again.` }
   if (job.status === 'queued' || job.status === 'claimed') return { text: 'Waiting to start.' }
   const byAge = [...running].sort((a, b) => a.at - b.at)
   const r = byAge.find(x => x.stop) ?? byAge[0]
