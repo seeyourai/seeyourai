@@ -56,6 +56,8 @@ export interface ChatMessage {
   source?: MessageSource
   /** Ids of the messages this "out" line answers because the bot never called `reply` (reply-fallback.ts). */
   fallback_for?: string[]
+  /** The agent's own reply tool wrote this line (channels/web/server.ts), not another part of the harness. */
+  agent_reply?: true
   /** Folded from the thread's reaction lines; absent when there are none. */
   reactions?: ReactionSummary[]
   /** The id of the message this one answers (chat/reply.ts). Absent = not a reply. */

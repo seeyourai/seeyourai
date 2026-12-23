@@ -710,7 +710,7 @@ seeyourai brain changes show <c-id>
 seeyourai brain changes accept <c-id> [--force]
 seeyourai brain changes decline <c-id> --reason "<why>"
 seeyourai brain changes quarantine            # list what is held
-seeyourai brain changes sort                  # the agent's: held notes from its own jobs, with their text
+seeyourai brain changes sort                  # the agent's: held notes from its own jobs and its own day, with their text
 seeyourai brain changes keep <c-id>           # the agent's: keep one of those
 seeyourai brain changes promote <c-id>
 seeyourai brain changes drop <c-id>
@@ -747,15 +747,16 @@ mail about such a proposal says so. The server allows a keep only when all of th
 
 - the caller is the agent at this computer, by the check its own `accept` uses (never a job, a clone or a dashboard page);
 - it is a new note (`op: add`): never a rule, a skill, an archive, a rewrite or a change to a note that exists;
-- its label is exactly `agent` (mail, chat apps, web, dreaming, ended clones, `--outside` and unknown labels stay the owner's),
-  and the job that wrote it was not started by another agent;
+- its label is exactly `agent`, or `dream-own` on a note the nightly read took from the agent's own day (mail, chat apps, web, other dreaming, ended clones, `--outside` and unknown labels stay the owner's; no job can be started with a dreaming label),
+  and, for a job's note, the job was not started by another agent;
 - the held text is unchanged, has no hidden characters or private mark, passes the secret check and is at most 2 KB, and its
   name is not a memory index's;
-- the agent kept fewer than 5 in the last 24 hours.
+- the agent kept fewer than 5 in the last 24 hours, both kinds counted together.
 
-A kept note is stamped `promoted_by: agent`, listed in the learning feed as kept by the agent from its job, and can be taken
-back with Flag. On Home and on the agent's Memory tab these held notes are not counted in "need you": they sit in one folded
-line, where the owner can still Keep or Drop them. A held note the agent may not keep is always the owner's card. They are still deleted after 14 days.
+A kept note is stamped `promoted_by: agent`, listed in the learning feed as kept by the agent, with where it came from, and can be taken
+back with Undo, on Home or on the Memory tab. One the agent dropped is listed too, by its name and source: its text is gone. On Home and on the agent's Memory tab these held notes are not counted in "need you": they sit in one folded
+line, where the owner can still Keep or Drop them. A held note the agent may not keep is the owner's card, except a note from
+the [nightly read](DREAMING.md) of other people's words: that one is not asked of the owner, and stands in one closed line on the Memory tab. All of them are still deleted after 14 days, and one from the nightly read sooner when a newer one needs its place.
 
 The risk: a job can be steered by text it read, and the agent reading its note can be too, so a bad note can get into the
 brain. It is limited to 5 a day, shown, and can be undone, not prevented. As with `accept`, which agent is calling is

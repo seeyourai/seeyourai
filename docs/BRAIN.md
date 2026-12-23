@@ -433,13 +433,14 @@ The top of an agent's **Memory & learning** tab is a daily digest.
 **What I learned today** is a card with the agent's own short message to you (first person, key facts in
 bold), the day's counts (**saved**, **rules**, **need you**), and, inside the card, **the things it did not
 save on its own**. Those are the changes waiting on you, newest first: a rule the agent proposes (**Decline** /
-**Accept**), a memory note from a job or from the nightly [dreaming](DREAMING.md) pass, and lines held back
-because they came from outside input such as mail (**Read it** / **Drop** / **Keep**). Each shows the line,
+**Accept**), a memory note from a job or from the nightly [dreaming](DREAMING.md) pass, and changes held back
+because a job worked on outside input such as mail (**Read it** / **Drop** / **Keep**). Each shows the line,
 **Why** (for a dreamed line, the chats, mail or jobs it cites), **From**, and how long ago. A held line is
 kept only after you have read all of it, hidden characters are spelled out, and its text is readable only in
 your signed-in session. A note shows its first line; **Read all of it** shows the whole note. These are the
 same accept, decline, keep and drop actions as `seeyourai brain changes`; nothing is stored separately. With
-nothing waiting, that part of the card is not shown.
+nothing waiting, that part of the card is not shown. Notes the nightly pass took from mail or other people's words
+stand under it in one closed line, are not counted, and go by themselves within 14 days; you can still open it and keep one.
 
 Press **Accept** and that button turns into a spinner and "Adding…" while the other rows stay usable; then the row
 says "Added to Helper Bot's instructions" for a moment and goes. If it is refused, the row stays and says why and

@@ -12,8 +12,9 @@ import type { ReviewRow } from '../../brain/learning-review-types.ts'
 import type { Async } from '../hooks.ts'
 import {
   DAY_SHOWN, dayCounts, feedIsEmpty, dayGist, dayLabel, dayOf, digestLines, feedDays, filterFeed, missLine, NO_FEED_FILTER, OPEN_DAYS, quietAgents,
-  heldGroups, heldGroupWords, needsOwner, rowHref, rowWords, todayStats, type FeedDay, type FeedFilter,
+  agentsSort, heldGroups, heldGroupWords, needsOwner, rowHref, rowWords, todayStats, type FeedDay, type FeedFilter,
 } from '../home-feed.ts'
+import { api } from '../api.ts'
 import { ErrorBox, Loading } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { BotName } from './bot-badges.tsx'
@@ -40,12 +41,15 @@ function AgentWord({ agent }: { agent: string }) { return <>{useBotLabel(agent, 
 
 const Bold = ({ text }: { text: string }) => <>{boldParts(text).map((p, i) => p.bold ? <strong key={i} className="font-semibold text-foreground">{p.text}</strong> : <span key={i}>{p.text}</span>)}</>
 
-/** One row of the stream: the whole row opens what it is about. */
-export function FeedRowView({ r }: { r: HomeFeedRow }) {
+/** Takes back a line the agent kept itself. Given only to a session that may. */
+export type OnUndo = (r: HomeFeedRow) => void
+
+/** One row of the stream: the whole row opens what it is about. A line the agent kept itself has Undo beside it. */
+export function FeedRowView({ r, onUndo, busy }: { r: HomeFeedRow; onUndo?: OnUndo; busy?: string | null }) {
   const w = rowWords(r)
   return (
-    <li className="border-t border-line-soft first:border-t-0" data-testid="feed-row" data-change={r.change}>
-      <Link to={rowHref(r)} className="flex min-w-0 items-start gap-2.5 px-3 py-2.5 text-inherit hover:bg-raised max-desk:min-h-11">
+    <li className="flex items-center border-t border-line-soft first:border-t-0" data-testid="feed-row" data-change={r.change}>
+      <Link to={rowHref(r)} className="flex min-w-0 flex-1 items-start gap-2.5 px-3 py-2.5 text-inherit hover:bg-raised max-desk:min-h-11">
         <span className={cn('mt-px grid size-[22px] shrink-0 place-items-center rounded-md text-xs font-bold', TONE[w.chip.tone])} aria-hidden>{w.chip.mark}</span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className={cn('min-w-0 text-sm break-words', r.taken && 'text-faint line-through')} data-testid="feed-text">
@@ -60,11 +64,12 @@ export function FeedRowView({ r }: { r: HomeFeedRow }) {
         </span>
         <ChevronRightIcon aria-hidden className="mt-0.5 size-4 shrink-0 self-center text-faint" />
       </Link>
+      {r.undo && !r.taken && onUndo && <Button variant="outline" size="sm" className="mr-3 shrink-0 font-semibold text-primary max-desk:h-11" disabled={busy === r.key} onClick={() => onUndo(r)} data-testid="feed-undo">Undo</Button>}
     </li>
   )
 }
 
-function FeedDaySection({ d, today, agents, open: startOpen, filtered }: { d: FeedDay; today: string; agents: readonly string[]; open: boolean; filtered: boolean }) {
+function FeedDaySection({ d, today, agents, open: startOpen, filtered, onUndo, busy }: { d: FeedDay; today: string; agents: readonly string[]; open: boolean; filtered: boolean; onUndo?: OnUndo; busy?: string | null }) {
   const [open, setOpen] = useState(startOpen)
   const [all, setAll] = useState(false)
   const quiet = filtered ? [] : quietAgents(d.rows, agents)
@@ -84,7 +89,7 @@ function FeedDaySection({ d, today, agents, open: startOpen, filtered }: { d: Fe
       )}
       {d.rows.length > 0 && (open ? (
         <ul className="m-0 list-none overflow-hidden rounded-xl border border-line bg-card p-0" data-testid="feed-rows">
-          {shown.map(r => <FeedRowView key={r.key} r={r} />)}
+          {shown.map(r => <FeedRowView key={r.key} r={r} onUndo={onUndo} busy={busy} />)}
           {!all && d.rows.length > shown.length && (
             <li className="border-t border-line-soft">
               <Button variant="ghost" className="h-11 w-full rounded-none text-sm text-dim" onClick={() => setAll(true)} data-testid="feed-more">Show {d.rows.length - shown.length} more from {label === 'Today' || label === 'Yesterday' ? label.toLowerCase() : label}</Button>
@@ -116,7 +121,7 @@ export function LearnedToday({ feed, now, children }: { feed: Feed; now: number;
   const today = dayOf(now)
   const lines = digestLines(feed.rows, feed.digests, feed.agents, today)
   const stats = todayStats(feed.rows, feed.waiting, today)
-  const faces = [...new Set([...lines.map(l => l.agent), ...feed.waiting.map(w => w.agent)])].slice(0, 4)
+  const faces = [...new Set([...lines.map(l => l.agent), ...feed.waiting.filter(w => !w.lapses).map(w => w.agent)])].slice(0, 4)
   const newest = Math.max(0, ...feed.digests.filter(d => d.day === today).map(d => d.at))
   return (
     <section className="flex min-w-0 flex-col gap-3 rounded-xl border border-primary/30 bg-primary/5 p-3.5" aria-label="What we learned today" data-testid="learned-today">
@@ -177,10 +182,13 @@ type WaitingRow = Feed['waiting'][number]
 const keyOf = (w: Pick<WaitingRow, 'agent' | 'id'>): string => `${w.agent}/${w.id}`
 
 /** The feed itself, from what was read. `answers` runs an Accept / Decline and holds what each row says about it. */
-export function HomeFeedView({ feed, now, full = {}, answers, onFull, defaultOpen = false }: {
+export function HomeFeedView({ feed, now, full = {}, answers, onFull, onUndo, busy, defaultOpen = false }: {
   feed: Feed; now: number; full?: Record<string, string>
   answers?: RowAnswers<WaitingRow>
   onFull?: (key: string, content: string) => void
+  onUndo?: OnUndo
+  /** The row whose Undo is on its way. */
+  busy?: string | null
   /** Draw the folds open (the tests and pictures). */
   defaultOpen?: boolean
 }) {
@@ -190,7 +198,7 @@ export function HomeFeedView({ feed, now, full = {}, answers, onFull, defaultOpe
   const days = feedDays(shownRows, feed.days, filter.kind === 'tasks' ? [] : feed.missed.filter(m => !filter.agent || m.agent === filter.agent))
   const groups = heldGroups(feed.waiting)
   const owners = feed.waiting.filter(w => w.state !== 'quarantined' && needsOwner(w))
-  const sorting = feed.waiting.filter(w => !needsOwner(w))
+  const sorting = feed.waiting.filter(agentsSort)
   const row = (w: WaitingRow) => (
     <ReviewRowView key={keyOf(w)} row={w} now={now} canRead={feed.canReadHeld} answer={answers?.of(keyOf(w))} onSeen={() => answers?.dismiss(keyOf(w))} full={full[keyOf(w)]}
       agent={<span className="inline-flex items-center gap-1 font-medium text-dim [&_.botname]:inline-flex [&_.botname]:items-center [&_.botname]:gap-1"><BotName bot={w.agent} picture /></span>}
@@ -215,7 +223,7 @@ export function HomeFeedView({ feed, now, full = {}, answers, onFull, defaultOpe
           {filter.agent || filter.kind !== 'all' ? 'Nothing for this filter in the last week.' : 'Nothing yet. What your agents learn and the cards they start and finish show up here.'}
         </p>
       )}
-      {days.map((d, i) => <FeedDaySection key={d.day} d={d} today={today} agents={feed.agents} open={i < OPEN_DAYS} filtered={!!filter.agent || filter.kind !== 'all'} />)}
+      {days.map((d, i) => <FeedDaySection key={d.day} d={d} today={today} agents={feed.agents} open={i < OPEN_DAYS} filtered={!!filter.agent || filter.kind !== 'all'} onUndo={feed.canReadHeld ? onUndo : undefined} busy={busy} />)}
     </div>
   )
 }
@@ -227,6 +235,8 @@ export const FEED_OWNER_ONLY = 'The feed shows what your agents learned, so only
 export function HomeFeed({ data, refused = false }: { data: Async<Feed>; refused?: boolean }) {
   const [full, setFull] = useState<Record<string, string>>({})
   const answers = useRowAnswers<WaitingRow>(keyOf, data.reload)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
   if (refused) return <p className="m-0 rounded-xl border border-line px-3 py-4 text-sm text-dim" data-testid="feed-owner-only">{FEED_OWNER_ONLY}</p>
   if (!data.data) {
     if (!data.error) return <Loading what="Reading what your agents learned" />
@@ -238,7 +248,12 @@ export function HomeFeed({ data, refused = false }: { data: Async<Feed>; refused
   if (feedIsEmpty(feed)) {
     return <p className="m-0 rounded-xl border border-dashed border-line px-3 py-4 text-center text-sm text-faint" data-testid="feed-empty">Nothing yet. What your agents learn, and the cards they start and finish, show up here. Your agents are below.</p>
   }
-  return (
-    <HomeFeedView feed={feed} now={Date.now()} full={full} answers={answers} onFull={(k, c) => setFull(f => ({ ...f, [k]: c }))} />
-  )
+  const undo = async (r: HomeFeedRow): Promise<void> => {
+    setBusy(r.key); setError(null)
+    try { await api.flagLearned(r.agent, r.undo!); data.reload() } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(null) }
+  }
+  return <>
+    {error && <ErrorBox error={`Not undone: ${error}`} />}
+    <HomeFeedView feed={feed} now={Date.now()} full={full} answers={answers} onFull={(k, c) => setFull(f => ({ ...f, [k]: c }))} onUndo={r => void undo(r)} busy={busy} />
+  </>
 }

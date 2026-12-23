@@ -10,7 +10,8 @@ import { chunkPrompt, citation, extractSystemPrompt, indexTitles, isOwnerItem, i
 import { dreamLogPath, readDreamState } from '../src/brain/dream-log-file.ts'
 import type { DreamItem } from '../src/brain/dream-items.ts'
 import { writeDigest } from '../src/brain/learning-digest.ts'
-import { acceptChange, DREAM_LIMITS, inTurn, listChanges } from '../src/brain/brain-changes.ts'
+import { acceptChange, CHANGE_LIMITS, DREAM_LIMITS, inTurn, listChanges, makeChange, newChangeId } from '../src/brain/brain-changes.ts'
+import { quarantineChange } from '../src/brain/quarantine.ts'
 import { tryMachineLock } from '../src/lib/core/machine-lock.ts'
 import type { OneshotRequest, OneshotResult } from '../src/lib/claude/claude-oneshot.ts'
 import { mkdtempSync } from './tmp'
@@ -185,6 +186,14 @@ describe('sources are built by the harness', () => {
 // ------------------------------------------------------------------ the run
 
 type Ask = (req: OneshotRequest) => Promise<OneshotResult>
+/** Held notes of jobs on outside input: the owner's to decide, so they never give way. This many leave the dream no place. */
+const FULL = CHANGE_LIMITS.quarantined - DREAM_LIMITS.reserve
+const jobsHold = async (home: string, n: number) => {
+  for (let i = 0; i < n; i++) {
+    const made = makeChange({ id: newChangeId(), agent: 'helperbot', kind: 'note', name: `from-a-job-${i}`, op: 'add', content: `note ${i}\n`, job: { id: 'j-00000001', worker: 'local', outside: 'mail' }, now: NOW })
+    if (!(await quarantineChange(made, { home })).ok) throw new Error('not held')
+  }
+}
 
 function setup(opts: { raw?: Record<string, string>; webTexts?: string[]; mailText?: string } = {}) {
   const home = mkdtempSync('dream-extract-')
@@ -361,10 +370,10 @@ describe('a read run', () => {
   const lineSet = (n: number, tag: string, from = 0) => Array.from({ length: n }, (_, i) => `FACT 1 the peer reported ${tag} item ${'abcdefghijklmnopqrst'[from + i]} in the status mail`).join('\n')
   const newMail = (home: string, hoursAgo: number, n: number) => writeFileSync(join(home, 'mail', 'helperbot', 'inbox', `${NOW - hoursAgo * 3600_000}-a${n}.json`), JSON.stringify({ from: 'peer@example.com', body: 'more' }))
 
-  test('a full dream share stops the run before any model call, with no failure and the cursor kept', async () => {
+  test('a chunk with no place waits before any model call, with no failure and the cursor kept', async () => {
     const { home, ctx } = setup()
-    const first = await dreamRead(ctx, log, deps(fake(byChunk('NOTHING_TO_REMEMBER', lineSet(10, 'first'))).ask))
-    expect(first.quarantined).toBe(10)
+    await dreamRead(ctx, log, deps(fake('NOTHING_TO_REMEMBER').ask))
+    await jobsHold(home, FULL)
     newMail(home, 2, 2)
     const { ask, calls } = fake('FACT 1 never asked')
     const second = await dreamRead(ctx, log, deps(ask, { now: () => NOW + 1000 }))
@@ -378,8 +387,8 @@ describe('a read run', () => {
 
   test('lines that do not fit are dropped and counted, and the cursor moves on', async () => {
     const { home, ctx } = setup()
-    const first = await dreamRead(ctx, log, deps(fake(byChunk('NOTHING_TO_REMEMBER', lineSet(7, 'first'))).ask))
-    expect(first.quarantined).toBe(7)
+    await dreamRead(ctx, log, deps(fake('NOTHING_TO_REMEMBER').ask))
+    await jobsHold(home, FULL - 3)
     newMail(home, 2, 2)
     const second = await dreamRead(ctx, log, deps(fake(byChunk('NOTHING_TO_REMEMBER', lineSet(10, 'second'))).ask, { now: () => NOW + 1000 }))
     expect(second).toMatchObject({ outcome: 'ok', quarantined: 3, dropped: 7 })
@@ -387,7 +396,7 @@ describe('a read run', () => {
     expect(readDreamState(home, 'helperbot')!.cursors.mail?.file).toBe(`${NOW - 2 * 3600_000}-a2.json`)
     const log2 = readFileSync(dreamLogPath(home, 'helperbot'), 'utf8').trim().split('\n').map(l => JSON.parse(l))
     expect(log2[1].read.dropped).toBe(7)
-    expect((await listChanges(home, 'helperbot')).filter(x => x.state === 'quarantined').length).toBe(10)
+    expect((await listChanges(home, 'helperbot')).filter(x => x.state === 'quarantined').length).toBe(FULL)
   })
 })
 
@@ -518,9 +527,9 @@ describe('the daily digest', () => {
 
   test('the digest step also runs when a later chunk finds the queue full and the run is deferred', async () => {
     const { home, ctx } = setup()
-    const mail = (n: number) => Array.from({ length: n }, (_, i) => `FACT 1 the peer reported item ${'abcdefghijklmnopqrst'[i]} in the status mail`).join('\n')
-    // A first read fills the held share with the mail's lines; the owner's message is read in the second, then the new mail finds no room.
-    await dreamRead(ctx, log, deps(fake(byChunk('NOTHING_TO_REMEMBER', mail(10))).ask))
+    // Jobs' notes leave no place for held ones; the owner's message is still read, and the new mail waits.
+    await dreamRead(ctx, log, deps(fake('NOTHING_TO_REMEMBER').ask))
+    await jobsHold(home, FULL)
     writeFileSync(join(home, 'mail', 'helperbot', 'inbox', `${NOW - 2 * 3600_000}-a2.json`), JSON.stringify({ from: 'peer@example.com', body: 'more' }))
     appendFileSync(join(home, 'channels', 'helperbot', 'web', 'threads', 'main.jsonl'), jl([{ kind: 'message', id: 'm-99', ts: iso(5), direction: 'in', role: 'owner', text: 'also we ship the release on friday' }]))
     const { ask, calls } = fake((req, _n) => isDigest(req) ? 'One thing today.' : byChunk('DECISION 1 the owner wants the van serviced every spring', 'FACT 1 never asked')(req))

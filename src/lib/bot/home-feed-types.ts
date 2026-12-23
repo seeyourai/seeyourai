@@ -31,14 +31,20 @@ export interface HomeFeedRow {
   why?: string
   /** A board card's id (task rows). */
   card?: string
-  /** A file the agent edited: its name (a note's name, `SOUL.md`, a schedule's file). */
+  /** A file the agent edited, or a held change that was dropped: its name (a note's name, `SOUL.md`, a schedule's file). */
   name?: string
   /** A held row's label (`agent` for the agent's own job, `mail`, …); never its text. */
   outside?: string
   /** A held note the agent sorts itself. */
   sorts?: true
+  /** A held note nobody has to decide: it goes by itself within this many days. */
+  lapses?: number
   /** A kept line the agent kept itself. */
   byAgent?: true
+  /** The change to take back with Undo: on a line the agent kept itself, while it can be. */
+  undo?: string
+  /** A declined row that was a held change somebody dropped (its text is gone): who, when that is recorded. */
+  dropped?: 'owner' | 'agent' | 'unknown'
   /** The owner took it back (Flag), or undid it. */
   taken?: boolean
 }

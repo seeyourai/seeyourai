@@ -15,6 +15,8 @@ export interface HeldItem {
   outside: string | null
   /** The agent sorts it itself (brain/own-held.ts). */
   sorts?: true
+  /** Nobody has to decide it: it goes by itself within this many days. */
+  lapses?: number
   createdAt: number
   bytes: number
   lines: number

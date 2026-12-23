@@ -30,4 +30,9 @@ export interface FeedEvent {
   /** `learning` lines: what became of it. Its `title` is the one line, `from` the trigger and `text` the source (for the Why words). */
   change?: LearningChange
   by: FeedBy
+  /**
+   * The agent's own live session wrote every word on this line, its card's title included (board/own-session.ts). Set when the
+   * line is written and never afterwards; `by: 'bot'` does not say it (a job, a clone and the harness write as the agent too).
+   */
+  own?: true
 }

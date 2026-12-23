@@ -17,6 +17,8 @@ export interface ReviewRow {
   outside: string | null
   /** Held, and the agent may keep it itself (brain/own-held.ts): not the owner's to decide. */
   sorts?: true
+  /** Held, and nobody has to decide it: a note from the nightly read of other people's words, gone by itself within this many days. The owner may still keep it. */
+  lapses?: number
   createdAt: number
   /** A rewrite of an earlier line ("Rewritten as you asked"): the line it replaces and that line's text (null when held text may not be read). `text` is the After. */
   generalizes?: { of: string; before: string | null; rev?: number; asks?: string[]; earlier?: string[] }
@@ -36,7 +38,7 @@ export interface LearnedRow {
   source?: string
   /** accepted | promoted | undone */
   how: 'accepted' | 'promoted' | 'undone'
-  /** Promoted by the agent itself (its own job's note), not by the owner. */
+  /** Promoted by the agent itself (a note from its own job or its own day), not by the owner. */
   byAgent?: true
   why: string
   at: number

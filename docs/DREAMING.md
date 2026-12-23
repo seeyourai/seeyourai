@@ -222,4 +222,11 @@ warns. See [Your brain](BRAIN.md) for what lives in `memory/`.
 Dreaming is also not the [talk journal](talk-journal.md), which the harness writes from conversations
 and which never reads or changes an agent's own notes.
 
-Lines the dream takes from your own chat are saved on their own and shown in **Day by day** with a **Flag** button to take one back; lines from outside input still wait for your review. `BOT_LEARN_AUTO=off` turns the automatic saving off (see [Brain](BRAIN.md#automatic-by-default-with-a-log-and-flag)).
+Lines the dream takes from your own chat are saved on their own and shown in **Day by day** with a **Flag** button to take one back; the other lines are held apart from the memory, and ask nothing of you:
+
+- **From the agent's own day** (its replies where only you write, and what its own session wrote on its board): the agent keeps or drops these itself, with `seeyourai brain changes sort`. The built-in nightly prompt asks it to; an agent with a nightly schedule of its own does it only if that schedule says so. The read runs beside the prompt, so a night's notes may be sorted at a later one; a night when nothing in the memory changed has no prompt, except the weekly pass on Sunday. At most 5 wait to be sorted: a newer one takes the place of the oldest. It may keep at most 5 a day, together with the notes from its own jobs, and only short new notes.
+- **From anything else** (mail, other people, other agents, jobs, its session record): the agent cannot keep these. They stand in one closed line on the Memory tab and are deleted after 14 days, or sooner when newer ones need the place. You can open the line and keep one.
+
+What the agent kept or dropped shows in the feed on Home, with who decided and where the note came from. One it kept has **Undo** there. New rules and skills always wait for you. [What counts as its own day](design/dreaming-reads-the-day.md#2-the-read-the-day-step) is decided from records, never from what a text says.
+
+`BOT_LEARN_AUTO=off` turns the automatic saving off (see [Brain](BRAIN.md#automatic-by-default-with-a-log-and-flag)).

@@ -290,7 +290,7 @@ async function putBack(orig: ChangeRecord | null, undone: boolean, base: { home:
 /** The original is replaced: a live one is marked and hidden from the history; a waiting one is declined or dropped. */
 async function retire(orig: ChangeRecord, by: string, o: { home: string; now: number }): Promise<void> {
   if (orig.state === 'accepted') await saveChange(o.home, { ...orig, replacedBy: by })
-  else if (orig.state === 'quarantined') await dropChange(orig, { home: o.home, now: o.now })
+  else if (orig.state === 'quarantined') await dropChange(orig, { home: o.home, now: o.now, by: 'owner' })
   else if (orig.state === 'queued') await declineChange(o.home, orig, 'made more general', o.now)
 }
 

@@ -10,6 +10,9 @@ import { readFileSync } from 'node:fs'
 import { oneLine } from '../lib/core/one-line.ts'
 import { listChanges, type ChangeRecord } from '../brain/brain-changes.ts'
 import { learnedRows, textOf, triggerOf, whyOf } from '../brain/learning-review.ts'
+import { heldMarks } from '../brain/own-held.ts'
+import { wasDropped } from '../brain/quarantine.ts'
+import { sourceWords } from '../brain/source-words.ts'
 import { readGrowth } from '../brain/teach.ts'
 import { ownEditRows, type OwnEditRow } from '../brain/own-edits.ts'
 import { dreamLogPath } from '../brain/dream-log-file.ts'
@@ -26,6 +29,13 @@ const TITLE = 140
 const title = (r: ChangeRecord): string => oneLine(r.kind === 'instructions' ? textOf(r) : r.name, TITLE)
 const what = (r: ChangeRecord): string => (r.kind === 'instructions' ? 'a rule' : r.kind === 'skill' ? 'a skill' : 'a note')
 
+/** Who a held change waits for: the agent, nobody (it goes by itself), or the owner. */
+const heldFor = (r: ChangeRecord): 'agent-sorts' | 'lapses' | 'owner' => { const m = heldMarks(r); return m.sorts ? 'agent-sorts' : m.lapses ? 'lapses' : 'owner' }
+const HELD_TEXT = { owner: 'A change is held for your review', 'agent-sorts': 'A note is held until the agent sorts it', lapses: 'A note from the nightly read was set aside: nothing to do, it goes by itself' }
+const fromWords = (source: string | undefined): string => { const w = sourceWords(source ?? ''); return w ? `, from ${w}` : '' }
+/** ", by the agent, from the board, 12-14": who dropped a held change and what it rested on. Its text is gone. */
+const droppedWords = (r: ChangeRecord): string => `${r.droppedBy === 'agent' ? ', by the agent' : r.droppedBy === 'owner' ? ', by you' : ''}${fromWords(r.source)}`
+
 function ev(bot: string, ts: number, change: LearningState, text: string, detail?: string): ActivityEvent {
   return { ts: new Date(ts).toISOString(), bot, kind: 'learning', text, change, ...(detail ? { detail } : {}) }
 }
@@ -37,14 +47,15 @@ export async function learningEvents(home: string, bot: string): Promise<Activit
     const records = await listChanges(home, bot)
     const growth = await readGrowth(home, bot).catch(() => [])
     for (const r of records) {
-      if (r.state === 'quarantined') out.push(ev(bot, r.createdAt, 'held', 'A change is held for your review'))
+      if (r.state === 'quarantined') out.push(ev(bot, r.createdAt, 'held', HELD_TEXT[heldFor(r)]))
+      else if (wasDropped(r)) out.push(ev(bot, r.decidedAt ?? r.createdAt, 'declined', oneLine(`Dropped ${what(r).replace(/^a /, 'the held ')} ${r.name}${droppedWords(r)}`, TITLE)))
       else if (r.state === 'queued') out.push(ev(bot, r.createdAt, 'proposed', r.kind === 'skill' && triggerOf(r) === 'dream-skill' ? `New skill proposed: ${title(r)}` : `Proposed ${what(r)} for review: ${title(r)}`, r.kind === 'skill' ? textOf(r) : undefined))
       else if (r.state === 'declined') out.push(ev(bot, r.decidedAt ?? r.createdAt, 'declined', `Declined ${what(r)}: ${title(r)}`))
       else if (r.state === 'withdrawn') out.push(ev(bot, r.decidedAt ?? r.createdAt, 'withdrawn', `Withdrawn ${what(r)} (no longer waiting): ${title(r)}`))
       if (r.flagged) out.push(ev(bot, r.flagged.at, 'flagged', `Taken back with Flag: ${title(r)}`))
     }
     for (const l of learnedRows(records, growth)) {
-      const text = l.how === 'undone' ? l.text : l.how === 'promoted' ? `Kept after review: ${l.text}` : `${l.auto ? 'Learned on its own' : 'Learned'}: ${l.text}`
+      const text = l.how === 'undone' ? l.text : l.byAgent ? `Kept by the agent${fromWords(l.source)}: ${l.text}` : l.how === 'promoted' ? `Kept after review: ${l.text}` : `${l.auto ? 'Learned on its own' : 'Learned'}: ${l.text}`
       out.push(ev(bot, l.at, 'learned', oneLine(text, TITLE)))
     }
   } catch { /* a bad name or an unreadable queue: no rows from it */ }
@@ -101,7 +112,8 @@ export async function learningFeedEvents(home: string, bot: string): Promise<Fee
     const records = await listChanges(home, bot)
     const growth = await readGrowth(home, bot).catch(() => [])
     for (const r of records) {
-      if (r.state === 'quarantined') out.push(fe(bot, r.createdAt, 'held', ''))
+      if (r.state === 'quarantined') out.push(fe(bot, r.createdAt, 'held', '', { how: heldFor(r) }))
+      else if (wasDropped(r)) out.push(fe(bot, r.decidedAt ?? r.createdAt, 'declined', oneLine(r.name, TITLE), { from: triggerOf(r), text: r.source, how: `dropped-${r.droppedBy ?? 'unknown'}` }))
       else if (r.state === 'queued') out.push(fe(bot, r.createdAt, 'proposed', title(r), { why: whyOf(r), from: triggerOf(r), text: r.source }))
       else if (r.state === 'declined') out.push(fe(bot, r.decidedAt ?? r.createdAt, 'declined', title(r), { why: whyOf(r) }))
       else if (r.state === 'withdrawn') out.push(fe(bot, r.decidedAt ?? r.createdAt, 'withdrawn', title(r), { why: whyOf(r) }))

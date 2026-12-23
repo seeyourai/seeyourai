@@ -118,6 +118,23 @@ describe("the MCP SDK's client against a real channel server", () => {
     if (home) rmSync(home, { recursive: true, force: true })
   })
 
+  test('web: only the agent\'s own reply is marked as its own; a clone\'s is not', async () => {
+    for (const [extra, mark] of [[{}, true], [{ SEEYOURAI_INSTANCE: 'i-0a1b2c3d' }, undefined]] as const) {
+      home = mkdtempSync(join(tmpdir(), 'syai-stdio-mcp-'))
+      client = new Client({ name: 'test', version: '0' })
+      await client.connect(new StdioClientTransport({
+        command: 'bun', args: [join(import.meta.dir, '..', 'channels', 'web', 'server.ts')], stderr: 'ignore',
+        env: { PATH: process.env.PATH!, HOME: home, SEEYOURAI_HOME: home, BOT_NAME: 'pip', SEEYOURAI_AGENT_SESSION: 'pip', CHANNEL_READY_SETTLE_MS: '1', ...extra },
+      }))
+      const r = await client.callTool({ name: 'reply', arguments: { text: 'hello', thread: 'i-0a1b2c3d' } })
+      expect((r.content as { text: string }[])[0]!.text).toStartWith('sent')
+      const line = JSON.parse(readFileSync(join(home, 'channels', 'pip', 'web', 'threads', 'i-0a1b2c3d.jsonl'), 'utf8').trim())
+      expect([line.text, line.agent_reply]).toEqual(['hello', mark])
+      await client.close()
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   test('web: connects, lists reply and react, and a reply lands in the thread', async () => {
     home = mkdtempSync(join(tmpdir(), 'syai-stdio-mcp-'))
     const transport = new StdioClientTransport({

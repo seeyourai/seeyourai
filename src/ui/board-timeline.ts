@@ -4,7 +4,7 @@
 
 import { assigneeKind, isDone, isHuman, laneName } from '../lib/core/board-model.ts'
 import type { FeedBy, FeedEvent, LearningChange } from '../board/view.ts'
-import { learnedFrom } from './learning-words.ts'
+import { fromLabel, learnedFrom } from './learning-words.ts'
 import { botTabHref, taskHref } from '../lib/core/bot-tabs.ts'
 
 /** The statuses a board starts with; used to name a lane when the board's own are not known (the all-bots timeline). */
@@ -89,12 +89,17 @@ const LEARNING_LEADS: Record<LearningChange, string> = {
 /** What an agent learned, in the same shape as a card line: green when it was saved; its Why in the Memory tab's words. */
 function learningSentence(e: FeedEvent): Sentence {
   const change = e.change ?? 'learned'
-  const lead = change === 'proposed' && e.from === 'dream-skill' ? 'New skill proposed: ' : LEARNING_LEADS[change] ?? 'Learned: '
+  const dropped = change === 'declined' && e.to?.startsWith('dropped-') ? e.to.slice('dropped-'.length) : null
+  const lead = dropped ? (dropped === 'agent' ? 'Dropped by the agent: ' : dropped === 'owner' ? 'Dropped by you: ' : 'Dropped: ')
+    : change === 'held' && e.to === 'agent-sorts' ? 'A note is held until the agent sorts it. '
+    : change === 'held' && e.to === 'lapses' ? 'A note from the nightly read was set aside. Nothing to do: it goes by itself. '
+    : change === 'kept' && e.to === 'agent-kept' ? 'Kept by the agent: '
+    : change === 'proposed' && e.from === 'dream-skill' ? 'New skill proposed: ' : LEARNING_LEADS[change] ?? 'Learned: '
   const saved = change === 'learned' || change === 'auto' || change === 'kept'
   const base = { lead, tail: '', strong: saved, ...(saved ? { tone: 'done' as const } : {}) }
   if (change === 'held') return { ...base, linkText: 'Open Memory & learning' }
   const words = change === 'learned' || change === 'auto' || change === 'kept' || change === 'undone'
-    ? (e.from ? learnedFrom({ how: change === 'undone' ? 'undone' : change === 'kept' ? 'promoted' : e.to, from: e.from, source: e.text, ...(e.to === 'agent-kept' ? { byAgent: true } : {}) }) : '') : ''
+    ? (e.from ? learnedFrom({ how: change === 'undone' ? 'undone' : change === 'kept' ? 'promoted' : e.to, from: e.from, source: e.text, ...(e.to === 'agent-kept' ? { byAgent: true } : {}) }) : '') : dropped && e.from ? `From ${fromLabel({ trigger: e.from, source: e.text ?? '' })}` : ''
   const why = [words, e.why?.trim()].filter(Boolean).join(' · ')
   return { ...base, ...(why ? { why } : {}) }
 }

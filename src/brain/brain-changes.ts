@@ -42,7 +42,7 @@ export const CHANGE_LIMITS = {
   quarantined: 20,
   /** A held change nobody promoted or dropped is deleted this long after it was made. */
   keepQuarantinedMs: 14 * 24 * 60 * 60 * 1000,
-  /** Held notes from its own jobs that an agent may keep itself in any 24 hours (quarantine.ts keepOwnHeld), and the largest one. */
+  /** Held notes from its own jobs and its own day, in one count, that an agent may keep itself in any 24 hours (quarantine.ts keepOwnHeld), and the largest one. */
   agentKeepsPerDay: 5,
   agentKeepBytes: 2 * 1024,
 } as const
@@ -50,8 +50,9 @@ export const CHANGE_LIMITS = {
 /**
  * What the nightly dream may hold at once, its own share of the caps above: it never fills them, so jobs always have room.
  * `reserve` slots of each cap are kept back for jobs even when the dream is under its own number.
+ * `ownDay` of the held share is the most that notes for the agent to sort take, so neither kind of held note shuts the other out.
  */
-export const DREAM_LIMITS = { quarantined: 10, queued: 20, reserve: 5 } as const
+export const DREAM_LIMITS = { quarantined: 10, ownDay: 5, queued: 20, reserve: 5 } as const
 
 /** Records made before this moment have no trust field and are trusted; from here on, no field means untrusted. */
 export const TRUST_STAMPED_FROM = 1_797_040_000_000
@@ -74,6 +75,8 @@ export interface ChangeRecord {
   createdAt: number
   state: ChangeState
   decidedAt?: number
+  /** Who dropped a held change, set by the server: the owner, or the agent itself. Absent = not recorded. */
+  droppedBy?: 'owner' | 'agent'
   /** Why it was declined (or refused as stale). */
   reason?: string
   /** Who withdrew it (state `withdrawn`): `owner` or `agent:<name>`, set by the server. */
@@ -86,7 +89,7 @@ export interface ChangeRecord {
   outside?: string
   /** The other agent that started the job that proposed it (absent: this agent, the owner, or not known). */
   startedBy?: string
-  /** Who promoted it out of quarantine (`owner`, or `agent` for its own job's note), stamped into the file. */
+  /** Who promoted it out of quarantine (`owner`, or `agent` for a note from its own job or its own day), stamped into the file. */
   promotedBy?: string
   /** kind 'instructions' (brain/teach.ts): `content` is one rule; op add writes it as a bullet under `## Taught`, op archive removes it. */
   file?: string
@@ -169,6 +172,13 @@ async function noteOrphanCard(home: string, agent: string, g: { card: string; by
   } catch { /* the card stays open: the owner can close it */ }
 }
 
+/** A held change nobody decided goes: its text and its record. */
+export async function forgetHeld(home: string, r: ChangeRecord): Promise<void> {
+  await unlink(heldFile(home, r.agent, r.id)).catch(() => {})
+  if (r.generalizes) await noteOrphanCard(home, r.agent, r.generalizes)
+  await deleteChange(home, r.agent, r.id)
+}
+
 /** Every record of an agent, oldest first. With `now`, decided records older than 30 days are deleted first. */
 export async function listChanges(home: string, agent: string, now?: number): Promise<ChangeRecord[]> {
   checkAgent(agent)
@@ -180,7 +190,7 @@ export async function listChanges(home: string, agent: string, now?: number): Pr
     if (!n.endsWith('.json') || !CHANGE_ID_RE.test(id)) continue
     const r = await readChange(home, agent, id)
     if (!r) continue
-    if (now !== undefined && r.state === 'quarantined' && now - r.createdAt > CHANGE_LIMITS.keepQuarantinedMs) { await unlink(heldFile(home, agent, id)).catch(() => {}); if (r.generalizes) await noteOrphanCard(home, agent, r.generalizes); await deleteChange(home, agent, id); continue }
+    if (now !== undefined && r.state === 'quarantined' && now - r.createdAt > CHANGE_LIMITS.keepQuarantinedMs) { await forgetHeld(home, r); continue }
     if (now !== undefined && (r.state === 'accepted' || r.state === 'declined' || r.state === 'withdrawn') && r.decidedAt !== undefined && now - r.decidedAt > CHANGE_LIMITS.keepDecidedMs) { await deleteChange(home, agent, id); continue }
     out.push(r)
   }

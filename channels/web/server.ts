@@ -496,7 +496,9 @@ mcp.onRequest('tools/call', async req => {
   }
   const id = randomBytes(4).toString('hex')
   const priority = args.priority === 'low' || args.priority === 'urgent' ? args.priority : undefined
-  const rec = { direction: 'out', text, ts: new Date().toISOString(), id, ...(replyTo ? { replyTo } : {}), ...(priority ? { priority } : {}) }
+  // `agent_reply`: the agent itself wrote this line. The harness writes lines here too (a job notice quotes the job), and only this
+  // mark lets the nightly read count a reply as the agent's own day (src/brain-care/dream-read.ts). Never on a clone's.
+  const rec = { direction: 'out', text, ts: new Date().toISOString(), id, ...(process.env.SEEYOURAI_INSTANCE ? {} : { agent_reply: true }), ...(replyTo ? { replyTo } : {}), ...(priority ? { priority } : {}) }
   await keepLine(threadFile(thread), rec)
   process.stderr.write(`web channel: replied to ${SELF}'s human in thread ${thread} (id ${id})\n`)
   const dropped = args.reply_to !== undefined && !replyTo ? ` (reply_to ignored: no message '${String(args.reply_to).slice(0, 64)}' in this thread)` : ''

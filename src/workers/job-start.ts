@@ -23,6 +23,7 @@ import { buildAgentPackage, JOB_TOOL_NAMES, PackageError, parseMemoryList } from
 import { loadAllowedHosts, validateAllowHosts } from './allow-hosts.ts'
 import { loadTrustedRepos } from './trusted-repos.ts'
 import { computerTrustedFor, jobTrustedThere, normalizeComputerName, onOutsideInput, OWNER_AGENT_OUTSIDE } from './trusted-computers.ts'
+import { READ_LABELS } from '../brain/own-held.ts'
 import { setupRunProblem } from './job-setup.ts'
 import { trustedForSetup } from './setup-phase.ts'
 import { normalizeJobHarness, repoHarnessRefusal, REPO_HARNESSES, validateJobModel } from './job-command.ts'
@@ -166,6 +167,7 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
   // A clone on outside input passes its label on, whatever it asks for.
   const label = onOutsideInput(cloneJob?.outside) ? cloneJob!.outside : ownLabel
   if (b.outside !== undefined && !ownLabel) return no('outside must be a short channel label (lowercase letters, digits, dashes), for example mail', 400)
+  if (ownLabel && READ_LABELS.includes(ownLabel)) return no(`outside cannot be '${ownLabel}': that label is the nightly read's own`, 400)
   if (b.kind !== undefined && !(typeof b.kind === 'string' && normalizeKind(b.kind))) return no(`kind must be one of ${WORK_KINDS.join(', ')}`, 400)
   let prompt = extra
   let card: { bot: string; id: string } | undefined

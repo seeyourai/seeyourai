@@ -428,3 +428,38 @@ describe('the Memory tab: held notes from the agent\'s own jobs', () => {
     expect(html).not.toContain('digest-decisions')
   })
 })
+
+describe('the held list: what the nightly read set aside is one closed fold', () => {
+  const rows = (n: number, o: object = {}) => Array.from({ length: n }, (_, i) => ({ id: `c-0000001${i}`, kind: 'note', state: 'quarantined', name: 'n', text: 'x', why: '', trigger: 'dream-outside', source: 'mail:m1', outside: 'dream', lapses: 14, createdAt: NOW, ...o }))
+  const draw = (review: object[]) => renderToStaticMarkup(createElement(DigestCard, { agent: 'helperbot', digest: null, learned: [], review: review as never, now: NOW, lapsing: 'THE ROWS' }))
+
+  test('in plain words, in neither count, closed', () => {
+    const h = draw(rows(3))
+    expect(h).toContain('3 notes</strong> the nightly read set aside: they may rest on mail or other people&#x27;s words. Nothing to do: they go by themselves within 14 days')
+    expect(h).toContain('aria-expanded="false"')
+    expect(h).not.toContain('THE ROWS')
+    expect(h).not.toContain('digest-decisions')
+    expect(h).toContain('>0</div>')
+    expect(draw(rows(1))).toContain('1 note</strong> the nightly read set aside: it may rest on mail or other people&#x27;s words. Nothing to do: it goes by itself within 14 days')
+  })
+  test('beside one that is the owner\'s, only that one is counted; none = no fold', () => {
+    const h = draw([...rows(2), ...rows(1, { id: 'c-00000099', outside: 'mail', lapses: undefined })])
+    expect(h).toContain("1 thing I didn&#x27;t save on my own:")
+    expect(draw([])).not.toContain('digest-lapsing')
+  })
+  test('the owner can still read and keep one; a note from its own day says so', () => {
+    const one = (o: object, extra: object = {}) => renderToStaticMarkup(createElement(ReviewRowView, { row: rows(1, o)[0] as never, now: NOW, onReadAll: () => {}, ...extra }))
+    expect(one({})).toContain('data-testid="review-keep"')
+    expect(one({})).toContain('data-testid="review-read-all"')
+    const own = one({ outside: 'dream-own', trigger: 'dream-own', source: 'web:main#r-1 2026-12-14', lapses: undefined, sorts: true })
+    expect(own).toContain("From the agent&#x27;s own day · held")
+    expect(own).toContain("From: dreaming, from the agent&#x27;s own day (your web chat, 12-14)")
+    expect(own).not.toContain('Outside text.')
+  })
+  test('the label alone, without the server\'s word that the agent may keep it, never takes the warning away', () => {
+    const h = renderToStaticMarkup(createElement(ReviewRowView, { row: rows(1, { outside: 'dream-own', trigger: 'job', source: 'job:j-00000001', lapses: undefined })[0] as never, now: NOW }))
+    expect(h).toContain('⚠')
+    expect(h).toContain('Outside text.')
+    expect(h).not.toContain('own day')
+  })
+})

@@ -11,7 +11,7 @@
 //   POST /api/brain-changes/<c-id>/generalize-revise {bot, ask}   OWNER'S signed-in session only, from this dashboard: <c-id> is a waiting rewrite; ask the Steward for a new revision of it (it gets the ORIGINAL, the proposed text and every request so far); the answer replaces the same card
 //   POST /api/brain-changes/<c-id>/generalize-result {bot, card, nonce, text}   the Steward's answer (the nonce is on its card only), from this computer: a before/after rewrite waiting on the owner (accept / decline as for any change); for a revision it replaces the waiting rewrite in place
 //   POST /api/brain-changes/<c-id>/drop {bot}             a quarantined change: delete its text
-//   POST /api/brain-changes/<c-id>/keep {bot}             the AGENT's own session only (never a job, a clone or a browser): a short new note its own job wrote, held as `agent`, into its brain; 5 a day (brain/quarantine.ts keepOwnHeld)
+//   POST /api/brain-changes/<c-id>/keep {bot}             the AGENT's own session only (never a job, a clone or a browser): a short new note its own job wrote (held as `agent`) or the nightly read took from its own day (`dream-own`), into its brain; 5 a day (brain/quarantine.ts keepOwnHeld)
 //   POST /api/brain-changes/<c-id>/withdraw {bot}         a QUEUED taught rule taken back by whoever proposed it: the agent named by `bot` (its own only) or the owner; kept as withdrawn
 //   GET  /api/brain-changes/held?bot=<agent>             the owner's session: the held (quarantined) changes, metadata only (canRead says if sign-in is on)
 //   GET  /api/brain-changes/held?bot=<agent>&id=<c-id>   the signed-in OWNER's session only: that one held text
@@ -35,7 +35,7 @@ import { botsDirOf } from '../lib/core/declared.ts'
 import { readHomeFeed } from '../lib/bot/home-feed.ts'
 import { markAnnounced, partOf, queueNotice, whoOf } from '../brain/brain-notice.ts'
 import { isNotePrivate } from '../brain/note-rules.ts'
-import { agentSorts } from '../brain/own-held.ts'
+import { heldMarks } from '../brain/own-held.ts'
 import { dropChange, keepOwnHeld, promoteChange } from '../brain/quarantine.ts'
 import { acceptTaught, diffOf, logDeclined, logRefused, proposeRule, proposeUndo, readGrowth, withdrawTaught } from '../brain/teach.ts'
 import { acceptChange, ChangeError, targetOf, CHANGE_ID_RE, declineChange, inTurn, listChanges, readChange, type ChangeRecord, type Git } from '../brain/brain-changes.ts'
@@ -121,7 +121,7 @@ export const NO_MAINTAINER = 'no Steward on this computer: set one up (docs/STEW
 
 const AGENT = /^[A-Za-z0-9._-]{1,64}$/
 
-const view = (r: ChangeRecord, withContent: boolean) => ({ ...r, ...(agentSorts(r) ? { sorts: true as const } : {}), ...(withContent ? {} : { content: undefined, bytes: Buffer.byteLength(r.content) }) })
+const view = (r: ChangeRecord, withContent: boolean) => ({ ...r, ...heldMarks(r), ...(withContent ? {} : { content: undefined, bytes: Buffer.byteLength(r.content) }) })
 
 export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o: BrainChangeOpts): Promise<Response> {
   const m = /^\/api\/brain-changes(?:\/([^/]+)(?:\/(accept|decline|promote|keep|drop|undo|flag|restore|generalize|generalize-revise|generalize-result|withdraw))?)?$/.exec(url.pathname)
@@ -155,7 +155,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     }
     if (!signedIn && !isOwnerSession(ctx)) return requireOwnerSession(ctx)!
     const held = (await listChanges(homeOf(o), ref.name, (o.now ?? Date.now)())).filter(r => r.state === 'quarantined')
-    return Response.json({ agent: ref.name, canRead: signedIn, held: held.map(r => ({ id: r.id, kind: r.kind, name: r.name, op: r.op, source: r.source, outside: r.outside ?? null, ...(agentSorts(r) ? { sorts: true as const } : {}), createdAt: r.createdAt, ...heldStats(r.content) })) }, nostore)
+    return Response.json({ agent: ref.name, canRead: signedIn, held: held.map(r => ({ id: r.id, kind: r.kind, name: r.name, op: r.op, source: r.source, outside: r.outside ?? null, ...heldMarks(r), createdAt: r.createdAt, ...heldStats(r.content) })) }, nostore)
   }
   if (!owner && !fromThisComputer(ctx)) return no('only the agent on this computer or the owner signed in may do this', 403)
   const home = homeOf(o)
@@ -482,7 +482,8 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
       if (!rec) return null
       return verb === 'promote'
         ? promoteChange(rec, { home, agentDir: ref.dir, now: () => now, ...(typeof b.shownHash === 'string' ? { shownHash: b.shownHash } : {}), ...(o.brainGit ? { git: o.brainGit } : {}) })
-        : dropChange(rec, { home, now })
+        // A browser with no owner session (sign-in is off) may be anyone's hand: then who dropped it is not said.
+        : dropChange(rec, { home, now, ...(owner ? { by: 'owner' as const } : req.headers.get('origin') === null ? { by: 'agent' as const } : {}) })
     })
     if (!r) return no(`no change ${id} for ${ref.name}`, 404)
     if (!r.ok) return no(r.error, r.status)
