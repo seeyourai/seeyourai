@@ -32,7 +32,8 @@ import { parseLocalDate, computerZone } from '../lib/core/dates.ts'
 import { observedModel } from '../lib/claude/observed-model.ts'
 import { readEffort, modelOf } from '../agent-settings/launch.ts'
 import { gatherPlanMeter } from '../plan/app.ts'
-import { planLeft, type ProviderLimitsOpts, planUsage } from '../plan/index.ts'
+import { planLeft, type ProviderLimitsOpts, providerPlans, planUsage } from '../plan/index.ts'
+import { scopeAllows } from '../access/view.ts'
 import { join } from 'node:path'
 import { skillSourcesForBot } from '../skills/index.ts'
 import { attachTelegramMedia, readTelegramLog } from '../telegram/index.ts'
@@ -57,6 +58,10 @@ export interface InsightOpts {
 
 /** Claude Code takes aliases it knows itself; no call is made to list them (ui/botcmd.ts). */
 const claudeModels: ModelList = CLAUDE_MODEL_LIST
+
+/** May this caller use the plan's Refresh (POST /api/capacity/plan)? Only then may its page start a read. */
+const mayRefreshPlan = (ctx: RouteCtx): boolean =>
+  requireFull(ctx.access) === null && (!ctx.scope || scopeAllows(ctx.scope, 'POST', '/api/capacity/plan'))
 
 const HELPERS_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/helpers$/
 const MODEL_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/model$/
@@ -322,7 +327,13 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
   // worth in meter points: all estimates (plan/meter.ts).
   if (url.pathname === '/api/plan-meter') {
     try {
-      return Response.json(await gatherPlanMeter({ home: homeOf(o), bots }), nostore)
+      const home = homeOf(o)
+      const [report, others] = await Promise.all([
+        gatherPlanMeter({ home, bots }),
+        providerPlans.cached({ ...o.providerLimits, home }, mayRefreshPlan(ctx)),
+      ])
+      const providers = others.filter(p => p.shown).map(({ id, name, meter }) => ({ id, name, meter }))
+      return Response.json({ ...report, providers }, nostore)
     } catch (err) {
       return failed(err)
     }
@@ -341,8 +352,9 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
   }
   // How many agents and sub-agents ran, on which models, how deep, and their tokens
   // (plan/capacity.ts), beside the plan meter. ?window=now|hour|today|week (default today).
-  // The meter is the cached reading only (plan/limits.ts): bot sessions keep it warm.
-  // POST /api/capacity/plan below is the only live read.
+  // Claude's meter is the cached reading only (plan/limits.ts): bot sessions keep it warm, and
+  // POST /api/capacity/plan below is its only live read. The other providers' old numbers are read
+  // again in the background (plan/provider-refresh.ts), for a caller that may use Refresh.
   if (url.pathname === '/api/capacity') {
     const window = url.searchParams.get('window') ?? 'today'
     if (!planUsage.isCapacityWindow(window)) return Response.json({ error: 'window must be now, hour, today or week' }, { status: 400, ...nostore })
@@ -356,14 +368,13 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
         projectsRoot: await readFile(botEnvPath(botsDirOf(home), r.name), 'utf8')
           .then(t => declaredProjectsRoot(parseEnvFile(t), home, r.name)).catch(() => undefined),
       })))
-      const cached = { ...o.providerLimits, cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }
-      const [capacity, plan, agyPlan, grokPlan, codexPlan] = await Promise.all([
+      const [capacity, plan, others] = await Promise.all([
         planUsage.capacity({ bots: list, window }),
         planLeft.claude({ cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }),
-        planLeft.antigravity(cached),
-        planLeft.grok(cached),
-        planLeft.codex(cached),
+        providerPlans.cached({ ...o.providerLimits, home }, mayRefreshPlan(ctx)),
       ])
+      const meterOf = (id: string) => others.find(p => p.id === id)?.meter
+      const [agyPlan, grokPlan, codexPlan] = [meterOf('antigravity'), meterOf('grok'), meterOf('codex')]
       return Response.json({ ...capacity, plan, agyPlan, grokPlan, codexPlan }, nostore)
     } catch (err) {
       return failed(err)
@@ -377,14 +388,11 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     const refused = requireFull(ctx.access)
     if (refused) return refused
     const home = homeOf(o)
-    const fresh = { ...o.providerLimits, fresh: true, home }
-    const [plan, agyPlan, grokPlan, codexPlan] = await Promise.all([
+    const [plan, others] = await Promise.all([
       planLeft.claude({ fresh: true, home }),
-      planLeft.antigravity(fresh),
-      planLeft.grok(fresh),
-      planLeft.codex(fresh),
+      providerPlans.fresh({ ...o.providerLimits, home }),
     ])
-    return Response.json({ ...plan, agyPlan, grokPlan, codexPlan }, nostore)
+    return Response.json({ ...plan, agyPlan: others.antigravity, grokPlan: others.grok, codexPlan: others.codex }, nostore)
   }
   // Fleet status per bot. Bots on other computers are appended as `<bot>@<host>`
   // unless ?local=1, which peers send so hosts never list each other's lists back.

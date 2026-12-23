@@ -8,7 +8,7 @@
 
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { ChevronRightIcon } from 'lucide-react'
-import { api, compact, money, type PlanMeterAccount, type Usage } from '../api.ts'
+import { api, compact, money, type OtherPlan, type PlanMeterAccount, type Usage } from '../api.ts'
 import { Button } from '../components/ui/button.tsx'
 import { cn } from '@/lib/utils'
 import { useDesk } from '../canvas/useDesk.ts'
@@ -105,11 +105,11 @@ function Ranked({ title, rows }: { title: string; rows: { label: string; value: 
 }
 
 /** The plan meter, read once for the page: the plans at the top and the hourly bars and note under Details. */
-type PlanState = ReturnType<typeof usePoll<{ accounts: PlanMeterAccount[] }>>
+type PlanState = ReturnType<typeof usePoll<{ accounts: PlanMeterAccount[]; providers?: OtherPlan[] }>>
 
 /** The plan cards: each account's meter line and chart. The hourly bars and the estimate note are in Details. */
 function Plans({ state }: { state: PlanState }) {
-  return <Panel state={state} what="Reading the plan meter">{r => <PlansSection accounts={r.accounts} showHourly={false} showNote={false} />}</Panel>
+  return <Panel state={state} what="Reading the plan meter">{r => <PlansSection accounts={r.accounts} providers={r.providers} showHourly={false} showNote={false} />}</Panel>
 }
 
 /** One section of Details that reads its own data and draws nothing when `empty` says there is nothing to show. */
