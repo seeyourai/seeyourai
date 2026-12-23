@@ -1,11 +1,11 @@
 // The heartbeat schedule, SOUL.md and the act-then-tell rule.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { autoCadence, heartbeatAction, heartbeatCron, heartbeatError, heartbeatText, HEARTBEAT_MARKER, parseHeartbeat, planHeartbeat } from '../src/schedules/heartbeat.ts'
-import { SOUL_IMPORT, SOUL_UNSHAPED_MARKER, soulIsUnshaped, soulTemplate, withSoulImport } from '../src/brain/soul.ts'
+import { SOUL_IMPORT, SOUL_UNSHAPED_MARKER, soulIsUnshaped, NEW_WORK_RULE, soulTemplate, withSoulImport } from '../src/brain/soul.ts'
 import { ACT_THEN_TELL_RULE_TEXT, harnessRulesBlocks, SHAPE_SOUL_RULE_TEXT, shapeSoulRuleText } from '../src/lib/bot/managed-rules.ts'
 import { provisionActThenTellRule, provisionShapeSoulRule, provisionSoulImport } from '../src/commands/bot-folder.ts'
 import { WEEKLY_INSIGHT_MARKER } from '../src/schedules/weekly-insight.ts'
@@ -209,5 +209,41 @@ describe('the Steward welcomes a new owner', () => {
     expect(t).toContain('onboarding-done.md')
     expect(t).toContain('Never ask for calendar, email or any other access up front')
     expect(t).toContain('Do NOT split into many agents early')
+  })
+})
+
+/** The heartbeat text releases wrote before the new-work rule, word for word. */
+const FIRST_PROMPT = `Heartbeat. Nobody asked you for anything right now: this is your own time to move things forward.
+
+1. Look around: your owner's recent messages, your board, running work (jobs, workers, other instances), and your memory.
+2. Finish what is finished: verify it, close its card, say what shipped.
+3. Pick the most valuable next thing toward your goals, even if nobody asked, and do it. An empty queue means find the next hole, not rest. Act, then tell: ask first only at one-way doors (spending money, messaging someone new, deleting what cannot come back, publishing anything private, security trade-offs, product decisions not yet made).
+4. Tell your owner in one short message only if something real happened: what you did, and how to undo it. If nothing happened, say nothing.
+
+Quiet hours: if it is the owner's night, send no message, but still do the work and leave a note on your board for the morning.`
+
+describe('one rule for new work', () => {
+  const first = (cron: string) => `---\ncron: ${cron}\n---\n${HEARTBEAT_MARKER}\n\n${FIRST_PROMPT}\n`
+
+  test('the heartbeat and a new SOUL.md say it in the same words', () => {
+    expect(heartbeatText('7 * * * *')).toContain(NEW_WORK_RULE)
+    expect(soulTemplate('helperbot')).toContain(NEW_WORK_RULE)
+  })
+  test("an untouched heartbeat of an earlier release takes today's text; a changed one stays", () => {
+    const cron = '7 * * * *'
+    expect(heartbeatAction(first(cron), cron)).toBe('write')
+    expect(heartbeatAction(heartbeatText(cron), cron)).toBe('keep')
+    expect(heartbeatAction(first(cron).replace('what shipped.', 'what shipped. Water the plants.'), cron)).toBe('keep')
+    expect(heartbeatAction(first(cron).replace('---\n<!--', 'enabled: false\n---\n<!--'), cron)).toBe('keep')
+    expect(heartbeatAction(first(cron).replace(HEARTBEAT_MARKER, ''), cron)).toBe('keep')
+  })
+  test('the old wording is in no built-in text', () => {
+    const root = join(import.meta.dir, '..')
+    const bad = /next hole|even if nobody asked|empty queue means|most valuable next thing|slow, clunky/i
+    const found: string[] = []
+    for (const top of ['src', 'docs', '.agents/skills'])
+      for (const name of readdirSync(join(root, top), { recursive: true, encoding: 'utf8' }))
+        if (/\.(tsx?|md)$/.test(name) && bad.test(readFileSync(join(root, top, name), 'utf8'))) found.push(`${top}/${name}`)
+    expect(found).toEqual([])
   })
 })

@@ -89,7 +89,7 @@ export function agendaPrefix(ctx: Pick<BotContext, 'schedulesDir'>, name: string
 
 /**
  * Write, change or remove `schedules/heartbeat.md` and the extra beats the agenda needs. Only a file we wrote
- * (it has our marker) is ever changed, and only when its cron differs. Returns what was done to `heartbeat.md`.
+ * (it has our marker) is ever changed, and only when heartbeatAction says so. Returns what was done to `heartbeat.md`.
  * A locked-down agent or one on a local model gets none.
  */
 export async function provisionHeartbeat(ctx: BotContext, now = new Date(), count = ownerMessageCount): Promise<'write' | 'remove' | 'keep'> {

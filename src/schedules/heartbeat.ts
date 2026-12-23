@@ -1,8 +1,9 @@
-// The heartbeat: a schedule every agent gets, so it looks around and picks its own next work
-// instead of waiting to be told. It is an ordinary file, `schedules/heartbeat.md`, written by the
+// The heartbeat: a schedule every agent gets, so it looks around and moves what is waiting
+// without being chased. It is an ordinary file, `schedules/heartbeat.md`, written by the
 // framework (commands/bot-folder.ts provisionHeartbeat). This module is the pure part: the
 // setting, the cadence, the cron, the file text, and what to do with a file that is already there.
 
+import { NEW_WORK_RULE } from '../brain/soul.ts'
 import { parseFrontmatterKey } from './file.ts'
 
 /** The agent's own setting, in its .env. */
@@ -61,12 +62,12 @@ export function heartbeatCron(cadence: HeartbeatCadence, minute = 0): string {
   return cadence === '1h' ? `${minute} * * * *` : `${minute} */${cadence.slice(0, -1)} * * *`
 }
 
-export const HEARTBEAT_PROMPT = `Heartbeat. Nobody asked you for anything right now: this is your own time to move things forward.
+export const HEARTBEAT_PROMPT = `Heartbeat. Nobody asked you for anything right now.
 
 1. Look around: your owner's recent messages, your board, running work (jobs, workers, other instances), and your memory.
 2. Finish what is finished: verify it, close its card, say what shipped.
-3. Pick the most valuable next thing toward your goals, even if nobody asked, and do it. An empty queue means find the next hole, not rest. Act, then tell: ask first only at one-way doors (spending money, messaging someone new, deleting what cannot come back, publishing anything private, security trade-offs, product decisions not yet made).
-4. Tell your owner in one short message only if something real happened: what you did, and how to undo it. If nothing happened, say nothing.
+3. Move what is waiting: started work, answers, follow-ups. ${NEW_WORK_RULE} Act, then tell: ask first only at one-way doors (spending money, messaging someone new, deleting what cannot come back, publishing anything private, security trade-offs, product decisions not yet made).
+4. Tell your owner in one short message only if something real happened: what you did, and how to undo it.
 
 Quiet hours: if it is the owner's night, send no message, but still do the work and leave a note on your board for the morning.`
 
@@ -78,18 +79,24 @@ export function heartbeatText(cron: string): string {
 /** Is this file one we wrote and still own: it carries the marker. */
 export const isManagedHeartbeat = (text: string): boolean => text.includes(HEARTBEAT_MARKER)
 
+/** Fingerprints of what follows the cron in the files earlier releases wrote. */
+const OLD_BODIES: readonly number[] = [0xee3bf73a]
+
+/** A file exactly as an earlier release wrote it: only the cron is its own, so it takes today's text. */
+const isOldText = (text: string): boolean => OLD_BODIES.includes(fnv1a(text.replace(/^---\ncron: [^\n]*\n---\n/, '')))
+
 export type HeartbeatAction = 'write' | 'remove' | 'keep'
 
 /**
  * What to do with the schedule file. `existing` is its text (null = none), `cron` the wanted cron (null = off).
- * A file without our marker is the owner's and is never touched; one of ours is rewritten only when its
- * cron differs, or removed when the heartbeat is off.
+ * A file without our marker is the owner's and is never touched; one of ours is rewritten when its cron
+ * differs or it still holds an earlier release's text untouched, or removed when the heartbeat is off.
  */
 export function heartbeatAction(existing: string | null, cron: string | null): HeartbeatAction {
   if (existing === null) return cron === null ? 'keep' : 'write'
   if (!isManagedHeartbeat(existing)) return 'keep'
   if (cron === null) return 'remove'
-  return parseFrontmatterKey(existing, 'cron')?.trim() === cron ? 'keep' : 'write'
+  return parseFrontmatterKey(existing, 'cron')?.trim() === cron && !isOldText(existing) ? 'keep' : 'write'
 }
 
 export interface HeartbeatPlan {
