@@ -170,11 +170,14 @@ describe('the ports', () => {
     expect(r.looked).toBe(2 + WATCH_MISSES)
   })
 
-  needs('listen').test('a claim: refused when the watch cannot see its own test listener; two claims get two blocks', async () => {
+  // On macOS only, as a check is (planCheck): on Linux these ports are among those the system hands to any program's outgoing
+  // connections, so the tests that run beside this one can hold a port in every block.
+  const macTest = process.platform === 'darwin' ? needs('listen').test : test.skip
+  macTest('a claim: refused when the watch cannot see its own test listener; two claims get two blocks', async () => {
     expect(await claimCheckPorts(async () => null)).toMatchObject({ ok: false })
     expect((await claimCheckPorts(async () => []) as { error: string }).error).toContain('its own test listener')
     // A stand-in that sees nothing at a block's first look and the test listener at its second. Counted for each block: one with a
-    // busy port (on Linux any program's connection may hold one of these) is left after its first look, and says nothing of the next.
+    // busy port is left after its first look, and says nothing of the next.
     const look = () => {
       const seen = new Set<number>()
       return async (ports: readonly number[]) => (seen.has(ports[0]!) ? [{ ...here, port: ports[0]! }] : (seen.add(ports[0]!), []))

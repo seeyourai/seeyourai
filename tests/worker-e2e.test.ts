@@ -194,8 +194,11 @@ beforeAll(async () => {
     cleanups.push(() => s.stop())
 
     const out: string[] = []
+    // Kept apart, as a terminal does: `job run --detach` prints the id alone, and says beside it that a worker has not called yet.
+    // On a slow computer the first job is sent before the worker's first call.
+    const said: string[] = []
     // The CLI is an agent's (helperbot): it starts jobs, answers, steers and cancels as itself.
-    const cli = (args: string[]) => runJobCli(args, { home, port: s.port, env: { BOT_NAME: 'helperbot' }, cwd: home, write: x => { out.push(x) }, owner: async () => 'ours', waitS: 2 })
+    const cli = (args: string[]) => runJobCli(args, { home, port: s.port, env: { BOT_NAME: 'helperbot' }, cwd: home, write: x => { out.push(x) }, writeErr: x => { said.push(x) }, owner: async () => 'ours', waitS: 2 })
     const wcli = (args: string[]) => runWorkerCli(args, {
       port: s.port, workerPort: s.workerPort, terminal: { isTTY: true, ask: async () => 'correct horse battery' },
       home: args[0] === 'join' ? workerHome : home, tailnet: args[0] === 'join' ? workerNet : daemonNet, ownerCheck: async () => null, write: x => { out.push(x) },
@@ -225,7 +228,7 @@ beforeAll(async () => {
 
     const submit = async (args: string[]) => {
       out.length = 0
-      if (await cli(['run', '--on', 'demo-worker', '--detach', ...args]) !== 0) throw new Error(`job run: ${out.join('')}`)
+      if (await cli(['run', '--on', 'demo-worker', '--detach', ...args]) !== 0) throw new Error(`job run: ${[...said, ...out].join('')}`)
       return out.join('').trim()
     }
     const status = async (id: string) => { out.length = 0; await cli(['status', id]); return out.join('') }
