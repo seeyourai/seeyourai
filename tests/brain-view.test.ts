@@ -336,6 +336,17 @@ describe('proposals', () => {
     const res = await brainChangeRoutes(new Request(url.href, { method: 'POST', headers: { ...PAGE, 'content-type': 'application/json' }, body: JSON.stringify({ bot: 'helperbot', rule: 'Always knock first', why: 'it is polite' }) }), url, AGENT as never, { botsDir: join(home, 'bots'), seeyouraiHome: home, jobs, log: () => {}, fromInstance: async () => false })
     return ((await res!.json()) as any).change.id
   }
+  test('a held note of the nightly read asks nothing of the owner: not in the list, not in the count', async () => {
+    const held = (id: string, o: Partial<ChangeRecord>) => saveChange(home, rec(id, { state: 'quarantined', trust: 'untrusted' as never, ...o }))
+    await held('c-000000d1', { name: 'dream-fact-0123456789', outside: 'dream', source: 'mail:mail7 2026-12-14' })
+    await held('c-000000d2', { name: 'dream-fact-0123456788', outside: 'dream-own', source: 'board:HELP-1 2026-12-14' })
+    // Still the owner's: a rule, a job's note on outside input, and a label a job only claims.
+    await held('c-000000d3', { name: 'taught', kind: 'instructions' as never, outside: 'dream', source: 'mail:mail7 2026-12-14' })
+    await held('c-000000d4', { name: 'from-mail', outside: 'mail' })
+    await held('c-000000d5', { name: 'claims-it', outside: 'dream-own' })
+    expect(((await get('proposals')).items as any[]).map(i => i.id).sort()).toEqual(['c-000000d3', 'c-000000d4', 'c-000000d5'])
+    expect((await get('overview')).all.waiting).toBe(3)
+  })
   test('held notes and learn cards in one list; yes and no go through the change queue', async () => {
     await saveChange(home, rec('c-000000a1', {}))
     await saveChange(home, rec('c-000000a2', { name: 'from-outside', state: 'quarantined', trust: 'untrusted' as never, source: 'link:demo', createdAt: NOW - 5 }))

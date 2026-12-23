@@ -6,7 +6,9 @@ import { mkdtempSync } from './tmp.ts'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { learningFeed, learningFeedEvents } from '../src/brain-care/learning-feed.ts'
+import { saveChange, type ChangeRecord } from '../src/brain/brain-changes.ts'
+import { sentenceOf } from '../src/ui/board-timeline.ts'
+import { learningEvents, learningFeed, learningFeedEvents } from '../src/brain-care/learning-feed.ts'
 import { mergeFeeds } from '../src/board/feed.ts'
 import { dreamLogPath } from '../src/brain/dream-log-file.ts'
 import type { FeedEvent } from '../src/board/feed-event.ts'
@@ -46,5 +48,31 @@ describe('merged with the card lines', () => {
   test('newest first across both, cut at the limit', () => {
     const got = mergeFeeds([[card('2026-12-02T10:00:00.000Z'), card('2026-12-01T10:00:00.000Z')], [learn('2026-12-02T12:00:00.000Z'), learn('2026-12-01T12:00:00.000Z')]], 3)
     expect(got.map(e => e.kind + e.ts.slice(8, 13))).toEqual(['learning02T12', 'status02T10', 'learning01T12'])
+  })
+})
+
+describe('what the agent decided about held notes, in Activity and on the Tasks timeline', () => {
+  const AT = Date.now() - 3_600_000
+  const rec = (o: Partial<ChangeRecord>): ChangeRecord => ({
+    id: 'c-00000001', agent: 'helperbot', kind: 'note', name: 'dream-fact-0123456789', op: 'add', content: 'The plan is ready.\n', base: 'unknown', source: 'board:HELP-1 2026-12-14',
+    worker: 'local', createdAt: AT, state: 'quarantined', trust: 'untrusted', outside: 'dream-own', ...o,
+  })
+  const said = async (o: Partial<ChangeRecord>) => {
+    const h = home()
+    await saveChange(h, rec(o))
+    const line = sentenceOf((await learningFeedEvents(h, 'helperbot'))[0]!)
+    return [(await learningEvents(h, 'helperbot'))[0]!.text, line.lead, line.why]
+  }
+  test('kept and dropped say who decided and what it rested on', async () => {
+    expect(await said({ state: 'accepted', promotedBy: 'agent', decidedAt: AT })).toEqual(['Kept by the agent, from the board, 12-14: The plan is ready.', 'Kept by the agent: ', 'Kept by the agent, from its own day (the board, 12-14)'])
+    const gone = { state: 'declined' as const, reason: 'dropped from quarantine', content: '', decidedAt: AT }
+    expect(await said({ ...gone, droppedBy: 'agent' })).toEqual(['Dropped the held note dream-fact-0123456789, by the agent, from the board, 12-14', 'Dropped by the agent: ', "From dreaming, from the agent's own day (the board, 12-14)"])
+    expect((await said({ ...gone, droppedBy: 'owner' })).slice(0, 2)).toEqual(['Dropped the held note dream-fact-0123456789, by you, from the board, 12-14', 'Dropped by you: '])
+    expect((await said(gone))[1]).toBe('Dropped: ')
+  })
+  test('a held note says who it waits for: only the owner\'s is "held for your review"', async () => {
+    expect((await said({}))[0]).toBe('A note is held until the agent sorts it')
+    expect((await said({ outside: 'dream' }))[0]).toBe('A note from the nightly read was set aside: nothing to do, it goes by itself')
+    expect((await said({ name: 'a-note', source: 'job:j-1', outside: 'mail' }))[0]).toBe('A change is held for your review')
   })
 })

@@ -3,7 +3,7 @@
 // (brain-changes.ts records, teach.ts growth log). The route is GET /api/brain-changes/review?bot=<agent>.
 
 import type { ChangeRecord } from './brain-changes.ts'
-import { agentSorts } from './own-held.ts'
+import { fromOwnDay, heldMarks } from './own-held.ts'
 import type { GrowthEntry } from './teach.ts'
 import type { PendingGeneralize } from './generalize.ts'
 
@@ -45,7 +45,7 @@ export const whyOf = (r: ChangeRecord): string => r.why?.trim() ?? ''
 /** Where it came from, as a stable word the page words itself. */
 export function triggerOf(r: ChangeRecord): string {
   if (r.trigger) return r.trigger
-  if (isDream(r)) return r.outside ? 'dream-outside' : 'dream-owner'
+  if (isDream(r)) return fromOwnDay(r) ? 'dream-own' : r.outside ? 'dream-outside' : 'dream-owner'
   return r.source.startsWith('job:') ? 'job' : r.source.split(':')[0] || 'unknown'
 }
 
@@ -67,7 +67,7 @@ export function reviewRows(records: readonly ChangeRecord[], canReadHeld: boolea
       return {
         id: r.id, kind: r.kind, state: r.state as 'queued' | 'quarantined', name: r.name,
         // A rule is shown whole: a yes is to the very words on the row.
-        text: hidden ? null : r.kind === 'instructions' ? clean(r.content.trim()) : textOf(r), ...(r.kind === 'instructions' && r.op === 'archive' ? { removes: true as const } : {}), why: hidden ? '' : whyOf(r), trigger: triggerOf(r), source: r.source, outside: r.outside ?? null, ...(agentSorts(r) ? { sorts: true as const } : {}), createdAt: r.createdAt,
+        text: hidden ? null : r.kind === 'instructions' ? clean(r.content.trim()) : textOf(r), ...(r.kind === 'instructions' && r.op === 'archive' ? { removes: true as const } : {}), why: hidden ? '' : whyOf(r), trigger: triggerOf(r), source: r.source, outside: r.outside ?? null, ...heldMarks(r), createdAt: r.createdAt,
         ...(r.generalizes ? { generalizes: { of: r.generalizes.of, before: hidden ? null : (byId.get(r.generalizes.of) ? textOf(byId.get(r.generalizes.of)!) : null), ...(r.generalizes.rev ? { rev: r.generalizes.rev } : {}), ...(r.generalizes.asks?.length ? { asks: r.generalizes.asks } : {}), ...(r.generalizes.earlier?.length && !hidden ? { earlier: r.generalizes.earlier.map(t => (r.kind === 'instructions' ? cap(clean(t.trim())) : firstLine(t))) } : {}) } } : {}),
         ...(r.generalizes ? (pending[r.generalizes.of] ? { generalizing: { card: pending[r.generalizes.of]!.card } } : {}) : pending[r.id] ? { generalizing: { card: pending[r.id]!.card } } : {}),
         ...(canGeneralize(r, records, pending) ? { generalizable: true } : {}),

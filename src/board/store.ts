@@ -23,7 +23,7 @@ import { MAX_LINKS, cleanLabel, linksFrom, normalizeLinkUrl } from './links.ts'
 import { boardUsage } from './usage.ts'
 import { checkCardPrs, prLinks, type PrCheckOpts, type PrVerdict } from './pr-checks.ts'
 import { BOARD_BUSY, BoardBusyError, holdsBoardLock, withBoardLock } from './lock.ts'
-import { readFeed, reconcileFeed, type CardSnapshot, type DraftSnapshot, type FeedBy, type FeedEvent, type FeedLimits } from './feed.ts'
+import { readFeed, reconcileFeed, type CardSnapshot, type DiffExtra, type DraftSnapshot, type FeedBy, type FeedEvent, type FeedKind, type FeedLimits } from './feed.ts'
 
 export const BOARD_DIR = 'backlog'
 export const DEFAULT_STATUSES = ['To Do', 'In Progress', 'Done']
@@ -635,6 +635,8 @@ export interface ChangeOpts {
   bot?: string
   /** Who is changing it. Default: the person when `who` is the person, else the bot. */
   by?: FeedBy
+  /** The agent's own live session is making it (board/own-session.ts proves it): its line in the feed says so. */
+  own?: boolean
   /** The feed file's limits; a test passes small ones. */
   feed?: FeedLimits
   /** How a card's pull request is checked before Done (gh, the clock, the 60 s cache); a test passes its own. */
@@ -716,6 +718,13 @@ export interface ReconcileOpts {
   seed?: boolean
   /** The reason given with the change being logged: the added or status line carries it. */
   why?: string
+  /** See feed.ts DiffExtra.own. */
+  own?: DiffExtra['own']
+}
+
+/** The kinds of line whose words are the caller's own, by what it did. Not a move's note: it may quote a pull request's checks. */
+const OWN_KINDS: Partial<Record<BoardAction['action'], readonly FeedKind[]>> = {
+  add: ['added'], idea: ['idea'], note: ['note'], move: ['status', 'reorder'], done: ['status', 'reorder'], edit: ['title', 'priority'],
 }
 
 /** Compare the cards with the index and log the difference (board/feed.ts); not serialized: callers hold the folder's turn. */
@@ -725,7 +734,7 @@ async function reconcileNow(botDir: string, bot: string, o: ReconcileOpts, loade
   if (!tasksOk && !boardThere) return []
   const drafts: DraftSnapshot[] = (loadedDrafts ?? await readTasks(botDir, draftsDir(botDir))).map(l => ({ id: l.task.id, title: l.task.title, mtimeMs: l.mtimeMs }))
   // No cards folder: compare the drafts only. A folder that is only missing for now is not a board whose cards were all removed.
-  return reconcileFeed(botDir, bot, tasksOk ? (loaded ?? await readTasks(botDir)).map(snapshotOf) : [], o.now, o.by ?? 'unknown', o.feed, { why: o.why, drafts, skipCards: !tasksOk })
+  return reconcileFeed(botDir, bot, tasksOk ? (loaded ?? await readTasks(botDir)).map(snapshotOf) : [], o.now, o.by ?? 'unknown', o.feed, { why: o.why, drafts, skipCards: !tasksOk, ...(o.own ? { own: o.own } : {}) })
 }
 
 /**
@@ -770,7 +779,9 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
   const lifted = (t: BoardTask): { labels: string[] } | undefined => by === 'person' && t.labels.some(x => x.trim().toLowerCase() === STOPPED_LABEL)
     ? { labels: t.labels.filter(x => x.trim().toLowerCase() !== STOPPED_LABEL) } : undefined
   // Whatever changed since the last compare is logged first, as not ours, so the lines after the change are only the change.
-  if (!inner) await feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, feed: o.feed, seed: act.action === 'add' || act.action === 'idea' }, loaded, drafts))
+  const logged = inner || (await feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, feed: o.feed, seed: act.action === 'add' || act.action === 'idea' }, loaded, drafts))) !== undefined
+  /** The one card this change is to. */
+  let acted = ''
   const dir = tasksDir(botDir)
   // A DRAFT-n id is an idea and is only ever looked for among the ideas; any other id only among the tasks.
   // A verb that cannot act on an idea (move, done) refuses it by name rather than reading its number as a task's.
@@ -784,6 +795,7 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
     // An id under an earlier prefix of this board (task-12 after a rename to SYA) is the same card.
     const l = findCard(loaded.map(x => ({ id: x.task.id, x })), String(id), cfg.prefix, cfg.aliases)?.x
     if (!l) throw new BoardError(`no task ${String(id).slice(0, 40)}`, 404)
+    acted = l.task.id
     return l
   }
   /** Where a card's file lives: an idea in drafts/, a task in tasks/. */
@@ -807,6 +819,7 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       const status = known(act.status || board.defaultStatus)
       const next = await nextNumber(botDir, ['tasks', 'completed', 'archive/tasks'], loaded.map(l => l.task.id))
       const id = `${cfg.prefix.toUpperCase()}-${next}`
+      acted = id
       const last = Math.max(0, ...board.tasks.filter(t => t.status === status).map(t => t.ordinal ?? 0))
       const assignee = clean(act.assignee, 5, 40)
       const priority = act.priority === undefined ? '' : String(act.priority).trim().toLowerCase()
@@ -963,6 +976,7 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       const title = cap(String(act.title ?? '').replace(/\s+/g, ' ').trim(), 200)
       if (!title) throw new BoardError('an idea needs a title')
       const id = `DRAFT-${await nextNumber(botDir, ['drafts', 'archive/drafts'], drafts.map(l => l.task.id))}`
+      acted = id
       const raw = newTaskFile({ id, title, status: 'Draft', assignee: [], labels: [], description: cap(String(act.description ?? ''), 20_000) }, now)
       await mkdir(draftsDir(botDir), { recursive: true })
       await writeFileAtomic(join(draftsDir(botDir), fileName(id, title)), raw)
@@ -1005,6 +1019,8 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       throw new BoardError('unknown action')
   }
   const after = await loadBoard(botDir)
-  if (!inner) await feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, by, feed: o.feed, why: why || undefined }))
+  // Marked only when what came before was logged apart, or somebody else's change would be on the session's line.
+  const kinds = o.own && logged && acted ? OWN_KINDS[act.action] : undefined
+  if (!inner) await feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, by, feed: o.feed, why: why || undefined, ...(kinds ? { own: { id: acted, kinds } } : {}) }))
   return { summary, ...(message ? { message } : {}), board: after }
 }

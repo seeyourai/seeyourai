@@ -85,12 +85,17 @@ export function rowWords(r: HomeFeedRow): RowWords {
     case 'started': return { lead: 'Started', text: r.text, meta: r.why ?? '', chip: { mark: '▶', tone: 'start' } }
     case 'finished': return { lead: 'Finished', text: r.text, meta: r.why ?? '', chip: { mark: '✓', tone: 'done' } }
     case 'held': if (r.sorts) return { lead: '', text: `${heldWho(r.outside, 'a note')}`, meta: 'Held until the agent sorts it', chip: learnedChip }
+      if (r.lapses) return { lead: '', text: heldWho(r.outside, 'a note'), meta: `Set aside. Nothing to do: it goes by itself within ${r.lapses} days`, chip: learnedChip }
       return { lead: 'Waiting for your yes', text: `${heldWho(r.outside, KIND_WORD[r.kind] ?? 'a note')}. Keep it or drop it?`, meta: 'Read it in What we learned today first', chip: { mark: '!', tone: 'warn' } }
     case 'proposed': return {
       lead: r.kind === 'skill' && r.from === 'dream-skill' ? 'New skill proposed' : 'Waiting on you',
       text: r.text, meta: [r.from ? `From ${fromLabel({ trigger: r.from, source: r.source ?? '' })}` : '', r.why ? `Why: ${r.why}` : ''].filter(Boolean).join(' · '), chip: learnedChip,
     }
-    case 'declined': return { lead: 'Declined', text: r.text, meta: '', chip: learnedChip }
+    case 'declined': if (r.dropped) return {
+      lead: 'Dropped', text: `the held ${r.kind === 'rule' || r.kind === 'skill' ? r.kind : 'note'} ${r.name ?? ''}`.trim(),
+      meta: [r.dropped === 'agent' ? 'Dropped by the agent' : r.dropped === 'owner' ? 'You dropped it' : '', `From ${fromLabel({ trigger: r.from ?? '', source: r.source ?? '', outside: r.outside })}`].filter(Boolean).join(' · '), chip: learnedChip,
+    }
+      return { lead: 'Declined', text: r.text, meta: '', chip: learnedChip }
     case 'withdrawn': return { lead: 'Withdrawn', text: r.text, meta: r.source === 'owner' ? 'You took it back before deciding' : 'Taken back by the agent: nothing to decide', chip: learnedChip }
     case 'added': case 'changed': case 'removed':
       return { lead: '', text: `${OP[r.change]} ${WHAT[r.kind] ?? ''}${r.name ?? ''}${r.text ? `: ${r.text}` : ''}`, meta: r.taken ? 'You undid this' : 'On its own, in its own brain', chip: { mark: '✎', tone: 'edit' } }
@@ -113,8 +118,8 @@ export const rowHref = (r: Pick<HomeFeedRow, 'agent' | 'kind' | 'card'>): string
 export const RECENT_FEED_DAYS = 3
 
 /** Has the feed anything worth opening Home on: something waiting on the owner, or a row in the last few days. */
-export function feedHasRecent(feed: { rows: readonly Pick<HomeFeedRow, 'at'>[]; waiting: readonly unknown[] }, now: number, days = RECENT_FEED_DAYS): boolean {
-  return feed.waiting.length > 0 || feed.rows.some(r => r.at >= now - days * 86_400_000)
+export function feedHasRecent(feed: { rows: readonly Pick<HomeFeedRow, 'at'>[]; waiting: readonly { lapses?: number }[] }, now: number, days = RECENT_FEED_DAYS): boolean {
+  return feed.waiting.some(w => !w.lapses) || feed.rows.some(r => r.at >= now - days * 86_400_000)
 }
 
 /** Nothing at all to show: no row and nothing waiting (a new install). Home then keeps its agent list under the Feed. */
@@ -122,15 +127,19 @@ export const feedIsEmpty = (feed: { rows: readonly unknown[]; waiting: readonly 
 
 export interface TodayStats { saved: number; rules: number; need: number; sorting: number }
 
-type Waiting = Pick<ReviewRow, 'kind' | 'state'> & Partial<Pick<ReviewRow, 'outside' | 'sorts'>>
-/** The owner's to decide: held text or a proposed rule. Queued notes and skills, and held notes from its own jobs, the agent sorts itself. */
-export const needsOwner = (w: Waiting): boolean => (w.state === 'quarantined' && !w.sorts) || w.kind === 'instructions'
+type Waiting = Pick<ReviewRow, 'kind' | 'state'> & Partial<Pick<ReviewRow, 'outside' | 'sorts' | 'lapses'>>
+/** The owner's to decide: held text or a proposed rule. Queued notes and skills, and held notes from its own jobs or its own day, the agent sorts itself; a note that lapses is nobody's. */
+export const needsOwner = (w: Waiting): boolean => (w.state === 'quarantined' && !w.sorts && !w.lapses) || w.kind === 'instructions'
+
+/** The agent's own to sort. */
+export const agentsSort = (w: Waiting): boolean => !needsOwner(w) && !w.lapses
 
 /** "Need you" counts what only the owner can decide; the rest the agents can sort themselves. A plain number counts all as need. */
 export function todayStats(rows: readonly HomeFeedRow[], waiting: number | readonly Waiting[], today: string): TodayStats {
   const saved = rows.filter(r => dayOf(r.at) === today && isSaved(r))
   const need = typeof waiting === 'number' ? waiting : waiting.filter(needsOwner).length
-  return { saved: saved.length, rules: saved.filter(r => r.kind === 'rule').length, need, sorting: typeof waiting === 'number' ? 0 : waiting.length - need }
+  const sorting = typeof waiting === 'number' ? 0 : waiting.filter(agentsSort).length
+  return { saved: saved.length, rules: saved.filter(r => r.kind === 'rule').length, need, sorting }
 }
 
 /** The held rows of each agent, one group per agent (order of first appearance), newest first within it. */
@@ -146,7 +155,9 @@ export function heldGroupWords(rows: readonly Pick<ReviewRow, 'kind' | 'outside'
   const kinds = new Set(rows.map(r => r.kind))
   const noun = kinds.size === 1 ? (kinds.has('skill') ? 'skill' : kinds.has('note') ? 'note' : 'rule') : 'thing'
   const own = rows.every(r => r.outside === 'agent')
-  return { count: `${n} ${noun}${n === 1 ? '' : 's'}`, tail: `${own ? (n === 1 ? ' job' : ' jobs') : (n === 1 ? ' job that read outside text' : ' jobs that read outside text')} ${n === 1 ? 'is' : 'are'} waiting` }
+  const nightly = rows.filter(r => r.outside === 'dream' || r.outside === 'dream-own').length
+  const from = nightly === n ? ' nightly read' : nightly ? ' jobs and nightly read' : own ? (n === 1 ? ' job' : ' jobs') : (n === 1 ? ' job that read outside text' : ' jobs that read outside text')
+  return { count: `${n} ${noun}${n === 1 ? '' : 's'}`, tail: `${from} ${n === 1 ? 'is' : 'are'} waiting` }
 }
 
 const noPeriod = (t: string): string => t.trim().replace(/[.\s]+$/, '')

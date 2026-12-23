@@ -6,7 +6,7 @@
 // which is outside the brain: not in git or autosync, not under any folder Claude Code or another tool reads
 // CLAUDE.md or AGENTS.md from, and named by the change id so no slug can collide or become a special file name.
 // The signed-in owner promotes one into the brain (a stamped file in the usual place); the agent may drop one, and may keep
-// only a short new note its own job wrote (keepOwnHeld).
+// only a short new note its own job wrote, or the nightly read took from its own day (keepOwnHeld).
 //
 // Whether a change is untrusted is decided from records when it is made (brain-changes.ts makeChange), never from
 // the text. A promoted file's front matter is rebuilt from the record, so a forged one in the text is ignored.
@@ -68,7 +68,8 @@ export async function promoteChange(rec: ChangeRecord, o: AcceptOpts & { shownHa
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
- * The AGENT keeps a held note its own job wrote (outside label exactly `agent`), stamped `promoted_by: agent`. The caller
+ * The AGENT keeps a held note its own job wrote (outside label exactly `agent`), or that the nightly read took from its own day
+ * (`dream-own`; own-held.ts has the rule), stamped `promoted_by: agent`. The caller
  * must have checked that this is the agent's own session, and must run this inside the agent's turn (inTurn): the daily cap
  * is counted from the stored records, so two at once must not both read it. Everything else is judged from the record; the
  * held file must still be what was written from it. `startedBy`: who started the job that proposed it, from the job's record.
@@ -81,7 +82,7 @@ export async function keepOwnHeld(rec: ChangeRecord, o: AcceptOpts & { startedBy
   if (why) return no(`${rec.id} ${why}: ${theOwners}`)
   const q = await readHeld(rec, o.home)
   if ('error' in q) return no(q.error, q.status)
-  if (q.text !== fileText({ ...rec, trust: 'untrusted' })) return no(`the held text of ${rec.id} is not what the job wrote: ${theOwners}`, 409)
+  if (q.text !== fileText({ ...rec, trust: 'untrusted' })) return no(`the held text of ${rec.id} is not what was written there: ${theOwners}`, 409)
   if (secretKinds(rec.content).length) return no(`${rec.id} looks like it holds a secret: drop it`, 422)
   const now = (o.now ?? Date.now)()
   const kept = (await listChanges(o.home, rec.agent)).filter(r => r.state === 'accepted' && r.promotedBy === 'agent' && now - (r.decidedAt ?? 0) < DAY_MS)
@@ -95,11 +96,15 @@ export async function keepOwnHeld(rec: ChangeRecord, o: AcceptOpts & { startedBy
   return { ok: true, rec: done, path: r.path, ...(r.say ? { say: r.say } : {}) }
 }
 
-/** Delete the held text; the record stays (declined, with the reason) until it is pruned. The agent may do this. */
-export async function dropChange(rec: ChangeRecord, o: { home: string; now: number }): Promise<Result> {
+const DROPPED = 'dropped from quarantine'
+/** A held change somebody dropped: its text is gone, its name, source and dates are not. */
+export const wasDropped = (r: Pick<ChangeRecord, 'state' | 'reason'>): boolean => r.state === 'declined' && r.reason === DROPPED
+
+/** Delete the held text; the record stays (declined, with who dropped it) until it is pruned. The agent may do this. */
+export async function dropChange(rec: ChangeRecord, o: { home: string; now: number; by?: 'owner' | 'agent' }): Promise<Result> {
   if (rec.state !== 'quarantined') return { ok: false, error: `${rec.id} is ${rec.state}, not quarantined`, status: 409 }
   await unlink(heldFile(o.home, rec.agent, rec.id)).catch(() => {})
-  const done: ChangeRecord = { ...rec, state: 'declined', decidedAt: o.now, reason: 'dropped from quarantine', content: '' }
+  const done: ChangeRecord = { ...rec, state: 'declined', decidedAt: o.now, ...(o.by ? { droppedBy: o.by } : {}), reason: DROPPED, content: '' }
   await saveChange(o.home, done)
   return { ok: true, rec: done }
 }

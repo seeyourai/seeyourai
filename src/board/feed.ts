@@ -78,12 +78,16 @@ export interface DiffExtra {
   drafts?: DraftSnapshot[]
   /** The cards folder is missing for now: compare only the drafts; a missing folder is not every card removed. */
   skipCards?: boolean
+  /** The agent's own session is making this change (board/own-session.ts): the card it acts on, and the kinds of line its words are on. */
+  own?: { id: string; kinds: readonly FeedKind[] }
 }
 
 type Sig = [length: number, hash: string]
 interface IndexCard {
   status: string; title: string; priority: string; assignee: string[]; labels: string[]; dependencies: string[]
   ordinal?: number; desc: Sig; notes: Sig; comments: Sig
+  /** The agent's own session wrote the title, and nobody unknown has touched it since. Lost for good once it is not so. */
+  own?: true
 }
 export interface Index { v: 1; cards: Record<string, IndexCard>; /** Absent in an index from before drafts were compared: then the drafts are adopted without a line. */ drafts?: Record<string, { title: string }> }
 
@@ -168,7 +172,10 @@ export function diffCards(index: Index, cardsNow: CardSnapshot[], bot: string, b
   const cards = x.skipCards ? [] : cardsNow
   const events: FeedEvent[] = []
   const at = (c: CardSnapshot) => (c.mtimeMs !== undefined && c.mtimeMs < now.getTime() - LATE_MS ? new Date(c.mtimeMs) : now)
-  const add = (c: { id: string; title: string }, kind: FeedKind, when: Date, x: { from?: string; to?: string; text?: string; who?: string; why?: string } = {}) => events.push(toEvent({ ...c, kind, ...x }, bot, by, when))
+  /** This line's words are all the session's: it made this change, and the title was its own before it. */
+  const mine = (id: string, kind: FeedKind): boolean => x.own?.id === id && x.own.kinds.includes(kind) && (kind === 'added' || kind === 'idea' || !!index.cards[id]?.own)
+  const add = (c: { id: string; title: string }, kind: FeedKind, when: Date, x: { from?: string; to?: string; text?: string; who?: string; why?: string } = {}) =>
+    events.push({ ...toEvent({ ...c, kind, ...x }, bot, by, when), ...(mine(c.id, kind) ? { own: true as const } : {}) })
 
   // A draft that left and a task of the same title that came (or the other way round) is ONE change:
   // an accept (Backlog.md's draft promote) or a send-back (task demote) gives the card a new id, and
@@ -237,6 +244,12 @@ export function diffCards(index: Index, cardsNow: CardSnapshot[], bot: string, b
     if (moved) add(moved, 'reorder', at(moved), { from: String(before.get(moved.id)), to: String(after.get(moved.id)) })
   }
   const next = indexOf(x.skipCards ? [] : cards, draftsNow ?? [])
+  for (const c of cards) {
+    const was = index.cards[c.id]
+    // A lane name is one of the board's own unless a hand edit (unknown) wrote it.
+    const kept = was ? was.own && (mine(c.id, 'title') || (was.title === c.title && (was.status === c.status || by !== 'unknown'))) : mine(c.id, 'added') && !accepted.has(c.id)
+    if (kept) next.cards[c.id]!.own = true
+  }
   if (x.skipCards) next.cards = index.cards
   if (!draftsNow) { if (knownDrafts) next.drafts = knownDrafts; else delete next.drafts }
   return { events, next }

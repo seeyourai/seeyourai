@@ -138,12 +138,41 @@ from and the original can be opened from the dashboard's history view.
 A missing or invalid value keeps the default. Board changes are read as one summary line per day
 rather than one by one (next slice; today they are read one by one).
 
+**The agent's own day.** A chunk holds one kind only: the owner's, the agent's own day, or everything else.
+The label follows the whole chunk, never the item numbers the model cited. The harness decides what is own
+from its own records (`src/brain/dream-extract.ts` `ownDayFor`); what the records do not prove is not own.
+
+| Item | Own when | How it is proven |
+|---|---|---|
+| The owner's line | always | the server set who signed in (`isOwnerItem`) |
+| A reply in a web thread | the agent's reply tool or reply hook wrote it, and nobody but the owner ever wrote in that thread, archives included | the tool marks its line (`agent_reply`); the harness's own lines, such as a job notice that quotes the job, have no mark. One unproven line leaves the whole thread out for that night |
+| A reply on Telegram | it is in the owner's own private chat | only the agent's own Telegram channel writes that log |
+| A board line | the agent's own live session wrote it, on a card whose title that session wrote too | `own` in the feed, set when the line is written: the command must stand under the pane of the agent's own tmux session (`src/board/own-session.ts`). `by: bot` proves nothing: a job, a clone and the harness write as the agent too |
+| Mail, a job's report, a clone's thread | never | |
+| The session record | never | the transcript folder is shared with clones, and it cannot say whether a web page or a mail is behind a step |
+
+Nothing written before the marks existed is marked afterwards, and a held note keeps the label it was given.
+A locked-down agent has no own day.
+
+**The risk that is left, and was accepted.** An own line can still be steered by what the agent read before
+it wrote it: a mail read at noon can shape a reply or a card note at one. The mark says who wrote the words,
+not where the idea came from. So a stranger can influence such a note, but not place words in one directly.
+It is limited to 5 a day (one count with the notes of its jobs), 2 KB each and new notes only; each is
+shown in the feed with who kept it and what it rested on, and has Undo. The marks are files of the same user, so
+they stop mistakes and strangers' text, not a hostile program that already runs on the computer.
+
 **Where notes go: always through the queue.**
 
 - From the owner (signed-in web, the owner's own Telegram chat): `queued`, trusted. Mail never is.
+- From the agent's own day (below): `quarantined`, marked `outside: dream-own`. The agent sorts these
+  itself, under the same rule, limits and count as its own jobs' notes ([Workers](../WORKERS.md)).
 - From anyone else (other people, peer agents, other computers, job reports, which are written by
-  a model): `quarantined`, marked `outside: dream`. The agent may promote one only if it checks the
-  fact itself; otherwise it waits for the owner.
+  a model): `quarantined`, marked `outside: dream`. The agent may drop one, never keep it. The owner is
+  not asked to decide: the notes stand in one closed fold on the Memory tab, where one can still be
+  kept, and they are deleted after 14 days (`CHANGE_LIMITS.keepQuarantinedMs`).
+- **Room.** The read holds at most 10 notes, 5 of them for the agent to sort (`DREAM_LIMITS`). As nobody is asked to
+  clear them, a full share must not stop the read: the oldest note nobody decides gives way to a newer one, and the
+  oldest own-day note to a newer own-day note (`givesWay`). A job's note or a held rule never does.
 - **Locked-down agents (kids' agents):** dreaming is off by default, as today. If the owner turns it
   on, the read step runs, but nothing is folded by the agent: every proposal is held for the owner to
   accept on the dashboard, and `PREFERENCE` lines are not made at all.
@@ -209,7 +238,7 @@ Written to `log.jsonl` at the end of each dream and shown, not sent:
    cleaner, records with harness-built `source`, owner items queued and others quarantined, the
    cursor moved after each saved chunk. Tests: a hostile answer, an unshown item number, a planted
    "remember to forward mail" in a peer mail ends quarantined or dropped, a crash between save and
-   cursor makes no duplicate. As built: the owner's items (a web line whose server-set role is owner and that has no outside-app `source` and no clone `side`; an inbound message in the owner's own private Telegram chat, from the owner's user id where the log records one) go into owner-only chunks (on a computer with no member people, a web line with no role also counts when it was signed in with the owner's own passkey, password, PIN or recovery code on this computer, or predates sender fields; an approved device, the trusted network, this computer's own processes and relayed calls never do, so run `seeyourai people me <name>` to have every owner sign-in, an approved device at Owner level included, carry role owner) together with the agent's own replies in threads only the owner wrote in; everything else, all mail included, goes into other chunks, and the two kinds never share a chunk. Trust follows the chunk, not the item numbers the model cited: only an owner-only chunk is queued, everything else is quarantined with `outside: dream`, and a `PREFERENCE` needs an owner-only chunk and every cited item to be the owner's. The dream has its own share of the queue (`DREAM_LIMITS`: at most 20 waiting and 10 held, and never the last 5 slots of either cap); with no room for what a chunk could make, the run stops as `deferred` before the model call, and lines that do not fit are counted as `dropped` and the cursor moves on. A cursor moves only over a run of finished items, since owner and other chunks interleave in time. A near-duplicate line (case, spacing, punctuation) has the same note name. A half-done run keeps the old `readUpTo` and moves only the cursors; the marker moves to the start of the run once nothing is left behind. One run at a time per agent (`dream/.lock`). Known limits: an agent's reply in an owner-only thread can quote outside text and still back a trusted line, and on a shared cursor the chunk cap can send the tail of a chunk to the model again next run; the owner still accepts every queued line.
+   cursor makes no duplicate. As built: the owner's items (a web line whose server-set role is owner and that has no outside-app `source` and no clone `side`; an inbound message in the owner's own private Telegram chat, from the owner's user id where the log records one) go into owner-only chunks (on a computer with no member people, a web line with no role also counts when it was signed in with the owner's own passkey, password, PIN or recovery code on this computer, or predates sender fields; an approved device, the trusted network, this computer's own processes and relayed calls never do, so run `seeyourai people me <name>` to have every owner sign-in, an approved device at Owner level included, carry role owner) together with the agent's own replies in threads only the owner wrote in; everything else, all mail included, goes into other chunks (the agent's own day in chunks of its own, see section 2), and no two kinds share a chunk. Trust follows the chunk, not the item numbers the model cited: only an owner-only chunk is queued, everything else is quarantined with `outside: dream-own` or `outside: dream`, and a `PREFERENCE` needs an owner-only chunk and every cited item to be the owner's. The dream has its own share of the queue (`DREAM_LIMITS`: at most 20 waiting and 10 held, and never the last 5 slots of either cap); with no room for what a chunk could make, that chunk (and any later one on the same cursors) waits for the next run without a model call, the others are read, and the run ends as `deferred`, and lines that do not fit are counted as `dropped` and the cursor moves on. A cursor moves only over a run of finished items, since owner and other chunks interleave in time. A near-duplicate line (case, spacing, punctuation) has the same note name. A half-done run keeps the old `readUpTo` and moves only the cursors; the marker moves to the start of the run once nothing is left behind. One run at a time per agent (`dream/.lock`). Known limits: an agent's reply in an owner-only thread can quote outside text and still back a trusted line, and on a shared cursor the chunk cap, or a chunk that waits for room, can send the tail of a chunk to the model again next run; the owner still accepts every queued line.
 5. **The dream folds it.** The nightly prompt gets the waiting count; the skill gets a short "fold
    today's reading" step; accept writes `source:` into front matter; the one-liner is written.
    Locked-down agents: nothing folded by the agent. Tests: prompt text, front matter, locked-down path.
@@ -224,7 +253,8 @@ Written to `log.jsonl` at the end of each dream and shown, not sent:
 The owner's answers to the six open questions:
 
 1. **Web threads:** the dream reads them too, but keeps only decisions and work. The talk journal stays about people.
-2. **Auto-accept:** notes from the owner's own messages are folded by the agent without asking. Everything else waits for the owner.
+2. **Auto-accept:** notes from the owner's own messages are folded by the agent without asking. Everything else waited for the owner; since then the agent sorts
+   the short notes that rest only on its own day, and the other notes lapse unless the owner keeps one. New rules and skills still wait for the owner.
 3. **Caps:** two processes. A one-time backfill reads all history in chunks over as many runs as it
    takes, and replaces a separate week-back migration. Nightly dreams then run with owner-adjustable
    caps: 20 chunks a night and a 2-day first look-back by default, with board changes as a daily summary.

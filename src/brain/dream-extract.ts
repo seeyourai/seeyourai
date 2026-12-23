@@ -92,6 +92,30 @@ export const ownerOnlyFor = (a: Authors): OwnerOnly => fresh => {
   return it => isOwnerItem(it, a) || isOwnReply(it, a, threads)
 }
 
+/** A web thread read, or written, by a clone: what a clone writes is its own, not the agent's (its task may rest on outside input). */
+const CLONE_THREAD = /^web:i-[0-9a-f]{8}$/
+
+/**
+ * For the plan: which items are the agent's own day, so a held note that rests only on them is the agent's to sort. Only what
+ * the harness can prove from its own records, never from an item's text:
+ *  - the owner's own line (`isOwnerItem`);
+ *  - a reply the agent's own reply tool wrote, in a web thread where nobody but the owner ever wrote (DreamItem.writers);
+ *  - the agent's reply in the owner's own private Telegram chat (only its own channel writes that log);
+ *  - a board line the agent's own live session wrote (DreamItem.own).
+ * A web thread counts whole or not at all, so one cursor never runs through two kinds of chunk. Never own: mail, a job's
+ * report, and the session record, which cannot say whether a clone, or a web page the session read, is behind a line.
+ */
+export const ownDayFor = (a: Authors): OwnerOnly => fresh => {
+  const provenReply = (it: DreamItem): boolean => it.who === 'agent' && !it.side && !!it.writers?.length
+    && it.writers.every(w => isOwnerItem({ source: 'web', cursor: it.cursor, ts: '', id: '', who: 'person', text: '', ...w }, a))
+  const mixed = new Set(fresh.filter(it => it.source === 'web' && (CLONE_THREAD.test(it.cursor) || !(isOwnerItem(it, a) || provenReply(it)))).map(it => it.cursor))
+  return it => {
+    if (it.source === 'web') return !mixed.has(it.cursor)
+    if (it.source === 'telegram') return isOwnerItem(it, a) || isOwnReply(it, a, new Set())
+    return it.source === 'board' && it.own === true
+  }
+}
+
 // ------------------------------------------------------------------ the prompt
 
 const oneLine = (s: string, max: number): string => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max)

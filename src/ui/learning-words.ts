@@ -18,12 +18,25 @@ export function linkedWho(outside: string | null | undefined): string | null {
 
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 
-/** Who wrote a held change, in plain words, never its text: the agent's own job, one that read something first, or a linked tool. No label counts as outside text. */
+/** Who wrote a held change, in plain words, never its text: the agent's own job, one that read something first, the nightly read, or a linked tool. No label counts as outside text. */
 export function heldWho(outside: string | null | undefined, what: string): string {
   const linked = linkedWho(outside)
   if (linked) return `${cap(linked)} suggested ${what}`
+  if (outside === 'dream') return `The nightly read wrote ${what}`
+  if (outside === 'dream-own') return `The nightly read of its own day wrote ${what}`
   if (outside === 'agent') return `A job wrote ${what} for its agent`
   return `A job that read ${outside === 'mail' ? 'a mail' : 'outside text'} first wrote ${what}`
+}
+
+/** The fold of held notes nobody has to decide: "23 notes" + what they are and what becomes of them. Null for none. */
+export function lapsingWords(rows: readonly { lapses?: number }[]): { count: string; tail: string } | null {
+  const days = Math.max(0, ...rows.map(r => r.lapses ?? 0))
+  if (!rows.length || !days) return null
+  const one = rows.length === 1
+  return {
+    count: `${rows.length} ${one ? 'note' : 'notes'}`,
+    tail: ` the nightly read set aside: ${one ? 'it' : 'they'} may rest on mail or other people's words. Nothing to do: ${one ? 'it goes by itself' : 'they go by themselves'} within ${days} days`,
+  }
 }
 
 /** Where a line came from, in words (there is no job page to link to yet, so a job shows as its id). */
@@ -35,6 +48,7 @@ export function fromLabel(r: { trigger: string; source: string; outside?: string
     case 'generalize': return 'a rewrite you asked for'
     case 'dream-owner': return `dreaming, from ${sourceWords(r.source) || 'your chat'}`
     case 'dream-outside': { const w = sourceWords(r.source); return w ? `dreaming, from ${w} (outside input)` : 'dreaming, from outside input' }
+    case 'dream-own': { const w = sourceWords(r.source); return `dreaming, from the agent's own day${w ? ` (${w})` : ''}` }
     case 'dream-skill': return r.source === 'dream:work' ? 'dreaming, from work your agent kept repeating' : 'dreaming, from your agent\'s own notes'
     case 'job': return `job ${r.source.slice(4)}${r.outside === 'agent' ? ", one of the agent's own jobs" : r.outside ? `, working on outside input (${r.outside})` : ''}`
     default: return r.trigger
@@ -46,12 +60,14 @@ export function learnedFrom(r: { how?: string; from: string; source?: string; by
   const w = sourceWords(r.source ?? '')
   const [by, id] = (r.source ?? '').split(':')
   return r.how === 'undone' ? 'An undo'
+    : r.byAgent && r.from === 'dream-own' ? `Kept by the agent, from its own day${w ? ` (${w})` : ''}`
     : r.byAgent ? `Kept by the agent from its ${by === 'instance' ? 'clone' : 'job'}${id ? ` ${id}` : ''}`
     : r.from === 'owner:/learn' ? 'You taught me with /learn'
     : r.from === 'agent' ? 'My idea, you accepted it'
     : r.from === 'generalize' ? 'Rewritten as you asked, you accepted it'
     : r.from === 'dream-owner' ? `From ${w || 'your chat'}`
     : r.from === 'dream-outside' ? `From ${w || 'outside input'}, you kept it`
+    : r.from === 'dream-own' ? `From ${w || 'its own day'}, you kept it`
     : r.from === 'dream-skill' ? (r.source === 'dream:work' ? 'A skill made from work I kept repeating, you accepted it' : 'A skill made from my notes, you accepted it')
     : r.from === 'job' ? (r.how === 'promoted' ? 'From a job working on outside input, you kept it' : 'From a job')
     : fromLabel({ trigger: r.from, source: r.source ?? '' })

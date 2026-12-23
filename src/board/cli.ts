@@ -28,7 +28,7 @@
 // directory as parameters and returns the text, so a test runs it without a process.
 
 import type { PrCheckOpts } from './pr-checks.ts'
-import { botRefs, CliError, thisBot } from '../agents/index.ts'
+import { botRefs, CliError, resolveBotRef, thisBot } from '../agents/index.ts'
 import { BoardError, HUMAN, HUMAN_NAMES, changeBoard, defaultPrefix, isDone, isStoppedByYou, loadBoard, resolveCardId, type Board, type BoardAction, type BoardTask } from './store.ts'
 import type { FeedLimits } from './feed.ts'
 import type { RemoteWork } from './summary.ts'
@@ -40,6 +40,7 @@ import { cardUsage } from './usage.ts'
 import type { UsageAsk } from './usage-run.ts'
 import type { UsageReport } from './usage-report.ts'
 import { accessRefusal, mayUse } from './access.ts'
+import { inOwnSession, type OwnSessionDeps } from './own-session.ts'
 
 export interface BoardCliDeps {
   /** The harness home: where bots are declared. */
@@ -57,6 +58,8 @@ export interface BoardCliDeps {
   steward?: (agent: string) => boolean
   /** Test seam for the agent's transcripts (`board usage` brings its turn slices up to date first). */
   turns?: UsageAsk['turns']
+  /** Test seam for whether the agent's own live session runs this (board/own-session.ts). */
+  ownSession?: OwnSessionDeps
 }
 
 export interface BoardCliResult { text: string; code: number }
@@ -218,7 +221,9 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
   const caller = d.env.BOT_NAME?.trim() || null
   if (caller) { const no = accessRefusal(boardDir(bot.dir), caller); if (no) throw new CliError(no) }
   const board = await loadBoard(bot.dir, bot.name)
-  const act = async (a: BoardAction) => (await changeBoard(bot.dir, a, d.now(), `@${bot.name}`, { bot: bot.name, by: 'bot', feed: d.feed, ...(d.prChecks ? { prChecks: d.prChecks } : {}) }))
+  let own: Promise<boolean> | undefined
+  const isOwn = () => (own ??= inOwnSession({ env: d.env, bot: bot.name, pid: process.pid, session: async () => (await resolveBotRef(bot.name, { seeyouraiHome: d.home, includeDeclared: true }))?.session }, d.ownSession))
+  const act = async (a: BoardAction) => (await changeBoard(bot.dir, a, d.now(), `@${bot.name}`, { bot: bot.name, by: 'bot', own: await isOwn(), feed: d.feed, ...(d.prChecks ? { prChecks: d.prChecks } : {}) }))
   const said = (one(p, 'why') ?? one(p, 'reason'))?.trim()
   const why = said ? { why: said } : {}
   const extra = (n: number) => { if (p.pos.length > n) throw new CliError(`too many arguments for '${verb}'`) }

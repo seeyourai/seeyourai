@@ -3,17 +3,18 @@
 import { join } from 'node:path'
 import { telegramStateDirOf, type BotContext } from '../agents/index.ts'
 import { readDreamState } from '../brain/dream-log-file.ts'
-import { authorsOf, ownerOnlyFor } from '../brain/dream-extract.ts'
+import { authorsOf, ownDayFor, ownerOnlyFor } from '../brain/dream-extract.ts'
 import { authDir, loadAuth } from '../access/index.ts'
 import { boardOf } from '../board/index.ts'
-import { dreamCaps, gapOf, planDreamRead, readBoardSince, readJobsSince, readMailSince, readTelegramSince, readWebThreads, type DreamReadPlan, type ReaderOut } from './dream-read.ts'
+import { isRestrictedBot } from '../lib/core/restricted.ts'
+import { BOARD_OWN_CURSOR, dreamCaps, gapOf, planDreamRead, readBoardSince, readJobsSince, readMailSince, readTelegramSince, readWebThreads, type DreamReadPlan, type ReaderOut } from './dream-read.ts'
 import { DREAM_SOURCES } from '../brain/dream-items.ts'
 import { readTranscriptsSince, SESSION_CURSOR, TRANSCRIPT_TELEGRAM_CURSOR } from './dream-session.ts'
 import { chatOf } from '../chat/index.ts'
 import { mailAt } from '../mail/index.ts'
 
 /** Reads every source forwards from its cursor and plans the night's reading. */
-export async function gatherDreamPlan(ctx: Pick<BotContext, 'seeyouraiHome' | 'botName' | 'botDir' | 'raw' | 'telegramChatId'> & { botMailDir?: string }, now: number, o: { backfill?: boolean; soloOwner?: boolean; projectsRoot?: string } = {}): Promise<DreamReadPlan> {
+export async function gatherDreamPlan(ctx: Pick<BotContext, 'seeyouraiHome' | 'botName' | 'botDir' | 'raw' | 'telegramChatId'> & { botMailDir?: string; botCmd?: string }, now: number, o: { backfill?: boolean; soloOwner?: boolean; projectsRoot?: string } = {}): Promise<DreamReadPlan> {
   const home = ctx.seeyouraiHome
   const state = readDreamState(home, ctx.botName)
   const cursors = state?.cursors ?? {}
@@ -34,10 +35,15 @@ export async function gatherDreamPlan(ctx: Pick<BotContext, 'seeyouraiHome' | 'b
   }
   note('mail', readMailSince(mailAt(home, { dir: ctx.botMailDir ?? join(home, 'mail') }).mailbox(ctx.botName), cursors.mail))
   note('jobs', readJobsSince(join(home, 'jobs'), ctx.botName, cursors.jobs))
-  note('board', await readBoardSince(boardOf({ dir: ctx.botDir, name: ctx.botName }), cursors.board))
+  const board = boardOf({ dir: ctx.botDir, name: ctx.botName })
+  note('board', await readBoardSince(board, cursors.board))
+  note(BOARD_OWN_CURSOR, await readBoardSince(board, cursors[BOARD_OWN_CURSOR], true))
   const caps = dreamCaps(ctx.raw)
+  const authors = authorsOf(ctx.raw, ctx.telegramChatId, o.soloOwner ?? await soloOwnerOf(home))
   // The backfill reads all the history there is: no day limit, and the same chunk cap per run.
-  return planDreamRead({ now, state, outs, gapNames, notes, maxChunks: caps.maxChunks, maxDays: o.backfill ? Infinity : caps.maxDays, ownerOnly: ownerOnlyFor(authorsOf(ctx.raw, ctx.telegramChatId, o.soloOwner ?? await soloOwnerOf(home))) })
+  return planDreamRead({ now, state, outs, gapNames, notes, maxChunks: caps.maxChunks, maxDays: o.backfill ? Infinity : caps.maxDays, ownerOnly: ownerOnlyFor(authors),
+    // A locked-down agent sorts nothing by itself: none of its day counts as its own.
+    ...(isRestrictedBot(ctx.raw, ctx.botCmd ?? ctx.raw.BOT_CMD ?? '') ? {} : { ownDay: ownDayFor(authors) }) })
 }
 
 /** The plan as the lines the command prints. */

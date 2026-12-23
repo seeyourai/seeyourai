@@ -15,7 +15,7 @@ import type { FeedEvent, TaskBoard } from '../board/index.ts'
 import type { DreamCursor, DreamState } from '../brain/dream-log.ts'
 import { RELAYED_UNLISTED } from '../access/index.ts'
 import { THIS_COMPUTER } from '../access/view.ts'
-import type { DreamItem, DreamSource, OwnerOnly } from '../brain/dream-items.ts'
+import type { DreamItem, DreamSource, OwnerOnly, WebWriter } from '../brain/dream-items.ts'
 import { type TelegramLogLine, telegramLogPath } from '../telegram/index.ts'
 
 /** The owner's own sign-in methods. An approved device, the trusted network and this computer are not: anyone may hold them. */
@@ -101,6 +101,31 @@ const cursorHeld = (held: readonly { ts: string; id: string }[], c: DreamCursor 
 
 const readLines = (path: string): string[] => { try { return readFileSync(path, 'utf8').split('\n') } catch { return [] } }
 
+const writerOf = (r: Record<string, unknown>): WebWriter => ({
+  ...(typeof r.role === 'string' ? { role: r.role } : {}), ...(r.source ? { fromSource: true } : {}), ...(r.side ? { side: true } : {}), ...(ownerSignIn(r) ? { ownerSignIn: true } : {}),
+})
+
+/** The agent's own words: its reply tool marks the line (channels/web/server.ts), and its reply hook names the messages it answers. */
+const agentWrote = (r: Record<string, unknown>): boolean => r.agent_reply === true || Array.isArray(r.fallback_for)
+
+/** Every kind of writer in a thread, its archives included; null when any of it cannot be read, so nobody is taken for the only one. */
+function threadWriters(live: string): WebWriter[] | null {
+  const seen = new Map<string, WebWriter>()
+  for (const path of listSegmentsSync(live)) {
+    let text: string
+    try { text = readFileSync(path, 'utf8') } catch { return null }
+    for (const line of text.split('\n')) {
+      if (!line) continue
+      let r: Record<string, unknown> | null
+      try { r = JSON.parse(line) } catch { return null }
+      if (r?.direction !== 'in') continue
+      const w = writerOf(r)
+      seen.set(JSON.stringify(w), w)
+    }
+  }
+  return [...seen.values()]
+}
+
 /** Web chat threads: each thread's live file and its monthly archives, one cursor per thread (`web:<thread>`). Archives that end before the cursor are not opened. */
 export function readWebThreads(threadsDir: string, cursors: Record<string, DreamCursor>, hidden: ReadonlySet<string> = new Set()): { out: Map<string, ReaderOut> } {
   const out = new Map<string, ReaderOut>()
@@ -113,6 +138,7 @@ export function readWebThreads(threadsDir: string, cursors: Record<string, Dream
     const c = cursors[key]
     const held: { ts: string; id: string }[] = []
     const items: DreamItem[] = []
+    const replies: DreamItem[] = []
     for (const path of listSegmentsSync(join(threadsDir, `${thread}.jsonl`))) {
       const meta = path.endsWith('.jsonl') && path.includes('.archive') ? readSegmentMeta(path) : null
       const skipOpen = !!(meta?.lastTs && c?.ts && isoOf(meta.lastTs)! < c.ts)
@@ -128,12 +154,14 @@ export function readWebThreads(threadsDir: string, cursors: Record<string, Dream
         if (isAfter({ ts: it.ts, id }, c)) {
           const r = rec as Record<string, unknown>
           items.push({
-            source: 'web', cursor: key, ts: it.ts, id, who: it.direction === 'in' ? 'person' : 'agent', text: capItem(it.text),
-            ...(typeof r.role === 'string' ? { role: r.role } : {}), ...(r.source ? { fromSource: true } : {}), ...(r.side ? { side: true } : {}), ...(ownerSignIn(r) ? { ownerSignIn: true } : {}),
+            source: 'web', cursor: key, ts: it.ts, id, who: it.direction === 'in' ? 'person' : 'agent', text: capItem(it.text), ...writerOf(r),
           })
+          if (it.direction === 'out' && agentWrote(r)) replies.push(items[items.length - 1]!)
         }
       }
     }
+    const writers = replies.length ? threadWriters(join(threadsDir, `${thread}.jsonl`)) : null
+    if (writers) for (const it of replies) it.writers = writers
     held.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
     out.set(key, { items: items.sort(byTime), oldest: held[0]?.ts ?? null, holdsCursor: cursorHeld(held, c) })
   }
@@ -240,13 +268,20 @@ export function readJobsSince(jobsDir: string, agent: string, c: DreamCursor | u
   return { items: items.sort(byTime), oldest: held[0]?.ts ?? null, holdsCursor: cursorHeld(held, c) }
 }
 
-/** The board feed (`.watchdog/board-feed.jsonl`, capped at its newest lines): moved, done, noted. Lines have no id; the card id and kind break a tie. */
-export async function readBoardSince(board: TaskBoard, c: DreamCursor | undefined): Promise<ReaderOut> {
+/** The cursor of the board lines the agent's own session wrote. They have one of their own, so it never runs through two kinds of chunk. */
+export const BOARD_OWN_CURSOR = 'board-own'
+
+/**
+ * The board feed (`.watchdog/board-feed.jsonl`, capped at its newest lines): moved, done, noted. Lines have no id; the card id and
+ * kind break a tie. `own` reads only the lines marked as written by the agent's own session, without it only the others: a
+ * line's mark is written with it and never changes, so each line is read by one of the two.
+ */
+export async function readBoardSince(board: TaskBoard, c: DreamCursor | undefined, own = false): Promise<ReaderOut> {
   const all: FeedEvent[] = []
   let before: string | undefined
   for (let page = 0; page < 20; page++) {
     const got = await board.feedSoFar({ limit: 500, ...(before ? { before } : {}) })
-    all.push(...got)
+    all.push(...got.filter(e => (e.own === true) === own))
     if (got.length < 500) break
     before = got[got.length - 1]!.ts
     if (c?.ts && before < c.ts) break
@@ -259,7 +294,7 @@ export async function readBoardSince(board: TaskBoard, c: DreamCursor | undefine
     const id = `${e.id}:${e.kind}`
     if (!isAfter({ ts, id }, c)) continue
     const move = e.from || e.to ? ` ${e.from ?? ''} -> ${e.to ?? ''}` : ''
-    items.push({ source: 'board', cursor: 'board', ts, id, who: e.by, text: capItem(`${e.kind}${move}: ${e.title}${e.text ? `\n${e.text}` : ''}${e.why ? `\nwhy: ${e.why}` : ''}`) })
+    items.push({ source: 'board', cursor: own ? BOARD_OWN_CURSOR : 'board', ts, id, who: e.by, ...(own ? { own } : {}), text: capItem(`${e.kind}${move}: ${e.title}${e.text ? `\n${e.text}` : ''}${e.why ? `\nwhy: ${e.why}` : ''}`) })
   }
   held.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
   return { items: items.sort(byTime), oldest: held[0]?.ts ?? null, holdsCursor: cursorHeld(held, c) }
@@ -291,6 +326,8 @@ export interface DreamReadPlan {
   groups: DreamItem[][]
   /** Per chunk: every item in it is the owner's (or the agent's own reply in an owner thread). Such chunks never hold anything else. */
   ownerChunks: boolean[]
+  /** Per chunk: every item in it is the agent's own day (brain/dream-extract.ts `ownDayFor`), so what it makes and cannot be trusted is the agent's to sort. */
+  ownChunks: boolean[]
   /** Every item inside the window, oldest first, read or behind: a cursor may only move over a run of items that are all done. */
   fresh: DreamItem[]
 }
@@ -312,7 +349,7 @@ export function cutChunks(items: readonly DreamItem[], size = DREAM_CHUNK_CHARS)
 }
 
 /** Puts the readers' output together into the plan. Pure; `now` is passed in. */
-export function planDreamRead(o: { now: number; state: DreamState | null; outs: ReaderOut[]; gapNames?: string[]; notes?: string[]; maxChunks?: number; maxDays?: number; chunkChars?: number; ownerOnly?: OwnerOnly }): DreamReadPlan {
+export function planDreamRead(o: { now: number; state: DreamState | null; outs: ReaderOut[]; gapNames?: string[]; notes?: string[]; maxChunks?: number; maxDays?: number; chunkChars?: number; ownerOnly?: OwnerOnly; ownDay?: OwnerOnly }): DreamReadPlan {
   const maxDays = o.maxDays ?? DREAM_READ_MAX_DAYS
   const floor = Number.isFinite(maxDays) ? new Date(o.now - maxDays * 86_400_000).toISOString() : ''
   const counts: Record<DreamSource, number> = { web: 0, telegram: 0, mail: 0, jobs: 0, board: 0, session: 0 }
@@ -331,11 +368,12 @@ export function planDreamRead(o: { now: number; state: DreamState | null; outs: 
   }
   if (tooOld) gaps.push(`${tooOld} items older than ${maxDays} days skipped`)
   fresh.sort(byTime)
-  // Owner items and everything else never share a chunk, so what the model is shown beside an owner line is only owner context.
-  const isOwn = o.ownerOnly ? o.ownerOnly(fresh) : () => false
-  const mine = fresh.filter(isOwn)
-  const rest = fresh.filter(it => !isOwn(it))
-  const all = [...cutChunks(mine, o.chunkChars).map(c => ({ c, own: true })), ...cutChunks(rest, o.chunkChars).map(c => ({ c, own: false }))]
+  // Three kinds that never share a chunk: the owner's, the agent's own day, and everything else. So what the model is shown beside
+  // an owner line is only owner context, and a stranger's words are in no chunk whose notes the agent may sort.
+  const isOwner = o.ownerOnly ? o.ownerOnly(fresh) : () => false
+  const isOwnDay = o.ownDay ? o.ownDay(fresh) : () => false
+  const kind = (it: DreamItem): 'owner' | 'own' | 'rest' => (isOwner(it) ? 'owner' : isOwnDay(it) ? 'own' : 'rest')
+  const all = (['owner', 'own', 'rest'] as const).flatMap(k => cutChunks(fresh.filter(it => kind(it) === k), o.chunkChars).map(c => ({ c, owner: k === 'owner', own: c.every(isOwnDay) })))
     .sort((a, b) => byTime(a.c[0]!, b.c[0]!))
   const picked = all.slice(0, o.maxChunks ?? DREAM_READ_MAX_CHUNKS)
   const kept = picked.map(p => p.c)
@@ -351,7 +389,8 @@ export function planDreamRead(o: { now: number; state: DreamState | null; outs: 
     skip: fresh.length === 0,
     items,
     groups: kept,
-    ownerChunks: picked.map(p => p.own),
+    ownerChunks: picked.map(p => p.owner),
+    ownChunks: picked.map(p => p.own),
     fresh,
   }
 }

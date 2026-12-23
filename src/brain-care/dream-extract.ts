@@ -15,12 +15,13 @@ import { appendDreamLog, dreamDir, readDreamState, writeDreamState } from '../br
 import type { DreamReadPlan } from './dream-read.ts'
 import type { DreamItem } from '../brain/dream-items.ts'
 import { FsMemoryStore } from '../brain/memory-store.ts'
-import { acceptChange, brainHead, CHANGE_LIMITS, DREAM_LIMITS, inTurn, listChanges, makeChange, newChangeId, saveChange, type ChangeRecord, type Git } from '../brain/brain-changes.ts'
+import { acceptChange, brainHead, CHANGE_LIMITS, DREAM_LIMITS, forgetHeld, inTurn, listChanges, makeChange, newChangeId, saveChange, type ChangeRecord, type Git } from '../brain/brain-changes.ts'
 import { learnAutoOf } from './learn-auto.ts'
 import { cleanDigest, digestSystemPrompt, digestUser, mergeDigestTexts, readDigestTexts, writeDigest } from '../brain/learning-digest.ts'
 import { localDay } from '../brain/learning-review.ts'
 import { frameworkWrites, ownEditTexts, scanOwnEdits } from '../brain/own-edits.ts'
 import { LOCAL_WORKER } from '../workers/index.ts'
+import { fromOwnDay, lapsesIn, OWN_DAY_OUTSIDE } from '../brain/own-held.ts'
 import { quarantineChange } from '../brain/quarantine.ts'
 import { tryMachineLock } from '../lib/core/machine-lock.ts'
 import { parseJournalConfig } from '../journal/index.ts'
@@ -131,10 +132,33 @@ export function dreamRoom(have: readonly ChangeRecord[]): { queued: number; held
   }
 }
 
+/**
+ * The held notes that give way to one more, oldest first (often none); null = there is no place. A note nobody has to decide never
+ * stands in the way of the next night, or a full share would stop the read for two weeks with nobody asked to clear it. Notes
+ * for the agent to sort have a number of their own, and the oldest of them goes first. `spare`: saved from the chunk being read.
+ */
+export function givesWay(have: readonly ChangeRecord[], ownDay: boolean, spare: ReadonlySet<string> = new Set()): ChangeRecord[] | null {
+  const held = have.filter(r => r.state === 'quarantined')
+  const out: ChangeRecord[] = []
+  const own = held.filter(fromOwnDay)
+  if (ownDay && own.length >= DREAM_LIMITS.ownDay) {
+    const oldest = own.find(r => !spare.has(r.id))
+    if (!oldest) return null
+    out.push(oldest)
+  }
+  const lapsing = held.filter(r => lapsesIn(r) !== null && !spare.has(r.id))
+  while (dreamRoom(have.filter(r => !out.includes(r))).held === 0) {
+    const oldest = lapsing.shift()
+    if (!oldest) return null
+    out.push(oldest)
+  }
+  return out
+}
+
 type Saved = { ok: true; /** The text of each line from the owner's own words that was saved or queued (never outside input). */ texts: string[]; queued: number; accepted: number; leftForReview: number; quarantined: number; duplicates: number; dropped: number } | { ok: false; error: string }
 
-/** Records for one chunk's kept lines. Queued for lines of an owner-only chunk, quarantined (`outside: dream`) for everything else. A line with no room is dropped and counted. */
-async function saveLines(ctx: BotContext, lines: readonly ExtractLine[], items: readonly DreamItem[], authors: Authors, ownerChunk: boolean, o: { now: number; git?: Git; auto?: boolean; autoLeft?: number }): Promise<Saved> {
+/** Records for one chunk's kept lines. Queued for lines of an owner-only chunk, quarantined for everything else: `dream-own` when the whole chunk is the agent's own day, `dream` when anyone else is in it. A line with no room is dropped and counted. */
+async function saveLines(ctx: BotContext, lines: readonly ExtractLine[], items: readonly DreamItem[], authors: Authors, ownerChunk: boolean, ownChunk: boolean, o: { now: number; git?: Git; auto?: boolean; autoLeft?: number }): Promise<Saved> {
   const home = ctx.seeyouraiHome
   const base = await brainHead(ctx.botDir, o.git)
   let queued = 0
@@ -144,23 +168,26 @@ async function saveLines(ctx: BotContext, lines: readonly ExtractLine[], items: 
   let duplicates = 0
   let dropped = 0
   const texts: string[] = []
+  const mine = new Set<string>()
   // Each line in a turn of its own, with the queue read again in it: the owner may be deciding, and waits for one line at most.
   for (const l of lines) {
     const failed = await inTurn(home, ctx.botName, async (): Promise<string | null> => {
       const name = noteName(l)
       const have = await listChanges(home, ctx.botName)
       if (have.some(r => r.name === name)) { duplicates++; return null }
-      const room = dreamRoom(have)
       const trusted = isTrusted(items, l.items, authors, ownerChunk)
-      if ((trusted ? room.queued : room.held) <= 0) { dropped++; return null }
+      const gone = trusted ? (dreamRoom(have).queued > 0 ? [] : null) : givesWay(have, ownChunk, mine)
+      if (!gone) { dropped++; return null }
       const made = makeChange({
         id: newChangeId(), agent: ctx.botName, kind: 'note', name, op: 'add', content: noteContent(l),
-        job: { id: 'dream', worker: LOCAL_WORKER, ...(base ? { brainBase: base } : {}), ...(trusted ? {} : { outside: 'dream' }) }, now: o.now,
+        job: { id: 'dream', worker: LOCAL_WORKER, ...(base ? { brainBase: base } : {}), ...(trusted ? {} : { outside: ownChunk ? OWN_DAY_OUTSIDE : 'dream' }) }, now: o.now,
       })
       const rec: ChangeRecord = { ...made, source: sourceOf(items, l.items) }
       if (!trusted) {
         const q = await quarantineChange(rec, { home })
         if (!q.ok) return q.error
+        for (const r of gone) await forgetHeld(home, r)
+        mine.add(rec.id)
         held++
         return null
       }
@@ -239,9 +266,11 @@ export async function dreamRead(ctx: BotContext, log: Logger, deps: DreamReadDep
       state = done ? next : { ...next, readUpTo: marker }
       writeDreamState(home, agent, state)
     }
-    /** Items not yet read when chunk `from` is next: the rest of the plan and what the cap leaves. */
-    const left = (from: number): number => plan.groups.slice(from).reduce((n, g) => n + g.length, 0) + plan.behind
     const done = new Set<DreamItem>()
+    /** Items not yet read: the rest of the plan and what the cap leaves. */
+    const left = (): number => plan.fresh.length - done.size
+    /** Sources with a chunk that waits for room: their later chunks wait too, so no cursor has to jump over it. (In a thread the owner shares with others, an owner chunk read before it may be read again: its lines have the same names, so nothing is saved twice.) */
+    const waiting = new Set<string>()
     const savedTexts: string[] = []
     // The day's message to the owner: one more call, only when a line was saved or queued. A failure only logs.
     // A second run the same day merges its lines with the day's earlier ones, so the message covers the whole day.
@@ -265,13 +294,13 @@ export async function dreamRead(ctx: BotContext, log: Logger, deps: DreamReadDep
     for (let i = 0; i < plan.groups.length; i++) {
       const chunk = plan.groups[i]!
       const ownerChunk = plan.ownerChunks[i] ?? false
-      // No room in the queue for what this chunk could make: no model call, and the run stops cleanly with the cursors where they are.
-      const room = dreamRoom(await listChanges(home, agent))
-      if (ownerChunk ? room.queued + room.held === 0 : room.held === 0) {
-        result.behind = left(i)
-        save({}, false, 'deferred')
-        await writeDayDigest()
-        return finish('deferred', `the change queue is full (the dream may hold ${DREAM_LIMITS.queued} waiting and ${DREAM_LIMITS.quarantined} held): decide some first`)
+      const ownChunk = plan.ownChunks[i] ?? false
+      // No room in the queue for what this chunk could make: no model call, and it waits for the next run. The other chunks are still read.
+      const have = await listChanges(home, agent)
+      const room = ownerChunk ? dreamRoom(have).queued > 0 : givesWay(have, ownChunk) !== null
+      if (!room || chunk.some(it => waiting.has(it.cursor))) {
+        for (const it of chunk) waiting.add(it.cursor)
+        continue
       }
       const prompt = chunkPrompt(chunk, authors, titles, rand, notes)
       let ans = await askModel(run, system, prompt.user, cfg.model)
@@ -282,7 +311,7 @@ export async function dreamRead(ctx: BotContext, log: Logger, deps: DreamReadDep
         ans = await askModel(run, system, prompt.user, cfg.model)
         parsed = ans.ok ? parseExtract(ans.text, chunk, authors, ownerChunk, topics) : null
       }
-      result.behind = left(i)
+      result.behind = left()
       if (!ans.ok || !parsed) {
         save({}, false, 'failed')
         return finish('failed', `chunk ${i + 1}: ${ans.ok ? 'no answer' : ans.error}`)
@@ -293,7 +322,7 @@ export async function dreamRead(ctx: BotContext, log: Logger, deps: DreamReadDep
         return finish('failed', `chunk ${i + 1}: the answer had no usable lines`)
       }
       result.chars += prompt.user.length
-      const saved = await saveLines(ctx, parsed.lines, chunk, authors, ownerChunk, { now: now(), git: deps.git, auto: learnAutoOf(ctx.raw), autoLeft: DREAM_LIMITS.queued - result.accepted })
+      const saved = await saveLines(ctx, parsed.lines, chunk, authors, ownerChunk, ownChunk, { now: now(), git: deps.git, auto: learnAutoOf(ctx.raw), autoLeft: DREAM_LIMITS.queued - result.accepted })
       if (!saved.ok) { save({}, false, 'failed'); return finish('failed', `chunk ${i + 1}: ${saved.error}`) }
       await deps.afterSaved?.(i)
       result.chunks++
@@ -305,9 +334,15 @@ export async function dreamRead(ctx: BotContext, log: Logger, deps: DreamReadDep
       result.quarantined += saved.quarantined
       result.duplicates += saved.duplicates
       result.dropped += saved.dropped + parsed.dropped
-      result.behind = left(i + 1)
       for (const it of chunk) done.add(it)
+      result.behind = left()
       save(cursorsAfter(plan.fresh, done), false, 'deferred')
+    }
+    if (waiting.size) {
+      result.behind = left()
+      save({}, false, 'deferred')
+      await writeDayDigest()
+      return finish('deferred', `the change queue is full (the dream may hold ${DREAM_LIMITS.queued} waiting and ${DREAM_LIMITS.quarantined} held): decide some first`)
     }
     // Everything the plan held is read. Only with nothing left behind does the marker move to the start of this run.
     if (plan.behind === 0) save({}, true, 'ok')

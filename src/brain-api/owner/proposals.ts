@@ -11,6 +11,7 @@ import { sourceWords as chatWords } from '../../brain/source-words.ts'
 import { checkRule, rootInstructions, sectionSlice, withRule } from '../../brain/teach.ts'
 import { secretKinds } from '../../lib/core/mask-secrets.ts'
 import { Fail } from '../types.ts'
+import { heldMarks, OWN_DAY_OUTSIDE } from '../../brain/own-held.ts'
 import { forget } from './changes.ts'
 import { readPlainText } from './files.ts'
 import { lostWords } from './own-words.ts'
@@ -20,9 +21,12 @@ import type { Answered, Changed, Proposal, Proposals, Saves } from './types.ts'
 
 const open = (r: ChangeRecord): boolean => r.state === 'queued' || r.state === 'quarantined'
 
+/** Held notes of the nightly read that ask nothing of the owner: the agent sorts them, or they go by themselves. The Memory tab still lists them. */
+const nightlyOnly = (r: ChangeRecord): boolean => { const m = heldMarks(r); return !!m.lapses || (!!m.sorts && r.outside === OWN_DAY_OUTSIDE) }
+
 /** The changes of an agent that wait for the owner, newest first. */
 export const waitingFor = async (c: ReadCtx, a: ViewAgent): Promise<ChangeRecord[]> =>
-  (await listChanges(c.home, a.name, c.now)).filter(open).sort((x, y) => y.createdAt - x.createdAt)
+  (await listChanges(c.home, a.name, c.now)).filter(r => open(r) && !nightlyOnly(r)).sort((x, y) => y.createdAt - x.createdAt)
 
 /** Outside text is kept as it came or not at all; a removal has no text; a rewrite is changed by the Steward. */
 const canChange = (r: ChangeRecord): boolean => r.state === 'queued' && r.op !== 'archive' && !r.generalizes
@@ -54,7 +58,7 @@ async function beforeOf(c: ReadCtx, a: ViewAgent, r: ChangeRecord): Promise<stri
   try { return (dir ? await readRaw(dir, targetOf(r).parts.at(-1)!) : null)?.text ?? null } catch { return null }
 }
 
-const FROM: Record<string, string> = { 'owner:/learn': 'you', agent: 'the agent', undo: 'an undo you asked for', job: 'a job', dream: 'dreaming', 'dream-owner': 'dreaming, from your own words', 'dream-outside': 'dreaming, from outside input' }
+const FROM: Record<string, string> = { 'owner:/learn': 'you', agent: 'the agent', undo: 'an undo you asked for', job: 'a job', dream: 'dreaming', 'dream-owner': 'dreaming, from your own words', 'dream-outside': 'dreaming, from outside input', 'dream-own': "dreaming, from the agent's own day" }
 
 export async function proposals(c: ReadCtx, q: { agent?: string }): Promise<Proposals> {
   const lists = await Promise.all(agentsFor(c, q.agent).map(async a => {

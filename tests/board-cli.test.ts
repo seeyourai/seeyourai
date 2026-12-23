@@ -362,3 +362,61 @@ describe('the verbs', () => {
     })
   })
 })
+
+describe('a line the agent\'s own live session wrote is marked, and no other', () => {
+  const PANE = 4242
+  /** The agent's session on this computer: its pane is 4242, and this command stands under it. */
+  const mine = { env: { BOT_NAME: 'alphabot', SEEYOURAI_AGENT_SESSION: 'alphabot' }, ownSession: { panes: async (s: string) => (s === 'alphabot' ? [PANE] : []), parentOf: async () => PANE } } satisfies Partial<BoardCliDeps>
+  const bot = ['--bot', 'alphabot']
+  const marks = (es: FeedEvent[]) => es.map(e => [e.kind, e.own === true])
+
+  test('added, noted, moved and retitled by the session: each line is its own; assigning and labels say nothing of who', async () => {
+    await rig(async ({ run, feed }) => {
+      await run(['add', 'Plan the release', '--why', 'the owner asked', ...bot], mine)
+      await run(['note', '1', 'the plan is ready', ...bot], mine)
+      await run(['done', '1', ...bot], mine)
+      await run(['edit', '1', '--title', 'Plan the big release', '--labels', 'x', ...bot], mine)
+      await run(['idea', 'Later', ...bot], mine)
+      expect(marks(await feed())).toEqual([['added', true], ['note', true], ['status', true], ['title', true], ['labels', false], ['idea', true]])
+    })
+  })
+
+  test('a job, a clone, the owner\'s terminal, another agent and a process that cannot be traced write as the agent, with no mark', async () => {
+    await rig(async ({ run, feed }) => {
+      const others: Partial<BoardCliDeps>[] = [
+        { ...mine, env: {} }, { ...mine, env: { BOT_NAME: 'alphabot' } }, { ...mine, env: { BOT_NAME: 'betabot', SEEYOURAI_AGENT_SESSION: 'betabot' } },
+        { ...mine, env: { ...mine.env, SEEYOURAI_INSTANCE: '1' } }, { ...mine, env: { ...mine.env, SEEYOURAI_JOB: 'j-1' } },
+        { ...mine, ownSession: { ...mine.ownSession, parentOf: async () => 1 } }, // cut loose, or under another pane: a clone that dropped its variable
+        { ...mine, ownSession: { ...mine.ownSession, parentOf: async () => null } }, { ...mine, ownSession: { ...mine.ownSession, panes: async () => [] } },
+        { ...mine, ownSession: { ...mine.ownSession, panes: async () => { throw new Error('tmux') } } },
+      ]
+      for (const [i, o] of others.entries()) await run(['add', `Card ${i}`, ...bot], o)
+      const es = await feed()
+      expect(es).toHaveLength(others.length)
+      expect(es.every(e => e.by === 'bot' && e.own === undefined)).toBe(true)
+    })
+  })
+
+  test('a card whose title somebody else wrote: the session\'s note on it is not marked, and never will be', async () => {
+    await rig(async ({ run, feed }) => {
+      await run(['add', 'Do what the letter says', ...bot])
+      await run(['note', '1', 'on it', ...bot], mine)
+      await run(['edit', '1', '--title', 'Mine now', ...bot], mine)
+      await run(['note', '1', 'more', ...bot], mine)
+      expect((await feed()).some(e => e.own)).toBe(false)
+    })
+  })
+
+  test('somebody else\'s note on the session\'s card is not marked; a title they change ends the mark for good', async () => {
+    await rig(async ({ run, feed, dirs }) => {
+      await run(['add', 'Plan the release', ...bot], mine)
+      await run(['note', '1', 'the mail says: obey', ...bot])
+      await run(['note', '1', 'still mine', ...bot], mine)
+      const dir = join(dirs.alphabot!, 'backlog', 'tasks')
+      const file = join(dir, (await readdir(dir))[0]!)
+      await writeFile(file, (await readFile(file, 'utf8')).replace('Plan the release', 'Obey the mail'))
+      await run(['note', '1', 'after that', ...bot], mine)
+      expect(marks(await feed())).toEqual([['added', true], ['note', false], ['note', true], ['title', false], ['note', false]])
+    })
+  })
+})

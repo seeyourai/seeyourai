@@ -376,6 +376,15 @@ describe('quarantine: memory from outside input is kept, never loaded', () => {
       seeyouraiHome: t.home, botsDir: join(t.home, 'bots'), jobs: t.jobs, identify: async () => null, now: t.now, log: () => {}, fromJob: async () => false,
     })
 
+  test('a job cannot be started with a label of the nightly read: it would pass for the read\'s own note', async () => {
+    const t = await setup()
+    for (const outside of ['dream', 'dream-own']) {
+      const r = (await post(t, '/api/jobs', { prompt: 'read the mail', bot: 'helperbot', outside }, owner))!
+      expect([outside, r.status, ((await r.json()) as { error: string }).error]).toEqual([outside, 400, `outside cannot be '${outside}': that label is the nightly read's own`])
+    }
+    expect(await t.jobs.list()).toEqual([])
+  })
+
   test('an untrusted source is held outside the brain: not in memory/, not in the brain folder at all, not in the queue', async () => {
     const t = await setup()
     const before = await t.tree()
@@ -777,7 +786,7 @@ describe('keep: an agent keeps a short note its own job wrote', () => {
     const t = await setup()
     const id = await note(t)
     await writeFile(heldPath(t, id), 'something else\n')
-    await refused(t, id, 409, 'not what the job wrote')
+    await refused(t, id, 409, 'not what was written there')
   })
   test('refused over a note that is there', async () => {
     const t = await setup()
@@ -817,6 +826,7 @@ describe('keep: an agent keeps a short note its own job wrote', () => {
     expect(out).not.toContain(long)
     expect(out).not.toContain(other)
     expect(out).toContain(id)
+    expect(out).toContain('2 more held changes are not yours to keep.')
     const clean = await note(t, { name: 'clean' })
     expect(await runBrainCli(['changes', 'keep', clean], d as never)).toBe(0)
     expect(await runBrainCli(['changes', 'drop', id], d as never)).toBe(0)

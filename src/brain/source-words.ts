@@ -6,7 +6,7 @@ export function sourceWords(source: string): string {
   if (!first) return ''
   const day = /(\d{4})-(\d{2})-(\d{2})/.exec(first)
   const kind = first.split(':')[0]
-  const what = kind === 'mail' ? 'a mail' : kind === 'telegram' ? 'your Telegram chat' : kind === 'board' ? 'the board' : kind === 'job' ? 'a job' : first.includes('#') ? 'your web chat' : ''
+  const what = kind === 'mail' ? 'a mail' : kind === 'telegram' ? 'your Telegram chat' : kind === 'board' ? 'the board' : kind === 'job' ? 'a job' : kind === 'session' ? 'its own work' : first.includes('#') ? 'your web chat' : ''
   if (!what) return ''
   const more = source.includes(',') || / \+\d+ more$/.test(source) ? ' and more' : ''
   return `${what}${day ? `, ${day[2]}-${day[3]}` : ''}${more}`
