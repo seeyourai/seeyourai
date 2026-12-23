@@ -345,12 +345,14 @@ describe('the unfinished commit', () => {
     const t = await checkout()
     await t.commit()
     await t.put('new.txt', 'new\n')
-    expect(await t.bundle({ ms: 0 })).toEqual({ kind: 'left', why: 'it took too long' })
+    // The time may be up before the first git call or during it: one tick of the clock decides which, and the reason names the call then.
+    const late = { kind: 'left', why: expect.stringContaining('it took too long') }
+    expect(await t.bundle({ ms: 0 })).toEqual(late as never)
     // One git call that hangs is ended with the rest.
     const asked: number[] = []
     const slow: BundleGit = async (args, o) => { asked.push(o.timeoutMs ?? Infinity); if (args.includes('--others')) await Bun.sleep(Math.min(o.timeoutMs ?? 5_000, 5_000)); return gitHere(args, o) }
     const from = Date.now()
-    expect(await t.bundle({ ms: 1_500, git: slow })).toEqual({ kind: 'left', why: 'it took too long' })
+    expect(await t.bundle({ ms: 1_500, git: slow })).toEqual(late as never)
     expect(Date.now() - from).toBeLessThan(4_000)
     expect(Math.max(...asked)).toBeLessThanOrEqual(1_500)
   })
