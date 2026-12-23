@@ -133,7 +133,7 @@ const REFUSED = 'git clone failed: Host key verification failed. / fatal: Could 
 describe('what counts as refused access', () => {
   const end = { status: 'failed', exitCode: null }
   test('a clone or fetch the computer may not do', () => {
-    for (const words of ['Host key verification failed.', 'git@git.example.com: Permission denied (publickey).', 'remote: Repository not found.', "fatal: could not read Username for 'https://git.example.com'"]) {
+    for (const words of ['Host key verification failed.', 'git@git.example.com: Permission denied (publickey).', 'remote: Repository not found.', "remote: Write access to repository not granted. / fatal: unable to access 'https://git.example.com/demo/widgets/': The requested URL returned error: 403", "fatal: could not read Username for 'https://git.example.com'"]) {
       expect(repoRefused({ ...end, result: `git clone failed: ${words}` })).toBe(true)
       expect(repoRefused({ ...end, result: `git fetch failed: ${words}` })).toBe(true)
     }
