@@ -119,6 +119,8 @@ const job: Command = {
     '  seeyourai job fetch ID [--into DIR]   bring a --repo job\'s commits back as',
     '     branch job/ID in your own checkout (hooks off; main and your current',
     '     branch untouched); review and push with your own login',
+    '  seeyourai job fetch ID --run N   the commits of an earlier run, which ended',
+    '     because its AI plan hit its limit',
     '  seeyourai job fetch ID --files DIR   copy the files a job brought back',
     '     (a video, screenshots, a zip) into DIR; nothing there is overwritten',
   ],

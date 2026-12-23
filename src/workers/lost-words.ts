@@ -1,4 +1,4 @@
-// What the dashboard and the terminal say of an open job that lost its worker (job-lost.ts). Pure, with no Node: the pages use it.
+// What the dashboard and the terminal say of an open job that lost its worker (job-lost.ts), or whose AI plan hit its limit (job-limit.ts). Pure, with no Node: the pages use it.
 
 import { computerLabel } from '../lib/core/local-worker.ts'
 
@@ -7,23 +7,47 @@ export interface LostParts {
   status: string
   worker: string
   away?: { at: number }
-  interrupted?: { at: number; lost?: { worker: string; at: number } }
+  interrupted?: { at: number; lost?: { worker: string; at: number }; limit?: { worker: string; at: number; times: number; most: number; holds: readonly { worker: string; until?: number }[] } }
 }
+
+/** The plan there may have been reset a moment later than its tool said. */
+const RESET_SLACK_MS = 60_000
+/** Did that computer's plan refuse this job, and is it not known to be back? Then the job is not given to it (job-files.ts claimNext). */
+export const planHolds = (job: Pick<LostParts, 'interrupted'>, worker: string, now: number): boolean =>
+  !!job.interrupted?.limit?.holds.some(h => h.worker === worker && (h.until === undefined || now < h.until + RESET_SLACK_MS))
 
 /** "14:05", on the clock of whoever reads it. */
 function clock(ms: number, tz?: string): string {
   return new Intl.DateTimeFormat('en-GB', { ...(tz ? { timeZone: tz } : {}), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(ms))
 }
 
+/** The same with its day when that is not the day of `day`: "Dec 25 20:00". */
+function dayClock(ms: number, day: number, tz?: string): string {
+  const date = (t: number) => new Intl.DateTimeFormat('en-US', { ...(tz ? { timeZone: tz } : {}), month: 'short', day: 'numeric' }).format(new Date(t))
+  return date(ms) === date(day) ? clock(ms, tz) : `${date(ms)} ${clock(ms, tz)}`
+}
+
+/** "its plan hit its limit at 14:05, goes on at 20:00", or "starts again on demo-linux" once a computer with room has it; while it runs again, which run it is. */
+function limitLine(j: LostParts, limit: NonNullable<NonNullable<LostParts['interrupted']>['limit']>, now: number, tz?: string): string {
+  const day = (ms: number) => dayClock(ms, now, tz)
+  if (j.status !== 'queued') return `run ${limit.times + 1}: the plan of ${computerLabel(limit.worker)} hit its limit at ${day(limit.at)}`
+  const what = `its plan hit its limit at ${day(limit.at)}`
+  const hold = limit.holds.find(h => h.worker === j.worker)
+  if (!hold || (hold.until !== undefined && hold.until <= now)) return `${what}, starts again on ${computerLabel(j.worker)}`
+  if (hold.until === undefined) return `${what}, goes on when the plan has room again, or ends at ${day(limit.most)}`
+  return hold.until >= limit.most ? `${what} and is back only at ${day(hold.until)}: without room before ${day(limit.most)}, the job ends then` : `${what}, goes on at ${day(hold.until)}`
+}
+
 /**
  * "lost its worker at 14:05, starts again on demo-linux"; while its worker may still come back, that it waits for it; once it runs
- * again, that this is its second start. Null for any other job, and for one that has ended.
+ * again, that this is its second start. One whose plan hit its limit: limitLine. Null for any other job, and for one that has ended.
  */
-export function lostLine(j: LostParts, tz?: string): string | null {
+export function lostLine(j: LostParts, tz?: string, now = Date.now()): string | null {
   const where = computerLabel(j.worker)
   if (j.status !== 'queued' && j.status !== 'claimed' && j.status !== 'running') return null
   if (j.away && j.status !== 'queued') return `no word from ${where} since ${clock(j.away.at, tz)}: if it is not back in 10 minutes, the job starts again by itself`
   const lost = j.interrupted?.lost
+  if (!lost && j.interrupted?.limit) return limitLine(j, j.interrupted.limit, now, tz)
   if (!lost) return null
   return j.status === 'queued' ? `lost its worker at ${clock(lost.at, tz)}, starts again on ${where}` : `second start: it lost ${lost.worker} at ${clock(lost.at, tz)}`
 }

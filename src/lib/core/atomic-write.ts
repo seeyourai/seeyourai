@@ -11,7 +11,7 @@ import { basename, dirname, join } from 'node:path'
 const tmpFor = (path: string) => join(dirname(path), `.${basename(path)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`)
 
 /** `mode`, when given, is what the file ends up with whatever the umask. `check` runs last, when only the rename is left: it throws to stop, and nothing is written. */
-export async function writeFileAtomic(path: string, data: string, o: { mode?: number; check?: () => Promise<void> } = {}): Promise<void> {
+export async function writeFileAtomic(path: string, data: string | Uint8Array, o: { mode?: number; check?: () => Promise<void> } = {}): Promise<void> {
   const tmp = tmpFor(path)
   try {
     await writeFile(tmp, data, { mode: o.mode })

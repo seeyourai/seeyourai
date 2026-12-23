@@ -4,7 +4,7 @@ import { localTime } from '../lib/core/dates.ts'
 import { copyFile, mkdir, realpath, stat } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { resolve } from 'node:path'
-import { cleanText, isFinal, queueWaitMs, seenWords, spanWords, type Job, type JobEvent } from './job-store.ts'
+import { cleanText, isFinal, planHolds, queueWaitMs, seenWords, spanWords, type Job, type JobEvent } from './job-store.ts'
 import { displayStatus, placedWords, resultWithoutCommitsNote, statusWords } from './run-record.ts'
 import { lostLine } from './lost-words.ts'
 import { notWords } from './placement.ts'
@@ -61,7 +61,9 @@ export function durationWords(ms: number): string {
 
 /** The job a queued one waits for on its worker: the one running there, else the nearest earlier queued one. */
 export function aheadOf(j: Job, all: Job[]): string | undefined {
-  const open = all.filter(o => o.id !== j.id && o.worker === j.worker && !isFinal(o.status))
+  // One that waits for a plan holds nobody up, and waits behind nobody.
+  if (planHolds(j, j.worker, Date.now())) return undefined
+  const open = all.filter(o => o.id !== j.id && o.worker === j.worker && !isFinal(o.status) && !(o.status === 'queued' && planHolds(o, o.worker, Date.now())))
   return (open.find(o => o.status !== 'queued') ?? open.filter(o => o.createdAt <= j.createdAt).sort((a, b) => b.createdAt - a.createdAt)[0])?.id
 }
 
@@ -133,7 +135,7 @@ export function statusLine(j: Job, o: { tz?: string; now?: number; ahead?: strin
   const seen = !away ? '' : away.lastSeen === null ? ', not seen since this computer started' : o.now !== undefined ? `, last seen ${seenWords(o.now - away.lastSeen)}` : ''
   const updating = (j as Job & { updating?: string }).updating
   const waits = j.status === 'queued' ? (updating ? ` (${updating})` : away ? ` (waiting for ${j.worker} to connect${seen})` : (j as Job & { waiting?: string }).waiting ? ` (${(j as Job & { waiting?: string }).waiting})` : o.ahead ? ` (behind ${o.ahead} on ${j.worker})` : '') : ''
-  const lost = lostLine(j, o.tz)
+  const lost = lostLine(j, o.tz, o.now)
   const why = (lost ? ` (${lost})` : '') + (reason && j.status !== 'done' ? ` (${reason})` : '') + waits + (!isFinal(j.status) && open ? ` BLOCKED on ${open} question${open > 1 ? 's' : ''}` : '')
   const pkg = j.package ? `  package ${packageWords(j.package)}` : ''
   const net = (j.allowHosts?.length ? `  network: ${j.allowHosts.join(', ')}` : '') + (j.setupRun || (j as { setup?: unknown }).setup ? '  setup: owner command' : '') + (j.web ? '  web: on' : '') + (j.needs?.length ? `  needs: ${j.needs.join(', ')}` : '') + (j.notOn?.length ? `  ${notWords(j.notOn)}` : '')

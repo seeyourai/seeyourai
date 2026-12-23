@@ -5,19 +5,19 @@ import { authDir } from '../access/index.ts'
 import { homeOf } from '../commands/route-kit.ts'
 import { computerLabel } from '../lib/core/local-worker.ts'
 import { helperPrompt, reviewsThere, type CopyHooks } from './job-helper.ts'
-import { hasRoomNow } from './job-queue-move.ts'
+import { hasRoomNow, plansRefusing } from './job-queue-move.ts'
 import type { JobRouteOpts } from './job-route-kit.ts'
 import { placementCandidates } from './job-placement.ts'
 import { ruledOut, type PlacementCandidate } from './placement.ts'
 import { createJob, jobAgentDecl, stillRunsHere } from './job-start.ts'
-import type { Job } from './job-store.ts'
+import { planHolds, type Job } from './job-store.ts'
 import { computerTrustedFor } from './trusted-computers.ts'
 import { loadWorkers } from './worker-tokens.ts'
 import { NO_MEMORY } from '../link/agent-package.ts'
 import { isRestrictedBot } from '../lib/core/restricted.ts'
 
 /**
- * Where a reviewer of `parent` starts: a computer the owner trusts, with Claude Code, and not kept for jobs that name it. One with
+ * Where a reviewer of `parent` starts: a computer the owner trusts, with Claude Code, not kept for jobs that name it, and not on a plan that refused `parent`. One with
  * room now comes first (workers before this one, the least busy first); then the computer of `parent`, where it may start beside it
  * when only the CPU share says no; else it waits on the least busy one, and goes to the first that has room (job-queue-move.ts).
  * Null when none could ever take it while `parent` waits: that job holds the only place there is.
@@ -26,15 +26,17 @@ async function placeFor(o: JobRouteOpts, parent: Job): Promise<{ computer: strin
   const enrolled = new Map((await loadWorkers(authDir(homeOf(o)))).workers.map(w => [w.name, w.tokenHash]))
   const local = await o.localJobs?.status()
   const open = await o.jobs.list()
+  const now = (o.now ?? Date.now)()
+  const refuses = await plansRefusing(o, parent, now)
   const able: { c: PlacementCandidate; room: boolean; beside: boolean }[] = []
   for (const c of await placementCandidates(o)) {
-    if (ruledOut(parent.notOn, c.computer) || !reviewsThere(c)) continue
+    if (ruledOut(parent.notOn, c.computer) || !reviewsThere(c) || await refuses(c.computer)) continue
     if (c.local ? !(local ? local.enabled : c.available) || !await stillRunsHere(o, 'trusted') : !c.available) continue
     if (!await computerTrustedFor(homeOf(o), c.computer, enrolled.get(c.computer))) continue
     const home = c.computer === parent.worker
     if (home && (c.local ? local?.maxAtOnce ?? Infinity : c.slots ?? 1) <= 1) continue
-    // One with a job already waiting has no room to give away.
-    const queue = open.some(j => j.worker === c.computer && j.status === 'queued' && !j.clone && !j.instance)
+    // One with a job already waiting has no room to give away, unless that one waits for its plan.
+    const queue = open.some(j => j.worker === c.computer && j.status === 'queued' && !j.clone && !j.instance && !planHolds(j, j.worker, now))
     able.push({ c, room: !queue && (c.local ? c.available : !!await hasRoomNow(o, c)), beside: home && (c.local ? !!local?.reviewerRoom : !!await hasRoomNow(o, c, true)) })
   }
   able.sort((a, b) => Number(b.room) - Number(a.room) || (a.room ? 0 : Number(b.beside) - Number(a.beside))

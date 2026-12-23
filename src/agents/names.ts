@@ -6,4 +6,4 @@
 //   pastUsernameHint(home, 'oldname')            "now called ..." for a mail to a name given up
 //   usernameError(home, bot, 'newname')          why a username cannot be taken, or ''
 
-export { agentIdNow, type BotNames, pastUsernameHint, readBotNames, readPastUsernames, resolveBot, usernameError } from './username.ts'
+export { agentIdNow, agentStillHere, type BotNames, pastUsernameHint, readBotNames, readPastUsernames, resolveBot, usernameError } from './username.ts'

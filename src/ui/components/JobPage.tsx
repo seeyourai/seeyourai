@@ -233,6 +233,7 @@ export function JobPageView({ job: raw, events, actions, title, view, onView, no
             {job.card && <Link to={taskHref(job.card.bot, job.card.id)} data-testid="job-card">card {job.card.id}</Link>}
           </p>
           {away && <p className="m-0 mt-1 text-xs text-warn">{away}</p>}
+          {job.earlier?.map(e => <p key={e.run} className="m-0 mt-1 text-xs text-muted-foreground" data-testid="job-earlier">{count(e.commits, 'commit')} from run {e.run}, before its plan hit its limit, {e.commits === 1 ? 'is' : 'are'} kept apart.</p>)}
           {copied && <p className="m-0 mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]" role="status" data-testid="job-copied">{copied}</p>}
           {job.reason && job.outcome !== 'done' && <p className="m-0 mt-1 text-xs text-warn [overflow-wrap:anywhere]" data-testid="job-reason">{job.reason}</p>}
         </div>
@@ -244,6 +245,7 @@ export function JobPageView({ job: raw, events, actions, title, view, onView, no
             {agent && <DropdownMenuItem asChild className="min-h-10 text-sm"><Link to={botTabHref(agent, 'chat')}>Go to {label}</Link></DropdownMenuItem>}
             {job.card && <DropdownMenuItem asChild className="min-h-10 text-sm"><Link to={taskHref(job.card.bot, job.card.id)}>Open its card</Link></DropdownMenuItem>}
             {job.bundle && !job.bundleExpired && <DropdownMenuItem className="min-h-10 text-sm" onSelect={() => copy(`seeyourai job fetch ${job.id}`)} data-testid="job-copy-fetch">Copy command for its commits</DropdownMenuItem>}
+            {job.earlier?.map(e => <DropdownMenuItem key={e.run} className="min-h-10 text-sm" onSelect={() => copy(`seeyourai job fetch ${job.id} --run ${e.run}`)} data-testid="job-copy-earlier">Copy command for the commits of run {e.run}</DropdownMenuItem>)}
             {!!job.files?.length && <DropdownMenuItem className="min-h-10 text-sm" onSelect={() => copy(filesFetchCommand(job.id))} data-testid="job-copy-files">Copy command for its files</DropdownMenuItem>}
             {!ended && <DropdownMenuItem variant="destructive" className="min-h-10 text-sm" disabled={!!job.cancelRequested} onSelect={() => setAsk({ kind: 'cancel' })} data-testid="job-cancel">{job.cancelRequested ? 'Cancelling…' : 'Cancel this job…'}</DropdownMenuItem>}
           </DropdownMenuContent>

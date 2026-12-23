@@ -47,6 +47,7 @@ import { GROK_GIT_DENY, GROK_JOB_PROFILE, grokClosedGlobs, grokGlobOk, grokDenyE
 import { saveInboxFiles } from './inbox-files.ts'
 import { findUnsavedWork, unsavedWorkWords } from './unsaved-work.ts'
 import { WORKER_LEFT, WORKER_STOPPED } from './job-lost.ts'
+import { watchPlanLimit } from './plan-limit.ts'
 import { BEFORE_DIR_NAME } from './job-restart.ts'
 import { keepJobDir, keptRoot, makeJobDir, makeJobTmpDir, pruneKept, putBackBefore, refuseRemoval, removeJobDir, takeBefore, workerJobsRoot } from './workspace.ts'
 import { closedCommandTmp, commandTmpRoot, fallbackTmpRoot, keepCommandTmp, listCommandTmps, makeCommandTmp, removeCommandTmp } from './job-tmp.ts'
@@ -1102,6 +1103,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     /** What sessions before this one came to. A result counts its whole session, also what came before a `--resume`, so only the last one of each counts. */
     let before: { costUsd?: number; tokens?: JobTokens } = {}
     let limitHit: 'budget' | 'turns' | undefined
+    /** Its plan hit a limit (plan-limit.ts): only a one-shot Claude Code job on the plan of this computer's sign-in. */
+    let planWatch = watchPlanLimit(now)
     let modelUsed = resolved.ollama?.model
     const plainOut: string[] = []
     let initSeen = false
@@ -1169,6 +1172,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       }
       const claude = harness === 'claude' || harness === 'ollama'
       if (claude) feed.line(line)
+      if (harness === 'claude' && !sdk && !persistent) planWatch.line(line)
       if (written.length) {
         const kind = /^\s*\{\s*"type"\s*:\s*"(user|assistant)"/.exec(line)?.[1]
         if (kind === 'user') for (const w of written) w.seen = true
@@ -1353,6 +1357,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       resultVerdict = undefined
       resultOk = null
       limitHit = undefined
+      planWatch = watchPlanLimit(now)
       stderrTail = ''
       written = []
       const c = commandFor(text, kept)
@@ -1532,7 +1537,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         : hasOutput ? `${harness} reported that the job failed`
         : `${harness} printed nothing${stderrLine ? `: ${stderrLine}` : ''}`
       log(`job ${job.id}: ${status}${result ? ` — ${oneLine(result, 160)}` : ''}`)
-      const endBody = { status, result, ...(resultCut ? { resultCut: true as const } : {}), ...(rawVerdict ? { rawVerdict } : {}), ...(jobBilling ? { billing: jobBilling } : {}), ...(on.name ? { claudeAccount: on.name } : {}), ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) }
+      const planLimit = status === 'failed' && !killedFor && resultOk !== true && !limitHit && jobBilling !== 'api-key' ? planWatch.ended() : null
+      const endBody = { status, result, ...(resultCut ? { resultCut: true as const } : {}), ...(rawVerdict ? { rawVerdict } : {}), ...(jobBilling ? { billing: jobBilling } : {}), ...(on.name ? { claudeAccount: on.name } : {}), ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}), ...(planLimit ? { planLimit } : {}) }
       // A primary that takes ends late: an end that does not get through (or whose commits wait) is kept and sent again, never lost.
       const keepLate = async (why: string) => {
         try {

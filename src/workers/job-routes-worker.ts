@@ -6,8 +6,8 @@ import { assets } from '../lib/core/assets.ts'
 import { approvalFor, loadApprovals, otherAccountWords, requestApproval, type WorkerIdentity } from './worker-approvals.ts'
 import { jobTrustedComputer } from './trusted-computers.ts'
 import { setupGrantFor } from './setup-phase.ts'
-import { JOB_ID_RE } from './job-store.ts'
-import { secondStartBrief } from './job-lost.ts'
+import { JOB_ID_RE, startsOver } from './job-store.ts'
+import { startsOverBrief } from './job-limit.ts'
 import { moveOnRepoRefusal, moveOnSetupRefusal } from './job-setup-move.ts'
 import { verifiedBodies } from './worker-auth.ts'
 import { WORKER_API } from './enrolled.ts'
@@ -108,7 +108,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
     if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store', ...told } })
     return Response.json({
       job: {
-        id: got.job.id, prompt: got.job.interrupted?.lost ? `${secondStartBrief(got.job)}\n\n${got.job.prompt}` : got.job.prompt, timeoutSec: got.job.timeoutSec, jobKey: got.jobKey,
+        id: got.job.id, prompt: startsOver(got.job) ? `${startsOverBrief(got.job)}\n\n${got.job.prompt}` : got.job.prompt, timeoutSec: got.job.timeoutSec, jobKey: got.jobKey,
         ...(got.job.repo ? { repo: got.job.repo } : {}),
         ...(got.job.ref ? { ref: got.job.ref } : {}),
         ...(got.job.withMain ? { withMain: true } : {}),
@@ -277,6 +277,6 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
   // The worker's sandbox cannot run this repo's setup step (read from its job.json there, after placement): once, the job goes to a computer that can.
   const mv = await moveOnSetupRefusal(o, m[1]!, worker, key, b)
   if (mv.moved) return Response.json({ ok: true, status: mv.job.status }, nostore)
-  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, resultCut: b.resultCut, rawVerdict: b.rawVerdict, exitCode: b.exitCode, costUsd: b.costUsd, billing: b.billing, claudeAccount: b.claudeAccount, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, reason: mv.reason ?? b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat, filesLeft: b.filesLeft, mainNote: b.mainNote }, enrollment)
+  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, resultCut: b.resultCut, rawVerdict: b.rawVerdict, exitCode: b.exitCode, costUsd: b.costUsd, billing: b.billing, claudeAccount: b.claudeAccount, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, planLimit: b.planLimit, reason: mv.reason ?? b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat, filesLeft: b.filesLeft, mainNote: b.mainNote }, enrollment)
   return r.ok ? Response.json({ ok: true, status: r.job.status }, nostore) : no(r.error, r.status)
 }

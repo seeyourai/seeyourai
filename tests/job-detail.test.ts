@@ -22,6 +22,11 @@ describe('the page', () => {
     expect(html).not.toMatch(/<img[^>]+(pictures\.example\.com|attachments)/)
     expect(html).toContain('[attached image: /tmp/demo/a.png]')
   })
+  test('its plan hit its limit: until when it waits, and that the commits of that run are kept', () => {
+    const html = draw({ ...base, status: 'queued', startedAt: undefined, interrupted: { at: NOW, limit: { worker: 'demo-linux', at: NOW, times: 1, most: NOW + 86_400_000, holds: [{ worker: 'demo-linux', until: NOW + 60_000 }] } }, earlier: [{ run: 1, worker: 'demo-linux', at: NOW, commits: 2 }] })
+    expect(html).toMatch(/Its plan hit its limit at [^<]*, goes on at /)
+    expect(html).toContain('2 commits from run 1, before its plan hit its limit, are kept apart.')
+  })
   test('taken over: not "read only"', () => {
     expect(draw({ ...base, terminal: true, takeOver: { by: 'owner', state: 'waiting', turn: 0, at: NOW, quietAt: NOW } as never })).not.toContain('read only')
   })

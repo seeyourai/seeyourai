@@ -1000,6 +1000,24 @@ export async function buildAgentPackage(
   }
 }
 
+/**
+ * The same package, good for PACKAGE_TTL_MS from `now`: for a job that waited until its AI plan had room again (workers/job-limit.ts).
+ * Nothing in it changes but the time in its manifest. Throws PackageError when it is not this job's package.
+ */
+export function renewPackage(gz: Buffer, o: { jobId: string; now: number }): { gz: Buffer; sha256: string; bytes: number } {
+  let files: TarFile[]
+  let manifest: PackageManifest
+  try {
+    files = readTarGz(gz, { maxCompressed: PACKAGE_LIMITS.totalBytes + 64 * 1024, maxBytes: PACKAGE_LIMITS.totalBytes + 64 * 1024, maxFiles: PACKAGE_LIMITS.files })
+    manifest = JSON.parse(files.find(f => f.path === 'manifest.json')?.data.toString('utf8') ?? '') as PackageManifest
+  } catch { throw new PackageError('the package could not be read') }
+  if (manifest?.format !== 1 || manifest.job !== o.jobId) throw new PackageError('the package is not one of this job')
+  const data = Buffer.from(`${JSON.stringify({ ...manifest, expires: new Date(o.now + PACKAGE_TTL_MS).toISOString() }, null, 2)}\n`)
+  const again = files.map(f => (f.path === 'manifest.json' ? { path: f.path, data } : f))
+  const out = writeTarGz(again)
+  return { gz: out, sha256: sha256(out), bytes: again.reduce((n, f) => n + f.data.length, 0) }
+}
+
 /** What would be sent, one line each, for `job package`. */
 export function describePackage(b: BuiltPackage): string {
   const rows = b.parts.map(p => `  ${p.path}  ${kb(p.bytes)}`)

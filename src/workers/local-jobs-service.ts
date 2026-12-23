@@ -22,12 +22,12 @@ import { listCommandTmps, removeCommandTmp } from './job-tmp.ts'
 import type { JobService } from './job-files.ts'
 import { keepJobDir, keptRoot, pruneKept, putBackBefore, removeJobDir } from './workspace.ts'
 import { interruptedBrief } from './job-restart.ts'
-import { secondStartBrief } from './job-lost.ts'
+import { startsOverBrief } from './job-limit.ts'
 import { KEEP_DAYS, type KeptCheckout } from './job-bundle.ts'
 import { OUTPUT_DIR_NAME } from './job-output-words.ts'
 import { tryMachineLock } from '../lib/core/machine-lock.ts'
 import { jobConfigDir, sweepJobSessions } from './job-session.ts'
-import { isFinal, JOB_ID_RE } from './job-store.ts'
+import { isFinal, JOB_ID_RE, startsOver } from './job-store.ts'
 import {
   autoRoom, loadLocalJobs, LOCAL_HARNESSES, LOCAL_SLOTS, LOCAL_WORKER, localRunRoot, saveLocalJobs, type LocalJobsConfig, type MachineSample, readMachine,
 } from './local-jobs.ts'
@@ -324,7 +324,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
       const tell = async () => {
         // Its work from the first time is still in `.kept`: the second run ended before it was handed over (takeBefore), so the
         // folder of that run is a fresh checkout at most, and goes with the leftovers.
-        const early = j.interrupted && await keptIn(roots, j.id)
+        const early = j.interrupted && !startsOver(j) && await keptIn(roots, j.id)
         let stays: { computer: string; dir: string; why: string } | undefined
         for (const root of early ? [] : roots) {
           if (!await holdsWork(join(root, j.id))) continue
@@ -379,10 +379,10 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
     const link = linkFor(job.id, jobKey)
     running.add(job.id)
     try {
-      const before = job.interrupted && !job.interrupted.lost ? await keptIn(Array.from({ length: LOCAL_SLOTS }, (_, i) => localRunRoot(o.home, i)), job.id) : null
+      const before = job.interrupted && !startsOver(job) ? await keptIn(Array.from({ length: LOCAL_SLOTS }, (_, i) => localRunRoot(o.home, i)), job.id) : null
       const harness = typeof job.harness === 'string' ? normalizeJobHarness(job.harness) ?? undefined : undefined
       await (o.runJob ?? runJob)({
-        id: job.id, prompt: job.interrupted ? `${job.interrupted.lost ? secondStartBrief(job) : interruptedBrief(job, before !== null)}\n\n${job.prompt}` : job.prompt, timeoutSec: job.timeoutSec, jobKey,
+        id: job.id, prompt: job.interrupted ? `${startsOverBrief(job) ?? interruptedBrief(job, before !== null)}\n\n${job.prompt}` : job.prompt, timeoutSec: job.timeoutSec, jobKey,
         ...(job.repo ? { repo: job.repo } : {}),
         ...(job.ref ? { ref: job.ref } : {}),
         ...(job.withMain ? { withMain: true as const } : {}),

@@ -94,9 +94,11 @@ export interface RunRecordJob {
   blocked?: boolean
   /** Queued for a worker that is not connected now (derived when listed): when it last was, if ever. */
   workerAway?: { lastSeen: number | null }
-  /** Its worker is not heard from, or was lost and it is queued again (job-lost.ts): lost-words.ts says it. */
+  /** Its worker is not heard from, or was lost and it is queued again (job-lost.ts), or its plan hit its limit (job-limit.ts): lost-words.ts says it. */
   away?: { at: number }
-  interrupted?: { at: number; lost?: { worker: string; at: number } }
+  interrupted?: { at: number; lost?: { worker: string; at: number }; limit?: { worker: string; at: number; times: number; most: number; holds: readonly { worker: string; until?: number }[] } }
+  /** The commits of its runs that ended on a plan limit, set aside. */
+  earlier?: { run: number; worker: string; at: number; commits: number }[]
   /** A job queued on this computer: why it has not started yet (no room on the machine). */
   waiting?: string
   /** Its worker's update is on its way: what the job waits for and what ends the wait, one line (derived when listed). */

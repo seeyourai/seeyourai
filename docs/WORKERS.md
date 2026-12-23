@@ -63,6 +63,18 @@ A laptop closes, a computer restarts, the network drops: the primary hears nothi
 - **What is not started again** ends failed after a minute, and the reason says why ("...; it was not started again by itself: ..."): a job that was started again once already, that acts outside its folder in a way that may not happen twice (it can send to other hosts, for example), whose agent package is too old, that is being cancelled, and so on: the same rule as for [this computer's own jobs](#jobs-on-this-computer-no-worker-needed) after a restart. A reviewer or helper another job waits for ends too, so that job can start a new one at once. Live copies of agents have their own rules.
 - **This computer's own sleep does not count.** If the primary slept or stalled, the ten minutes begin when it is back. A quick dashboard restart changes nothing, except that a dashboard that has just started gives a worker a minute to ask before it gives its job away.
 
+### The AI plan hit its limit
+
+A Claude Code job uses the Claude plan of the computer it runs on. When that plan hits a limit while the job runs, the job does not fail: it goes back in the queue by itself, under the same id and card, and starts again from the beginning when there is room.
+
+- **Where it goes on.** A job the router placed goes to another computer that fits and has room, unless that one is signed in to the same Claude account. If there is none, or you gave the job a computer (`--on`, or its card), it waits for the reset: "its plan hit its limit at 14:05, goes on at 20:00", on the card, in `job status`, in `job list` and on the job's page.
+- **When the reset is.** Claude Code says it, and only a time with its zone, still to come and at most 7 days away counts. Without one, the job waits until the meter of that computer, read at least 15 minutes after the limit, shows room in every window. It also goes on when you switch that computer to another Claude account.
+- **At most 24 hours.** A job that has not started a day after the limit ends failed and says why. If the plan is back only later than that, the job says so from the start.
+- **At most twice.** The third limit ends the job, with the reason. A computer whose plan refused the job does not get it back before that plan has room.
+- **The commits it had made are kept** on the primary, apart from those of the next run, for two weeks after the job ends: `seeyourai job fetch <id> --run 1`. The next run does not have them, and is told so. What was not committed is gone.
+- **The agent that asked gets one mail** each time the job goes back to the queue, and the usual one when it really ends.
+- **What is not started again** ends failed as before, by the same rule as after [a lost connection](#a-lost-connection): a job that was already started again for a lost worker, that acts outside its folder in a way that may not happen twice, that had sent files back, a reviewer another job waits for, and so on. So do jobs of other AI tools, jobs on an API key, jobs whose sign-in has expired, and jobs on a worker with an older release, which does not report the limit.
+
 **"the worker disconnected; its work is kept on demo-linux for 3 days and is delivered by itself when it reconnects".** This is how a job ends that lost its worker and may not start again. It is not always the worker's fault:
 
 - **The primary stalled.** If the primary itself was not running normally (it slept, or ran so short of memory that its own job check ran late), it gives every open job a fresh minute when it is back before it judges any as lost. The same happens when the primary restarts, or when its clock is set back. Until it hears from the worker again it does not time a job out either, even if the job's time limit ran out while it slept: a worker that answers is held to the time limit as before, and one that stays silent for that minute is lost (and can still deliver late). So a job whose worker answers never runs longer than its time limit plus that one minute because of this. If the primary keeps stalling or restarting, a silent job is held for at most an hour past its time limit.
@@ -79,7 +91,7 @@ A laptop closes, a computer restarts, the network drops: the primary hears nothi
 
 **The worker has no sandbox** ("this computer has no sandbox for it (sandbox-exec on macOS, bwrap on Linux)" or "the sandbox was not on"). The job never runs unsandboxed. On Linux install `bubblewrap` (for example `sudo apt install bubblewrap`) on the worker and run the job again. A repo job that cannot pack its commits for the same reason says "refused, this computer has no sandbox to pack them in".
 
-**"the package has expired".** The agent package a job carries is good for 3 hours from the moment the primary builds it, or as long as the job may wait queued (`--queue-timeout`) when that is longer. Run the job again; a new package is built.
+**"the package has expired".** The agent package a job carries is good for 3 hours from the moment the primary builds it, or as long as the job may wait queued (`--queue-timeout`) when that is longer. Run the job again; a new package is built. (A job that waited for [its AI plan](#the-ai-plan-hit-its-limit) gets its package made good again when it starts.)
 
 **A question is never answered.** A job that calls `ask` is blocked and waits up to about 20 minutes. `job status <id>` shows "blocked" and the command to answer: `seeyourai job answer <id> "..."` (add `--question q2` when several are open). Only the agent that started the job, or you signed in, may answer, and a question that asks to be given a secret is only yours to answer. A job that writes its question as plain text, not through `ask`, ends unanswered (also: "done" but ended asking a question); run it again with the answer in the prompt, or tell it to use `ask`.
 
@@ -328,6 +340,7 @@ seeyourai job status ID          # state, who it runs on, questions, commits
 seeyourai job list               # recent jobs, newest first
 seeyourai job cancel ID          # stop it
 seeyourai job fetch ID           # bring a --repo job's commits back as branch job/ID
+seeyourai job fetch ID --run N   # the commits of an earlier run that ended on its plan's limit
 seeyourai job fetch ID --files DIR  # copy the files a job brought back (a video, screenshots, a zip) into DIR
 ```
 

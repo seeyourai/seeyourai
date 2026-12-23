@@ -92,7 +92,7 @@ export function runWhatParts(j: Job, hide: RunHide): { text: string[]; computer?
 
 /** That a run lost its worker, and why a queued one has not started: its worker is being updated or not connected. Null when that is not the reason (or not known). */
 export function awayLine(j: Job, now = Date.now()): string | null {
-  const lost = lostLine(j)
+  const lost = lostLine(j, undefined, now)
   const waits = waitsLine(j, now)
   const first = lost ? `${lost[0]!.toUpperCase()}${lost.slice(1)}` : null
   return first && waits ? `${first}. ${waits}` : first ?? waits

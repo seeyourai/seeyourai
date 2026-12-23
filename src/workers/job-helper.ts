@@ -7,7 +7,7 @@
 import { verdictOf, withCarried, type Verdict } from './job-verdict.ts'
 import { mailWords, quoted } from './job-tools.ts'
 import type { PlacementCandidate } from './placement.ts'
-import { isFinal, MAX_RESULT_BYTES, MAX_TIMEOUT_S, type Job } from './job-store.ts'
+import { isFinal, MAX_RESULT_BYTES, MAX_TIMEOUT_S, startsOver, type Job } from './job-store.ts'
 
 export const HELPER_LIMITS = {
   /** Helpers one job may start in all, and how many may be open at once. */
@@ -36,8 +36,8 @@ export interface CopyHooks {
 /** Said when a job or a clone would start one for its agent, and that agent was removed and another made under its name. */
 export const ANOTHER_AGENT = 'the agent this works for is no longer on this computer (another one has its name now), so nothing was started'
 
-/** Was this helper started by the run its job is in now? One that lost its worker starts from the beginning (job-lost.ts): what was reviewed before are other commits. */
-export const ofThisRun = (job: Pick<Job, 'interrupted'>, helper: Pick<Job, 'createdAt'>): boolean => !job.interrupted?.lost || helper.createdAt > job.interrupted.at
+/** Was this helper started by the run its job is in now? One that lost its worker, or its plan's room, starts from the beginning (job-lost.ts): what was reviewed before are other commits. */
+export const ofThisRun = (job: Pick<Job, 'interrupted'>, helper: Pick<Job, 'createdAt'>): boolean => !startsOver(job) || helper.createdAt > job.interrupted!.at
 
 /** The helpers of one job's present run, oldest first. */
 export const helpersOf = (all: readonly Job[], job: Pick<Job, 'id' | 'interrupted'>): Job[] => all.filter(j => j.parent === job.id && !!j.helper && ofThisRun(job, j))

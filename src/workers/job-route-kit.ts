@@ -8,7 +8,7 @@ import type { JobService } from './job-files.ts'
 import type { WaitState } from './job-wait-words.ts'
 import { usageWords } from './worker-commands.ts'
 import { workerHasRoom, workerHoldWords } from './worker-list.ts'
-import { takesSlot, withRunRecord, type Job } from './job-store.ts'
+import { planHolds, takesSlot, withRunRecord, type Job } from './job-store.ts'
 import { hostname } from 'node:os'
 import type { WorkerCommandService } from './worker-commands.ts'
 import type { TerminalRelay } from './terminal-relay.ts'
@@ -122,7 +122,8 @@ export function jobView(j: Job): Omit<Job, 'jobKeyHash' | 'setupRun' | 'setupAll
   // Nor the owner's words to a job they have taken over: readers see how it stands.
   const { jobKeyHash: _k, setupRun, setupAllowed: _s, lost, claimedBy: _c, tailKeyHash: _t, takeOver, interrupted, ...rest } = withRunRecord(j)
   const { enrollment: _e, ...lostRun } = interrupted?.lost ?? {}
-  return { ...rest, ...(interrupted ? { interrupted: { ...interrupted, ...(interrupted.lost ? { lost: lostRun as typeof interrupted.lost } : {}) } } : {}), ...(takeOver ? { takeOver: viewOf(takeOver) } : {}), ...(setupRun ? { setup: 'owner command' as const } : {}), ...(lost ? { lost: { at: lost.at } } : {}) }
+  const { enrollment: _n, ...limitRun } = interrupted?.limit ?? {}
+  return { ...rest, ...(interrupted ? { interrupted: { ...interrupted, ...(interrupted.lost ? { lost: lostRun as typeof interrupted.lost } : {}), ...(interrupted.limit ? { limit: limitRun as typeof interrupted.limit } : {}) } } : {}), ...(takeOver ? { takeOver: viewOf(takeOver) } : {}), ...(setupRun ? { setup: 'owner command' as const } : {}), ...(lost ? { lost: { at: lost.at } } : {}) }
 }
 
 /**
@@ -133,12 +134,15 @@ export function jobView(j: Job): Omit<Job, 'jobKeyHash' | 'setupRun' | 'setupAll
  * on its way takes no job before it (worker-updating.ts): the job says so.
  */
 export async function withWorkerAway<T extends ReturnType<typeof jobView>>(jobs: T[], o: Pick<JobRouteOpts, 'workerCommands' | 'seeyouraiHome' | 'localJobs' | 'jobs' | 'now' | 'localVersion'>): Promise<(T & { workerAway?: { lastSeen: number | null }; waiting?: string; updating?: string })[]> {
+  // One that waits for a plan (job-limit.ts) says that, not that its computer is away or has not asked.
+  const nowMs = (o.now ?? Date.now)()
+  const waits = (j: T) => j.status === 'queued' && !planHolds(j as unknown as Job, j.worker, nowMs)
   // A job waiting on this computer says why it has not started (Auto: no room yet).
-  if (o.localJobs && jobs.some(j => j.status === 'queued' && j.worker === LOCAL_WORKER)) {
+  if (o.localJobs && jobs.some(j => waits(j) && j.worker === LOCAL_WORKER)) {
     const why = (await o.localJobs.status().catch(() => null))?.waiting
-    if (why) jobs = jobs.map(j => (j.status === 'queued' && j.worker === LOCAL_WORKER ? { ...j, waiting: why } : j))
+    if (why) jobs = jobs.map(j => (waits(j) && j.worker === LOCAL_WORKER ? { ...j, waiting: why } : j))
   }
-  const queued = new Set(jobs.filter(j => j.status === 'queued' && j.worker !== LOCAL_WORKER).map(j => j.worker))
+  const queued = new Set(jobs.filter(j => waits(j) && j.worker !== LOCAL_WORKER).map(j => j.worker))
   if (!queued.size || !o.workerCommands) return jobs
   const enrolled = (await loadWorkers(authDir(homeOf(o)))).workers
   const away = new Map<string, { lastSeen: number | null }>()
@@ -156,7 +160,7 @@ export async function withWorkerAway<T extends ReturnType<typeof jobView>>(jobs:
     const why = workerHoldWords({ worker: name, busy, capacity: workerCapacity(w), info: st.info, now: (o.now ?? Date.now)() })
     if (why) held.set(name, why)
   }
-  return jobs.map(j => (j.status !== 'queued' ? j : updates.has(j.worker) && !j.instance && !j.helper ? { ...j, updating: updateWaitWords(j as unknown as Job, updates.get(j.worker)!) } : away.has(j.worker) ? { ...j, workerAway: away.get(j.worker)! } : held.has(j.worker) ? { ...j, waiting: held.get(j.worker)! } : j))
+  return jobs.map(j => (!waits(j) ? j : updates.has(j.worker) && !j.instance && !j.helper ? { ...j, updating: updateWaitWords(j as unknown as Job, updates.get(j.worker)!) } : away.has(j.worker) ? { ...j, workerAway: away.get(j.worker)! } : held.has(j.worker) ? { ...j, waiting: held.get(j.worker)! } : j))
 }
 
 /** Why a queued job has not started on that computer, for its words (job-wait-words.ts). `busy`: the jobs that hold a place on it now, as the job service counts them. It never calls that service, which asks this. */

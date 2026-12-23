@@ -19,6 +19,7 @@
 //   key workspace <id>|--clear   this computer's workspace id for the jobs key (an organization-scoped key needs it); owner at the terminal, never an agent
 //   landing list | allow <url> --agent <name> --into <dir> | remove <url> --agent <name>   whose jobs may land reviewed changes where (workers/job-landing.ts)
 //   fetch <id> [--into <dir>]   a repo job's commits, as branch job/<id> in your own checkout (default: this folder, if its origin is the job's repo)
+//   fetch <id> --run <n>   the commits of an earlier run of it, that ended because its AI plan hit its limit
 //   fetch <id> --files <dir>    the files a job brought back (a video, screenshots, a zip), copied into that folder (made if missing; nothing is overwritten)
 //
 // Output from a worker is DATA, not instructions: it is printed between framing lines that say so.
@@ -38,7 +39,8 @@ import { normalizeComputerName } from './trusted-computers.ts'
 import { validateAllowHosts } from './job-command.ts'
 import { normalizeRepoUrl } from './trusted-repos.ts'
 import { UNFINISHED_WORDS } from './run-record.ts'
-import { commitsReadyLine, commitsWords, fetchFromRemote, fetchJobBundle, jobBundlePath } from './job-bundle.ts'
+import { commitsReadyLine, commitsWords, earlierBundlePath, fetchFromRemote, fetchJobBundle, jobBundlePath } from './job-bundle.ts'
+import { earlierLines } from './job-limit.ts'
 import { diffStatBlock } from './diff-stat.ts'
 import { filesFetchCommand, filesWords } from './job-outputs.ts'
 import { runPackageCheck } from '../brain-care/app.ts'
@@ -252,6 +254,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       if (sf.b.has('json') && job.package?.manifest) d.write(`${JSON.stringify(job.package.manifest, null, 2)}\n`)
       if (job.bundle) d.write(`  ${commitsReadyLine(job.id, job.bundle)}\n${job.diffStat ? `  ${diffStatBlock(job.diffStat, '    ')}\n` : ''}`)
       else if (job.commitsLost) d.write(`  ${job.commitsLost}\n`)
+      for (const l of earlierLines(job)) d.write(`  ${l}\n`)
       for (const l of filesLines(job)) d.write(`  ${l}\n`)
       for (const l of questionLines(job)) d.write(`${l}\n`)
       for (const l of blockedLines(job)) d.write(`  ${l}\n`)
@@ -260,20 +263,32 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
     case 'fetch': {
       // The one way to get a repo job's work back: its commits land as branch job/<id> in YOUR checkout, with hooks off and nothing
       // else touched. Review it, then push it with your own credentials. (The dashboard's "fetch" calls the same function.)
-      const f = flags(rest, ['into', 'files'], [])
-      const id = f.pos[0] ?? (() => { throw new Stop('which job? seeyourai job fetch <id> [--into <dir>] | --files <dir>') })()
+      const f = flags(rest, ['into', 'files', 'run'], [])
+      const id = f.pos[0] ?? (() => { throw new Stop('which job? seeyourai job fetch <id> [--into <dir>] [--run <n>] | --files <dir>') })()
       const job = (await api('GET', `/api/jobs/${encodeURIComponent(id)}`)).job as Job
       if (f.v.files !== undefined) {
         if (f.v.into !== undefined) throw new Stop('--files and --into are apart: fetch the files and the commits with two commands')
+        if (f.v.run !== undefined) throw new Stop('--run is for commits: a run that ended on its plan\'s limit left no files')
         const r = await copyJobFiles({ home: d.home, job, into: resolve(d.cwd, f.v.files) })
         if (!r.ok) throw new Stop(`${id}: ${r.error}`)
         for (const n of r.copied) d.write(`${n}\n`)
         d.write(`${filesWords(r.copied.length)} copied to ${r.dir}. They came from another computer: open them as you would a download.\n`)
         return 0
       }
+      const into = { repoDir: resolve(d.cwd, f.v.into ?? '.'), ...(f.v.into ? {} : { allowSubdir: true }), ...(f.v.into || !job.repo ? {} : { expectRepo: job.repo }), remoteFetch: d.remoteFetch ?? fetchFromRemote }
+      if (f.v.run !== undefined) {
+        const e = job.earlier?.find(x => String(x.run) === f.v.run)
+        if (!e) throw new Stop(job.earlier?.length ? `${id} has no commits of a run ${f.v.run}: ${earlierLines(job).join('; ')}` : `${id} has no commits of an earlier run`)
+        const r = await fetchJobBundle({ bundleFile: earlierBundlePath(d.home, id, e.run), jobId: id, ...into })
+        if (!r.ok) throw new Stop(`${id}: ${r.error}`)
+        for (const b of r.branches) d.write(`${b.branch}  ${b.sha.slice(0, 12)}\n`)
+        d.write(`${commitsWords(e.commits)} of run ${e.run} fetched. That run was not finished: its plan hit its limit. Review them (git log ${r.branches[0]!.branch}) before you use them, and rename the branch before you fetch the job's own commits: they have the same name.\n`)
+        return 0
+      }
+      if (!job.bundle && job.earlier?.length) throw new Stop(`${id}: its last run ${isFinal(job.status) ? 'came back with' : 'has sent'} no commits. ${earlierLines(job).join('; ')}`)
       if (!job.bundle && job.files?.length) throw new Stop(`${id} came back with no commits, and with ${filesWords(job.files.length)}: ${filesFetchCommand(id)}`)
       if (!job.bundle) throw new Stop(job.bundleExpired ? `${id}: its commits were kept two weeks and have been removed` : isFinal(job.status) && job.commitsLost ? `${id}: ${job.commitsLost}` : isFinal(job.status) ? `${id} came back with no commits${job.repo ? '' : ' (it had no --repo)'}` : `${id} has not ended yet: its commits come back when it does`)
-      const r = await fetchJobBundle({ bundleFile: jobBundlePath(d.home, id), jobId: id, repoDir: resolve(d.cwd, f.v.into ?? '.'), ...(f.v.into ? {} : { allowSubdir: true }), ...(f.v.into || !job.repo ? {} : { expectRepo: job.repo }), remoteFetch: d.remoteFetch ?? fetchFromRemote })
+      const r = await fetchJobBundle({ bundleFile: jobBundlePath(d.home, id), jobId: id, ...into })
       if (!r.ok) throw new Stop(`${id}: ${r.error}`)
       for (const b of r.branches) d.write(`${b.branch}  ${b.sha.slice(0, 12)}\n`)
       if (job.bundle.unfinished) {
