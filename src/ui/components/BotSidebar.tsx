@@ -2,8 +2,8 @@
 // list in a sheet when the phone's Menu button is pressed. Built on shadcn's Sidebar (ui/sidebar.tsx).
 //
 // Top to bottom: Home (with "N need you"), Unread, one row per bot (its picture with its status mark,
-// its name, ONE line, an unread count or a filled "needs you"), grouped by computer only when there is
-// more than one, then the places (Activity, Schedules, Boards, Computers) and the folded Settings section (on a phone
+// its name, ONE line, an unread count or a filled "needs you"): this computer's, then a group for each other
+// computer that opens and closes under its name, then the places (Activity, Schedules, Boards, Computers) and the folded Settings section (on a phone
 // all in the sheet, and Back, Forward and Reload for an app with no browser buttons). On a
 // wide screen it folds to pictures only, remembered on this device (shadcn's own cookie).
 //
@@ -18,7 +18,7 @@ import { canSeeNavItem } from '../access-banner.ts'
 import { navigate, usePathname, useSessionScope } from '../hooks.ts'
 import { groupSections, OTHER_BOTS } from '../bot-groups.ts'
 import { nameSaysMaintainer } from '../../host/view.ts'
-import { isLead, isMaintainer, isOpenBot, hostTag, readSleepingOpen, readStoppedOpen, sidebarOpenFrom, sleepingLabel, stoppedLabel, idleLine, splitSleeping, writeSleepingOpen, writeStoppedOpen, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
+import { isLead, isMaintainer, isOpenBot, readFold, sidebarOpenFrom, sleepingLabel, stoppedLabel, idleLine, listLayout, writeFold, needYouText, rowLine, rowMark, rowWord, switchHref, type ComputerPart, type FoldId, type ListParts, type ListRoute, type RowFacts } from '../bot-list.ts'
 import { agentUnread, cloneKey, deviceKV, seedSeen, unreadByClone } from '../chat-seen.ts'
 import { badgeText, menuItems, type MenuItem, type PageId } from '../../lib/core/nav.ts'
 import { NavIcon } from '../nav-icons.tsx'
@@ -140,14 +140,14 @@ function BotItem({ b, f, route, seenTs, cloneUnread = {}, onPick, groups, clones
   const line = lineOverride ?? rowLine(b, f)
   const word = rowWord(f)
   const unread = agentUnread(b.lastChat, seenTs, b.bot, cloneUnread)
-  // A Steward on another computer is named `maintainer@<computer>` already: the host tag would say it twice.
-  const tag = b.workerSteward || b.remote?.reachable && name.endsWith(`@${b.remote.host}`) ? null : hostTag(b)
+  // Its group's heading shows the computer; said here for a screen reader and the tooltip, unless the name ends with it (a Steward's).
+  const host = b.remote && !name.endsWith(`@${b.remote.host}`) ? b.remote.host : null
   const href = switchHref(b, route)
   // A live call with this bot: a green handset on its row, wherever the page is; on Talk, its row is the open one.
   const callBot = useLiveCallBot()
   const onCall = !b.remote && callBot === b.bot
   const current = isOpenBot(b, route) || (onCall && route.tab === 'talk')
-  const label = `${name}${onCall ? ', on a call' : ''}${tag ? `, on ${tag}` : ''}${isLead(b) ? ', your lead agent' : ''}${isMaintainer(b) ? ", this computer's Steward" : ''}${f.needsYou ? ', needs you' : f.working ? ', working' : word ? `, ${word.toLowerCase()}` : ''}${unread ? `, ${unread} unread` : ''}`
+  const label = `${name}${onCall ? ', on a call' : ''}${host ? `, on ${host}` : ''}${isLead(b) ? ', your lead agent' : ''}${isMaintainer(b) ? ", this computer's Steward" : ''}${f.needsYou ? ', needs you' : f.working ? ', working' : word ? `, ${word.toLowerCase()}` : ''}${unread ? `, ${unread} unread` : ''}`
   const body = (
     <>
       <span className="relative flex-none">
@@ -157,14 +157,14 @@ function BotItem({ b, f, route, seenTs, cloneUnread = {}, onPick, groups, clones
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5 group-data-[collapsible=icon]:hidden">
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className={`truncate text-base font-semibold text-fg ${tag ? 'max-w-[60%] shrink-0' : ''}`} title={name !== id ? id : undefined} data-testid="sidebar-name">{name}</span>
+          <span className="truncate text-base font-semibold text-fg" title={name !== id ? id : undefined} data-testid="sidebar-name">{name}</span>
           {handle.toLowerCase() !== name.toLowerCase() && !name.toLowerCase().startsWith(`${handle.toLowerCase()}@`) && <span className="min-w-0 truncate text-xs font-normal text-faint" data-testid="sidebar-handle">@{handle}</span>}
-          {tag && <span className="min-w-0 truncate text-xs font-normal text-faint" data-testid="sidebar-host">· {tag}</span>}
           {isMaintainer(b) && !nameSaysMaintainer(name) && <Badge variant="outline" data-testid="sidebar-maintainer" title="Looks after this computer. Only you can talk to it.">Steward</Badge>}
           {/* Working is said by the picture's mark too; beside a needs-you it would squeeze the name, so it gives way. */}
           {onCall && <OnCallTag bot={b.bot} />}
-          {f.working && !f.needsYou && !tag && !onCall && <span className="flex-none text-xs text-ok">Working</span>}
-          {word && !onCall && !(tag && (f.working || !b.remote?.reachable)) && <span className="flex-none text-xs text-faint">{word}</span>}
+          {f.working && !f.needsYou && !onCall && <span className="flex-none text-xs text-ok">Working</span>}
+          {/* A computer that cannot be reached says so in its heading. */}
+          {word && !onCall && !(host && !b.remote?.reachable) && <span className="flex-none text-xs text-faint">{word}</span>}
           <span className="ml-auto flex flex-none items-center gap-1 pl-1 pointer-fine:group-focus-within/menu-item:opacity-0 pointer-fine:group-hover/menu-item:opacity-0">
             {unread > 0 && <Badge variant="count" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`}>{badgeText(unread)}</Badge>}
             {f.needsYou && <Badge variant="attention">needs you</Badge>}
@@ -177,7 +177,7 @@ function BotItem({ b, f, route, seenTs, cloneUnread = {}, onPick, groups, clones
   return (
     <>
       <BotRowMenu b={b} name={name} href={href} groups={groups} onPick={onPick}>
-        <SidebarMenuButton asChild size="lg" isActive={current} tooltip={`${name}: ${line}`} className={`${ROW}${b.remote && !b.remote.reachable ? ' opacity-60' : dim ? ' opacity-70' : ''}`}>
+        <SidebarMenuButton asChild size="lg" isActive={current} tooltip={`${name}${host ? ` on ${host}` : ''}: ${line}`} className={`${ROW}${b.remote && !b.remote.reachable ? ' opacity-60' : dim ? ' opacity-70' : ''}`}>
           {href
             ? <Link to={href} current={current} aria-label={label} onClick={onPick}>{body}</Link>
             : <span aria-label={label} aria-disabled title={`${name} cannot be reached now`}>{body}</span>}
@@ -197,17 +197,78 @@ function BotItem({ b, f, route, seenTs, cloneUnread = {}, onPick, groups, clones
   )
 }
 
-/** A worker's name and whether it is online, over its Steward's row. */
-export function StewardGroup({ b, children }: { b: Pick<BotBrief, 'bot' | 'remote' | 'workerSteward'>; children: ReactNode }) {
-  const online = b.workerSteward !== 'offline'
+/** The button that opens and closes a part of the list. Folded to pictures there is no room for it, and every picture shows. */
+const FOLD = 'h-auto min-h-11 w-full appearance-none gap-1.5 border-0 bg-transparent px-3 text-left font-sans text-xs font-medium text-dim hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring'
+const Chevron = ({ open }: { open: boolean }) => open ? <ChevronDownIcon aria-hidden className="size-3.5!" /> : <ChevronRightIcon aria-hidden className="size-3.5!" />
+
+/** Sleeping or Stopped: a line with a count that opens the rows. In another computer's group (`host`) it is set in. */
+function Fold({ part, label, open, shown, onToggle, host, children }: { part: 'sleeping' | 'stopped'; label: string; open: boolean; /** Its rows are drawn (open, or the list is folded to pictures). */ shown: boolean; onToggle: () => void; host?: string; children: ReactNode }) {
   return (
-    <SidebarGroup className="pt-0 pb-1" data-testid="sidebar-steward" data-host={b.remote?.host}>
-      <SidebarGroupLabel className="gap-1.5 text-xs text-dim">
-        <LaptopIcon aria-hidden className="size-3.5 flex-none" />
-        <span className="min-w-0 truncate">{b.remote?.host}</span>
-        <span className={`flex-none font-normal ${online ? 'text-ok' : 'text-faint'}`} data-testid="steward-online">{online ? 'online' : 'offline'}</span>
-      </SidebarGroupLabel>
-      <SidebarMenu aria-label={`${b.remote?.host}'s Steward`}>{children}</SidebarMenu>
+    <SidebarGroup className={host ? 'p-0' : 'pt-0 pb-1'} data-testid={`sidebar-${part}`}>
+      <div className="group-data-[collapsible=icon]:hidden">
+        <SidebarGroupLabel asChild className={`${FOLD}${host ? ' pl-6' : ''}`}>
+          <button type="button" aria-expanded={open} onClick={onToggle} data-testid={`sidebar-${part}-toggle`}>
+            <Chevron open={open} />
+            <span>{label}</span>
+          </button>
+        </SidebarGroupLabel>
+      </div>
+      {shown && (
+        <div data-testid={`sidebar-${part}-list`}>
+          <SidebarMenu aria-label={`${part === 'sleeping' ? 'Sleeping' : 'Stopped'} agents${host ? ` on ${host}` : ''}`}>{children}</SidebarMenu>
+        </div>
+      )}
+    </SidebarGroup>
+  )
+}
+
+/** New agent as a row of the list, in words. */
+function NewAgentRow({ onPick, current }: { onPick: () => void; current: boolean }) {
+  return (
+    <SidebarMenuItem data-testid="sidebar-new-agent">
+      <SidebarMenuButton asChild size="lg" isActive={current} tooltip="New agent" className={ROW}>
+        <Link to="/new" current={current} onClick={onPick}>
+          <span className="flex size-10 flex-none items-center justify-center rounded-full border border-dashed border-line text-brand"><PlusIcon aria-hidden className="size-5" /></span>
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5 group-data-[collapsible=icon]:hidden">
+            <span className="truncate text-base font-semibold text-fg">New agent</span>
+            <span className="truncate text-sm leading-snug text-dim">Make your first one here</span>
+          </span>
+        </Link>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  )
+}
+
+/** Another computer's agents under its name. Closed, the heading counts what it hides: how many need you, and unread replies. */
+export function ComputerGroup<B>({ c, iconsOnly = false, onToggle, row, folds }: { c: ComputerPart<B>; iconsOnly?: boolean; onToggle: () => void; row: (b: B) => ReactNode; /** Its Sleeping and Stopped folds. */ folds: ReactNode }) {
+  const need = needYouText(c.needs)
+  const agents = `${c.count} agent${c.count === 1 ? '' : 's'}`
+  const said = [c.host, c.trouble, agents, ...(c.open ? [] : [need, c.unread ? `${c.unread} unread` : ''])].filter(Boolean).join(', ')
+  const all = c.open || iconsOnly
+  return (
+    <SidebarGroup className="border-t border-sidebar-border py-1 lg:last:mb-2 lg:last:border-b" data-testid="sidebar-computer" data-host={c.host}>
+      <div className="group-data-[collapsible=icon]:hidden">
+        <SidebarGroupLabel asChild className={FOLD}>
+          <button type="button" aria-expanded={c.open} aria-label={said} title={c.host} onClick={onToggle} data-testid="sidebar-computer-toggle">
+            <Chevron open={c.open} />
+            <LaptopIcon aria-hidden className="size-4" />
+            {/* Two lines, so a long name keeps its room beside the notice and the counts. */}
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate text-sm leading-snug font-semibold text-fg">{c.host}</span>
+              {c.trouble && <span className="truncate leading-snug font-normal text-warn" data-testid="sidebar-computer-trouble">{c.trouble}</span>}
+            </span>
+            {!c.open && (
+              <span className="ml-auto flex flex-none items-center gap-1 pl-1">
+                {c.unread > 0 && <Badge variant="count" data-testid="sidebar-computer-unread">{badgeText(c.unread)}</Badge>}
+                {need && <Badge variant="attention" data-testid="sidebar-computer-needs">{need}</Badge>}
+                {!c.unread && !need && <span className="font-normal" data-testid="sidebar-computer-count">{agents}</span>}
+              </span>
+            )}
+          </button>
+        </SidebarGroupLabel>
+      </div>
+      {(all || c.kept.length > 0) && <SidebarMenu aria-label={`Agents on ${c.host}`}>{(all ? [...c.stewards, ...c.awake] : c.kept).map(row)}</SidebarMenu>}
+      {all && folds}
     </SidebarGroup>
   )
 }
@@ -244,8 +305,8 @@ function Places({ route }: { route: SidebarRoute }) {
 }
 
 /** The column: agents, pages, and Account (unlock owner actions, Sign out) in the Other section. */
-export function BotSidebar({ route }: { route: SidebarRoute }) {
-  const { bots, stewards, factsOf, needCount, list } = useBotList()
+export function BotSidebar({ route: page }: { route: SidebarRoute }) {
+  const { computers, factsOf, needCount, list } = useBotList()
   useBotNames()
   const { isMobile, setOpenMobile, open } = useSidebar()
   const bg = useBotGroups()
@@ -261,6 +322,8 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
   const clonesOf = groupClones((cloneList.data?.instances ?? []).filter(i => i.state === 'running'))
   // A change of page (a pick, Back, a link in the page) closes the phone's sheet.
   const path = usePathname()
+  const talk = page.tab === 'talk' ? new URLSearchParams(path.split('?')[1]).get('bot') : null
+  const route: SidebarRoute = talk ? { ...page, talk } : page
   useEffect(() => { setOpenMobile(false) }, [path, setOpenMobile])
   const close = () => setOpenMobile(false)
   const seen = list.data ? seedSeen(deviceKV, list.data.bots) : {}
@@ -269,11 +332,10 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
   const unreadPage = route.kind === 'tab' && route.tab === 'unread'
   const unreadN = useUnreadCount()
   const need = needYouText(needCount)
-  // Agents nobody talks to fold into one group at the bottom of the list (bot-list.ts isSleeping), closed unless opened here (kept on this device).
-  const [sleepOpen, setSleepOpen] = useState(() => readSleepingOpen(deviceKV))
-  const [stoppedOpen, setStoppedOpen] = useState(() => readStoppedOpen(deviceKV))
-  const toggleStopped = () => setStoppedOpen(o => { writeStoppedOpen(deviceKV, !o); return !o })
-  const toggleSleep = () => setSleepOpen(o => { writeSleepingOpen(deviceKV, !o); return !o })
+  // What is open and closed: as chosen on this page, else as kept on this device (a private window keeps nothing).
+  const [chosen, setChosen] = useState<Partial<Record<FoldId, boolean>>>({})
+  const foldOf = (id: FoldId): boolean | null => chosen[id] ?? readFold(deviceKV, id)
+  const setFold = (id: FoldId, to: boolean) => { writeFold(deviceKV, id, to); setChosen(c => ({ ...c, [id]: to })) }
 
   return (
     <Sidebar collapsible="icon" aria-label="Agents">
@@ -319,27 +381,49 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
           </SidebarMenu>
         </SidebarGroup>
         {(() => {
-          // ONE list: every computer's bots together, a bot elsewhere tagged with its computer (the tag, not a heading).
-          const { awake: rest, sleeping, stopped } = splitSleeping(bots, factsOf, b => agentUnread(b.lastChat, seen[b.bot], b.bot, cloneUnread), Date.now(), b => isOpenBot(b, route), b => !b.remote && (clonesOf.get(b.bot)?.length ?? 0) > 0)
-          // Folded to pictures, the sleepers show too (a hidden group would hide its pictures).
-          const sleepShown = sleepOpen || (!isMobile && !open)
-          const stoppedShown = stoppedOpen || (!isMobile && !open)
-          const stoppedUnread = stopped.reduce((n, b) => n + agentUnread(b.lastChat, seen[b.bot], b.bot, cloneUnread), 0)
-          const parts = groupSections(rest, bg.groups)
+          const now = Date.now()
+          const unreadOf = (b: BotBrief) => agentUnread(b.lastChat, seen[b.bot], b.bot, cloneUnread)
+          const { here, others, newHere } = listLayout(computers, {
+            factsOf, unreadOf, now,
+            isOpen: b => isOpenBot(b, route),
+            hasClones: b => !b.remote && (clonesOf.get(b.bot)?.length ?? 0) > 0,
+            chosen: host => foldOf(`computer:${host}`),
+          })
+          // Folded to pictures, every agent shows (a hidden group would hide its pictures).
+          const iconsOnly = !isMobile && !open
+          const parts = groupSections(here.awake, bg.groups)
           const grouped = bg.groups.length > 0
-          const row = (b: BotBrief) => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} cloneUnread={cloneUnread} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} isOwner={cloneList.data?.isOwner === true} jobs={jobsOf.get(b.bot)} subagents={subagentsOf.get(b.bot)} />
+          const rowWith = (b: BotBrief, more: { dim?: boolean; line?: string } = {}) => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} cloneUnread={cloneUnread} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} isOwner={cloneList.data?.isOwner === true} jobs={jobsOf.get(b.bot)} subagents={subagentsOf.get(b.bot)} {...more} />
+          const row = (b: BotBrief) => rowWith(b)
+          // Agents nobody talks to, and those not running, fold under their own computer's (closed unless opened here).
+          const folds = (p: ListParts<BotBrief>, host?: string) => (['sleeping', 'stopped'] as const).filter(part => p[part].length > 0).map(part => {
+            const id: FoldId = host ? `${part}:${host}` : part
+            const isOpen = foldOf(id) === true
+            return (
+              <Fold key={part} part={part} host={host} open={isOpen} shown={isOpen || iconsOnly} onToggle={() => setFold(id, !isOpen)}
+                label={part === 'sleeping' ? sleepingLabel(p.sleeping.length) : stoppedLabel(p.stopped.length, p.stopped.reduce((n, b) => n + unreadOf(b), 0))}>
+                {p[part].map(b => rowWith(b, { dim: true, line: part === 'sleeping' && factsOf(b).kind !== 'sleeping' ? idleLine(b, now) : undefined }))}
+              </Fold>
+            )
+          })
           return (
             <div data-testid="sidebar-section">
               {/* The list's own line: its name, New bot and New group. */}
               <SidebarGroup className={grouped ? 'pb-0' : undefined}>
                 <SidebarGroupLabel className="text-xs text-dim">Agents</SidebarGroupLabel>
-                <SidebarGroupAction asChild title="New agent">
-                  <Link to="/new" aria-label="New agent" onClick={close} className="top-3.5 right-3 text-dim hover:text-fg"><PlusIcon aria-hidden /></Link>
-                </SidebarGroupAction>
-                <NewGroupButton g={bg} />
+                {!newHere && (
+                  <>
+                    <SidebarGroupAction asChild title="New agent">
+                      <Link to="/new" aria-label="New agent" onClick={close} className="top-3.5 right-3 text-dim hover:text-fg"><PlusIcon aria-hidden /></Link>
+                    </SidebarGroupAction>
+                    <NewGroupButton g={bg} />
+                  </>
+                )}
                 {bg.error && <p role="alert" className="m-0 px-2 pt-1 text-xs text-warn" data-testid="groups-error">{bg.error}</p>}
                 {cloneList.error && <p role="status" className="m-0 px-2 pt-1 text-xs text-warn group-data-[collapsible=icon]:hidden" data-testid="clones-error" title={cloneList.error}>{CLONES_RETRYING}</p>}
-                {!grouped && <SidebarMenu>{rest.map(row)}</SidebarMenu>}
+                {!grouped && <SidebarMenu>{here.awake.map(row)}</SidebarMenu>}
+                {/* A computer with no agents of its own yet: New agent is a row in words, not the small plus. */}
+                {newHere && <SidebarMenu><NewAgentRow onPick={close} current={route.kind === 'new'} /></SidebarMenu>}
               </SidebarGroup>
               {grouped && parts.map(part => {
                 // Folded to pictures, every bot shows (a hidden group would hide its pictures).
@@ -358,47 +442,11 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
                   </SidebarGroup>
                 )
               })}
-              {sleeping.length > 0 && (
-                <SidebarGroup className="pt-0 pb-1" data-testid="sidebar-sleeping">
-                  <div className="group-data-[collapsible=icon]:hidden">
-                    <button type="button" aria-expanded={sleepOpen} onClick={toggleSleep} data-testid="sidebar-sleeping-toggle"
-                      className="flex min-h-11 w-full appearance-none items-center gap-1.5 rounded-md border-0 bg-transparent px-3 text-left font-[inherit] text-xs font-medium text-dim hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
-                      {sleepOpen ? <ChevronDownIcon className="size-3.5 flex-none" aria-hidden /> : <ChevronRightIcon className="size-3.5 flex-none" aria-hidden />}
-                      <span>{sleepingLabel(sleeping.length)}</span>
-                    </button>
-                  </div>
-                  {sleepShown && (
-                    <div data-testid="sidebar-sleeping-list">
-                      <SidebarMenu aria-label="Sleeping agents">
-                        {sleeping.map(b => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} cloneUnread={cloneUnread} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} isOwner={cloneList.data?.isOwner === true} jobs={jobsOf.get(b.bot)} subagents={subagentsOf.get(b.bot)} dim line={factsOf(b).kind === 'sleeping' ? undefined : idleLine(b, Date.now())} />)}
-                      </SidebarMenu>
-                    </div>
-                  )}
-                </SidebarGroup>
-              )}
-              {stopped.length > 0 && (
-                <SidebarGroup className="pt-0 pb-1" data-testid="sidebar-stopped">
-                  <div className="group-data-[collapsible=icon]:hidden">
-                    <button type="button" aria-expanded={stoppedOpen} onClick={toggleStopped} data-testid="sidebar-stopped-toggle"
-                      className="flex min-h-11 w-full appearance-none items-center gap-1.5 rounded-md border-0 bg-transparent px-3 text-left font-[inherit] text-xs font-medium text-dim hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
-                      {stoppedOpen ? <ChevronDownIcon className="size-3.5 flex-none" aria-hidden /> : <ChevronRightIcon className="size-3.5 flex-none" aria-hidden />}
-                      <span>{stoppedLabel(stopped.length, stoppedUnread)}</span>
-                    </button>
-                  </div>
-                  {stoppedShown && (
-                    <div data-testid="sidebar-stopped-list">
-                      <SidebarMenu aria-label="Stopped agents">
-                        {stopped.map(b => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} cloneUnread={cloneUnread} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} isOwner={cloneList.data?.isOwner === true} jobs={jobsOf.get(b.bot)} subagents={subagentsOf.get(b.bot)} dim />)}
-                      </SidebarMenu>
-                    </div>
-                  )}
-                </SidebarGroup>
-              )}
+              {folds(here)}
+              {others.map(c => <ComputerGroup key={c.host} c={c} iconsOnly={iconsOnly} onToggle={() => setFold(`computer:${c.host}`, !c.open)} row={row} folds={folds(c, c.host)} />)}
             </div>
           )
         })()}
-        {/* Each trusted worker's Steward, under its computer's name (docs/STEWARD.md): the owner's own session is the only one sent these. */}
-        {stewards.map(b => <StewardGroup key={b.bot} b={b}><BotItem b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} /></StewardGroup>)}
         {!isMobile && <Places route={route} />}
         {/* A phone: every page the Menu has always listed, and Back and Forward (Home is
             above), scrolling with the bots so a long list never squeezes them. */}

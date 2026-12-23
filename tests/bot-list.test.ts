@@ -6,12 +6,11 @@ import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
-  hostTag, isOpenBot, lastLine, listOrder, oneList, needYouCount, needYouText, rowFacts, rowLine, rowMark, rowWord,
+  computerGroups, isOpenBot, lastLine, listLayout, listOrder, needYouCount, needYouText, rowFacts, rowLine, rowMark, rowWord,
   sidebarOpenFrom, switchHref, type ListBot, type RowFacts,
 } from '../src/ui/bot-list.ts'
 import * as sleepApi from '../src/ui/bot-list.ts'
 import { stripMarkdown } from '../src/ui/chat-code.ts'
-import { homeGroups } from '../src/ui/home-list.ts'
 import type { Verdict } from '../src/ui/bot-status.ts'
 
 // Browser files, imported by a computed name (outside the test tsconfig's libs).
@@ -48,7 +47,8 @@ describe('what a row knows', () => {
     expect(asking).toMatchObject({ needsYou: true, asking: 2 })
     expect(rowMark({ ...asking, working: true })).toBe('needs')
     expect(rowLine(bot('a'), asking)).toBe('Asks to use a tool (2): open its chat to answer')
-    expect(rowFacts(bot('a', { permissionsWaiting: 1, remote: { host: 'demo-mac', bot: 'a', reachable: true, seenAt: iso(1) } }), null, null, [])).toMatchObject({ asking: 0 })
+    // On another computer it needs you too, but the answer is given there.
+    expect(rowFacts(bot('a', { permissionsWaiting: 1, remote: { host: 'demo-mac', bot: 'a', reachable: true, seenAt: iso(1) } }), null, null, [])).toMatchObject({ asking: 0, needsYou: true })
   })
 
   test('Home\'s strip names each bot that asks: here a link to its card, on another computer a link and no Allow', () => {
@@ -128,23 +128,98 @@ describe('the order', () => {
     expect(listOrder(['a', 'b', 'c', 'd', 'e', 'g'], k => f[k]!)).toEqual(['c', 'g', 'b', 'e', 'a', 'd'])
   })
 
-  test('one list across computers: same order for all, an offline computer sinks, the lead in its place, a tag only for bots elsewhere', () => {
-    const away = (name: string, host: string, reachable: boolean, o: Partial<ListBot> = {}) =>
-      bot(`${name}@${host}`, { remote: { host, bot: name, reachable, seenAt: iso(5) }, ...o })
-    const chat = (min: number) => ({ lastChat: { direction: 'out' as const, text: 'x', ts: iso(min) } })
+  const away = (name: string, host: string, reachable = true, o: Partial<ListBot> = {}) =>
+    bot(`${name}@${host}`, { remote: { host, bot: name, reachable, seenAt: iso(5) }, ...o })
+  const chat = (min: number) => ({ lastChat: { direction: 'out' as const, text: 'x', ts: iso(min) } })
+  const SELF = [{ name: 'demo-host', self: true }]
+
+  test('by computer: this one first, then those that answer, then those that do not; the lead in its place', () => {
     const list = [
-      bot('helperbot', chat(50)), bot('gardenbot', { ...chat(10), lead: true }),
-      away('codebot', 'demo-mac', true, chat(1)), away('buildbot', 'demo-linux', true, chat(20)), away('oldbot', 'demo-linux', false, chat(2)),
+      away('oldbot', 'demo-attic', false, chat(2)), away('codebot', 'demo-mac', true, chat(1)), away('buildbot', 'demo-linux', true, chat(20)),
+      bot('helperbot', chat(50)), bot('gardenbot', { ...chat(10), lead: true }), bot('tripbot', chat(5)), away('testbot', 'demo-linux', true, chat(9)),
     ]
-    const groups = homeGroups({ bots: list }, [{ name: 'demo-host', self: true }])
-    const names = (f: (b: ListBot) => RowFacts) => oneList(groups, f).map(b => b.bot)
-    // The lead is listed like any other (newest conversation across computers); the computer not answering last.
-    expect(names(() => facts())).toEqual(['codebot@demo-mac', 'gardenbot', 'buildbot@demo-linux', 'helperbot', 'oldbot@demo-linux'])
-    // Needs you outranks the computer it is on.
-    expect(oneList(groups, b => facts({ needsYou: b.bot === 'buildbot@demo-linux' })).map(b => b.bot)[0]).toBe('buildbot@demo-linux')
-    expect(hostTag(list[0]!)).toBeNull()
-    expect(hostTag(list[2]!)).toBe('demo-mac')
-    expect(hostTag(list[4]!)).toBe('demo-linux (offline)')
+    const names = (f: (b: ListBot) => RowFacts) => computerGroups({ bots: list }, SELF, f).map(g => [g.host, ...g.bots.map(b => b.bot)])
+    expect(names(() => facts())).toEqual([
+      ['demo-host', 'tripbot', 'gardenbot', 'helperbot'],
+      ['demo-linux', 'testbot@demo-linux', 'buildbot@demo-linux'],
+      ['demo-mac', 'codebot@demo-mac'],
+      ['demo-attic', 'oldbot@demo-attic'],
+    ])
+    // Needs you goes first inside its own computer, never above this computer's agents.
+    expect(names(b => facts({ needsYou: b.bot === 'buildbot@demo-linux' }))[1]).toEqual(['demo-linux', 'buildbot@demo-linux', 'testbot@demo-linux'])
+  })
+
+  describe('the list laid out', () => {
+    const DAY = 24 * 60
+    const kindOf = (b: ListBot): RowFacts => rowFacts(b, null, null, null)
+    const lay = (bots: ListBot[], o: Partial<Parameters<typeof listLayout<ListBot>>[1]> = {}) =>
+      listLayout(computerGroups({ bots }, SELF, kindOf), { factsOf: kindOf, unreadOf: () => 0, now: T0, ...o })
+    const ids = (bots: ListBot[]) => bots.map(b => b.bot)
+    const own = [bot('helperbot', chat(3)), bot('notesbot', chat(9 * DAY)), bot('kitebot', { running: false })]
+    const steward = bot('steward', { maintainer: true, ...chat(1) })
+
+    test('one computer: its awake, sleeping and stopped agents, and no other group', () => {
+      const l = lay(own)
+      expect([ids(l.here.awake), ids(l.here.sleeping), ids(l.here.stopped)]).toEqual([['helperbot'], ['notesbot'], ['kitebot']])
+      expect(l.others).toEqual([])
+      expect(l.newHere).toBe(false)
+      // New, and alone: nothing changes for it.
+      expect(lay([steward]).newHere).toBe(false)
+    })
+
+    test('two computers: each folds its own sleeping and stopped agents, never mixed', () => {
+      const l = lay([...own, away('codebot', 'demo-mac', true, chat(1)), away('photobot', 'demo-mac', true, chat(12 * DAY)), away('demobot', 'demo-mac', true, { running: false })])
+      expect([ids(l.here.awake), ids(l.here.sleeping), ids(l.here.stopped)]).toEqual([['helperbot'], ['notesbot'], ['kitebot']])
+      const [mac] = l.others
+      expect([ids(mac!.awake), ids(mac!.sleeping), ids(mac!.stopped)]).toEqual([['codebot@demo-mac'], ['photobot@demo-mac'], ['demobot@demo-mac']])
+      expect(mac).toMatchObject({ host: 'demo-mac', open: true, trouble: '', count: 3, needs: 0, unread: 0 })
+    })
+
+    test('only a Steward here: it stands alone at the top and the others start closed, until one is opened', () => {
+      const bots = [steward, away('codebot', 'demo-mac', true, chat(1)), away('buildbot', 'demo-linux', true, chat(1))]
+      const l = lay(bots)
+      expect(l.newHere).toBe(true)
+      expect(ids(l.here.awake)).toEqual(['steward'])
+      expect(l.others.map(c => [c.host, c.open])).toEqual([['demo-linux', false], ['demo-mac', false]])
+      expect(lay(bots, { chosen: h => h === 'demo-mac' ? true : null }).others.map(c => c.open)).toEqual([false, true])
+      // Not made yet: still new.
+      expect(lay(bots.slice(1)).newHere).toBe(true)
+    })
+
+    test('a closed group counts what it hides: unread (also of a stopped agent) and agents that need you', () => {
+      const asks = away('steward', 'demo-mac', true, { workerSteward: 'ready', permissionsWaiting: 1, ...chat(1) })
+      const bots = [...own, asks, away('codebot', 'demo-mac', true, chat(1)), away('demobot', 'demo-mac', true, { running: false })]
+      const unreadOf = (b: ListBot) => ({ 'codebot@demo-mac': 2, 'demobot@demo-mac': 3 })[b.bot] ?? 0
+      const [mac] = lay(bots, { unreadOf, chosen: () => false }).others
+      expect(mac).toMatchObject({ open: false, unread: 5, needs: 1, count: 3, kept: [] })
+      expect(ids(mac!.stewards)).toEqual(['steward@demo-mac'])
+    })
+
+    test('the open agent stays in sight in a closed group, on its page or on Talk, and is not counted as hidden', () => {
+      const bots = [...own, away('codebot', 'demo-mac', true, chat(1)), away('photobot', 'demo-mac', true, chat(12 * DAY))]
+      for (const route of [{ kind: 'tab', talk: 'photobot@demo-mac' }, { kind: 'bot', bot: 'photobot@demo-mac' }]) {
+        const [mac] = lay(bots, { isOpen: b => isOpenBot(b, route), unreadOf: b => b.remote ? 1 : 0, chosen: () => false }).others
+        expect(ids(mac!.kept)).toEqual(['photobot@demo-mac'])
+        expect(mac!.unread).toBe(1)
+      }
+    })
+
+    test('a computer that cannot be reached says so, is closed until opened, and calls none of its agents stopped', () => {
+      const down = [away('codebot', 'demo-mac', false, { running: false }), away('photobot', 'demo-mac', false, { running: false })]
+      expect(lay([...own, ...down]).others[0]).toMatchObject({ trouble: 'offline', open: false, sleeping: [], stopped: [], count: 2 })
+      expect(ids(lay([...own, ...down]).others[0]!.awake)).toEqual(['codebot@demo-mac', 'photobot@demo-mac'])
+      // Its Steward answers over its own connection: the computer is not offline, its agents are not answering.
+      const up = away('steward', 'demo-mac', true, { workerSteward: 'ready' })
+      expect(lay([...own, ...down, up]).others[0]).toMatchObject({ trouble: 'agents not answering', open: true })
+    })
+
+    test('two computers of one name: one group, every agent once; the name of this computer too is told apart', () => {
+      const l = lay([...own, away('codebot', 'demo-mac', false, { running: false }), away('codebot', 'demo-mac', true, chat(1)), away('buildbot', 'Demo-Mac', true, chat(2)), away('tripbot', 'demo-host', true, chat(1))])
+      expect(l.others.map(c => c.host.toLowerCase())).toEqual(['demo-host', 'demo-mac'])
+      const mac = l.others[1]!
+      expect([...mac.awake, ...mac.sleeping, ...mac.stopped].map(b => [b.bot, b.remote!.reachable])).toEqual([['codebot@demo-mac', true], ['buildbot@Demo-Mac', true]])
+      expect(ids(l.here.awake)).toEqual(['helperbot'])
+    })
   })
 })
 
@@ -303,24 +378,48 @@ describe('the column, drawn', () => {
     expect(html).toContain('aria-label="Show pictures only"')
   })
 
-  test('bots on other computers join the one list: no heading per computer, a muted tag only on those rows, an offline one dimmed', () => {
+  const remote = (name: string, host: string, reachable: boolean, min: number) => ({
+    bot: `${name}@${host}`, running: reachable, channels: [], remote: { host, bot: name, reachable, source: 'fleet', seenAt: iso(1) },
+    lastChat: { direction: 'out', text: 'Hello', ts: iso(min), replies: 1 },
+  })
+  const rowsOf = (html: string) => [...html.matchAll(/data-testid="sidebar-bot" data-bot="([^"]+)"/g)].map(m => m[1])
+  const headings = (html: string) => [...html.matchAll(/<button[^>]*data-testid="sidebar-computer-toggle"[^>]*>/g)].map(m => [/aria-label="([^"]*)"/.exec(m[0])![1], /aria-expanded="([^"]*)"/.exec(m[0])![1]])
+
+  test("agents on other computers stand under their computer's name, below this computer's; an offline one says so and is closed", () => {
     prime()
-    const remote = (name: string, host: string, reachable: boolean, min: number) => ({
-      bot: `${name}@${host}`, running: reachable, channels: [], remote: { host, bot: name, reachable, source: 'live', seenAt: iso(1) },
-      lastChat: { direction: 'out', text: 'Hello', ts: iso(min), replies: 1 },
-    })
     pollStore.prime('bots', { bots: [...bots, remote('codebot', 'demo-mac', true, 3), remote('buildbot', 'demo-linux', false, 40)] })
     const html = draw('/bot/researchbot')
-    expect(html).not.toContain('Bots · ')
-    expect(html).not.toMatch(/>demo-(mac|linux)</)
-    expect([...html.matchAll(/data-testid="sidebar-section"/g)].length).toBe(1)
-    expect([...html.matchAll(/data-testid="sidebar-bot" data-bot="([^"]+)"/g)].map(m => m[1]))
-      .toEqual(['gardenbot', 'helperbot', 'researchbot', 'codebot@demo-mac'])
-    // The one on the offline computer is in the folded Stopped section.
-    expect(html).toContain('Stopped · 1')
-    const tags = [...html.matchAll(/data-testid="sidebar-host"[^>]*>([^<]*(?:<!-- -->[^<]*)*)</g)].map(m => m[1]!.replace(/<!-- -->/g, ''))
-    expect(tags).toEqual(['· demo-mac'])
-    expect(html).toContain('data-testid="sidebar-stopped-toggle"')
+    expect(rowsOf(html)).toEqual(['gardenbot', 'helperbot', 'researchbot', 'codebot@demo-mac'])
+    expect(headings(html)).toEqual([['demo-mac, 1 agent', 'true'], ['demo-linux, offline, 1 agent', 'false']])
+    expect(html).toContain('aria-label="Agents on demo-mac"')
+    // Not stopped: only out of reach. The row has no tag; a screen reader still hears the computer.
+    expect(html).not.toContain('Stopped · ')
+    expect(html).not.toContain('data-testid="sidebar-host"')
+    expect(html).toContain('aria-label="codebot, on demo-mac')
+  })
+
+  test('one computer: no heading for a computer, and the small New agent button as always', () => {
+    prime()
+    const html = draw('/')
+    expect(headings(html)).toEqual([])
+    expect(html).toContain('title="New agent"')
+    expect(html).not.toContain('data-testid="sidebar-new-agent"')
+  })
+
+  test('a new computer with only its Steward: the Steward, New agent in words, then the other computers closed', () => {
+    prime()
+    pollStore.prime('bots', { bots: [{ bot: 'steward', running: true, channels: [], maintainer: true }, remote('codebot', 'demo-mac', true, 3)] })
+    const html = draw('/')
+    expect(rowsOf(html)).toEqual(['steward'])
+    const at = (m: string) => html.indexOf(m)
+    expect(at('data-testid="sidebar-new-agent"')).toBeGreaterThan(at('data-bot="steward"'))
+    expect(at('data-testid="sidebar-computer"')).toBeGreaterThan(at('data-testid="sidebar-new-agent"'))
+    expect(headings(html)).toEqual([['demo-mac, 1 agent', 'false']])
+    expect(html).not.toContain('title="New agent"')
+    // Its open chat keeps its row, marked, in the closed group.
+    const open = draw('/talk?bot=codebot%40demo-mac')
+    expect(rowsOf(open)).toEqual(['steward', 'codebot@demo-mac'])
+    expect(open).toMatch(/aria-label="codebot, on demo-mac[^>]*aria-current="page"|aria-current="page"[^>]*aria-label="codebot, on demo-mac/)
   })
 
   test('agents nobody talks to fold into a closed Sleeping group at the bottom of the list', () => {
@@ -394,7 +493,7 @@ describe('the column, drawn', () => {
 })
 
 describe('sleeping agents', () => {
-  const { isSleeping, splitSleeping, idleLine, sleepingLabel, readSleepingOpen, writeSleepingOpen, stoppedLabel, readStoppedOpen, writeStoppedOpen, STOPPED_OPEN_KEY, IDLE_MS } = sleepApi
+  const { isSleeping, splitSleeping, idleLine, sleepingLabel, stoppedLabel, foldKey, readFold, writeFold, IDLE_MS } = sleepApi
   const facts = (o: Partial<RowFacts> = {}): RowFacts => ({ kind: 'online', working: false, needsYou: false, waiting: 0, nowTitle: null, ...o })
   const NOW = Date.parse('2026-12-13T12:00:00Z')
   const ago = (ms: number) => new Date(NOW - ms).toISOString()
@@ -427,14 +526,12 @@ describe('sleeping agents', () => {
     expect(isSleeping(bot(), facts({ working: true }), 0, NOW)).toBe(false)
     expect(isSleeping(bot({ lead: true }), facts({ kind: 'stopped' }), 0, NOW)).toBe(false)
   })
-  test('splitSleeping keeps order; the label and the saved choice', () => {
+  test('splitSleeping keeps order; the label', () => {
     const a = bot({ bot: 'gardenbot', lastChat: { direction: 'in', text: '', ts: ago(DAY) } }), z = bot({ bot: 'notesbot' })
     const r = splitSleeping([z, a], () => facts(), () => 0, NOW)
     expect(r.awake).toEqual([a]); expect(r.sleeping).toEqual([z])
     expect(r.stopped).toEqual([])
     expect(sleepingLabel(3)).toBe('Sleeping · 3')
-    const m = new Map<string, string>(); const kv = { get: (k: string) => m.get(k) ?? null, set: (k: string, v: string) => void m.set(k, v) }
-    expect(readSleepingOpen(kv)).toBe(false); writeSleepingOpen(kv, true); expect(readSleepingOpen(kv)).toBe(true)
   })
 
   test('sleeping holds idle and put-to-sleep agents; stopped and offline ones go to Stopped, each in list order', () => {
@@ -479,12 +576,17 @@ describe('sleeping agents', () => {
     expect(r.sleeping).toEqual([]); expect(r.stopped).toEqual([far])
   })
 
-  test('the Stopped label shows the unread total, and its open choice is kept on the device', () => {
+  test('the Stopped label shows the unread total', () => {
     expect(stoppedLabel(2)).toBe('Stopped · 2')
     expect(stoppedLabel(2, 3)).toBe('Stopped · 2 · 3 unread')
+  })
+
+  test('each fold keeps its own choice on the device, under the names used before', () => {
     const m = new Map<string, string>(); const kv = { get: (k: string) => m.get(k) ?? null, set: (k: string, v: string) => void m.set(k, v) }
-    expect(STOPPED_OPEN_KEY).toBe('sya:stopped-open')
-    expect(readStoppedOpen(kv)).toBe(false); writeStoppedOpen(kv, true); expect(readStoppedOpen(kv)).toBe(true)
+    expect([foldKey('sleeping'), foldKey('stopped')]).toEqual(['sya:sleeping-open', 'sya:stopped-open'])
+    expect(readFold(kv, 'computer:demo-mac')).toBeNull()
+    writeFold(kv, 'computer:Demo-Mac', false); writeFold(kv, 'sleeping:demo-mac', true)
+    expect([readFold(kv, 'computer:demo-mac'), readFold(kv, 'sleeping:demo-mac'), readFold(kv, 'sleeping'), readFold(kv, 'computer:demo-linux')]).toEqual([false, true, null, null])
   })
 
   test('an idle agent says how long ago it was talked to', () => {

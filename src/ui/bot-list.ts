@@ -1,7 +1,8 @@
 // The bot list, worked out without a DOM: what one row says and in what order the rows go. The column
 // of bots down the left of a wide screen (components/BotSidebar.tsx) and Home's rows (views/HomeView.tsx)
-// both draw from here, so a bot reads the same in both: needs you first, then working, then the rest in
-// Home's order (newest conversation first), and ONE line under the name.
+// both draw from here, so a bot reads the same in both: this computer's first, then each other computer's
+// (computerGroups); in each, needs you first, then working, then the rest, newest conversation first; and ONE
+// line under the name.
 //
 // Nothing here is fetched: it reads what Home already reads (GET /api/bots, each bot's verdict, the work
 // on the boards, the cards waiting on you). Pure and DOM-free, so the tests compile it.
@@ -9,7 +10,7 @@
 import { botChat } from './bot-chat.ts'
 import { BOT_STATUS, statusOf, type BotStatusKind, type Verdict } from './bot-status.ts'
 import { botTabHref, type BotTab } from '../lib/core/bot-tabs.ts'
-import { byConversation, lastOf, type HomeBot, type HomeGroup, type HomeLast } from './home-list.ts'
+import { homeGroups, lastOf, type HomeBot, type HomeGroup, type HomeLast, type HomeList, type HomePeer } from './home-list.ts'
 
 /** What is read of a bot (api.ts BotBrief). */
 export interface ListBot extends HomeBot {
@@ -88,7 +89,8 @@ export function rowFacts(b: ListBot, state: Verdict | null | undefined, work: re
     // Its line says why it cannot be written to, or that a message starts it: "stopped" would read as something to fix.
     kind: b.workerSteward && b.workerSteward !== 'offline' && kind === 'stopped' ? 'online' : kind,
     working: working(b),
-    needsYou: kind === 'needs' || asking > 0,
+    // One on another computer that waits for an Allow or Deny needs you too; the answer is given there, so it is not `asking` here.
+    needsYou: kind === 'needs' || asking > 0 || (!!b.remote?.reachable && (b.permissionsWaiting ?? 0) > 0),
     asking,
     waiting: cards,
     nowTitle: w.nowTitle,
@@ -148,7 +150,7 @@ export function rowHref(b: Pick<ListBot, 'bot' | 'remote' | 'workerSteward'>): {
 }
 
 /** What a page is, as the list needs it (App.tsx Route). */
-export interface ListRoute { kind: string; bot?: string; botTab?: BotTab }
+export interface ListRoute { kind: string; bot?: string; botTab?: BotTab; /** The agent whose chat Talk has open (`/talk?bot=`): where a row of another computer goes. */ talk?: string }
 
 /** Where the column's row goes: the bot's page, on the tab open now when another bot's page is open
  *  (Board to Board), else its Chat. A bot on another computer: as Home's row. */
@@ -159,14 +161,19 @@ export function switchHref(b: Pick<ListBot, 'bot' | 'remote' | 'workerSteward'>,
 
 /** This bot's page (or one of its cards) is the page shown. */
 export const isOpenBot = (b: Pick<ListBot, 'bot' | 'remote' | 'workerSteward'>, route: ListRoute): boolean =>
-  (!b.remote || !!b.workerSteward) && (route.kind === 'bot' || route.kind === 'task') && route.bot === b.bot
+  ((route.kind === 'bot' || route.kind === 'task') && route.bot === b.bot) || (!!b.remote && route.talk === b.bot)
 
-/** The ONE list of bots, whichever computer they are on: needs you first, then working, then the rest in Home's order (newest
- *  conversation first); a bot on a computer that is not answering sinks below those that do (order kept). The lead bot is listed like any other (it keeps its star). */
-export function oneList<B extends HomeBot>(groups: readonly HomeGroup<B>[], factsOf: (b: B) => RowFacts): B[] {
-  const ordered = listOrder(groups.flatMap(g => g.bots).sort(byConversation), factsOf)
-  const away = (b: B): boolean => !!b.remote && !b.remote.reachable
-  return [...ordered.filter(b => !away(b)), ...ordered.filter(away)]
+/**
+ * The agents by computer, in the ONE order Home and the list share: this computer first, then the others that answer, then those
+ * that do not, each by name (home-list.ts homeGroups); in each, needs you, then working, then the newest conversation. Two computers
+ * that go by one name share one group, because `agent@name` is all that tells their agents apart: an address is listed once.
+ */
+export function computerGroups<B extends HomeBot>(list: HomeList<B>, peers: readonly Pick<HomePeer, 'name' | 'self'>[] | null | undefined, factsOf: (b: B) => RowFacts): HomeGroup<B>[] {
+  return homeGroups(list, peers).map(g => {
+    const once = new Map<string, B>()
+    for (const b of g.bots) if (!once.has(b.bot) || (b.remote?.reachable && !once.get(b.bot)!.remote?.reachable)) once.set(b.bot, b)
+    return { ...g, bots: listOrder([...once.values()], factsOf) }
+  })
 }
 
 /** The workers' Stewards apart from the agents: each stands under its computer's name, by name. */
@@ -175,11 +182,6 @@ export function splitStewards<B extends ListBot>(bots: readonly B[]): { agents: 
     agents: bots.filter(b => !b.workerSteward),
     stewards: bots.filter(b => b.workerSteward).sort((a, b) => (a.remote?.host ?? '').localeCompare(b.remote?.host ?? '')),
   }
-}
-
-/** The small muted tag after a name: the computer a bot is on, and "offline" when it is not answering. Nothing for this computer's own bots. */
-export function hostTag(b: { remote?: { host: string; reachable: boolean } }): string | null {
-  return b.remote ? (b.remote.reachable ? b.remote.host : `${b.remote.host} (offline)`) : null
 }
 
 /** The cookie shadcn's Sidebar keeps its open/folded state in (components/ui/sidebar.tsx). */
@@ -249,13 +251,73 @@ export function idleLine(b: Pick<ListBot, 'lastChat' | 'lastActivity'>, now: num
   return `idle · last talked ${d}d ago`
 }
 
-/** Where the open/closed choice of the Sleeping group is kept on this device (closed unless "open"). */
-export const SLEEP_OPEN_KEY = 'sya:sleeping-open'
+/** Which part of the list folds: `sleeping` and `stopped` of this computer, the same of another one (`sleeping:demo-mac`), or that computer's whole group. */
+export type FoldId = 'sleeping' | 'stopped' | `${'sleeping' | 'stopped' | 'computer'}:${string}`
+/** Where a fold's open/closed choice is kept on this device. */
+export const foldKey = (id: FoldId): string => {
+  const [part, host] = id.split(/:(.*)/s) as [string, string?]
+  return `sya:${part}-open${host ? `:${host.toLowerCase()}` : ''}`
+}
 interface KVLike { get(key: string): string | null; set(key: string, value: string): void }
-export const readSleepingOpen = (kv: KVLike): boolean => kv.get(SLEEP_OPEN_KEY) === 'open'
-export const writeSleepingOpen = (kv: KVLike, open: boolean): void => kv.set(SLEEP_OPEN_KEY, open ? 'open' : 'closed')
+/** What was chosen on this device: open, closed, or nothing yet (null). */
+export const readFold = (kv: KVLike, id: FoldId): boolean | null => {
+  const v = kv.get(foldKey(id))
+  return v === 'open' ? true : v === 'closed' ? false : null
+}
+export const writeFold = (kv: KVLike, id: FoldId, open: boolean): void => kv.set(foldKey(id), open ? 'open' : 'closed')
 
-/** Where the open/closed choice of the Stopped group is kept on this device (closed unless "open"). */
-export const STOPPED_OPEN_KEY = 'sya:stopped-open'
-export const readStoppedOpen = (kv: KVLike): boolean => kv.get(STOPPED_OPEN_KEY) === 'open'
-export const writeStoppedOpen = (kv: KVLike, open: boolean): void => kv.set(STOPPED_OPEN_KEY, open ? 'open' : 'closed')
+/** What folds inside one computer's part of the list (splitSleeping). */
+export interface ListParts<B> { awake: B[]; sleeping: B[]; stopped: B[] }
+
+/** Another computer's group in the list. */
+export interface ComputerPart<B> extends ListParts<B> {
+  host: string
+  open: boolean
+  /** Said in the heading when it, or its agents, cannot be reached; '' when all is well. */
+  trouble: '' | 'offline' | 'agents not answering'
+  /** How many agents it has, its Steward too. */
+  count: number
+  /** Its Steward, above its agents. */
+  stewards: B[]
+  /** Drawn although the group is closed: the agent open on screen. */
+  kept: B[]
+  /** Of the agents a closed group hides: how many need you, and how many unread replies they have. */
+  needs: number
+  unread: number
+}
+
+/** The whole list: this computer's agents, then a group for each other computer that has any. */
+export interface ListLayout<B> { here: ListParts<B>; others: ComputerPart<B>[]; /** No agent here but perhaps the Steward, and agents elsewhere. */ newHere: boolean }
+
+/**
+ * Lays the list out from computerGroups' groups (order kept). A group is as it was left on this device (`chosen`); before any choice
+ * it is open, but closed on a computer with no agents of its own yet, and when nobody on it can be reached, its Steward included.
+ */
+export function listLayout<B extends ListBot>(groups: readonly HomeGroup<B>[], o: {
+  factsOf: (b: B) => RowFacts; unreadOf: (b: B) => number; now: number
+  isOpen?: (b: B) => boolean; hasClones?: (b: B) => boolean; chosen?: (host: string) => boolean | null
+}): ListLayout<B> {
+  const isOpen = o.isOpen ?? (() => false)
+  const split = (bots: readonly B[]): ListParts<B> => splitSleeping(bots, o.factsOf, o.unreadOf, o.now, isOpen, o.hasClones)
+  const own = groups.find(g => g.self)?.bots ?? []
+  const away = groups.filter(g => !g.self && g.bots.length > 0)
+  const newHere = away.length > 0 && own.every(isMaintainer)
+  const others = away.map((g): ComputerPart<B> => {
+    const { agents, stewards } = splitStewards(g.bots)
+    const kept = g.bots.filter(isOpen)
+    const hidden = g.bots.filter(b => !kept.includes(b))
+    return {
+      host: g.host,
+      open: o.chosen?.(g.host) ?? (!newHere && (g.reachable || !agents.length || stewards.some(b => b.workerSteward !== 'offline'))),
+      trouble: g.reachable ? '' : stewards.some(b => b.workerSteward !== 'offline') ? 'agents not answering' : 'offline',
+      count: g.bots.length,
+      stewards, kept,
+      needs: needYouCount(hidden.map(o.factsOf)),
+      unread: hidden.reduce((n, b) => n + o.unreadOf(b), 0),
+      // Not reached is not stopped: nothing is known of them, so they are not sorted into folds.
+      ...(g.reachable ? split(agents) : { awake: agents, sleeping: [], stopped: [] }),
+    }
+  })
+  // On a new computer the Steward is where to start: it never folds away, even before anyone has written to it.
+  return { here: newHere ? { awake: own, sleeping: [], stopped: [] } : split(own), others, newHere }
+}

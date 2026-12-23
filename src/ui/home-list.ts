@@ -110,7 +110,7 @@ export function selfName(peers: readonly Pick<HomePeer, 'name' | 'self'>[] | nul
 /**
  * The groups, in the order Home shows them: this computer first, then the other computers that
  * answer, then those that do not, each by name. This computer is listed even with no bots (it is
- * where a new bot goes); another computer only when it has bots.
+ * where a new bot goes); another computer only when it has bots. A name is one computer however it is capitalised.
  */
 export function homeGroups<B extends HomeBot>(list: HomeList<B>, peers: readonly Pick<HomePeer, 'name' | 'self'>[] | null | undefined): HomeGroup<B>[] {
   const self: HomeGroup<B> = { host: selfName(peers), self: true, reachable: true, seenAt: null, bots: [] }
@@ -118,7 +118,7 @@ export function homeGroups<B extends HomeBot>(list: HomeList<B>, peers: readonly
   for (const b of list.bots) {
     if (!b.remote) { self.bots.push(b); continue }
     const host = b.remote.host
-    const g: HomeGroup<B> = others.get(host) ?? { host, self: false, reachable: b.remote.reachable, seenAt: null, bots: [] }
+    const g: HomeGroup<B> = others.get(host.toLowerCase()) ?? { host, self: false, reachable: b.remote.reachable, seenAt: null, bots: [] }
     // The newest look at any of its bots stands for the computer.
     if (time(b.remote.seenAt) > time(g.seenAt ?? undefined)) g.seenAt = b.remote.seenAt
     // A Steward speaks for its computer only where nothing else does: a worker that is off may still answer as a computer, and the reverse.
@@ -126,10 +126,10 @@ export function homeGroups<B extends HomeBot>(list: HomeList<B>, peers: readonly
     if (!b.workerSteward) g.reachable = (!peersHere || g.reachable) && b.remote.reachable
     else if (!peersHere) g.reachable = b.remote.reachable
     g.bots.push(b)
-    others.set(host, g)
+    others.set(host.toLowerCase(), g)
   }
   for (const h of list.remote?.hosts ?? []) {
-    const g = others.get(h.host)
+    const g = others.get(h.host.toLowerCase())
     if (!g) continue
     g.reachable = h.reachable
     if (h.seenAt && time(h.seenAt) > time(g.seenAt ?? undefined)) g.seenAt = h.seenAt

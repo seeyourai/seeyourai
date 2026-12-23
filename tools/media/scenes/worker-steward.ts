@@ -41,10 +41,10 @@ const init = `(() => {
 })()`
 const common = { motion: 'reduce' as const, clock: 'paused' as const, maxChanged: 1000, answer, init }
 const says = (words: string) => `document.body.innerText.includes(${JSON.stringify(words)})`
-const groups = `document.querySelectorAll('[data-testid="sidebar-steward"]').length === 2`
+const groups = `document.querySelectorAll('[data-testid="sidebar-computer"]').length === 2`
 
 export const scenes: Scene[] = [
-  shot('worker-steward-list-desktop', "The Stewards of two workers in the agent list, each under its computer's name: demo-linux online, demo-mac offline (desktop)", 'maintainer', {
+  shot('worker-steward-list-desktop', "The Stewards of two workers in the agent list, each under its computer's name: demo-mac offline (desktop)", 'maintainer', {
     ...common, path: '/', size: [1280, 800], ready: `${groups} && ${says('demo-linux')}`,
   }),
   shot('worker-steward-list-phone', "The phone's Menu with the Stewards of two workers, each under its computer's name", 'maintainer', {
@@ -52,7 +52,7 @@ export const scenes: Scene[] = [
     act: async page => {
       await page.locator('.menu-btn').click()
       await until(page, `${groups} && document.getAnimations().every(a => a.playState !== 'running')`, false, 'the menu open')
-      await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur(); document.querySelector('[data-testid="sidebar-steward"]:last-of-type')?.scrollIntoView({ block: 'end' }) })
+      await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur(); document.querySelector('[data-testid="sidebar-computer"]:last-of-type')?.scrollIntoView({ block: 'end' }) })
     },
   }),
   shot('worker-steward-chat-desktop', "The chat with demo-linux's Steward on the primary's dashboard (desktop)", 'maintainer', {
