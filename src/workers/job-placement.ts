@@ -83,7 +83,11 @@ export function placementLook(o: JobRouteOpts, config: Record<string, string>) {
   const snapshot = (tier: boolean) => read.get(tier) ?? read.set(tier, placementSnapshot(o, config, tier)).get(tier)!
   return {
     candidates: async () => (await snapshot(true)).candidates,
-    place: async (request: PlacementRequest, waiting: Job): Promise<Placement> => placeIn(o, request, config, without(await snapshot(!!request.tier), waiting)),
+    /** `take`: a computer to count as free though it says it is not (a reviewer beside the job that waits for it). */
+    place: async (request: PlacementRequest, waiting: Job, take?: string): Promise<Placement> => {
+      const s = without(await snapshot(!!request.tier), waiting)
+      return placeIn(o, request, config, take ? { ...s, candidates: s.candidates.map(c => c.computer === take ? { ...c, available: true } : c) } : s)
+    },
   }
 }
 

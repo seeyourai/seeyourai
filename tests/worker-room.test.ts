@@ -13,12 +13,12 @@ const full = { totalMemBytes: 32 * GB, availableMemBytes: 2 * GB, cores: 8, load
 const cpuFull = { totalMemBytes: 32 * GB, availableMemBytes: 28 * GB, cores: 8, load1: 2, cpuBusy: 0.9 }
 const highLoadIdleCpu = { totalMemBytes: 32 * GB, availableMemBytes: 28 * GB, cores: 8, load1: 15, cpuBusy: 0.3 }
 
-function check(o: { running?: number; blocked?: number; slots?: number; capacity?: WorkerCapacity | null; starts?: number[]; now?: number; disk?: number | null; machine?: (typeof roomy & { cpuBusy?: number }) | null }) {
+function check(o: { running?: number; blocked?: number; reviewed?: number; slots?: number; capacity?: WorkerCapacity | null; starts?: number[]; now?: number; disk?: number | null; machine?: (typeof roomy & { cpuBusy?: number }) | null }) {
   const lines: string[] = []
   const starts = o.starts ?? []
   const state = { diskSaid: false }
   const go = () => roomForAnotherJob({
-    running: o.running ?? 0, blocked: o.blocked, slots: o.slots ?? 10, capacity: o.capacity === undefined ? auto : o.capacity, starts, now: () => o.now ?? 1_000_000,
+    running: o.running ?? 0, blocked: o.blocked, reviewed: o.reviewed, slots: o.slots ?? 10, capacity: o.capacity === undefined ? auto : o.capacity, starts, now: () => o.now ?? 1_000_000,
     log: l => lines.push(l), state,
     freeDiskBytes: async () => o.disk === undefined ? 500 * GB : o.disk,
     machine: async () => o.machine === undefined ? roomy : o.machine,
@@ -107,6 +107,34 @@ describe('the CPU decision', () => {
     expect(await check({ running: 2, blocked: 2, slots: 2, machine: roomy }).go()).toBe(false)
   }, 10_000)
 
+  test('only the CPU share says no: the reviewer of a job that waits here may start, never past the count, the memory or the disk', async () => {
+    const waits = { running: 3, blocked: 1, reviewed: 1 }
+    expect(await check({ ...waits, machine: cpuFull }).go()).toBe('reviewer')
+    expect(await check({ running: 3, blocked: 1, machine: cpuFull }).go()).toBe(false) // it waits on a question
+    expect(await check({ ...waits, machine: roomy }).go()).toBe(true)
+    expect(await check({ ...waits, machine: { ...cpuFull, availableMemBytes: 2 * GB } }).go()).toBe(false)
+    expect(await check({ ...waits, slots: 3, machine: cpuFull }).go()).toBe(false)
+    expect(await check({ ...waits, disk: 3 * GB, machine: cpuFull }).go()).toBe(false)
+    expect(await check({ ...waits, machine: null }).go()).toBe(false)
+  }, 10_000)
+
+  test('trackAsking: a job that waits for its reviewer is told apart from one that waits for anything else', async () => {
+    const seen: unknown[] = []
+    const answers: ToolResult[] = [{ ok: true, job: 'j-0123456789' }, { ok: true, ended: false }, { ok: true, ended: true }, { ok: true }]
+    const link = trackAsking({ tool: async () => answers.shift()! } as unknown as JobLink, (a, review) => seen.push([a, !!review]))
+    for (const tool of ['helper', 'helper_wait', 'helper_wait', 'land']) await link.tool!({ tool })
+    expect(seen).toEqual([[true, true], [true, true], [false, false], [true, false]])
+  })
+
+  test('trackAsking: a job that writes a note while its reviewer waits, then waits again, is waiting for its reviewer again', async () => {
+    const seen: [boolean, boolean][] = []
+    const answers = [{ ok: true, job: 'j-1' }, { ok: true, ended: false }, { ok: true }, { ok: true, ended: false }, { ok: true, ended: true }]
+    const link = trackAsking({ tool: async () => answers.shift()! } as unknown as JobLink, (a, review) => seen.push([a, !!review]))
+    for (const tool of ['helper', 'helper_wait', 'note', 'helper_wait']) await link.tool!({ tool })
+    expect(seen.at(-1)).toEqual([true, true])
+    await link.tool!({ tool: 'helper_wait' })
+    expect(seen.at(-1)).toEqual([false, false])
+  })
   test('trackAsking: an ask the primary took marks the job asking until its answer comes back or it works again', async () => {
     const seen: boolean[] = []
     const answers: ToolResult[] = [

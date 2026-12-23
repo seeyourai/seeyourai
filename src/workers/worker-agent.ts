@@ -42,10 +42,13 @@ export const JOB_DISK_MS = 10 * 60_000
  * cannot be read, one job at a time. `starts` (mutated) holds when recent jobs began, counted for 60 s at their estimated memory and CPU.
  * `blocked`: running jobs waiting on a question (idle): they still take a slot, but not the CPU decision's count, so a worker
  * whose every running job waits on a question takes the next one as an idle worker would.
+ * `reviewed`: running jobs that wait for their reviewer. When only the CPU share says no, one of their reviewers may still start
+ * ('reviewer'): the job it is for does nothing meanwhile.
  */
 export async function roomForAnotherJob(o: {
   running: number
   blocked?: number
+  reviewed?: number
   slots: number
   capacity: WorkerCapacity | null
   starts: number[]
@@ -54,7 +57,7 @@ export async function roomForAnotherJob(o: {
   state: { diskSaid: boolean }
   freeDiskBytes: () => Promise<number | null>
   machine: () => Promise<Awaited<ReturnType<typeof readMachine>>>
-}): Promise<boolean> {
+}): Promise<boolean | 'reviewer'> {
   if (o.running >= o.slots) return false
   const cap = o.capacity
   if (!cap?.auto) return true
@@ -79,7 +82,9 @@ export async function roomForAnotherJob(o: {
   const m = await o.machine()
   // The machine cannot be read: one job at a time, never a guess.
   if (!m) return false
-  return autoRoom(m, cap, { starting: recent.length, running: working }).room > 0
+  const at = { starting: recent.length, running: working }
+  if (autoRoom(m, cap, at).room > 0) return true
+  return !!o.reviewed && autoRoom(m, cap, { ...at, beside: true }).room > 0 ? 'reviewer' : false
 }
 
 /** `seeyourai worker run`: ask for work, run it, report, until revoked or stopped. */
@@ -200,6 +205,10 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   const runs = new Map<string, { run: Promise<void>; stop: () => void }>()
   /** Jobs running here that wait on a question now (trackAsking): idle, so left out of the CPU decision. */
   const asking = new Set<string>()
+  /** Those of them that wait for their reviewer. */
+  const reviewed = new Set<string>()
+  /** Does this primary know a request for reviewers only? An older one would answer it with any job. */
+  let reviewersOnly = false
   let slots = 1
   /** How the owner has this worker take jobs, as the primary last said (null: a fixed `slots`). */
   let capacity: WorkerCapacity | null = null
@@ -207,10 +216,10 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   let starts: number[] = []
   const room = { diskSaid: false }
   /** May another job be asked for now? See `roomForAnotherJob`. */
-  const roomForAnother = (): Promise<boolean> => roomForAnotherJob({
-    running: running.size, blocked: asking.size, slots, capacity, starts, now: d.now ?? Date.now, log, state: room,
+  const roomForAnother = (): Promise<boolean | 'reviewer'> => roomForAnotherJob({
+    running: running.size, blocked: asking.size, reviewed: reviewersOnly ? reviewed.size : 0, slots, capacity, starts, now: d.now ?? Date.now, log, state: room,
     freeDiskBytes: () => statfs(d.home).then(s => Number(s.bsize) * Number(s.bavail)).catch(() => null),
-    machine: () => readMachine().catch(() => null),
+    machine: () => (d.machine ?? readMachine)().catch(() => null),
   })
   let started = 0
   const takeSlot = () => tryJobSlot(d.home, MAX_JOB_SLOTS, running.size === 0)
@@ -247,7 +256,8 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       }
       // Every slot taken (by jobs here, or by maintenance holding them all): wait for one to free. A worker with one slot
       // never asks for a second job while it runs the first.
-      if (!await roomForAnother() || !slotFree()) {
+      const may = await roomForAnother()
+      if (!may || !slotFree()) {
         // Waiting for room is not a stall: the loop is alive and choosing not to poll.
         d.onJobLoop?.('held')
         await Promise.race([retry(WORKER_RETRY_MS, loopAc.signal, d.pause), ...running])
@@ -259,7 +269,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       const deadline = pollDeadline()
       d.onJobLoop?.('sent')
       try {
-        res = await f(`${primary.url}/api/worker/next?wait=${cutOff ? 0 : waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,package-v2,job-tools,sdk-runner,instance,steer,web-tools,browser-preflight,late-delivery,helper-start,terminal,take-over,with-main,second-start' } })
+        res = await f(`${primary.url}/api/worker/next?wait=${cutOff ? 0 : may === 'reviewer' ? Math.min(waitS, 5) : waitS}${may === 'reviewer' ? '&only=reviewer' : ''}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,package-v2,job-tools,sdk-runner,instance,steer,web-tools,browser-preflight,late-delivery,helper-start,terminal,take-over,with-main,second-start' } })
       } catch (e) {
         cutOff = true
         d.onJobLoop?.('failed')
@@ -278,6 +288,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       const said = Number(res.headers.get('x-worker-slots'))
       slots = Number.isInteger(said) && said >= 1 ? Math.min(MAX_JOB_SLOTS, said) : 1
       capacity = parseCapacityHeader(res.headers.get('x-worker-capacity'))
+      reviewersOnly = res.headers.get('x-worker-only') === 'reviewer'
       if (!await stillPrimary()) return
       if (res.status === 401) {
         if (await jobRefusals.revoked(res)) { log('the primary says this worker was revoked; stopping'); setOutcome({ stopped: 'revoked' }); return }
@@ -370,9 +381,9 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
             try { await earlier.run } finally { clearInterval(beat) }
           }
           await dropLate(d.home, payload.id)
-          const link = trackAsking(direct, on => { if (on) asking.add(payload.id); else asking.delete(payload.id) })
+          const link = trackAsking(direct, (on, review) => { if (on) asking.add(payload.id); else asking.delete(payload.id); if (on && review) reviewed.add(payload.id); else reviewed.delete(payload.id) })
           out = await runJob(payload, link, { ...d, primaryNodeId: primary.primaryNodeId, leftPrimary: async () => (await loadPrimary(d.home))?.token !== primary.token, signal: AbortSignal.any([loopAc.signal, mine.signal]), lateKept: kickLate, lateEnrollment: enrollment }, log)
-        } finally { asking.delete(payload.id); slotRelease(); d.onJobLoop?.('job-end') }
+        } finally { asking.delete(payload.id); reviewed.delete(payload.id); slotRelease(); d.onJobLoop?.('job-end') }
         if (out === 'revoked') setOutcome({ stopped: 'revoked' })
       })().catch(async err => {
         // An unexpected failure in one job fails only that job: its siblings keep running and the loop keeps asking for work.

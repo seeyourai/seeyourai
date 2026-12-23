@@ -365,7 +365,8 @@ has not taken the job for a minute) and another one has, the job goes there. The
 and why. One job goes to each computer at a time, the oldest first, and a job moves at most 3 times.
 
 - **Only before it starts.** A job can move from when it is made until a worker takes it. Moving and handing out are steps of the same one-at-a-time queue, so a job is moved or taken, never both. A job a worker has had, even one it gave back, does not move this way.
-- **Never** a job that named its computer (`--on`, or its card's `on:` label), a copy of an agent, a job's reviewer, or a job billed to an API key.
+- **Never** a job that named its computer (`--on`, or its card's `on:` label), a copy of an agent, or a job billed to an API key.
+- **A job's reviewer goes first**, before older waiting jobs, because the job it is for holds a place until it answers. It has more rules: [A reviewer when the computers are busy](#a-reviewer-when-the-computers-are-busy).
 - **The new computer is chosen as at the start,** with the same tier or model, tool, needs, repo and setup, and never one you keep out. A job waiting on a trusted computer goes only to a trusted one.
 
 **After a release, the workers update one at a time.** Only the worker whose turn it is takes no new job, so that it can finish
@@ -595,7 +596,7 @@ A job's Claude Code has one tool server of its own (`mcp__job__*`), the only MCP
 | `find(words?, kind?)`, `read(id, kind?)` | A live look in the brain of the job's own agent: `find` gives the best matching notes (or, with `kind: rule`, the rules you taught it), each an id, a line and an age; `read` opens one. See [Look something up in the brain](#look-something-up-in-the-brain). |
 | `propose(kind, name, content, op?)` | A `skill` or `note` (`op`: `add`, `replace`, or `archive` for a skill) for the agent to consider. It becomes a **change** `c-<hex>` in the agent's queue, with a mail notice quoting it as data. Nothing is written until the agent accepts it. |
 | `note(text)`, `link(url)` | On the card. |
-| `helper(task, tier?, minutes?)` | Only a job with a repo, on a computer you marked trusted. Starts a reviewer for the job's own commits (another job of the same agent, on any trusted computer with a free slot) and waits for its words, which end in `VERDICT: SHIP`, `FIX FIRST` or `OWNER DECIDES`. The job commits first. At most 4 in one job, one at a time; a reviewer starts none itself and ends with the job. Not for a job on outside input or a restricted agent. [How it works](design/copies-land-their-work.md). |
+| `helper(task, tier?, minutes?)` | Only a job with a repo, on a computer you marked trusted. Starts a reviewer for the job's own commits (another job of the same agent, on a trusted computer; when they are busy [it waits for the first with room](#a-reviewer-when-the-computers-are-busy)) and waits for its words, which end in `VERDICT: SHIP`, `FIX FIRST` or `OWNER DECIDES`. The job commits first. At most 4 in one job, one at a time; a reviewer starts none itself and ends with the job. Not for a job on outside input or a restricted agent. [How it works](design/copies-land-their-work.md). |
 | `land(title, text)` | Off until you turn it on. Lands the job's commits once a reviewer has said SHIP about exactly those, and answers merged, or stopped and why. See [Jobs that land their own work](#jobs-that-land-their-own-work). |
 | `done(summary, blocked?)` | Ends the job. `blocked: true` records that it stopped on an unanswered question. The agent checks the work and closes the card, unless the job [landed its change](#jobs-that-land-their-own-work). |
 | `check(look?, run?)` | Only for a repo job on a trusted Mac with a browser ([Look at what a job built](WORKERS-CHECK.md)). Opens pages, runs a command, or runs the repo's own check, and returns the result. The worker answers this one itself; it never reaches the primary. |
@@ -605,6 +606,17 @@ Answer with `seeyourai job answer <id> "<text>"` (add `--question q2` when sever
 A job does not run with `--safe-mode` (Claude Code starts no MCP server at all under it, not even the job's own). What keeps the job's folder from changing how it loads is `--setting-sources ''` plus `--strict-mcp-config` (checked against a hostile folder: settings, hooks, `.mcp.json`, CLAUDE.md, AGENTS.md, skills, agents, commands and plugins in it were all ignored). A worker that does not send `x-worker-features: job-tools` is not given a job for an agent: the job ends at once with the reason. A job gets its own temp folder, `.seeyourai-tmp` inside its job folder (with a `.gitignore` of `*`), and `TMPDIR`, `TMP` and `TEMP` point there (on macOS Claude Code sets its own `TMPDIR` for its Bash sandbox, so there `TMP` and `TEMP` reach the job but `TMPDIR` does not).
 
 The tool server holds no key and no address: it writes request files in a folder in the worker's own run folder (`<home>/worker/run/<job>.bridge`), which the job's sandbox cannot write, and the worker sends them to the primary with the job's own key, which opens only that job. So the job cannot forge a request or an answer; the worker ignores a link, a file with other links or an oversize file, takes at most two calls at a time, and does not wait forever for a stuck one. The server starts in the run folder, never the job's folder (where a `bunfig.toml` or `.env` would load).
+
+### A reviewer when the computers are busy
+
+The reviewer a job starts with `helper` carries that job's commits, and the job waits for its words. So where it goes, and how long it waits:
+
+- **Only a computer you trust,** with Claude Code signed in and credit left, not one the job rules out (`--not`), nor one you keep for jobs that name it. This is asked at the start and again when it moves. Trust is asked once more when a computer takes it: one you no longer trust is not given it, and it leaves for another.
+- **One with room comes first,** by its places, memory, CPU and disk in its last report, not by free places alone. When none has room it waits, and [moves](#hand-it-a-job) to the first that has, before older waiting jobs and at most 3 times.
+- **Beside the job it is for.** That job uses next to nothing while it waits. So its computer may start its reviewer although the CPU share is used up: one for each job that waits there, never past the number of jobs at once, the memory share or the free disk. A worker on an older release does this after its update.
+- **As long as a review still fits.** It waits until its job has 5 minutes left (never less than a minute), then it ends and the job is told why. One that starts late runs no longer than its job has left.
+- **The job is told what it waits for:** the start is noted in its log ("waiting for room on demo-linux (memory 41% · CPU 89%)"), and `helper` comes back every 5 minutes with those words until the reviewer has started. The job can go on waiting, or call `done`.
+- **Refused at once** when no trusted computer could take it, for example when the only one runs one job at a time and that is the job that asks.
 
 ### Look something up in the brain
 

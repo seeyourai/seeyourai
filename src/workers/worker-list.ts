@@ -71,14 +71,14 @@ const sampleOf = (info: WorkerInfo | null) => info && (typeof info.load1 === 'nu
   : null
 const lowDisk = (info: WorkerInfo | null, c: WorkerCapacity): boolean => !!info?.disk && info.disk.freeBytes < c.minFreeDiskGb * 1024 ** 3
 
-/** Would this worker take one more job now, by its setting and its last report? In Auto with jobs running and nothing reported: no (it runs one at a time). */
-export function workerHasRoom(o: { busy: number; capacity: WorkerCapacity; info: WorkerInfo | null }): boolean {
+/** Would this worker take one more job now, by its setting and its last report? In Auto with jobs running and nothing reported: no (it runs one at a time). `beside`: as in autoRoom. */
+export function workerHasRoom(o: { busy: number; capacity: WorkerCapacity; info: WorkerInfo | null; beside?: boolean }): boolean {
   const { busy, capacity: c, info } = o
   if (busy >= c.cap) return false
   if (!c.auto) return true
   if (lowDisk(info, c)) return false
   const m = sampleOf(info)
-  return busy === 0 || (!!m && autoRoom(m, c, { running: busy }).room > 0)
+  return busy === 0 || (!!m && autoRoom(m, c, { running: busy, ...(o.beside ? { beside: true } : {}) }).room > 0)
 }
 
 /**

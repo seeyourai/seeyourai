@@ -17,7 +17,8 @@ import { BUNDLE_MAX_BYTES, bundleLostWhy, dropJobBranch, dropLooks, fetchJobBund
 import { goOnRefusal, queueAgain, RESTARTED } from './job-restart.ts'
 import { againMail, lookForWorker, lostRefusal, queueLost, stoppedWithWorker, tooSoonFor } from './job-lost.ts'
 import { localTime } from '../lib/core/dates.ts'
-import { ANOTHER_AGENT, copyRefusal, HELPER_LIMITS, helperRefusal, helperResultText, helpersOf, helperTime, helperVerdict, jobEnding, ofThisRun, reviewsOf, VERDICT_WORDS, type CopyHooks } from './job-helper.ts'
+import { notTakenWords, waitingWords, type WaitState } from './job-wait-words.ts'
+import { ANOTHER_AGENT, copyRefusal, HELPER_LIMITS, helperRefusal, helperResultText, helpersOf, helperTime, helperVerdict, jobEnding, ofThisRun, parentLeft, reviewsOf, VERDICT_WORDS, type CopyHooks } from './job-helper.ts'
 import { jobOutputPath, jobOutputsDir, OUTPUT_LIMITS, outputType, sameName, sizeWords } from './job-outputs.ts'
 import { loadWorkers } from './worker-tokens.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
@@ -159,7 +160,7 @@ export interface JobService {
   /** Stop it. A job that waits for its end after a lost connection (`job.lost`) declines that end instead. `by`: who, for its log. */
   cancel(id: string, reason?: string, by?: string): Promise<Job | null>
   /** The worker asks for work, waiting up to `waitMs`. `instance`: it runs live copies of an agent (an older worker does not say so, and is never given one). */
-  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean; terminal?: boolean; takeOver?: boolean; withMain?: boolean; /** It ends a first run of a job that still goes on there before it starts the second (job-lost.ts). */ secondStart?: boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string, /** Asked right before a job is given: is whoever asked still there? A job given to a process that is gone would only be lost. */ there?: () => Promise<boolean>): Promise<{ job: Job; jobKey: string } | null>
+  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean; terminal?: boolean; takeOver?: boolean; withMain?: boolean; /** Its CPU share is used up: it takes nothing but the reviewer of a job that waits for it there. */ reviewerOnly?: boolean; /** It ends a first run of a job that still goes on there before it starts the second (job-lost.ts). */ secondStart?: boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string, /** Asked right before a job is given: is whoever asked still there? A job given to a process that is gone would only be lost. */ there?: () => Promise<boolean>): Promise<{ job: Job; jobKey: string } | null>
   /** The worker asked for something to do on its other poll (its commands): it is there, also while it has no slot free to ask for a job. */
   polled(worker: string): void
   /**
@@ -183,6 +184,8 @@ export interface JobService {
   bindCopies(hooks: CopyHooks): void
   /** Is this worker's update on its way (worker-updating.ts workerUpdate)? While it is, the worker is given no job. It must not call this service. Until it is given: no. */
   bindUpdates(ask: (worker: string) => Promise<WorkerUpdate | null>): void
+  /** Why a computer has not taken a job that waits for it (job-wait-words.ts), given how many hold a place there. It must not call this service. Until it is given: not known. */
+  bindWaits(ask: (computer: string, busy: number) => Promise<WaitState | null>): void
   /** The job's kept bundle, or null. */
   getBundle(id: string): Promise<Buffer | null>
   /**
@@ -572,7 +575,10 @@ export function createJobService(o: JobServiceOpts): JobService {
       const why = !parent || jobEnding(parent) ? 'the job that started it ended' : !ofThisRun(parent, job) ? 'the job that started it lost its worker and starts again' : null
       if (why) { job = requestCancel(job, now(), why); await save(job); wake() }
     }
-    const update = job.status === 'queued' && now() - job.createdAt > queueWaitMs(job) ? await updateOf(job.worker).catch(() => null) : null
+    const late = job.status === 'queued' && now() - job.createdAt > queueWaitMs(job)
+    const update = late ? await updateOf(job.worker).catch(() => null) : null
+    // This computer is not asked: it would measure its load while everything here waits.
+    const state = late && !update && job.worker !== LOCAL_WORKER ? await waitStateNow(job) : null
     const alive = aliveSince()
     const here = enrolled.has(job.worker)
     // A worker that went quiet: its job waits for it, is queued again, or ends, saying why it is not (job-lost.ts).
@@ -583,7 +589,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       return toCard(look.job)
     }
     if (look.do === 'back') { job = await addEvent(look.job, { type: 'progress', text: `${job.worker} is back: the job goes on.` }); await save(job); wake() }
-    let swept = sweep(job, now(), here, lastPoll.get(job.worker), look.do === 'end' ? 0 : alive, update && updatingWords(update).replace(/^is /, 'is still '))
+    let swept = sweep(job, now(), here, state?.is === 'away' ? state.lastSeen : lastPoll.get(job.worker), look.do === 'end' ? 0 : alive, update ? updatingWords(update).replace(/^is /, 'is still ') : notTakenWords(state))
     if (look.do === 'end' && swept.status === 'failed') swept = { ...swept, reason: `${swept.reason}; it was not started again by itself: ${look.why}` }
     if (swept !== job) { await save(swept); wake() }
     return planNotice(await toCard(swept))
@@ -718,6 +724,8 @@ export function createJobService(o: JobServiceOpts): JobService {
 
   let copies: CopyHooks | null = null
   let updateOf: (worker: string) => Promise<WorkerUpdate | null> = async () => null
+  let waitOf: (computer: string, busy: number) => Promise<WaitState | null> = async () => null
+  const waitStateNow = async (job: Job): Promise<WaitState | null> => waitOf(job.worker, (await all()).filter(j => j.worker === job.worker && takesSlot(j)).length).catch(() => null)
   /** Jobs whose helper is being started: the start runs outside the chain, and a second call must not pass its checks meanwhile. */
   const startingHelper = new Set<string>()
   /** May this job use the calls about its own commits? Asked again at every step, from the records and lists as they are now. */
@@ -730,7 +738,7 @@ export function createJobService(o: JobServiceOpts): JobService {
   }
 
   const startHelper = async (id: string, first: () => Promise<{ job: Job } | { fail: ToolResult }>, call: { task: string; tier?: string; minutes?: number }): Promise<ToolResult> => {
-    const ready = await serial(async (): Promise<{ job: Job; timeoutSec: number } | { fail: ToolResult }> => {
+    const ready = await serial(async (): Promise<{ job: Job; timeoutSec: number; waitSec: number } | { fail: ToolResult }> => {
       const g = await first()
       if ('fail' in g) return g
       if (startingHelper.has(id)) return { fail: refuse('a helper is already being started', 429) }
@@ -743,17 +751,19 @@ export function createJobService(o: JobServiceOpts): JobService {
       const t = helperTime(g.job, now(), call.minutes)
       if (!t.ok) return { fail: refuse(t.error, 409) }
       startingHelper.add(id)
-      return { job: g.job, timeoutSec: t.timeoutSec }
+      return { job: g.job, timeoutSec: t.timeoutSec, waitSec: t.waitSec }
     })
     if ('fail' in ready) return ready.fail
     try {
-      const made = await copies!.startHelper(ready.job, { task: call.task, timeoutSec: ready.timeoutSec, ...(call.tier ? { tier: call.tier } : {}) })
+      const made = await copies!.startHelper(ready.job, { task: call.task, timeoutSec: ready.timeoutSec, waitSec: ready.waitSec, ...(call.tier ? { tier: call.tier } : {}) })
       if (!made.ok) return refuse(made.error, made.status)
+      const state = await waitStateNow(made.job)
+      const waits = state && state.is !== 'free' ? ` It has not started: ${waitingWords(made.job.worker, state, now())}.` : ''
       return await serial(async (): Promise<ToolResult> => {
         const job = await read(id)
         if (job && !isFinal(job.status)) {
           const n = helpersOf(await all(), job).length
-          const noted = await addEvent(job, { type: 'note', text: `Started reviewer ${made.job.id} on ${made.job.worker} for commit ${ready.job.pack!.commit.slice(0, 12)} (${n} of ${HELPER_LIMITS.perJob}).` })
+          const noted = await addEvent(job, { type: 'note', text: `Started reviewer ${made.job.id} on ${made.job.worker} for commit ${ready.job.pack!.commit.slice(0, 12)} (${n} of ${HELPER_LIMITS.perJob}).${waits}` })
           await save(noted)
           await toCard(noted)
         }
@@ -1068,19 +1078,26 @@ export function createJobService(o: JobServiceOpts): JobService {
     if (call.tool === 'helper_wait') {
       // Like `wait`: held up to 25 s, costs nothing. Only a helper this very job started.
       const until = now() + (call.waitS ?? TOOL_LIMITS.waitS) * 1000
+      let queued: Job | null = null
       for (;;) {
         const r = await serial(async (): Promise<ToolResult | null> => {
           const g = await pre()
           if (g.fail) return !g.fail.ok && g.fail.status === 409 ? { ok: true, ended: true, text: 'The job has ended; stop now.' } : g.fail
           const h = await read(call.job)
           if (!h?.helper || h.parent !== id || !ofThisRun(g.job, h)) return refuse('no such helper of this job', 404)
+          queued = h.status === 'queued' ? h : null
           if (!isFinal(h.status)) return null
           await tellHelper(g.job, h)
           return { ok: true, ended: true, text: helperResultText(h) }
         })
         if (r) return r
         const left = until - now()
-        if (left <= 0) return { ok: true, ended: false }
+        if (left <= 0) {
+          const h = queued as Job | null
+          if (!h) return { ok: true, ended: false }
+          const more = Math.max(1, Math.round((h.createdAt + queueWaitMs(h) - now()) / 60_000))
+          return { ok: true, ended: false, waiting: `${waitingWords(h.worker, await waitStateNow(h), now())}. It starts by itself on the first computer your owner trusts that has room, and gives up in ${more}m, when too little of your time is left for a review` }
+        }
         await changed(Math.min(left, 3000))
       }
     }
@@ -1373,9 +1390,19 @@ export function createJobService(o: JobServiceOpts): JobService {
         if (r.job !== j) await save(r.job)
         if (r.wait) tooSoon.add(j.id)
       }
+      // The commits a reviewer reads go only to a computer the owner trusts now, however long ago it was chosen.
+      const noReviewer = still.some(j => j.status === 'queued' && j.helper) && !(await computerTrustedFor(o.home, worker, enrollment).catch(() => false))
+      const mayTake = (j: Job) => j.helper ? !noReviewer && (!features.reviewerOnly || still.some(p => p.id === j.parent && takesSlot(p))) : !features.reviewerOnly
       const held = !jobsFull && still.some(j => j.status === 'queued' && waitsForUpdate(j)) && !!await updateOf(worker).catch(() => null)
-      const job = still.find(j => j.status === 'queued' && (j.instance ? !instancesFull : !jobsFull) && !(held && waitsForUpdate(j)) && !tooSoon.has(j.id))
+      const next = still.filter(j => j.status === 'queued' && mayTake(j) && (j.instance ? !instancesFull : !jobsFull) && !(held && waitsForUpdate(j)) && !tooSoon.has(j.id))
+      // A reviewer first: the job it is for holds a place until it answers.
+      let job = next.find(j => j.helper) ?? next[0]
       if (!job) return null
+      if (job.helper) {
+        // It may have waited long: never longer than its parent has left now.
+        const parent = job.parent ? await read(job.parent) : null
+        if (parent) job = { ...job, timeoutSec: Math.max(60, Math.min(job.timeoutSec, parentLeft(parent, now()))) }
+      }
       // Its wait ends here, not at its time: one that is there after all (its version arrived just after its first request) asks again at once.
       if (there && !await there()) return 'gone'
       // A worker that does not say it runs instances is never handed one: the instance ends with the reason.
@@ -1516,6 +1543,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     }),
     bindCopies: hooks => { copies = hooks },
     bindUpdates: ask => { updateOf = ask },
+    bindWaits: ask => { waitOf = ask },
     getStart: (id, worker, jobKey) => serial(async () => {
       const job = await read(id)
       if (!job?.helper || job.worker !== worker || isFinal(job.status) || !(await keyOk(job, jobKey))) return null

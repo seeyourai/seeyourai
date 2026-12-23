@@ -117,7 +117,7 @@ describe('a reviewer for the job\'s own commits', () => {
     expect(h).toMatchObject({ parent: j.id, agent: 'helperbot', startedBy: 'helperbot', repo: REPO, ref: t.base, outside: 'agent', model: 'claude-example-1', workKind: 'review', timeoutSec: 600, helper: { commit, base: t.base } })
     expect(h.card).toBeUndefined()
     expect([h.web, h.allowHosts, h.setupRun]).toEqual([undefined, undefined, undefined])
-    expect(await t.tool(j, { tool: 'helper_wait', job: h.id, waitS: 0 })).toEqual({ ok: true, ended: false })
+    expect(await t.tool(j, { tool: 'helper_wait', job: h.id, waitS: 0 })).toEqual({ ok: true, ended: false, waiting: expect.stringMatching(/^waiting for this computer to take it\. .* gives up in 54m/) })
     const hc = await t.claim()
     expect(hc.id).toBe(h.id)
     // The commits come to it with its own key only.
@@ -310,13 +310,13 @@ describe('a reviewer for the job\'s own commits', () => {
     expect(await t.jobs.report(running.id, LOCAL_WORKER, running.key, 1, [])).toMatchObject({ ok: true, job: { cancel: true } })
   })
 
-  test('no trusted computer with room: refused at once, never queued behind the job that waits', async () => {
+  test('the only place on the only trusted computer is the one its parent holds: refused at once, never queued behind it', async () => {
     const t = await copiesWorld()
     await t.commit('second')
     const j = await t.start()
     await t.pack(j)
-    t.opts.localJobs = { status: async () => ({ enabled: true, running: [j.id], room: 0 }) } as never
-    expect(await t.tool(j, ASK)).toMatchObject({ ok: false, status: 409, error: expect.stringContaining('has room') })
+    t.opts.localJobs = { status: async () => ({ enabled: true, running: [j.id], room: 0, maxAtOnce: 1 }) } as never
+    expect(await t.tool(j, ASK)).toMatchObject({ ok: false, status: 409, error: expect.stringContaining('a place besides the one this job holds') })
   })
 
   test('a worker too old to be given the commits ends the helper instead of reviewing the old code', async () => {
@@ -448,6 +448,12 @@ describe('the tool the job is given', () => {
     clearInterval(t)
     return { text: res.result.content[0]!.text, isError: res.result.isError, seen }
   }
+  test('one that has not started: after five minutes it is told what it waits for, not only when the whole wait is over', async () => {
+    let clock = 0
+    const r = await ask({ job: 'j-0123456789' }, () => { clock += 60_000; return { ok: true, ended: false, waiting: 'waiting for room on demo-linux (memory 41% · CPU 89%)' } }, { now: () => clock })
+    expect(r.text).toBe('Helper j-0123456789 has not started yet: waiting for room on demo-linux (memory 41% · CPU 89%). Do not start another one. Call helper with {"job":"j-0123456789"} to go on waiting. If there is no time for that, call done and say the change still needs a review.')
+    expect(r.seen).toHaveLength(HELPER_LIMITS.tellS / 60)
+  })
   test('one call starts it and waits for its words', async () => {
     let n = 0
     const r = await ask({ task: 'look' }, c => (c.tool === 'helper' ? { ok: true, job: 'j-0123456789' } : ++n < 3 ? { ok: true, ended: false } : { ok: true, ended: true, text: 'Helper j-0123456789 finished' }))

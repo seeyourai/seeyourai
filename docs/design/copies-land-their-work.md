@@ -2,7 +2,7 @@
 
 A job on a computer the owner trusts builds a change, has another job review it, fixes what that one finds, and lands it. The agent hears once, at the end: merged, or stopped and why.
 
-**`helper(task)`** starts a reviewer and waits for its words. The runner packs the job's commits as they are now and sends them to the primary; the reviewer gets exactly those. Same agent and repo, an agent's rights (no web, no extra hosts, no API key), on a trusted computer with a free slot. The primary writes the frame of its task and quotes the job's words inside it. It ends when its parent does.
+**`helper(task)`** starts a reviewer and waits for its words. The runner packs the job's commits as they are now and sends them to the primary; the reviewer gets exactly those. Same agent and repo, an agent's rights (no web, no extra hosts, no API key), on a trusted computer: one with room, else it waits for the first that has some ([how](../WORKERS.md#a-reviewer-when-the-computers-are-busy)). The primary writes the frame of its task and quotes the job's words inside it. It ends when its parent does.
 
 **`land(title, text)`** packs the commits again and asks the primary to land them. The primary checks its own records, brings the commits into the owner's checkout the way `job fetch` does, makes them one commit, and runs one file: `config/land` in the agent's folder. The title and the text are files named in `LAND_TITLE_FILE` and `LAND_TEXT_FILE`. The sign-in to the git host stays on the primary.
 
