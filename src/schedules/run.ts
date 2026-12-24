@@ -21,9 +21,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { basename, join } from 'node:path'
 import type { BotContext } from '../agents/index.ts'
 import type { Logger } from '../lib/core/log.ts'
-import { tmuxAvailable, hasSession, sendKeysLiteral, sendEnter, pasteBlock, capturePane } from '../lib/system/tmux.ts'
-import { inputOf, noBoxOver, noteNoBox, schedulesHeldForBox, typeAndSubmit, type Typist } from '../screen/index.ts'
-import { drawsInputBox, lookAt } from '../screen/look.ts'
+import { tmuxAvailable, hasSession, sendKeysLiteral, sendEnter, pasteBlock } from '../lib/system/tmux.ts'
+import { inputOf, noBoxOver, noteNoBox, schedulesHeldForBox, UNSENT_ALERT_MS } from '../screen/index.ts'
+import { drawsInputBox } from '../screen/look.ts'
 import { ownerHere } from '../owner/index.ts'
 import { typeWithCare, providerStateDir } from '../screen/session-notes.ts'
 import { agendaPrefix } from './heartbeat-run.ts'
@@ -139,10 +139,34 @@ function parkSchedule(ctx: BotContext, name: string, why: string, prepared?: Pre
   writeFileSync(join(waitingDir(ctx), windowEnd ? `${name}${WINDOW_WAIT}` : name), body, { mode: 0o600 })
 }
 
-/** Claude Code's input box on the agent's screen now (prompt-detect.ts); unreadable counts as absent. */
-async function boxNow(session: string): ReturnType<Typist['box']> {
-  const screen = await capturePane(session, { escapes: true })
-  return screen === null ? { state: 'absent', text: '' } : lookAt(screen).box
+/**
+ * Each tick, before anything else is typed: a prompt of ours (a schedule, or the save prompt of the idle check) that stayed in the input
+ * box gets its Enter again. True when the session has it now, so it is about to be on a turn.
+ */
+export async function sendUnsent(ctx: BotContext, log: Logger, alert?: DroppedAlert): Promise<boolean> {
+  const r = drawsInputBox(ctx) && tmuxAvailable() ? await inputOf(ctx).sendAgain() : null
+  if (!r || r.result === 'waits') return false
+  if (r.result === 'stuck') {
+    if (!r.tell) return false
+    const line = `${r.what} has been in its input box for ${UNSENT_ALERT_MS / 60_000} minutes or more, and seeyourai could not submit it. What comes after it waits. Open its terminal (seeyourai agent attach ${ctx.botName}) and press Enter once`
+    await log(line)
+    const send = alert ?? (m => ownerHere(ctx.seeyouraiHome, ctx.harnessDir).alert(m, { dedupKey: `unsent_${ctx.botName}`, cooldownMs: 0, log }))
+    await send(`⚠️ seeyourai: ${ctx.botName}: ${line}`).catch(() => {})
+    return false
+  }
+  if (r.result === 'sent') {
+    await log(`${r.what} was stuck in its input box, and is submitted now`)
+    if (r.schedule) {
+      const text = await Bun.file(join(ctx.schedulesDir, `${r.schedule}.md`)).text().catch(() => '')
+      recordFired(ctx.seeyouraiHome, ctx.botName, r.schedule, Date.now(), parseCronFrontmatter(text))
+    }
+    return true
+  }
+  const why = { left: 'its input box was emptied, and its transcript does not show it', changed: 'the text in its input box was changed, so it is left alone', restarted: 'it restarted' }[r.result]
+  const line = `${r.what} was typed but not submitted, and has NOT run: ${why}`
+  await log(line)
+  if (r.schedule) await tellDropped(ctx, log, [line], alert)
+  return false
 }
 
 /** A check that already ran, or a window wrap-up: wake the agent with this prompt. */
@@ -233,21 +257,19 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
   // over at a later tick (and drops it, logged, after an hour).
   // Another agent tool (BOT_HARNESS) draws no such box: typed as before.
   // One typist at a time: two schedules due in the same minute both saw the empty box and pasted into it, and neither was submitted.
-  const paste = () => (prompt.includes('\n') ? pasteBlock(ctx.tmuxSession, prompt) : sendKeysLiteral(ctx.tmuxSession, prompt))
-  const enter = () => sendEnter(ctx.tmuxSession)
-  const box = await inputOf(ctx).hold(async () => {
-    if (drawsInputBox(ctx)) return typeAndSubmit(prompt, { box: () => boxNow(ctx.tmuxSession), paste, enter })
-    await paste()
-    await enter()
+  const input = inputOf(ctx)
+  const box = await input.hold(async () => {
+    if (drawsInputBox(ctx)) return input.typeHeld(keepImagePaths(prompt), { what: `schedule ${name}`, schedule: name })
+    await (prompt.includes('\n') ? pasteBlock(ctx.tmuxSession, prompt) : sendKeysLiteral(ctx.tmuxSession, prompt))
+    await sendEnter(ctx.tmuxSession)
     return 'sent' as const
   })
   // No box at all (not a draft): the tick tells the owner if that lasts on a still screen (no-input-box.ts).
   if (box === 'absent') noteNoBox(ctx.stateDir, 'schedules', Date.now())
   else if (box === 'sent' && drawsInputBox(ctx)) noBoxOver(ctx.stateDir)
   if (box === 'stuck') {
-    const line = `schedule ${name} was typed into its input box but not submitted: it has NOT run, and the text there holds back what comes after it`
-    await log(line)
-    await tellDropped(ctx, log, [line])
+    // The owner hears of it when it stays (sendUnsent): on a busy computer the next Enter mostly works.
+    await log(`schedule ${name} was typed into its input box but not submitted: it has NOT run yet, and Enter is pressed again at the next tick`)
     return true
   }
   if (box !== 'sent') {

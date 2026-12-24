@@ -102,13 +102,40 @@ export const pasteMayStillCome = (dir: string): boolean => mayStillCome(readPend
 /** As far as a screen can be trusted to show it: no wrapping, spaces or non-ASCII (tmux may draw that as `_`). */
 const visible = (s: string) => s.replace(/[^\x21-\x7e]|_/g, '')
 
-/** Does the box hold exactly `text`, and nothing anyone else typed? */
-export function boxHolds(box: InputBox, text: string): boolean {
-  if (box.state !== 'draft') return false
+type Drawn = Pick<InputBox, 'state' | 'text'> & Partial<InputBox>
+
+/** What a screen may leave out or draw in parts: emoji, and the marks that only change the letter before them. */
+const PICTURE = /[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\p{M}\p{Cf}]/u
+const oneLine = (s: string): string[] => Array.from(s.normalize('NFC').replace(/\s+/g, ' ').trim())
+/** A box that shows only the end of a text must show this much of it. */
+const SURE = 40
+
+/** Does the box hold exactly `text`, and nothing anyone else typed? A tall one shows only its end. */
+export function boxHolds(box: Drawn, text: string): boolean {
+  if (box.state !== 'draft' || box.below) return false
   const marker = /^\[Pasted text #\d+(?: \+(\d+) lines)?\]$/.exec(box.text.trim())
   if (marker) return Number(marker[1] ?? 0) === (text.match(/\n/g) ?? []).length
-  const [shown, all] = [visible(box.text), visible(text)]
-  return shown !== '' && (box.scrolled ? all.includes(shown) : shown === all)
+  // From the end, as that is always in view. A row may end at a space, or in the middle of a word, so a space
+  // that someone typed exactly there cannot be told from the end of the row.
+  const all = oneLine(text)
+  let at = all.length
+  let same = 0
+  for (const row of box.text.split('\n').map(oneLine).reverse()) {
+    if (!row.length) continue
+    if (all[at - 1] === ' ') at--
+    let spare = 0
+    for (let i = row.length - 1; i >= 0;) {
+      const [shown, ours] = [row[i]!, all[at - 1]]
+      if (shown === ours) { i--; at--; same++; spare = 0 }
+      // tmux may draw a character it does not know as `_`, twice for a wide one.
+      else if (shown === '_' && ours && ours > '\x7f') { i--; at--; spare++ }
+      else if (shown === '_' && spare) { i--; spare-- }
+      else if (ours && PICTURE.test(ours)) at--
+      else return false
+    }
+  }
+  while (at && PICTURE.test(all[at - 1]!)) at--
+  return same > 0 && (at === 0 || (!!box.scrolled && same >= SURE))
 }
 
 /** Is `text` in there, whatever else is? Also as something Claude Code made of it. */
@@ -117,7 +144,7 @@ function boxShows(box: InputBox, text: string): boolean {
 }
 
 /** Did Claude Code take `text` as a prompt? Then one of its transcripts has it. */
-function inTranscript(configDir: string, text: string, since: number): boolean {
+export function inTranscript(configDir: string, text: string, since: number): boolean {
   // Some prompts are the same each time: an earlier one's line doesn't count, nor one
   // without a time, which only repeats it (`last-prompt`). A prompt's always has one.
   const written = (line: string) => {

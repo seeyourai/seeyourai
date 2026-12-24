@@ -196,6 +196,8 @@ export interface InputBox {
   text: string
   /** Some of the draft is out of view. */
   scrolled: boolean
+  /** Its end is out of view, so someone moved the cursor up in it. */
+  below?: true
 }
 
 /**
@@ -221,14 +223,15 @@ export function inputBox(paneWithEscapes: string): InputBox {
   const first = plain[top + 1]!
   if (top < 0 || bottom - top < 2) return absent
   const rows = plain.slice(top + 1, bottom)
-  const draft = (scrolled: boolean): InputBox => ({ state: 'draft', text: rows.join('\n').replace(/^❯/, ''), scrolled: scrolled || /↓ \d+ more/.test(plain[bottom]!) })
+  const below = /↓ \d+ more/.test(plain[bottom]!)
+  const draft = (scrolled: boolean): InputBox => ({ state: 'draft', text: rows.join('\n').replace(/^❯/, ''), scrolled: scrolled || below, ...(below ? { below } : {}) })
   // A draft taller than the box scrolls: its first line, with the ❯, is out of view.
   if (/↑ \d+ more/.test(plain[top]!)) return draft(true)
   if (!/^[❯!]/.test(first)) return absent
   if (first[0] === '!') return draft(false)
   // Blank rows only (a line break was typed, no words): nothing of anyone's to lose, and Claude Code trims them from
   // what is typed after them, also before a /command (measured on 2.1.355). Counted as a draft, it held back every schedule.
-  if (bottom - top > 2) return /↓ \d+ more/.test(plain[bottom]!) || rows.join('').slice(1).trim() ? draft(false) : { state: 'ready', text: '', scrolled: false }
+  if (bottom - top > 2) return below || rows.join('').slice(1).trim() ? draft(false) : { state: 'ready', text: '', scrolled: false }
   // The cursor sits on a placeholder's first letter (drawn inverse). A placeholder or a prompt suggestion is
   // drawn dim or in a grey foreground; text someone typed is in the normal colour.
   const line = raw[top + 1]!

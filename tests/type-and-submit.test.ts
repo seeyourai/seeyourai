@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { isOurText, typeAndSubmit } from '../src/screen/type-and-submit.ts'
+import { boxHolds } from '../src/screen/inject.ts'
+import { inputBox } from '../src/screen/prompt-detect.ts'
+import { typeAndSubmit } from '../src/screen/type-and-submit.ts'
 
 const TEXT = '[scheduled-tick] Time to run the "garden" schedule.\nWater the plants.'
 
@@ -14,7 +16,7 @@ function session(o: { slow?: number; swallow?: number; state?: 'draft' | 'absent
       if (o.state) return { state: o.state, text: o.state === 'draft' ? 'a person wrote this' : '' }
       if (pasted && o.dialogAfterPaste) return { state: 'absent' as const, text: '' }
       if (pasted && held && looks++ < (o.slow ?? 0)) return { state: 'ready' as const, text: '' }
-      return held ? { state: 'draft' as const, text: o.shows ?? '[Pasted text #1 +2 lines]' } : { state: 'ready' as const, text: '' }
+      return held ? { state: 'draft' as const, text: o.shows ?? '[Pasted text #1 +1 lines]' } : { state: 'ready' as const, text: '' }
     },
     async paste() { held += TEXT; pasted = true },
     async enter() { this.enters++; if (swallow > 0) { swallow--; return } if (held) got.push(held); held = '' },
@@ -55,10 +57,28 @@ describe('typeAndSubmit', () => {
     expect(await typeAndSubmit(TEXT, s)).toBe('stuck')
     expect(s.enters).toBe(0)
   })
-  test('two pastes in one box are not taken for ours', () => {
-    expect(isOurText('[Pasted text #7 +151 lines][Pasted text #8 +10 lines]', TEXT)).toBe(false)
-    expect(isOurText('[Pasted text #7 +151 lines]', TEXT)).toBe(true)
-    expect(isOurText('[scheduled-tick] Time to run', TEXT)).toBe(true)
-    expect(isOurText('', TEXT)).toBe(false)
+  test('anything beside our text in the box is a person\'s: no Enter', async () => {
+    for (const shows of ['[Pasted text #7 +1 lines][Pasted text #8 +10 lines]', `${TEXT} x`]) {
+      const s = session({ shows })
+      expect(await typeAndSubmit(TEXT, s)).toBe('stuck')
+      expect(s.enters).toBe(0)
+    }
   })
+})
+
+test('what counts as our own text in the box', () => {
+  const rule = '─'.repeat(40)
+  const holds = (box: string, text: string, top = rule) => boxHolds(inputBox([top, box, rule, '  ? for shortcuts'].join('\n')), text)
+  expect(holds('❯ hello wor\n  ld _', 'hello world é')).toBe(true)
+  expect(holds('❯ [Pasted text #3 +2 lines]', 'a\nb\nc')).toBe(true)
+  expect(holds('❯ [Pasted text #3 +2 lines]', 'a\nb')).toBe(false)
+  // Scrolled: only the end shows, enough of it to be sure, and nothing after it.
+  const tall = 'Water the plants.\nThen write down which of them\nneed new soil before the spring.'
+  const up = `── ↑ 1 more ${rule}`
+  expect(holds('  Then write down which of them\n  need new soil before the spring.', tall, up)).toBe(true)
+  expect(holds('  Then write down which of them\n  need new soil before the', tall, up)).toBe(false)
+  expect(holds('  the spring.', tall, up)).toBe(false)
+  // One character more, less or other is somebody's edit; what a screen draws its own way is not.
+  for (const box of ['a  café 👍🏽 ok', 'a caf_ __ ok', 'a café\n  👍 ok', 'a ca\n  fé 👍🏽 ok']) expect([box, holds(`❯ ${box}`, 'a café 👍🏽 ok')]).toEqual([box, true])
+  for (const box of ['a caf 👍🏽 ok', 'a café 👍🏽 ok 🎉', 'a café 👍🏽 ok é', 'a cafe 👍🏽 ok', 'a caf é 👍🏽 ok', 'a café 👍🏽 ok_', 'acafé 👍🏽 ok']) expect([box, holds(`❯ ${box}`, 'a café 👍🏽 ok')]).toEqual([box, false])
 })
