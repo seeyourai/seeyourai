@@ -905,7 +905,7 @@ exit ${ok ? 0 : 1}
       await writeFile(join(home, 'jobs', '.kept', name, 'work.txt'), text)
     }
     const kept = (home: string, name = id) => readFile(join(home, 'jobs', '.kept', name, 'work.txt'), 'utf8').catch(() => 'none')
-    /** Give a worker one job, and wait for its end. */
+    /** Give a worker one job, and wait for its end. One at a time: a worker that ends a job kills every program with that job's id. */
     async function give(home: string, more: object, ok = true) {
       const p = await program(ok)
       let given = false, end: any = null
@@ -926,7 +926,8 @@ exit ${ok ? 0 : 1}
     test('it finds the folder in its new one; that goes when it ends done, and back to .kept when it does not', async () => {
       const [good, bad] = [await joined(), await joined()]
       for (const h of [good, bad]) { await keep(h, id, 'mine'); await keep(h, 'j-eeff0011', 'of another job') }
-      const [one, two] = await Promise.all([give(good, { before }), give(bad, { before }, false)])
+      const one = await give(good, { before })
+      const two = await give(bad, { before }, false)
       for (const r of [one, two]) {
         expect(r.found).toBe('mine')
         expect(r.prompt).toContain('look there first')
@@ -944,7 +945,8 @@ exit ${ok ? 0 : 1}
       await keep(none, 'j-eeff0011', 'of another job')
       await keep(linked, 'j-eeff0011', 'of another job')
       await symlink(join(linked, 'jobs', '.kept', 'j-eeff0011'), join(linked, 'jobs', '.kept', id))
-      for (const r of await Promise.all([give(none, { before }), give(linked, { before })])) {
+      for (const home of [none, linked]) {
+        const r = await give(home, { before })
         expect(r.end.status).toBe('done')
         expect(r.prompt).toContain('plain words')
         expect([r.prompt.includes('look there first'), r.found]).toEqual([false, ''])
