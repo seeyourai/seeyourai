@@ -31,6 +31,8 @@ export interface LinuxCard {
 }
 
 const PCI_FILES = ['vendor', 'device', 'subsystem_vendor', 'subsystem_device', 'revision', 'uevent']
+/** Drivers a check is never given. nouveau (the free driver for NVIDIA cards) ends the browser's channel under a heavy page, and the page loses its drawing for good. */
+const UNSTABLE_DRIVERS = new Set(['nouveau'])
 /** Where a driver's library looks for its settings, beside what is in /usr. */
 const CARD_ETC = ['/etc/vulkan/icd.d', '/etc/glvnd/egl_vendor.d']
 
@@ -46,10 +48,15 @@ export async function linuxCard(o: { sys?: string; dev?: string; group?: string 
   const text = (p: string) => readFile(p, 'utf8').then(t => t.trim(), () => '')
   const card: LinuxCard = { devices: [], files: [], dirs: [], links: [] }
   let why: string | undefined
+  let unstable: string | undefined
   for (const name of (await readdir(drm).catch(() => [] as string[])).filter(n => /^renderD\d+$/.test(n)).sort()) {
     const number = await text(join(drm, name, 'dev'))
     if (!GPU_VENDORS.has((await text(join(drm, name, 'device', 'vendor'))).toLowerCase()) || !/^\d+:\d+$/.test(number)) continue
     const driver = basename(await readlink(join(drm, name, 'device', 'driver')).catch(() => ''))
+    if (UNSTABLE_DRIVERS.has(driver)) {
+      unstable ??= `this computer has a graphics card (${name}, driver ${driver}), but that driver stops under heavy 3D, so checks do not use it. NVIDIA's own driver can be used`
+      continue
+    }
     const node = join(dev, 'dri', name)
     const needed = driver !== 'nvidia' ? [] : [join(dev, 'nvidiactl'), ...(await readdir(dev).catch(() => [] as string[])).filter(n => /^nvidia\d+$/.test(n)).sort().map(n => join(dev, n))]
     const there = `this computer has a graphics card (${name}, driver ${driver || 'unknown'}), but`
@@ -71,6 +78,7 @@ export async function linuxCard(o: { sys?: string; dev?: string; group?: string 
     card.links.push({ at: `${at}/device/subsystem`, to: '../../../../bus/pci' })
   }
   if (card.devices.length) return { card: { ...card, files: [...card.files, ...CARD_ETC] } }
+  why ??= unstable // a card the owner can open with one command is said first
   if (!why && await hasGpu({ platform: 'linux', arch: '', ...o })) why = 'this computer has a graphics card, but no driver offers it for drawing (/dev/dri/renderD*)'
   return { card: null, ...(why ? { why } : {}) }
 }
