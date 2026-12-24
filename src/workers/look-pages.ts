@@ -132,8 +132,11 @@ export function drawingWays(platform: string, gpu: boolean): string[][] {
   return [...(gpu ? [['--use-angle=gl-egl', ...card], ['--use-angle=vulkan', '--enable-features=Vulkan', '--disable-vulkan-surface', ...card]] : []), ['--use-angle=swiftshader', SOFTWARE]]
 }
 
-/** Is this what draws a graphics card, and not a program that stands in for one, or nothing? */
-export const drawsOnCard = (renderer: unknown): boolean => typeof renderer === 'string' && renderer !== '' && !/swiftshader|llvmpipe|softpipe|lavapipe|swrast|software/i.test(renderer)
+/** Mesa's Vulkan for Intel graphics as old as Haswell (2013) calls itself incomplete, and drew real games wrong: black shapes, stray planes. */
+const DRAWS_WRONG = /vulkan.*\b(IVB|BYT|HSW)\b/i
+
+/** Is this what draws a graphics card, and right, and not a program that stands in for one, or nothing? */
+export const drawsOnCard = (renderer: unknown): boolean => typeof renderer === 'string' && renderer !== '' && !DRAWS_WRONG.test(renderer) && !/swiftshader|llvmpipe|softpipe|lavapipe|swrast|software/i.test(renderer)
 
 /** Start the browser the first way that really draws on the card; the last way is taken as it is. `say`: a line for the report. */
 async function startBest(executable: string, last: number, ways: string[][], say: (text: string) => void): Promise<Browser> {

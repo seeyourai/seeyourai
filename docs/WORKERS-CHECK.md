@@ -94,7 +94,7 @@ A check gets the card's **render nodes** (`/dev/dri/renderD*`), which draw and c
 
 **Not with nouveau**, the free driver for NVIDIA cards: under a heavy 3D page it stops, and the page loses its picture for good. A check never gets such a card. It uses another one when the computer has one (often the processor's own graphics), else it draws in software and says so.
 
-The built-in check asks the browser what it really draws with: the card through OpenGL, else through Vulkan, else in software, and the report says when it had to be software.
+The built-in check asks the browser what it really draws with: the card through OpenGL, else through Vulkan, else in software, and the report says when it had to be software. Vulkan on Intel graphics as old as Haswell (2013) is passed over: its driver is incomplete and draws some pages wrong.
 
 Often the card is there but only the person logged in at the screen may open it, and a worker runs with nobody logged in. The job's log and the check's output then say so, with the command to run once on that computer, and pages are drawn in software:
 
