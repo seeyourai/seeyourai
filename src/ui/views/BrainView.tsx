@@ -51,7 +51,7 @@ function Main({ place, changes, onChanged, hidden }: { place: BrainPlace; change
       <Head place={place} overview={overview.data} go={go} />
       {place.view === 'explore' && <ExploreRead place={place} overview={overview.data} go={go} changes={changes} />}
       {place.view === 'search' && <Search place={place} go={go} kinds={kindsOf(overview.data, place.agent)} />}
-      {place.view === 'waiting' && !hidden && <Waiting agent={place.agent} onChanged={onChanged} />}
+      {place.view === 'waiting' && !hidden && <Waiting agent={place.agent} pick={place.pick} onLeavePick={() => go({ pick: '' }, { replace: true })} onChanged={onChanged} />}
     </div>
   )
 }
@@ -83,7 +83,7 @@ export function Head({ place, overview, go }: { place: BrainPlace; overview: Ove
         {counts && <span data-testid="brain-totals">{totalsLine(counts)}</span>}
         {place.agent && <FilesLink agent={place.agent} />}
       </div>
-      <Tabs value={place.view} activationMode="manual" onValueChange={v => go({ view: v as View })}>
+      <Tabs value={place.view} activationMode="manual" onValueChange={v => go({ view: v as View, pick: '', all: false })}>
         <TabsList aria-label="Brain" className="h-10 w-full max-desk:h-11 desk:w-fit pointer-coarse:h-11">
           <TabsTrigger value="explore" className="desk:px-4">Explore</TabsTrigger>
           <TabsTrigger value="search" className="desk:px-4">Search</TabsTrigger>

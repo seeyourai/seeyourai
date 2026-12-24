@@ -1498,7 +1498,7 @@ export const api = {
     search: (o: { words: string; agent?: string; type?: string; since?: string; until?: string; limit?: number; cursor?: string }) => getJSON<Brain.SearchPage>(`/api/brain-view/search?${queryOf(o)}`),
     note: (agent: string, id: string) => getJSON<Brain.NoteView>(`/api/brain-view/note?${queryOf({ agent, id })}`),
     history: (agent: string, id: string, limit?: number) => getJSON<Brain.NoteHistory>(`/api/brain-view/history?${queryOf({ agent, id, limit })}`),
-    proposals: (agent = '') => getJSON<Brain.Proposals>(`/api/brain-view/proposals?${queryOf({ agent })}`),
+    proposals: (agent = '', pick = '') => getJSON<Brain.Proposals>(`/api/brain-view/proposals?${queryOf({ agent, pick })}`),
     answer: (p: Pick<Brain.Proposal, 'agent' | 'id' | 'version'>, yes: boolean, text?: string) => postJSON<Brain.Answered>('/api/brain-view/answer', { agent: p.agent, id: p.id, yes, version: p.version, text }),
     edit: (agent: string, id: string, text: string, version: string) => postJSON<Brain.Changed>('/api/brain-view/edit', { agent, id, text, version }),
     outdated: (agent: string, id: string, outdated: boolean, version: string) => postJSON<Brain.Changed>('/api/brain-view/outdated', { agent, id, outdated, version }),

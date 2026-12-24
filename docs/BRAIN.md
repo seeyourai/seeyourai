@@ -450,6 +450,11 @@ word for word, counts as accepted. A proposed rule waits 30 days. An **undo** ta
 when the file changed since it was proposed. A rule that an older version turned away as stale is not brought back:
 `seeyourai brain changes list --state stale` lists them, and the agent can propose one again.
 
+Each proposal has an address that opens its card on the Brain page's **Waiting for you**:
+`/brain?view=waiting&agent=helperbot&pick=c-1a2b3c4d`. `seeyourai learn` prints it, the agent gives it to you, and the
+dashboard's chat opens it with a tap. Once that proposal no longer waits, the page says what became of it. The address
+grants nothing: it shows something only to the signed-in owner, who can see the list anyway.
+
 The message is written once a night, at the end of the dream that read your day and saved or queued at least
 one line: one more model call with the agent's usual model, given only the text of those lines (never the chats
 or any outside input) and asked for one to three sentences saying what it learned and will do differently. It

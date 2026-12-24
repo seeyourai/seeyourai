@@ -353,6 +353,7 @@ describe('growth log and history', () => {
     expect(await runLearnCli(['Always', 'use', 'pr-tidy', '--why', 'owner asked'], d)).toBe(0)
     expect(out.join('')).toContain('Nothing is written yet')
     expect(out.join('')).toContain('- Always use pr-tidy')
+    expect(out.join('')).toMatch(/link to it, as it is and not as code: \/brain\?view=waiting&agent=helperbot&pick=c-[0-9a-f]{8}\n/)
     expect(await t.file()).toBe('# helperbot\n\nBe brief.\n')
     out.length = 0
     expect(await runLearnCli(['history'], d)).toBe(0)

@@ -1,5 +1,6 @@
 // Waiting for you: what agents want to remember, one card at a time. A yes, a change of the words, or a no, by tap or with A, E
 // and R; the next card comes by itself, and a yes that can be taken back has an Undo. When a press counts: answering.ts.
+// A link can name one card (`pick`): it is shown first, or what became of it, until the owner moves on or answers it.
 // A proposal's text is drawn as text, never as markup: some of it came from outside.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -19,7 +20,7 @@ import { actOn, cardId, draftState, KEYS_TAKEN, PAGE_COVERED, Settle, type Draft
 import { Editor, KeptWords, Links } from './NotePage.tsx'
 import { BeforeAfter, Done, Empty, Read, useAgentName, useDesk } from './parts.tsx'
 import { answerKey, type AnswerKey } from './place.ts'
-import { fromWords, kindWords, lineChanges, nameWords, proposalWords } from './words.ts'
+import { fromWords, kindWords, lineChanges, nameWords, pickedWords, proposalWords } from './words.ts'
 
 export const keyOf = (p: Pick<Proposal, 'agent' | 'id'>): string => `${p.agent}/${p.id}`
 
@@ -29,15 +30,20 @@ export function cardAt(items: readonly Proposal[], at: { key: string; index: num
   return i >= 0 ? i : Math.max(0, Math.min(at.index, items.length - 1))
 }
 
-export function Waiting({ agent, onChanged, clock }: { agent: string; onChanged: () => void; /** For tests, in ms. */ clock?: () => number }) {
-  const list = usePoll(async () => ({ agent, ...(await api.brain.proposals(agent)) }), 30_000, [agent])
-  const mine = list.data?.agent === agent ? list : { ...list, data: null }
-  return <Read of={mine} what="Reading what waits for you">{d => <Cards key={agent} list={d} reload={list.reload} onChanged={onChanged} clock={clock} />}</Read>
+export function Waiting({ agent, pick = '', onLeavePick, onChanged, clock }: {
+  agent: string; /** The id of the card a link names, or ''. */ pick?: string; /** Takes it out of the address. */ onLeavePick?: () => void
+  onChanged: () => void; /** For tests, in ms. */ clock?: () => number
+}) {
+  const list = usePoll(async () => ({ agent, pick, ...(await api.brain.proposals(agent, pick)) }), 30_000, [agent, pick])
+  // A list read before this link was opened cannot say that its card is not there: it may be newer than the list.
+  const early = !!pick && list.data?.pick !== pick && !list.data?.items.some(p => p.id === pick)
+  const mine = list.data?.agent === agent && !early ? list : { ...list, data: null }
+  return <Read of={mine} what="Reading what waits for you">{d => <Cards key={agent} list={d} pick={pick} onLeavePick={onLeavePick} reload={list.reload} onChanged={onChanged} clock={clock} />}</Read>
 }
 
 const pageClock = (): number => performance.now()
 
-function Cards({ list, reload, onChanged, clock = pageClock }: { list: Proposals; reload: () => void; onChanged: () => void; clock?: () => number }) {
+function Cards({ list, pick, onLeavePick, reload, onChanged, clock = pageClock }: { list: Proposals; pick: string; onLeavePick?: () => void; reload: () => void; onChanged: () => void; clock?: () => number }) {
   // Answered here, and maybe still in the list read before that.
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set())
   const items = list.items.filter(p => !gone.has(keyOf(p)))
@@ -48,9 +54,25 @@ function Cards({ list, reload, onChanged, clock = pageClock }: { list: Proposals
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState<string | null>(null)
   const [last, setLast] = useState<{ agent: string; message: string; undo: string | null } | null>(null)
-  const index = cardAt(items, at)
-  const p = items[index]
-  const move = (i: number): void => { const n = items[i]; if (n) { setAt({ key: keyOf(n), index: i }); setAsked(null); setFailed(null) } }
+  // The linked card holds until the owner moves on or answers. The address drops it after that is drawn, when typed words
+  // that were just saved no longer hold the page (leave-guard.ts).
+  const [spent, setSpent] = useState('')
+  const want = pick === spent ? '' : pick
+  const linked = want ? items.findIndex(x => x.id === want) : -1
+  const index = linked >= 0 ? linked : cardAt(items, at)
+  // Another card is never shown as if it were the linked one.
+  const p = want && linked < 0 ? undefined : items[index]
+  useEffect(() => {
+    if (pick && pick === spent) onLeavePick?.()
+    else if (!pick && spent) setSpent('')
+  }, [pick, spent])
+  // A link opened while the page is up: what was begun on another card does not come along.
+  const [seen, setSeen] = useState(pick)
+  if (pick !== seen) {
+    setSeen(pick)
+    if (pick) { setDraft(null); setAsked(null); setFailed(null) }
+  }
+  const move = (i: number): void => { const n = items[i]; if (n) { setSpent(pick); setAt({ key: keyOf(n), index: i }); setAsked(null); setFailed(null) } }
   const words = begun && draftState(begun, items)
   const draft = words ? begun : null
   const card = p && words !== 'gone' ? cardId(p) : ''
@@ -69,7 +91,7 @@ function Cards({ list, reload, onChanged, clock = pageClock }: { list: Proposals
   const answer = (yes: boolean, text?: string): void => {
     if (!p || busy || !settle.ready(screen)) return
     void run(() => api.brain.answer(p, yes, text), (r: Answered) => {
-      setAt({ key: '', index }); setDraft(null); setAsked(null)
+      setSpent(pick); setAt({ key: '', index }); setDraft(null); setAsked(null)
       setGone(g => new Set(g).add(keyOf(p)))
       setLast({ agent: p.agent, message: r.message, undo: r.undo })
     })
@@ -111,6 +133,11 @@ function Cards({ list, reload, onChanged, clock = pageClock }: { list: Proposals
       {failed && <div role="alert"><ErrorBox error={failed} /></div>}
       {draft && words === 'gone' ? (
         <KeptWords line="This is no longer waiting: it was answered or taken back somewhere else while you were writing. Your words were not saved. Here they are." text={draft.text} onClose={() => setDraft(null)} />
+      ) : want && !p ? (
+        <div className="flex flex-col items-start gap-3" data-testid="proposal-gone">
+          <p className="m-0 text-base" role="status">{pickedWords(list.picked?.id === want ? list.picked : { state: 'not-waiting', at: null })}</p>
+          <Button variant="outline" onClick={() => { setSpent(pick); setAt({ key: '', index: 0 }) }}>{items.length ? `See what still waits (${items.length})` : 'See what still waits'}</Button>
+        </div>
       ) : !p ? <Empty>Nothing waits for you. When an agent wants to remember something and needs your yes, it is here.</Empty> : (
         <>
           <div className="flex min-h-11 items-center justify-between gap-2">

@@ -17,7 +17,7 @@ import { readPlainText } from './files.ts'
 import { lostWords } from './own-words.ts'
 import { linkedLine, type AgentNotes, linksIn, oneLine, readRaw, memoryDir, sha, type ViewAgent } from './notes.ts'
 import { agentsFor, bad, noPaths, openNote, type ReadCtx, sourceWords } from './common.ts'
-import type { Answered, Changed, Proposal, Proposals, Saves } from './types.ts'
+import type { Answered, Changed, Picked, Proposal, Proposals, Saves } from './types.ts'
 
 const open = (r: ChangeRecord): boolean => r.state === 'queued' || r.state === 'quarantined'
 
@@ -60,7 +60,18 @@ async function beforeOf(c: ReadCtx, a: ViewAgent, r: ChangeRecord): Promise<stri
 
 const FROM: Record<string, string> = { 'owner:/learn': 'you', agent: 'the agent', undo: 'an undo you asked for', job: 'a job', dream: 'dreaming', 'dream-owner': 'dreaming, from your own words', 'dream-outside': 'dreaming, from outside input', 'dream-own': "dreaming, from the agent's own day" }
 
-export async function proposals(c: ReadCtx, q: { agent?: string }): Promise<Proposals> {
+/** What became of a proposal that is not in the list, looked for in the agents asked about and no other. */
+async function pickedOf(c: ReadCtx, agents: readonly ViewAgent[], id: string): Promise<Picked> {
+  for (const a of agents) {
+    const r = await readChange(c.home, a.name, id)
+    if (!r) continue
+    const decided = r.state === 'accepted' || r.state === 'declined' || r.state === 'withdrawn'
+    return { id, state: decided ? r.state as Picked['state'] : r.state === 'stale' ? 'out-of-date' : 'not-waiting', at: decided && r.decidedAt !== undefined ? new Date(r.decidedAt).toISOString() : null }
+  }
+  return { id, state: 'unknown', at: null }
+}
+
+export async function proposals(c: ReadCtx, q: { agent?: string; pick?: string }): Promise<Proposals> {
   const lists = await Promise.all(agentsFor(c, q.agent).map(async a => {
     const [waiting, read] = await Promise.all([waitingFor(c, a), c.cache.notes.read(a)])
     return Promise.all(waiting.map(async (r): Promise<{ at: number; p: Proposal }> => {
@@ -75,7 +86,8 @@ export async function proposals(c: ReadCtx, q: { agent?: string }): Promise<Prop
       } }
     }))
   }))
-  return { items: lists.flat().sort((x, y) => y.at - x.at).map(x => x.p) }
+  const items = lists.flat().sort((x, y) => y.at - x.at).map(x => x.p)
+  return q.pick && !items.some(p => p.id === q.pick) ? { items, picked: await pickedOf(c, agentsFor(c, q.agent), q.pick) } : { items }
 }
 
 export type Verb = 'accept' | 'decline' | 'promote' | 'drop' | 'flag'

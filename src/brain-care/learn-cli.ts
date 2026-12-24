@@ -11,6 +11,7 @@
 import { readFile } from 'node:fs/promises'
 import { thisBot } from '../agents/index.ts'
 import { client, flags, type JobCliDeps, Stop } from '../workers/index.ts'
+import { proposalHref } from '../lib/core/proposal-link.ts'
 import { commandLike, growthLine, visible, type GrowthEntry } from '../brain/teach.ts'
 import type { ChangeRecord } from '../brain/brain-changes.ts'
 
@@ -27,6 +28,8 @@ const show = (r: { change: ChangeRecord; diff?: { file: string; before: string; 
   d.write(`proposed ${r.change.id}: ${r.change.op === 'add' ? 'add' : 'remove'} one rule ${r.change.op === 'add' ? 'under' : 'from'} ## Taught in ${r.diff?.file ?? 'the instructions'}\n`)
   if (r.diff) d.write(`--- before ---\n${r.diff.before || '(no ## Taught section yet)'}\n--- after ---\n${r.diff.after}\n---\n`)
   d.write('Nothing is written yet. The owner accepts it on the agent\'s card in the dashboard (signed in); you cannot accept your own change.\n')
+  // One accepted at once (BOT_LEARN_AUTO) has nothing left to open.
+  if (r.change.state === 'queued') d.write(`Give your owner this link to it, as it is and not as code: ${proposalHref(r.change.agent, r.change.id)}\n`)
 }
 
 export const LEARN_USAGE = [
