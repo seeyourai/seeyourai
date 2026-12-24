@@ -348,6 +348,19 @@ describe('the graphics card a check on Linux may draw with', () => {
     const r = await linuxCard(await cards(one))
     expect(r).toMatchObject({ card: null, why: expect.stringContaining('sudo systemctl enable --now nvidia-persistenced') })
   })
+  test('nouveau is never given to a check: another card is used instead; alone, none, and why', async () => {
+    const nouveau = { n: 129, driver: 'nouveau', vendor: '0x10de', node: 0o600 }
+    const at = await cards([{ n: 128, driver: 'i915', node: 0o600 }, nouveau])
+    const both = await linuxCard(at)
+    expect(both.why).toBeUndefined()
+    expect(both.card!.devices).toEqual([join(at.dev, 'dri', 'renderD128')])
+    expect(JSON.stringify(both.card)).not.toContain('129')
+    expect(await linuxCard(await cards([nouveau]))).toEqual({ card: null, why: expect.stringContaining('driver nouveau), but that driver stops under heavy 3D') })
+  })
+  test.skipIf(asRoot)('nouveau beside a card that may not be opened: the command that opens it is what is said', async () => {
+    const r = await linuxCard(await cards([{ n: 128, driver: 'nouveau', vendor: '0x10de', node: 0o600 }, { n: 129, driver: 'i915', node: 0 }]))
+    expect(r).toMatchObject({ card: null, why: expect.stringContaining('sudo usermod -aG') })
+  })
   test('no card: nothing, and nothing to say; one without a render node is said', async () => {
     expect(await linuxCard(await cards([]))).toEqual({ card: null })
     expect((await linuxCard(await cards([{ n: 128, driver: 'i915' }]))).why).toContain('is not there')

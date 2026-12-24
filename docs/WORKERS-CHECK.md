@@ -92,6 +92,8 @@ server.close()
 
 A check gets the card's **render nodes** (`/dev/dri/renderD*`), which draw and cannot drive the display, and the few files in `/sys` and `/etc` that say which card it is, read-only and one by one. With NVIDIA's own driver it also gets `/dev/nvidiactl` and `/dev/nvidia0` and so on, not `nvidia-modeset`. Setup and the job's own session get none of it. The cost is the same as on a Mac: **code in the check can call the graphics driver in the kernel**, so a flaw in that driver is within its reach. What it draws, and what is left in the card's memory, is between it and the driver.
 
+**Not with nouveau**, the free driver for NVIDIA cards: under a heavy 3D page it stops, and the page loses its picture for good. A check never gets such a card. It uses another one when the computer has one (often the processor's own graphics), else it draws in software and says so.
+
 The built-in check asks the browser what it really draws with: the card through OpenGL, else through Vulkan, else in software, and the report says when it had to be software.
 
 Often the card is there but only the person logged in at the screen may open it, and a worker runs with nobody logged in. The job's log and the check's output then say so, with the command to run once on that computer, and pages are drawn in software:
