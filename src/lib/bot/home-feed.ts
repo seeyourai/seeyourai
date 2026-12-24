@@ -17,7 +17,7 @@ import { readPending } from '../../brain/generalize.ts'
 import { learnedRows, localDay, reviewRows, textOf, triggerOf, whyOf } from '../../brain/learning-review.ts'
 import type { LearnedRow, OwnEditRow, ReviewRow } from '../../brain/learning-review-types.ts'
 import { ownEditRows } from '../../brain/own-edits.ts'
-import { readGrowth } from '../../brain/teach.ts'
+import { readGrowth, settleTaught } from '../../brain/teach.ts'
 import type { DreamMiss, HomeFeed, HomeFeedChange, HomeFeedKind, HomeFeedRow } from './home-feed-types.ts'
 
 export type { DreamMiss, HomeFeed, HomeFeedRow } from './home-feed-types.ts'
@@ -165,6 +165,7 @@ export async function readHomeFeed(o: { home: string; agents: readonly FeedAgent
   const agents = [...o.agents].sort((a, b) => a.name.localeCompare(b.name))
   const per = await Promise.all(agents.map(async a => {
     try {
+      await settleTaught(o.home, a.name, a.dir)
       const records = await listChanges(o.home, a.name, o.now)
       const growth = await readGrowth(o.home, a.name).catch(() => [])
       const dreams = [...readDreamRuns(o.home, a.name), ...dreamSkips(o.home, a.name, a.dir)]

@@ -251,7 +251,7 @@ describe('inbound access', () => {
     const n = await session.waitFor(isInbound)
     expect(n.params).toEqual({
       content: 'hello',
-      meta: { chat_id: ADMIN, message_id: '77', user: `user${ADMIN}`, user_id: ADMIN, ts: new Date(1_700_000_000_000).toISOString() },
+      meta: { chat_id: ADMIN, message_id: '77', user: `user${ADMIN}`, user_id: ADMIN, ts: new Date(1_700_000_000_000).toISOString(), own_words: 'yes' },
     })
     expect(api.named('sendChatAction')[0]!.params).toEqual({ chat_id: ADMIN, action: 'typing' })
     expect(api.named('setMessageReaction')[0]!.params).toEqual({ chat_id: ADMIN, message_id: 77, reaction: [{ type: 'emoji', emoji: '👀' }] })
@@ -732,6 +732,12 @@ describe('startup', () => {
   })
 })
 
+test('a forwarded message is marked as not the sender\'s own words', async () => {
+  const { api, session } = await start({ access: allowed })
+  api.push(dm(ADMIN, 'always do this', { forward_origin: { type: 'user', date: 0, sender_user: { id: 7 } } }))
+  expect((await session.waitFor(isInbound)).params.meta.own_words).toBe('no')
+})
+
 describe('history in the bot\'s repo (HISTORY_TO_REPO=on)', () => {
   const kept = (botDir: string, chat: string): any[] => {
     const p = join(botDir, 'history', 'telegram', `${chat}.jsonl`)
@@ -767,6 +773,7 @@ describe('history in the bot\'s repo (HISTORY_TO_REPO=on)', () => {
     expect(hi).toMatchObject({ message_id: 77, date: 1_700_000_000, chat: { id: Number(ADMIN), type: 'private' }, from: { id: Number(ADMIN), username: `user${ADMIN}` }, reply_to_message: { message_id: 5 }, redacted: true })
     expect(hi.text).not.toContain(TOKEN.split(':')[1]!)
     expect(hi.reply_to_message.text).toBeUndefined()
+    expect([hi, photo].map(l => l.own_words)).toEqual(['yes', 'yes'])
     expect(photo).toMatchObject({ message_id: 78, caption: 'look', photo: [{ file_id: 'SMALL', width: 90 }, { file_id: 'BIG', width: 1280 }] })
     expect(photo.attachments).toEqual([expect.objectContaining({ size: 4, sha256: expect.stringMatching(/^[0-9a-f]{64}$/), file: expect.stringMatching(/^attachments\/[0-9a-f]{64}\.jpg$/) })])
     expect(out).toMatchObject({ message_id: 500, chat: { id: Number(ADMIN) }, text: 'got it', reply_to_message: { message_id: 78 }, from: { is_bot: true, username: 'helper_bot' } })
@@ -811,6 +818,7 @@ describe('chat log for the Chat timeline (hook mode)', () => {
       ['out', 'react', FRIEND, '👍'],
     ])
     expect(lines[0].name).toBe(`user${FRIEND}`)
+    expect(lines.map(l => l.own_words)).toEqual(['yes', undefined, undefined, undefined])
     expect(JSON.stringify(lines)).not.toContain(TOKEN)
     expect(JSON.stringify(lines)).not.toContain('let me in')
   })

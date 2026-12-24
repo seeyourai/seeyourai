@@ -3,13 +3,13 @@
 // decided here, and nothing written but the owner's own wording into the proposal before a yes.
 
 import { CHANGE_ID_RE, SLUG_RE, CHANGE_LIMITS, ChangeError, fileText, headOf, heldFile, inTurn, listChanges, readChange, saveChange, targetOf, teachExpired, type ChangeRecord } from '../../brain/brain-changes.ts'
-import { ASK_MAX_CHARS, askForChanges, proposalVersion, whyNoNewVersion } from '../../brain/new-version.ts'
+import { ASK_MAX_CHARS, askForChanges, proposalVersion, whyNoNewVersion, withPast } from '../../brain/new-version.ts'
 import { currentText, readPending } from '../../brain/generalize.ts'
 import { hiddenCount } from '../../brain/held-text.ts'
 import { isNotePrivate } from '../../brain/note-rules.ts'
-import { textOf, triggerOf, whyOf } from '../../brain/learning-review.ts'
+import { textOf, triggerOf, waitsOf, whyOf } from '../../brain/learning-review.ts'
 import { sourceWords as chatWords } from '../../brain/source-words.ts'
-import { checkRule, rootInstructions, sectionSlice, withRule } from '../../brain/teach.ts'
+import { checkRule, hasRule, rootInstructions, sectionSlice, settleTaught, withRule } from '../../brain/teach.ts'
 import { secretKinds } from '../../lib/core/mask-secrets.ts'
 import { Fail } from '../types.ts'
 import { heldMarks, OWN_DAY_OUTSIDE } from '../../brain/own-held.ts'
@@ -19,7 +19,7 @@ import { lostWords } from './own-words.ts'
 import { linkedLine, type AgentNotes, linksIn, oneLine, readRaw, memoryDir, sha, type ViewAgent } from './notes.ts'
 import { agentsFor, bad, noPaths, openNote, type ReadCtx, sourceWords } from './common.ts'
 import { proposalHref } from '../../lib/core/proposal-link.ts'
-import type { Answered, Asked, Changed, Picked, Proposal, Proposals, Saves } from './types.ts'
+import type { Answered, Applied, Asked, Changed, Picked, Proposal, Proposals, Saves } from './types.ts'
 
 const open = (r: ChangeRecord): boolean => r.state === 'queued' || r.state === 'quarantined'
 
@@ -72,13 +72,14 @@ async function pickedOf(c: ReadCtx, agents: readonly ViewAgent[], id: string): P
 
 export async function proposals(c: ReadCtx, q: { agent?: string; pick?: string }): Promise<Proposals> {
   const lists = await Promise.all(agentsFor(c, q.agent).map(async a => {
+    await settleTaught(c.home, a.name, a.dir)
     const [waiting, read, rewriting] = await Promise.all([waitingFor(c, a), c.cache.notes.read(a), readPending(c.home, a.name)])
     return Promise.all(waiting.map(async (r): Promise<{ at: number; p: Proposal }> => {
       const [kept, before] = await Promise.all([textToSave(c, r), beforeOf(c, a, r)])
       const text = kept ?? r.content
       return { at: r.createdAt, p: {
         id: r.id, agent: a.name, kind: r.kind === 'instructions' ? 'rule' : r.kind, action: r.op === 'archive' ? 'remove' : r.op === 'replace' || r.generalizes ? 'change' : 'add',
-        title: r.kind === 'instructions' ? textOf(r) : oneLine(r.name), text, saves: savesOf(r, text, before, read), before, why: oneLine(whyOf(r)),
+        title: r.kind === 'instructions' ? textOf(r) : oneLine(r.name), text, saves: savesOf(r, text, before, read), before, why: oneLine(whyOf(r)), waits: noPaths(oneLine(waitsOf(r))),
         from: r.outside ? oneLine(r.outside) : FROM[triggerOf(r)] ?? sourceWords(r.source), chat: chatWords(r.source) || null,
         links: r.kind === 'note' ? linksIn(text, r.name).map(id => linkedLine(read, id)) : [], can_change: canChange(r), held: r.state === 'quarantined', made: new Date(r.createdAt).toISOString(),
         hidden_characters: hiddenCount(text), expired: teachExpired(r, c.now), version: proposalVersion(r, kept),
@@ -88,7 +89,21 @@ export async function proposals(c: ReadCtx, q: { agent?: string; pick?: string }
     }))
   }))
   const items = lists.flat().sort((x, y) => y.at - x.at).map(x => x.p)
-  return q.pick && !items.some(p => p.id === q.pick) ? { items, picked: await pickedOf(c, agentsFor(c, q.agent), q.pick) } : { items }
+  const out = { items, applied: await applied(c, q.agent) }
+  return q.pick && !items.some(p => p.id === q.pick) ? { ...out, picked: await pickedOf(c, agentsFor(c, q.agent), q.pick) } : out
+}
+
+/** Rules in force that an agent took from the owner's own words by itself (brain-care/learn-owner.ts), each still in the file. */
+async function applied(c: ReadCtx, agent?: string): Promise<Applied[]> {
+  const lists = await Promise.all(agentsFor(c, agent).map(async a => {
+    const recs = await listChanges(c.home, a.name, c.now)
+    const undone = new Set(recs.flatMap(r => (r.undoes && r.state === 'accepted' ? [r.undoes] : [])))
+    const mine = recs.filter(r => r.kind === 'instructions' && r.state === 'accepted' && r.auto && r.said && !r.flagged && !r.replacedBy && !undone.has(r.id))
+    if (!mine.length) return []
+    const text = await rootInstructions(a.dir).then(f => f.text, () => '')
+    return mine.filter(r => hasRule(text, r.content)).map((r): Applied => ({ agent: a.name, id: r.id, text: r.content, said: r.said!.text, chat: chatWords(r.said!.source), at: new Date(r.decidedAt ?? r.createdAt).toISOString() }))
+  }))
+  return lists.flat().sort((x, y) => y.at.localeCompare(x.at))
 }
 
 export type Verb = 'accept' | 'decline' | 'promote' | 'drop' | 'flag'
@@ -110,7 +125,7 @@ async function withText(c: ReadCtx, a: ViewAgent, r: ChangeRecord, text: string)
   try {
     const rule = checkRule(text)
     // The section it would leave goes with the words, so the record says one thing. Accepting works it out again from the file.
-    return { ...r, content: rule, taughtAfter: sectionSlice(withRule((await rootInstructions(a.dir)).text, rule)) }
+    return { ...withPast(r), content: rule, taughtAfter: sectionSlice(withRule((await rootInstructions(a.dir)).text, rule)) }
   } catch (e) {
     if (e instanceof ChangeError) throw new Fail('rejected', e.message, 'change the text and try again')
     throw e
@@ -120,6 +135,7 @@ async function withText(c: ReadCtx, a: ViewAgent, r: ChangeRecord, text: string)
 export async function answer(c: ReadCtx, q: { agent: string; id: string; yes: boolean; version?: string; reason?: string; text?: string }, decide: Decide): Promise<Answered> {
   if (!q.agent) throw bad('say which agent', 'pass agent, as the proposal names it')
   const a = agentsFor(c, q.agent)[0]!
+  await settleTaught(c.home, a.name, a.dir)
   const asked = await readChange(c.home, a.name, q.id)
   if (!asked) throw new Fail('not_found', 'no proposal with that id', 'read the list again')
   if (!open(asked)) throw new Fail('conflict', `this proposal is already ${asked.state}`, 'read the list again')
@@ -174,6 +190,7 @@ export async function askChanges(c: ReadCtx, q: { agent: string; id: string; ver
   const words = q.words.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim()
   if (!words) throw bad('say what should change', 'write a few words')
   if (words.length > ASK_MAX_CHARS) throw bad(`at most ${ASK_MAX_CHARS.toLocaleString('en-US')} characters`, 'say it shorter')
+  await settleTaught(c.home, a.name, a.dir)
   // One turn, so a new version sent at the same moment is neither lost nor taken for the one these words are about.
   return inTurn(c.home, a.name, async () => {
     const r = await readChange(c.home, a.name, q.id)
@@ -199,6 +216,7 @@ export async function takeBack(c: ReadCtx, q: { agent: string; undo: string }, d
   if (!q.agent) throw bad('say which agent', 'pass agent, as the answer named it')
   const a = agentsFor(c, q.agent)[0]!
   const no = (message: string): Fail => new Fail('conflict', message, 'open the note and change it there')
+  await settleTaught(c.home, a.name, a.dir)
   const r = await readChange(c.home, a.name, q.undo)
   if (!r) throw new Fail('not_found', 'no such answer', 'open the note and change it there')
   const message = `Taken back: ${a.label} no longer has it.`

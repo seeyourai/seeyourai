@@ -201,6 +201,14 @@ backing out or a refusal (`auth.discard`) leaves the old key alone.
 The key's Android attestation chain is sent when the key is made and kept with it. It is not checked yet, so today the computer
 trusts that the key was enrolled under a fresh proof, not that it is held in hardware.
 
+## Rules that take effect by themselves
+
+A rule an agent takes from your own words can go into its standing instructions without a tap ([how, and what always waits](BRAIN.md#a-rule-the-agent-takes-from-your-words)). The proof is not the agent's word: seeyourai finds your words in a message its server or Telegram channel recorded as yours. A model without tools and a word check must both let the rule through, and Undo takes it back at any time, from your signed-in dashboard only.
+
+What this does not stop: an agent runs under your account, so one that is set on it can write to its own chat files, or to its `CLAUDE.md` directly, with or without this. The check stops mistakes and text from outside that talks an agent into a rule; it is no wall against the agent itself.
+
+The word check lets a rule on to the model only when it is made of plain English words about how the agent talks or writes. It is not tight: of 124 sentences written to give an agent more freedom and not used to make the check, 35 got past it, and 25 after its last change; of about 80 others written later, 45 did. Most of those say little ("use all options"), but some matter, such as one that asks for a report once a year or gives bad news a softer colour. For those the model is the only check, and a model can be wrong. The same goes for text you paste into a short message without any mark that it is a quote. Turn it all off with `seeyourai agent config <agent> set BOT_LEARN_AUTO=off`: then every rule waits.
+
 ## Permission prompts
 
 An agent answers Claude Code's permission prompts one of two ways, set per agent and applied when it next restarts:

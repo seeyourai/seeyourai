@@ -8,7 +8,7 @@
 //
 // The brain is a git folder the agent's autosync commits, so this code never commits.
 
-import { lstat, mkdir, readdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
@@ -108,6 +108,12 @@ export interface ChangeRecord {
   taughtSeam?: string
   /** Accepted on its own, from the owner's own words (BOT_LEARN_AUTO), not by a tap. */
   auto?: true
+  /** The owner's message a rule of the agent's stands on, found by the server in the agent's own chats, never taken from the request. `source` as a dream cites one (`web:main#a1 2026-12-01`), `rule` the text those words were for: a new version may say something else. */
+  said?: { text: string; source: string; at: number; rule: string }
+  /** When the model was last asked whether the rule says what those words say (brain-care/learn-owner.ts): counted per day. */
+  checkedAt?: number
+  /** Why it waits for the owner, in one plain line they read on the card. */
+  waits?: string
   /** The owner took it back with Flag (rule undone, note file moved to the agent's data folder: brain/flag.ts). */
   flagged?: { at: number; reason?: string }
   /** The owner took a flagged rule back with Restore: the rule was added again as the change `as` (brain/flag.ts). */
@@ -124,6 +130,8 @@ export interface ChangeRecord {
   asked?: { words: string; at: number }
   /** The agent sent its text again: which version this is, the text the owner last read, and what they had asked for. */
   revised?: { n: number; at: number; before: string; asked?: string }
+  /** A rule's earlier texts, oldest first: turned down, none of them comes back by itself (brain-care/learn-owner.ts). */
+  texts?: string[]
   /** After accept: did the rule load at the start of a session. */
   check?: { loads: boolean; file: string; bytes: number; warn: boolean; text: string }
 }
@@ -165,6 +173,31 @@ export async function deleteChange(home: string, agent: string, id: string): Pro
   if (CHANGE_ID_RE.test(id)) await unlink(file(home, agent, id)).catch(() => {})
 }
 
+/**
+ * A yes to a rule, kept from just before the agent's instructions are written until its record is saved (brain/teach.ts): after a crash
+ * in between, the file says whether the rule is in force. One per agent, as decisions take turns. `rec`: the record as it is then saved.
+ * `had`: how often the rule was in the file before. The rest goes into the growth log.
+ */
+export interface Applying { rec: ChangeRecord; had: number; by: string; decision: string; before: string; after: string }
+
+const applyingFile = (home: string, agent: string): string => join(changesDir(home, agent), 'applying.json')
+
+export async function readApplying(home: string, agent: string): Promise<Applying | null> {
+  checkAgent(agent)
+  try {
+    const a = JSON.parse(await readFile(applyingFile(home, agent), 'utf8')) as Applying
+    return a?.rec?.agent === agent && CHANGE_ID_RE.test(a.rec.id) && typeof a.had === 'number' ? a : null
+  } catch { return null }
+}
+
+export const saveApplying = (home: string, a: Applying): Promise<void> => writeFileAtomic(applyingFile(home, a.rec.agent), JSON.stringify(a, null, 2) + '\n', { mode: 0o600 })
+export const clearApplying = (home: string, agent: string): Promise<void> => rm(applyingFile(home, agent), { force: true })
+
+/** Said when a yes to this change was cut off and the file could not be read since: nobody can tell yet if it is in force, so it is not answered. Null: go on. */
+export async function whyUnsettled(home: string, rec: Pick<ChangeRecord, 'agent' | 'id'>): Promise<string | null> {
+  return (await readApplying(home, rec.agent))?.rec.id === rec.id ? `a yes to ${rec.id} was cut off, and the agent's instructions cannot be read to see if it is in force: try again in a moment` : null
+}
+
 /** A rewrite (Rewrite…) was purged unanswered: remember its Steward card so the dashboard closes it (brain/generalize.ts). */
 async function noteOrphanCard(home: string, agent: string, g: { card: string; by: string }): Promise<void> {
   try {
@@ -183,7 +216,10 @@ export async function forgetHeld(home: string, r: ChangeRecord): Promise<void> {
   await deleteChange(home, r.agent, r.id)
 }
 
-/** Every record of an agent, oldest first. With `now`, decided records older than 30 days are deleted first. */
+/** Since when a decided record is only history. A rule that took effect by itself and is still in force is not history yet: its Undo needs the record. */
+const decidedSince = (r: ChangeRecord): number | undefined => (r.auto && r.kind === 'instructions' ? r.flagged?.at : r.decidedAt)
+
+/** Every record of an agent, oldest first. With `now`, records decided over 30 days ago are deleted first. */
 export async function listChanges(home: string, agent: string, now?: number): Promise<ChangeRecord[]> {
   checkAgent(agent)
   let names: string[] = []
@@ -195,7 +231,8 @@ export async function listChanges(home: string, agent: string, now?: number): Pr
     const r = await readChange(home, agent, id)
     if (!r) continue
     if (now !== undefined && r.state === 'quarantined' && now - r.createdAt > CHANGE_LIMITS.keepQuarantinedMs) { await forgetHeld(home, r); continue }
-    if (now !== undefined && (r.state === 'accepted' || r.state === 'declined' || r.state === 'withdrawn') && r.decidedAt !== undefined && now - r.decidedAt > CHANGE_LIMITS.keepDecidedMs) { await deleteChange(home, agent, id); continue }
+    const since = decidedSince(r)
+    if (now !== undefined && (r.state === 'accepted' || r.state === 'declined' || r.state === 'withdrawn') && since !== undefined && now - since > CHANGE_LIMITS.keepDecidedMs) { await deleteChange(home, agent, id); continue }
     out.push(r)
   }
   return out.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
@@ -536,6 +573,8 @@ export async function acceptChange(rec: ChangeRecord, o: AcceptOpts): Promise<{ 
 export async function declineChange(home: string, rec: ChangeRecord, reason: string, now: number): Promise<{ ok: true; rec: ChangeRecord } | { ok: false; error: string; status: number }> {
   if (rec.state === 'accepted' || rec.state === 'declined' || rec.state === 'withdrawn') return { ok: false, error: `${rec.id} is already ${rec.state}`, status: 409 }
   if (rec.state === 'quarantined') return { ok: false, error: `${rec.id} is quarantined: drop it instead`, status: 409 }
+  const unsettled = await whyUnsettled(home, rec)
+  if (unsettled) return { ok: false, error: unsettled, status: 409 }
   const why = oneLine(reason)
   if (!why) return { ok: false, error: 'say why: --reason "..."', status: 400 }
   if (why.length > 1000) return { ok: false, error: 'the reason is over 1000 characters', status: 400 }

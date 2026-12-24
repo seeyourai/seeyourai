@@ -14,14 +14,14 @@ const heldText = `---\nname: Supplier lead times\ndescription: How long orders t
 
 const review = (canRead: boolean) => [
   { id: 'c-1a2b3c4d', kind: 'note', state: 'quarantined', name: 'dream-fact-1', text: canRead ? 'Supplier lead times: flour needs 5 days\' notice, butter 3.' : null, why: '', trigger: 'dream-outside', source: 'mail:mail7', outside: 'dream', createdAt: NOW - 1 * H },
-  { id: 'c-2b3c4d5e', kind: 'instructions', state: 'queued', name: 'taught', text: 'Check the oven calendar before confirming a custom cake.', why: 'Two cakes landed in the same oven slot this week.', trigger: 'agent', source: 'agent', outside: null, askable: { version: 'example' }, createdAt: NOW - 2 * H },
+  { id: 'c-2b3c4d5e', kind: 'instructions', state: 'queued', name: 'taught', text: 'Check the oven calendar before confirming a custom cake.', why: 'Two cakes landed in the same oven slot this week.', trigger: 'agent', source: 'agent', outside: null, askable: { version: 'example' }, waits: 'The agent did not point to a message where you said it.', createdAt: NOW - 2 * H },
   { id: 'c-3c4d5e6f', kind: 'note', state: 'queued', name: 'oven-calendar', text: 'Check the oven calendar before confirming any custom order, for example a wedding cake on a day the oven is booked.', why: '', trigger: 'generalize', source: 'generalize:HELP-7', outside: null, createdAt: NOW - 30 * 60_000, generalizes: { of: 'c-0a000009', before: 'Two cakes landed in the same oven slot on 12-01, so check the oven calendar in the shared sheet before confirming cake orders.' } },
 ]
 
 const row = (id: string, at: number, o: object) => ({ id, kind: 'note', text: '', from: 'dream-owner', source: 'web:main#m-1 2026-12-01', how: 'accepted', why: '', at, auto: true, flaggable: true, generalizable: true, ...o })
 const learned = [
   row('c-0a000001', NOW - 6 * H, { kind: 'instructions', text: 'Quote wedding cakes with a 20% deposit.', from: 'owner:/learn', source: 'owner' }),
-  row('c-0a000002', NOW - 7 * H, { kind: 'instructions', text: 'Answer order emails the same morning.', from: 'agent', source: 'agent:helperbot', auto: undefined }),
+  row('c-0a000002', NOW - 7 * H, { kind: 'instructions', text: 'Start with the short answer.', from: 'agent', source: 'agent:helperbot', said: { text: 'From now on, always start with the short answer', at: NOW - 7 * H } }),
   row('c-0a000003', NOW - 5 * H, { text: 'Saturday hours are now 7am-2pm.', why: "you're closing early on weekends" }),
   row('c-0a000004', NOW - 4 * H, { text: 'Corner cafe orders 4 dozen croissants every Friday.', source: 'telegram:#4 2026-12-02', generalizable: undefined, generalizing: { card: 'HELP-8' } }),
   row('c-0a000005', NOW - 3 * H, { text: 'Rye flour is out of stock until 12-22.' }),

@@ -288,6 +288,14 @@ describe('day by day', () => {
     expect(dayGist(rows.slice(0, 2))).toBe('Saturdays close at 2pm, Quote cakes with a deposit')
   })
 
+  test('a rule from the owner\'s own words: the words, and Undo', () => {
+    const row = renderToStaticMarkup(createElement(LearnedRowView, { r: lr({ kind: 'instructions', text: 'Short first.', from: 'agent', auto: true, flaggable: true, said: { text: 'keep it <b>short</b>', at: 1 } }) }))
+    expect(row).toContain('From your own words')
+    expect(row).toContain('You said: “keep it &lt;b&gt;short&lt;/b&gt;”')
+    expect(row).toMatch(/data-testid="learned-flag">Undo</)
+    expect(renderToStaticMarkup(createElement(LearnedRowView, { r: lr({ from: 'agent', kind: 'instructions', auto: false }) }))).toContain('My idea, you accepted it')
+  })
+
   test('Flag on a live row, Restore on a taken-back one (struck through, with when)', () => {
     expect(out.match(/data-testid="learned-flag"/g)?.length).toBe(2)
     const all = renderToStaticMarkup(createElement(DayByDay, { rows: rows.slice(2, 4), now: at(15, 12) }))
@@ -307,6 +315,7 @@ describe('day by day', () => {
 
 describe('Rewrite (page parts)', () => {
   const rr = (o: object) => ({ id: 'c-00000001', kind: 'note', state: 'queued', name: 'n', text: 'Use tabs.', why: '', trigger: 'job', source: 'job:j-1', outside: null, createdAt: NOW, ...o }) as never
+  test('a waiting row says why it waits', () => { expect(view({ waits: 'It is about money.' })).toContain('Waits because: It is about money.') })
   const view = (o: object, extra: object = {}) => renderToStaticMarkup(createElement(ReviewRowView, { row: rr(o), now: NOW, ...extra }))
 
   test('a waiting line has no Rewrite… button; it has Ask for changes, for the agent that made it, unless a rewrite is under way', () => {

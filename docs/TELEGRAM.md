@@ -61,6 +61,8 @@ These tools are not pushed channel messages either, so Telegram reaches them the
 - The agent answers with the server's `reply`, `react`, `edit_message` and `download_attachment` tools. There is no final-text fallback (that is for local models), and no permission buttons.
 - **The token:** it is the agent's own, written (mode 0600) to `$TELEGRAM_STATE_DIR/.env`, which only the telegram server reads. It is not put in the tool's config files, and the tool's own environment still has `TELEGRAM_*` removed, so Claude's Telegram plugin, were it to start, finds no token. One poller per token on a computer: a second server given the same token waits instead of polling. The server only polls out to Telegram; it opens no port.
 
+seeyourai's own server also puts `own_words` on each message in, for every agent: `no` when it was forwarded, sent through another bot, or holds a quote or code. Only a `yes` can prove that [a rule is from your own words](BRAIN.md#a-rule-the-agent-takes-from-your-words). Edits and deletes of your messages do not reach the agent: what counts is the text as you first sent it.
+
 ## Sleeping an agent with Telegram
 
 [Sleep when idle](USING.md#sleep-when-idle) stops an idle agent's session. Claude Code's stock

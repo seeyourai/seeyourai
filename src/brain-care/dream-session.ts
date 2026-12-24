@@ -43,13 +43,13 @@ const CHANNEL_RE = /^\s*<channel source="(?:plugin:telegram:)?telegram"((?:\s+[A
  * is read, and only up to its first closing tag: anything after it is message body, so a message that quotes a second
  * envelope with the owner's chat id in it cannot pass for one.
  */
-export function telegramTurn(text: string): { chat: string; messageId: string; userId?: string; name: string; body: string } | null {
+export function telegramTurn(text: string): { chat: string; messageId: string; userId?: string; name: string; /** The channel's own mark: did the sender write all of it (channels/telegram ownWordsMark)? */ ownWords?: string; body: string } | null {
   const m = CHANNEL_RE.exec(text)
   if (!m) return null
   const attrs: Record<string, string> = {}
   for (const a of m[1]!.matchAll(/([A-Za-z_]+)="([^"]*)"/g)) attrs[a[1]!] = a[2]!
   if (!attrs.chat_id || !attrs.message_id) return null
-  return { chat: attrs.chat_id, messageId: attrs.message_id, ...(attrs.user_id ? { userId: attrs.user_id } : {}), name: attrs.user || 'person', body: m[2]! }
+  return { chat: attrs.chat_id, messageId: attrs.message_id, ...(attrs.user_id ? { userId: attrs.user_id } : {}), name: attrs.user || 'person', ...(attrs.own_words ? { ownWords: attrs.own_words } : {}), body: m[2]! }
 }
 
 /** A command or a file path, secrets masked first and then cut, so a secret split by the cut is never half shown. */

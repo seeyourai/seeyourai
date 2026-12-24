@@ -37,14 +37,15 @@ design branch). Shipped behaviour is described in [Your brain](BRAIN.md#reviewin
 
 - **Automatic learning is on, but narrow, logged and reversible.** `BOT_LEARN_AUTO` is `on` unless the owner sets it `off`.
   Only what comes from the owner's **own words** is saved on its own: a line the nightly dream takes from the owner's own
-  chat, and a rule the owner types with `/learn`. One dream saves at most 20 lines. Mail, other people, jobs working on
+  chat, a rule the owner types with `/learn`, and a rule an agent takes from a message of the owner that seeyourai itself found. One dream saves at most 20 lines. Mail, other people, jobs working on
   outside input and what an agent did in its own sessions are never saved on their own; they wait for review. Neither is a
-  rule the agent proposes itself, or a line that already exists or looks like it holds a secret. Every saved line is in
+  rule that is the agent's own idea, or a line that already exists or looks like it holds a secret. Every saved line is in
   **Day by day** with a **Flag** (a rule is undone; a note's file moves to the agent's data folder, nothing is deleted) and a
   **Restore**. Flag and Restore are the owner's signed-in dashboard session only. Both projects can also apply what an agent
   learned and report it; the difference is the limit on whose words count and the one-tap way back.
-- **Changes to instruction files still need the owner, unless the owner wrote the rule.** An agent's own proposal for
-  `CLAUDE.md` or `AGENTS.md` waits for an Accept on a diff. Only the owner's own `/learn` is written at once.
+- **Changes to instruction files still need the owner, unless the owner said the rule.** An agent's own idea for
+  `CLAUDE.md` or `AGENTS.md` waits for an Accept on a diff. The owner's own `/learn` is written at once, and so is a harmless
+  rule the agent takes from the owner's own words ([the checks](BRAIN.md#a-rule-the-agent-takes-from-your-words)).
 - **A fresh-session check that a rule changed behaviour.** Planned, not built: after a change is accepted, a new session is
   asked a question the rule should answer, and the result is shown as passed, missed or could not run. What ships today is the
   check that the file loads at session start. Neither project does the question per rule, as far as we found.

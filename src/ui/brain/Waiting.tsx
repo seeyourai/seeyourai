@@ -16,6 +16,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { AppliedRules } from './AppliedRules.tsx'
 import { AskBox, AskedNote, CopyLink, NewVersion } from './AskChanges.tsx'
 import { actOn, cardId, draftState, KEYS_TAKEN, PAGE_COVERED, Settle, type Draft, type Stage } from './answering.ts'
 import { Editor, KeptWords, Links } from './NotePage.tsx'
@@ -155,6 +156,7 @@ function Cards({ list, pick, onLeavePick, reload, onChanged, clock = pageClock }
           <ProposalCard key={key} p={p} busy={busy} keys={desk} changing={stage === 'words'} asking={stage === 'ask'} sure={stage === 'sure'} onPress={press} onType={text => setDraft(d => d && { ...d, text })} onSave={text => answer(true, text)} onAsk={() => { if (!busy && stage === 'answers') setDraft({ ask: true, key: keyOf(p), version: p.version, from: '', text: '' }) }} onSend={ask} onCancel={() => { setDraft(null); setAsked(null) }} />
         </>
       )}
+      <AppliedRules rules={list.applied ?? []} busy={busy} onUndo={r => void run(() => api.brain.undo(r.agent, r.id), done => setLast({ agent: r.agent, message: done.message, undo: null }))} />
       <Dialog open={stage === 'reject'} onOpenChange={on => { if (!on) setAsked(null) }}>
         <DialogContent data-testid="reject-ask">
           <DialogHeader>
@@ -202,6 +204,7 @@ export function ProposalCard({ p, busy, keys = false, changing = false, asking =
       <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
         {p.why && <><dt className="text-dim">Why</dt><dd className="m-0 wrap-anywhere">{showHidden(p.why)}</dd></>}
         {p.saves && <Beside p={p} saves={p.saves} agent={nameOf(p.agent)} />}
+        {p.waits && <><dt className="text-dim">Waits because</dt><dd className="m-0 wrap-anywhere" data-testid="proposal-waits">{showHidden(p.waits)}</dd></>}
         <dt className="text-dim">From</dt><dd className="m-0 wrap-anywhere">{showHidden(fromWords(p))}</dd>
       </dl>
       {p.links.length > 0 && <Links title="It would link to" none="" agent={p.agent} links={p.links} />}

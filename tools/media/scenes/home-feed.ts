@@ -45,7 +45,7 @@ const feed = {
   canReadHeld: true,
   days: [0, 1, 2, 3, 4, 5, 6].map(day),
   waiting: [
-    { agent: 'helperbot', id: 'c-1a2b3c4d', kind: 'instructions', state: 'queued', name: 'taught', text: 'Ask before booking anything that costs money, even when the price was agreed earlier.', why: 'you stopped two bookings this week', trigger: 'agent', source: 'agent', outside: null, askable: { version: 'example' }, createdAt: NOW - 40 * M },
+    { agent: 'helperbot', id: 'c-1a2b3c4d', kind: 'instructions', state: 'queued', name: 'taught', text: 'Ask before booking anything that costs money, even when the price was agreed earlier.', why: 'you stopped two bookings this week', trigger: 'agent', source: 'agent', outside: null, askable: { version: 'example' }, waits: 'It is about money.', createdAt: NOW - 40 * M },
     { agent: 'helperbot', id: 'c-3c4d5e61', kind: 'note', state: 'quarantined', name: 'held-1', text: 'The test browser could not start in the sandbox.', why: '', trigger: 'job', source: 'job:j-1a1b2c3', outside: 'agent', sorts: true, createdAt: NOW - 55 * M },
     { agent: 'helperbot', id: 'c-3c4d5e62', kind: 'note', state: 'quarantined', name: 'held-2', text: 'The oven timer note was already saved.', why: '', trigger: 'job', source: 'job:j-2a1b2c3', outside: 'agent', sorts: true, createdAt: NOW - 95 * M },
     { agent: 'helperbot', id: 'c-3c4d5e63', kind: 'note', state: 'quarantined', name: 'held-3', text: 'Retry the supplier export after the cache clears.', why: '', trigger: 'job', source: 'job:j-3a1b2c3', outside: 'agent', sorts: true, createdAt: NOW - 130 * M },

@@ -137,6 +137,8 @@ export interface Proposal {
   /** What it replaces, when it does. */
   before: string | null
   why: string
+  /** Why it waits for the owner instead of taking effect by itself, in one line. */
+  waits?: string
   from: string
   /** The chat (or mail, or board) it was learned in, in words with its day, or null. */
   chat: string | null
@@ -163,6 +165,8 @@ export interface Proposals {
   items: Proposal[]
   /** Only when one was asked for by id and is not among the items: what became of it. */
   picked?: Picked
+  /** Rules in force that did not wait, because the owner said them: newest first. */
+  applied?: Applied[]
 }
 /** `unknown`: no record of that id (or none any more: decided ones are kept a while only). */
 export interface Picked {
@@ -170,6 +174,17 @@ export interface Picked {
   state: 'accepted' | 'declined' | 'withdrawn' | 'out-of-date' | 'not-waiting' | 'unknown'
   /** When it was accepted, declined or withdrawn; null when not known. */
   at: string | null
+}
+
+/** A rule an agent took from a message of the owner, in force since `at`. `id` goes to undo(). */
+export interface Applied {
+  agent: string
+  id: string
+  text: string
+  /** The owner's own words, and the chat they are from, with its day. */
+  said: string
+  chat: string
+  at: string
 }
 
 /** What an answer did. `undo` is given to undo(): only a yes to a new note or rule has one. */

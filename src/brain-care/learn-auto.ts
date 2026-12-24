@@ -1,6 +1,7 @@
 // BOT_LEARN_AUTO (on|off, default on): what an agent learns from its owner's OWN words (a trusted dreamed note, an owner
-// /learn) is saved on its own and shown in "Day by day", where the owner can flag it. Off = the owner reviews everything.
-// Outside input (mail, other people, jobs on outside input) and a rule the agent proposes itself are never auto-accepted.
+// /learn, a rule the agent took from a message of the owner that the server found: learn-owner.ts) is saved on its own and shown in
+// "Day by day", where the owner can take it back. Off = the owner reviews everything.
+// Outside input (mail, other people, jobs on outside input) and an agent's own ideas are never auto-accepted.
 
 import { readFile } from 'node:fs/promises'
 import { botEnvPath } from '../lib/core/declared.ts'

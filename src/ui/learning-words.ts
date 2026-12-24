@@ -56,14 +56,14 @@ export function fromLabel(r: { trigger: string; source: string; outside?: string
 }
 
 /** "You taught me with /learn", "My idea, you accepted it", "From your web chat, 12-15": where a learned line came from. */
-export function learnedFrom(r: { how?: string; from: string; source?: string; byAgent?: boolean }): string {
+export function learnedFrom(r: { how?: string; from: string; source?: string; byAgent?: boolean; auto?: boolean }): string {
   const w = sourceWords(r.source ?? '')
   const [by, id] = (r.source ?? '').split(':')
   return r.how === 'undone' ? 'An undo'
     : r.byAgent && r.from === 'dream-own' ? `Kept by the agent, from its own day${w ? ` (${w})` : ''}`
     : r.byAgent ? `Kept by the agent from its ${by === 'instance' ? 'clone' : 'job'}${id ? ` ${id}` : ''}`
     : r.from === 'owner:/learn' ? 'You taught me with /learn'
-    : r.from === 'agent' ? 'My idea, you accepted it'
+    : r.from === 'agent' ? (r.auto ? 'From your own words' : 'My idea, you accepted it')
     : r.from === 'generalize' ? 'Rewritten as you asked, you accepted it'
     : r.from === 'dream-owner' ? `From ${w || 'your chat'}`
     : r.from === 'dream-outside' ? `From ${w || 'outside input'}, you kept it`

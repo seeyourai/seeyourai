@@ -468,6 +468,7 @@ describe('learning lines', () => {
   })
   test('the Why uses the Memory tab\'s words, then the reason', () => {
     expect(sentenceOf(l('learned', { from: 'owner:/learn', to: 'accepted' })).why).toBe('You taught me with /learn')
+    expect(sentenceOf(l('auto', { from: 'agent', to: 'accepted' })).why).toBe('From your own words')
     expect(sentenceOf(l('learned', { from: 'agent', to: 'accepted', why: 'It saves a step.' })).why).toBe('My idea, you accepted it · It saves a step.')
     expect(sentenceOf(l('auto', { from: 'dream-owner', to: 'accepted', text: 'web:main#m-1 2026-12-01' })).why).toBe('From your web chat, 12-01')
     expect(sentenceOf(l('proposed', { why: 'Two orders clashed.' })).why).toBe('Two orders clashed.')

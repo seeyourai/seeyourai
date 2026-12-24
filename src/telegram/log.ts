@@ -5,7 +5,7 @@
 // them: each allowed inbound message, and each reply, edit and reaction it sends.
 //
 // One append-only JSONL file in the channel's state folder (never in the agent's git folder):
-// `<state dir>/chat-log.jsonl`. A line is `{ts, dir, chat, id?, name?, text, files?}`. No token and
+// `<state dir>/chat-log.jsonl`. A line is `{ts, dir, chat, id?, name?, own_words?, text, files?}`. No token and
 // nothing from a sender the gate refused is ever written. The file is cut when it grows past
 // MAX_LOG_BYTES (the newest half is kept), and the reader only looks at its tail.
 
@@ -27,6 +27,8 @@ export interface TelegramLogLine {
   id?: number
   /** in: who wrote (their username). */
   name?: string
+  /** in: did they write the text themselves (channels/telegram ownWordsMark)? Absent: from before this was kept. */
+  own_words?: 'yes' | 'no'
   text: string
   /** Absolute paths of the files attached to the message. */
   files?: string[]

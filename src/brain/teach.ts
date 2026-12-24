@@ -6,6 +6,8 @@
 //   accept   -> the owner's session only (the route checks); adds the bullet to the file as it is now, whatever else changed in it,
 //               then checks the rule is in what loads at the start of a session. An undo takes text out, so it is refused as stale
 //               when the file no longer hashes to what was pinned
+//               Just before the write the yes is noted beside the records (Applying), and the note goes when the record is saved. After a
+//               crash in between, the next look settles it by the file (settleTaught): in there = accepted, with its undo; not = still waiting
 //   undo     -> a NEW proposal that does the reverse (add <-> remove), accepted the same way
 //   withdraw -> a queued proposal taken back by whoever proposed it (or the owner): state withdrawn, kept, never erased
 //
@@ -23,7 +25,7 @@ import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { agentDataDir } from '../lib/core/data-dir.ts'
 import { GENERATED_HEADER } from '../lib/core/agent-files.ts'
 import { LOAD_WARN_BYTES, startLoad } from './memory-checks.ts'
-import { CHANGE_LIMITS, checkAgent, ChangeError, listChanges, newChangeId, readChange, saveChange, TEACH_TTL_DAYS, TEACH_TTL_MS, teachExpired, type ChangeRecord } from './brain-changes.ts'
+import { type Applying, CHANGE_LIMITS, checkAgent, ChangeError, clearApplying, inTurn, listChanges, newChangeId, readApplying, readChange, saveApplying, saveChange, TEACH_TTL_DAYS, TEACH_TTL_MS, teachExpired, whyUnsettled, type ChangeRecord } from './brain-changes.ts'
 
 export { TEACH_TTL_MS, teachExpired }
 
@@ -213,6 +215,8 @@ export interface GrowthEntry {
   undoes?: string
   /** Accepted on its own (BOT_LEARN_AUTO). */
   auto?: true
+  /** The owner's message it stood on (ChangeRecord.said.source). */
+  said?: string
   /** What the load-at-start check found. */
   check?: ChangeRecord['check']
 }
@@ -246,7 +250,7 @@ export const growthLine = (e: GrowthEntry): string => visible(
 
 // ---------------------------------------------------------------- propose
 
-export interface ProposeOpts { home: string; agent: string; agentDir: string; now: number; why?: string; trigger?: string; source?: string }
+export interface ProposeOpts { home: string; agent: string; agentDir: string; now: number; why?: string; trigger?: string; source?: string; /** Why it waits, as the owner reads it. */ waits?: string }
 
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
 
@@ -279,7 +283,8 @@ async function openCount(o: ProposeOpts): Promise<number> {
 
 async function make(o: ProposeOpts, rule: string, op: 'add' | 'archive', extra: Partial<ChangeRecord>): Promise<ChangeRecord> {
   checkAgent(o.agent)
-  if (await openCount(o) >= CHANGE_LIMITS.queued) throw new ChangeError('too many teach proposals are waiting: accept or decline some first', 429)
+  // The owner's own undo is accepted in the same breath and never waits: a full list is no reason to refuse it.
+  if (!(extra.undoes && o.source === 'owner') && await openCount(o) >= CHANGE_LIMITS.queued) throw new ChangeError('too many teach proposals are waiting: accept or decline some first', 429)
   const f = await rootInstructions(o.agentDir)
   const { taughtBefore: givenBefore, taughtAfter: givenAfter, taughtSeam: givenSeam, ...rest } = extra
   let next: string
@@ -312,7 +317,7 @@ async function make(o: ProposeOpts, rule: string, op: 'add' | 'archive', extra: 
   const rec: ChangeRecord = {
     id: newChangeId(), agent: o.agent, kind: 'instructions', name: 'taught', op, content: rule,
     base: 'unknown', worker: 'local', createdAt: o.now, state: 'queued', trust: 'trusted',
-    file: f.rel, fileHash: sha256(f.text), ...(o.why ? { why: oneLine(o.why).slice(0, 500) } : {}), ...rest,
+    file: f.rel, fileHash: sha256(f.text), ...(o.why ? { why: oneLine(o.why).slice(0, 500) } : {}), ...(o.waits ? { waits: o.waits } : {}), ...rest,
     source: o.source ?? `agent:${o.agent}`, trigger: o.trigger ?? 'agent',
     taughtBefore, taughtAfter, ...(taughtSeam !== undefined ? { taughtSeam } : {}),
   }
@@ -420,11 +425,55 @@ export async function loadCheck(home: string, agentDir: string, rule: string, ex
   return { loads, file: load.instruction, bytes, warn, text }
 }
 
+/** What is left of a yes once the file is written: its record, a line in the growth log, and the note goes. `again`: a try before this one may have done some of it. */
+async function finish(home: string, agentDir: string, a: Applying, again = false): Promise<ChangeRecord> {
+  const { rec } = a
+  const check = await loadCheck(home, agentDir, rec.content, rec.op === 'add' ? 'present' : 'absent').catch(() => null)
+  const done: ChangeRecord = check ? { ...rec, check } : rec
+  const live = again ? await readChange(home, rec.agent, rec.id) : null
+  if (!live || live.state === 'queued') await saveChange(home, done)
+  if (!again || !(await readGrowth(home, rec.agent)).some(g => g.change === rec.id && g.event === 'accepted')) {
+    await appendGrowth(home, {
+      t: rec.decidedAt!, agent: rec.agent, kind: 'instructions', file: rec.file ?? 'CLAUDE.md', change: rec.id, event: 'accepted', before: a.before, after: a.after,
+      source: rec.source, trigger: rec.trigger ?? 'agent', decision: a.decision, by: a.by, ...(check ? { check } : {}), ...(rec.auto ? { auto: true as const } : {}), ...(rec.said ? { said: rec.said.source } : {}), ...(rec.undoes ? { undoes: rec.undoes } : {}),
+    })
+  }
+  await clearApplying(home, rec.agent)
+  return done
+}
+
+/** Settles a yes that was cut off, by the file: the rule went in (for an undo: out), or it did not and still waits. False: it cannot be told now. Run it inside {@link inTurn}. */
+async function settle(home: string, agent: string, agentDir: string): Promise<boolean> {
+  const a = await readApplying(home, agent)
+  if (!a) return true
+  try {
+    const { text } = await rootInstructions(agentDir)
+    // Emptied to be written anew: it says nothing yet.
+    if (!text.trim()) return false
+    const n = ruleCount(text, a.rec.content)
+    if (a.rec.op === 'add' ? n > a.had : n < a.had) await finish(home, agentDir, a, true)
+    else await clearApplying(home, agent)
+    return true
+  } catch { return false }
+}
+
+/** Before anything is said or decided about an agent's rules: a yes that a crash cut off is settled first. Not inside {@link inTurn}. Never throws. */
+export async function settleTaught(home: string, agent: string, agentDir: string): Promise<void> {
+  if (await readApplying(home, agent)) await inTurn(home, agent, () => settle(home, agent, agentDir)).catch(() => {})
+}
+
+/** The refusal when the file is not the one {@link acceptTaught} was told to write to. */
+export const FILE_MOVED_ON = 'the agent\'s instructions changed'
+
 /** Accept one 'instructions' change. The caller (the route) has already checked it is the owner's signed-in session.
  * `contentHash` is the sha256 of the rule the card showed; `fileHash` is the file hash saved with it. Either differing from the record is a 409.
  * Run it inside {@link inTurn}: it writes the file it read. */
-export async function acceptTaught(rec: ChangeRecord, o: { home: string; agentDir: string; now: number; by?: string; contentHash?: string; fileHash?: string; auto?: boolean; /** For tests: runs when only the last look and the rename are left. */ beforeRename?: () => Promise<void> }): Promise<TeachResult> {
+export async function acceptTaught(rec: ChangeRecord, o: { home: string; agentDir: string; now: number; by?: string; contentHash?: string; fileHash?: string; auto?: boolean; /** Only while the file still has this sha256. */ against?: string; /** For tests: runs when only the last look and the rename are left. */ beforeRename?: () => Promise<void> }): Promise<TeachResult> {
   const by = o.by ?? 'owner'
+  if (await readApplying(o.home, rec.agent)) {
+    if (!(await settle(o.home, rec.agent, o.agentDir))) return { ok: false, error: 'an earlier yes was cut off, and the agent\'s instructions cannot be read to see if it is in force: try again in a moment', status: 409, rec }
+    rec = await readChange(o.home, rec.agent, rec.id) ?? rec
+  }
   const refuse = async (error: string, status: number, stale = false): Promise<TeachResult> => {
     const r: ChangeRecord = stale && rec.state !== 'stale' ? { ...rec, state: 'stale', reason: error } : rec
     if (r !== rec) await saveChange(o.home, r)
@@ -443,12 +492,20 @@ export async function acceptTaught(rec: ChangeRecord, o: { home: string; agentDi
     throw e
   }
   type Took = Pick<ChangeRecord, 'taughtBefore' | 'taughtAfter' | 'taughtSeam'>
-  type Step = { f: Awaited<ReturnType<typeof rootInstructions>>; next: string; took: Took; already: boolean }
+  type Step = { mark: Applying; already: boolean }
+  const markOf = (f: Awaited<ReturnType<typeof rootInstructions>>, next: string, took: Took, already = false): Applying => {
+    const { reason: _r, waits: _w, ...kept } = rec
+    return {
+      rec: { ...kept, ...took, file: f.rel, state: 'accepted', decidedAt: o.now, path: f.abs, ...(already ? { already: true as const } : {}), ...(o.auto ? { auto: true as const } : {}) },
+      had: ruleCount(f.text, rec.content), by, decision: already ? 'already there' : 'accepted', before: taughtOf(f.text), after: taughtOf(next),
+    }
+  }
   /** One try: read, work out the new text, write it if the file is still the one that was read. Null: it is being written by someone else right now. */
   const step = async (): Promise<Step | TeachResult | null> => {
     const f = await rootInstructions(o.agentDir)
     // Whoever writes a file in place empties it first. Taken for the file, that would leave only the rule.
     if (!f.text.trim()) return null
+    if (o.against !== undefined && sha256(f.text) !== o.against) return refuse(FILE_MOVED_ON, 409)
     if (/^(?:<{7}|>{7})(?:[ \t]|\r?$)/m.test(f.text)) return refuse(`${f.rel} has merge conflict markers in it: clear up the conflict first`, 409)
     if (headings(live(f.text)).length > 1) return refuse(`${f.rel} has two ${TAUGHT_HEADING} headings: make them one first`, 409)
     let next: string
@@ -466,7 +523,7 @@ export async function acceptTaught(rec: ChangeRecord, o: { home: string; agentDi
       // One more line in the file as it is now. The before and after an undo needs are worked out here, never taken from the record.
       if (hasRule(f.text, rec.content)) {
         const there = sectionSlice(f.text)
-        return { f, next: f.text, took: { taughtBefore: there, taughtAfter: there, taughtSeam: undefined }, already: true }
+        return { mark: markOf(f, f.text, { taughtBefore: there, taughtAfter: there, taughtSeam: undefined }, true), already: true }
       }
       ;({ next, ...took } = { taughtSeam: undefined, ...adding(f.text, rec.content) })
     } else return refuse('not a taught change', 400)
@@ -475,8 +532,14 @@ export async function acceptTaught(rec: ChangeRecord, o: { home: string; agentDi
       const st = await lstat(f.abs).catch(() => null)
       if (!st?.isFile() || !(await readFile(f.abs)).equals(Buffer.from(f.text))) throw new FileMoved()
     }
-    try { await writeFileAtomic(f.abs, next, { mode: f.mode, check: same }) } catch (e) { if (e instanceof FileMoved) return null; throw e }
-    return { f, next, took, already: false }
+    const mark = markOf(f, next, took)
+    await saveApplying(o.home, mark)
+    try { await writeFileAtomic(f.abs, next, { mode: f.mode, check: same }) } catch (e) {
+      if (e instanceof FileMoved) { await clearApplying(o.home, rec.agent); return null }
+      await settle(o.home, rec.agent, o.agentDir)
+      throw e
+    }
+    return { mark, already: false }
   }
   const steps = async (): Promise<Step | TeachResult> => {
     for (let i = 0; i < WRITE_TRIES; i++) {
@@ -493,16 +556,11 @@ export async function acceptTaught(rec: ChangeRecord, o: { home: string; agentDi
     wrote = r.locked ? r.value : await steps()
   } catch (e) { if (e instanceof ChangeError) return refuse(e.message, e.status); throw e }
   if ('ok' in wrote) return wrote
-  const { f, next, took, already } = wrote
-  const check = await loadCheck(o.home, o.agentDir, rec.content, rec.op === 'add' ? 'present' : 'absent')
-  const done: ChangeRecord = { ...rec, ...took, file: f.rel, state: 'accepted', decidedAt: o.now, path: f.abs, check, ...(already ? { already: true as const } : {}), ...(o.auto ? { auto: true as const } : {}) }
-  delete done.reason
-  await saveChange(o.home, done)
-  await appendGrowth(o.home, {
-    t: o.now, agent: rec.agent, kind: 'instructions', file: f.rel, change: rec.id, event: 'accepted', before: taughtOf(f.text), after: taughtOf(next),
-    source: rec.source, trigger: rec.trigger ?? 'agent', decision: already ? 'already there' : 'accepted', by, check, ...(o.auto ? { auto: true as const } : {}), ...(rec.undoes ? { undoes: rec.undoes } : {}),
-  })
-  return { ok: true, rec: done, path: f.abs, ...(already ? { already: true as const } : {}) }
+  const { mark, already } = wrote
+  if (already) return { ok: true, rec: await finish(o.home, o.agentDir, mark), path: mark.rec.path!, already }
+  // The rule is in the file now. Whatever goes wrong from here, it is in force: the note is still there, and the next look does the rest.
+  const done = await finish(o.home, o.agentDir, mark).catch(() => mark.rec)
+  return { ok: true, rec: done, path: mark.rec.path! }
 }
 
 /** Log a refusal to accept (an agent tapping its own change, a session that is not the owner's). */
@@ -512,7 +570,7 @@ export async function logRefused(home: string, rec: ChangeRecord, by: string, wh
 
 /** Log a decline. */
 export async function logDeclined(home: string, rec: ChangeRecord, by: string, now: number): Promise<void> {
-  await appendGrowth(home, { t: now, agent: rec.agent, kind: rec.kind, file: rec.file ?? 'CLAUDE.md', change: rec.id, event: 'declined', before: '', after: '', source: rec.source, trigger: rec.trigger ?? 'agent', decision: rec.reason ?? 'declined', by }).catch(() => {})
+  await appendGrowth(home, { t: now, agent: rec.agent, kind: rec.kind, file: rec.file ?? 'CLAUDE.md', change: rec.id, event: 'declined', before: '', after: '', ...(rec.said ? { said: rec.said.source } : {}), source: rec.source, trigger: rec.trigger ?? 'agent', decision: rec.reason ?? 'declined', by }).catch(() => {})
 }
 
 /**
@@ -525,6 +583,8 @@ export async function withdrawTaught(home: string, rec: ChangeRecord, by: string
   if (rec.kind !== 'instructions') return { ok: false, error: `${rec.id} is not a taught change: only a rule proposed with learn can be withdrawn`, status: 400 }
   if (by !== 'owner' && rec.source !== by) return { ok: false, error: `${rec.id} was proposed by ${rec.source === 'owner' ? 'the owner' : rec.source}: only whoever proposed it (or the owner) can withdraw it`, status: 403 }
   if (rec.state !== 'queued') return { ok: false, error: `${rec.id} is ${rec.state}: only a queued proposal can be withdrawn${rec.state === 'accepted' ? ' (to take back an accepted rule, propose its undo: seeyourai learn undo ' + rec.id + ')' : ''}`, status: 409 }
+  const unsettled = await whyUnsettled(home, rec)
+  if (unsettled) return { ok: false, error: unsettled, status: 409 }
   const done: ChangeRecord = { ...rec, state: 'withdrawn', decidedAt: now, withdrawnBy: by }
   await saveChange(home, done)
   await appendGrowth(home, { t: now, agent: rec.agent, kind: rec.kind, file: rec.file ?? 'CLAUDE.md', change: rec.id, event: 'withdrawn', before: '', after: '', source: rec.source, trigger: rec.trigger ?? 'agent', decision: 'withdrawn', by }).catch(() => {})

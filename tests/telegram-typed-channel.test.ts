@@ -201,7 +201,7 @@ describe('a message from an allowed sender', () => {
     await ch.typed!.idle()
     expect(pushed(session)).toEqual([])
     const [typed] = inj.typed()
-    expect(typed).toBe(`<channel source="telegram" chat_id="${ADMIN}" message_id="77" user="user${ADMIN}" user_id="${ADMIN}" ts="${new Date(1_700_000_000_000).toISOString()}">\nhello there\n</channel>`)
+    expect(typed).toBe(`<channel source="telegram" chat_id="${ADMIN}" message_id="77" user="user${ADMIN}" user_id="${ADMIN}" ts="${new Date(1_700_000_000_000).toISOString()}" own_words="yes">\nhello there\n</channel>`)
     // The hook reads where the answer goes from the very same tag.
     expect(parseEnvelope(typed!)).toEqual({ id: '77', thread: `telegram:${ADMIN}` })
   })

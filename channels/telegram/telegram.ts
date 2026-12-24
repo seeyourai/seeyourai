@@ -172,6 +172,19 @@ export function historyLine(m: Record<string, any>): Record<string, unknown> {
   return out
 }
 
+/**
+ * PATCH(seeyourai): did the sender write all of this text? 'no' for a forwarded message, one another bot or app made or sent for
+ * them, one with a quote or code in it, and one with no text at all. It rides with each message in (envelope, history, chat log),
+ * and only a 'yes' can prove that a rule is the owner's (src/brain-care/owner-words.ts): a message without the mark proves nothing.
+ */
+export function ownWordsMark(m: Record<string, any> | undefined): 'yes' | 'no' {
+  if (!m || !(m.text ?? m.caption)) return 'no'
+  const others = ['forward_origin', 'forward_date', 'forward_from', 'forward_from_chat', 'forward_sender_name', 'is_automatic_forward', 'via_bot', 'sender_business_bot', 'sender_chat']
+  if (others.some(k => m[k])) return 'no'
+  const blocks = [...(m.entities ?? []), ...(m.caption_entities ?? [])].some((e: { type?: string }) => ['blockquote', 'expandable_blockquote', 'pre', 'code'].includes(e?.type ?? ''))
+  return blocks ? 'no' : 'yes'
+}
+
 export const CONFLICT_BACKOFF_MAX_MS = 60_000
 /** PATCH(seeyourai): which consecutive 409 tells the operator (the first few are a restart overlapping). */
 export const CONFLICT_ALERT_AFTER = 3
@@ -298,13 +311,13 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
   const history = historyFor(env, { home: env.SEEYOURAI_HOME ?? join(homedir(), '.seeyourai'), bot: BOT_NAME ?? '' })
   // PATCH(seeyourai): an agent on Antigravity, Grok Build or Codex has no transcript the Chat timeline can read, so in hook
   // mode each allowed message in and each reply, edit and reaction out is noted in <state dir>/chat-log.jsonl (telegram/log.ts).
-  const noteChat = (l: { dir: 'in' | 'out'; chat: string; id?: number; name?: string; text: string; files?: string[]; kind?: 'reply' | 'edit' | 'react' }): void => {
+  const noteChat = (l: { dir: 'in' | 'out'; chat: string; id?: number; name?: string; own_words?: 'yes' | 'no'; text: string; files?: string[]; kind?: 'reply' | 'edit' | 'react' }): void => {
     if (env.BOT_CHANNEL_DELIVERY !== 'hook') return
     logTelegramLine(STATE_DIR, { ts: new Date(now()).toISOString(), ...l })
   }
-  const keep = (m: Record<string, any>, files: string[] = []): void => {
+  const keep = (m: Record<string, any>, files: string[] = [], inbound = false): void => {
     if (!history || m?.chat?.id == null) return
-    history.record('telegram', String(m.chat.id), historyLine(m), files.map(path => ({ path })))
+    history.record('telegram', String(m.chat.id), { ...historyLine(m), ...(inbound ? { own_words: ownWordsMark(m) } : {}) }, files.map(path => ({ path })))
       .catch(e => err(`telegram channel: history: could not keep message ${m.message_id}: ${e}`))
   }
 
@@ -1154,6 +1167,7 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
       user: from.username ?? String(from.id),
       user_id: String(from.id),
       ts: new Date((ctx.message?.date ?? 0) * 1000).toISOString(),
+      own_words: ownWordsMark(ctx.message),
       ...(imagePath ? { image_path: imagePath } : {}),
       ...(attachment ? {
         attachment_kind: attachment.kind,
@@ -1168,8 +1182,8 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
     else pushToAgent(mcp, 'telegram', { content: text, meta }, env).catch(e => {
       err(`telegram channel: failed to deliver inbound to Claude: ${e}`)
     })
-    if (ctx.message) keep(ctx.message, imagePath ? [imagePath] : [])
-    noteChat({ dir: 'in', chat: chat_id, ...(msgId != null ? { id: msgId } : {}), name: from.username ?? String(from.id), text, ...(imagePath ? { files: [imagePath] } : {}) })
+    if (ctx.message) keep(ctx.message, imagePath ? [imagePath] : [], true)
+    noteChat({ dir: 'in', chat: chat_id, ...(msgId != null ? { id: msgId } : {}), name: from.username ?? String(from.id), own_words: ownWordsMark(ctx.message), text, ...(imagePath ? { files: [imagePath] } : {}) })
   }
 
   /** PATCH(seeyourai): one of our own messages as Telegram returned it, with what we know it said. */

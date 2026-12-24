@@ -50,6 +50,20 @@ export function triggerOf(r: ChangeRecord): string {
   return r.source.startsWith('job:') ? 'job' : r.source.split(':')[0] || 'unknown'
 }
 
+/** Why this one waits for the owner, in one plain line. A rule kept what was found when it was looked at (brain-care/learn-owner.ts); one from before that says only what is known. */
+export function waitsOf(r: ChangeRecord): string {
+  if (r.revised) return 'It is a new version, and you have not said yes to it.'
+  if (r.waits) return r.waits
+  if (r.generalizes) return 'It is a new wording for something the agent has already.'
+  if (r.undoes || r.op === 'archive') return 'It takes away something the agent has.'
+  const from = triggerOf(r)
+  if (r.state === 'quarantined') return from === 'dream-own' || r.outside === 'agent' ? 'It is from the agent\'s own work, not from your words.' : 'It came from outside your own chats.'
+  if (r.kind === 'skill') return 'A new skill always needs your yes.'
+  if (from === 'agent') return 'The agent proposed it, and nothing shows that you said it.'
+  if (from === 'owner:/learn' || from === 'dream-owner') return 'It is from your own words, but it was not saved by itself.'
+  return from === 'job' ? 'It is from a job, not from your own words.' : 'It is not from your own words.'
+}
+
 /** Sources shown only to a caller that may read held text: a held change's text is outside input. */
 export function reviewRows(records: readonly ChangeRecord[], canReadHeld: boolean, pending: Readonly<Record<string, Pick<PendingGeneralize, 'card'>>> = {}, now = Date.now()): ReviewRow[] {
   const byId = new Map(records.map(r => [r.id, r]))
@@ -61,7 +75,7 @@ export function reviewRows(records: readonly ChangeRecord[], canReadHeld: boolea
       return {
         id: r.id, kind: r.kind, state: r.state as 'queued' | 'quarantined', name: r.name,
         // A rule is shown whole: a yes is to the very words on the row.
-        text: hidden ? null : r.kind === 'instructions' ? clean(r.content.trim()) : textOf(r), ...(r.kind === 'instructions' && r.op === 'archive' ? { removes: true as const } : {}), ...(r.state === 'queued' && r.kind !== 'instructions' && !r.generalizes ? { contentHash: sha256(r.content) } : {}), why: hidden ? '' : whyOf(r), trigger: triggerOf(r), source: r.source, outside: r.outside ?? null, ...heldMarks(r), createdAt: r.createdAt,
+        text: hidden ? null : r.kind === 'instructions' ? clean(r.content.trim()) : textOf(r), ...(r.kind === 'instructions' && r.op === 'archive' ? { removes: true as const } : {}), ...(r.state === 'queued' && r.kind !== 'instructions' && !r.generalizes ? { contentHash: sha256(r.content) } : {}), why: hidden ? '' : whyOf(r), waits: waitsOf(r), trigger: triggerOf(r), source: r.source, outside: r.outside ?? null, ...heldMarks(r), createdAt: r.createdAt,
         ...(r.generalizes ? { generalizes: { of: r.generalizes.of, before: hidden ? null : (byId.get(r.generalizes.of) ? textOf(byId.get(r.generalizes.of)!) : null), ...(r.generalizes.rev ? { rev: r.generalizes.rev } : {}), ...(r.generalizes.asks?.length ? { asks: r.generalizes.asks } : {}), ...(r.generalizes.earlier?.length && !hidden ? { earlier: r.generalizes.earlier.map(t => (r.kind === 'instructions' ? cap(clean(t.trim())) : firstLine(t))) } : {}) } } : {}),
         ...(r.generalizes ? (pending[r.generalizes.of] ? { generalizing: { card: pending[r.generalizes.of]!.card } } : {}) : pending[r.id] ? { generalizing: { card: pending[r.id]!.card } } : {}),
         ...(!pending[r.id] && whyNoNewVersion(r, now) === null ? { askable: { version: proposalVersion(r) } } : {}),
@@ -71,12 +85,11 @@ export function reviewRows(records: readonly ChangeRecord[], canReadHeld: boolea
     })
 }
 
-/** The rule an accepted growth line added: the bullet in `after` that `before` did not have (not simply the last one). */
-function addedRule(g: Pick<GrowthEntry, 'before' | 'after' | 'change'>): string {
+/** The rule a growth line added: the bullet in `after` that `before` did not have (not simply the last one). Null: none can be told. */
+export function addedRule(g: Pick<GrowthEntry, 'before' | 'after'>): string | null {
   const bullets = (t: string): string[] => t.split('\n').filter(l => l.startsWith('- ')).map(l => l.slice(2))
   const had = new Set(bullets(g.before))
-  const added = bullets(g.after).find(b => !had.has(b))
-  return added ? cap(clean(added)) : g.change
+  return bullets(g.after).find(b => !had.has(b)) ?? null
 }
 
 /** Accepted / promoted / undone changes and growth-log lines, newest first, one row per change, at most LEARNED_CAP. */
@@ -100,7 +113,7 @@ export function learnedRows(records: readonly ChangeRecord[], growth: readonly G
     if (undo && (flaggedIds.has(r.undoes!) || restoredIds.has(r.undoes!) || replacedIds.has(r.undoes!))) { hidden.add(r.id); continue }
     if (hidden.has(r.id)) continue
     out.set(r.id, {
-      ...(r.auto ? { auto: true as const } : {}), ...(r.flagged ? { flagged: true, flaggedAt: r.flagged.at, restorable: true } : {}),
+      ...(r.auto ? { auto: true as const } : {}), ...(r.auto && r.said ? { said: { text: r.said.text, at: r.said.at } } : {}), ...(r.flagged ? { flagged: true, flaggedAt: r.flagged.at, restorable: true } : {}),
       flaggable: !r.already && !undo && !r.flagged && !undoneIds.has(r.id) && r.kind !== 'skill' && (r.kind === 'instructions' || r.op === 'add'),
       ...(!r.already && !undo && !r.flagged && !undoneIds.has(r.id) && r.kind !== 'skill' && (r.kind === 'instructions' || r.op === 'add') && !pending[r.id] && !proposed.has(r.id) ? { generalizable: true } : {}),
       ...(pending[r.id] ? { generalizing: { card: pending[r.id]!.card } } : {}),
@@ -116,7 +129,7 @@ export function learnedRows(records: readonly ChangeRecord[], growth: readonly G
     // A yes to a rule that was there already taught nothing new.
     if (g.event !== 'accepted' || g.decision === 'already there' || out.has(g.change) || hidden.has(g.change)) continue
     out.set(g.change, {
-      id: g.change, kind: g.kind, text: g.undoes ? `Undid ${g.undoes}` : addedRule(g),
+      id: g.change, kind: g.kind, text: g.undoes ? `Undid ${g.undoes}` : addedRule(g) ? cap(clean(addedRule(g)!)) : g.change,
       ...(g.auto ? { auto: true as const } : {}), ...(flaggedInLog.has(g.change) ? { flagged: true } : {}),
       // Its record is gone (pruned), and Flag needs it: no button. Undo it with a new /learn undo instead.
       flaggable: false,

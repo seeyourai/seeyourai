@@ -124,9 +124,13 @@ export type Verdict = { keep: number } | { drop: DropWhy }
  * The answer to one verdict per line shown, or null when it is unusable: empty, too long, or with no line about a number that
  * was shown. Only a bare `KEEP <number>` keeps. A number named twice, in whatever way, is not kept.
  */
-export function parseCheck(output: string, count: number): Verdict[] | null {
+export const parseCheck = (output: string, count: number): Verdict[] | null => parseVerdicts(output, count, WHY)
+
+/** The same reading for a check with other words for a DROP (brain/owner-rule.ts). */
+export function parseVerdicts<W extends string>(output: string, count: number, words: readonly W[]): ({ keep: number } | { drop: W | 'unanswered' })[] | null {
+  type V = { keep: number } | { drop: W | 'unanswered' }
   if (output.length > MAX_CHECK_ANSWER) return null
-  const said = new Map<number, Verdict | null>()
+  const said = new Map<number, V>()
   let kept = 0
   for (const raw of output.split(/\r\n?|\n/)) {
     const m = /^(?:[-*•]\s*)?(KEEP|DROP)\s+\[?(\d{1,3})\]?(?:\s+(.*))?$/.exec(raw.trim())
@@ -134,8 +138,8 @@ export function parseCheck(output: string, count: number): Verdict[] | null {
     const n = Number(m[2])
     if (n < 1 || n > count) continue
     const why = m[3]?.trim().toLowerCase().replace(/[.,;:].*$/, '')
-    const drop = (): Verdict => ({ drop: WHY.find(w => w === why) ?? 'unanswered' })
-    const v = m[1] === 'DROP' ? drop() : m[3]?.trim() ? { drop: 'unanswered' as const } : { keep: kept++ }
+    const drop = (): V => ({ drop: words.find(w => w === why) ?? 'unanswered' })
+    const v: V = m[1] === 'DROP' ? drop() : m[3]?.trim() ? { drop: 'unanswered' as const } : { keep: kept++ }
     const before = said.get(n)
     said.set(n, before === undefined ? v : before && 'drop' in before && 'drop' in v ? before : { drop: 'unanswered' })
   }
