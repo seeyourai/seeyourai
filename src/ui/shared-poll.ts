@@ -9,7 +9,7 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import { startPolling, type PollPage, type PollTimers } from './poll.ts'
 
-/** `seq`: how many reads of this key have come back, good or bad (Home's Retry waits for the next). */
+/** `seq`: how many reads of this key have come back with news, good or bad (Home's Retry waits for the next). */
 export interface Polled<T> { data: T | null; error: string | null; seq?: number }
 
 interface Entry {
@@ -53,7 +53,11 @@ export function createPollStore(page?: () => PollPage | undefined, timers?: Poll
     let asked: Promise<unknown>
     try { asked = e.fn() } catch (err) { asked = Promise.reject(err) }
     return asked.then(
-      data => settle({ data, error: null, seq: (e.snap.seq ?? 0) + 1 }, true),
+      data => {
+        // The very object it already holds (api.ts: an unchanged answer): no reader has anything to draw.
+        if (data !== null && data === e.snap.data && e.snap.error === null) { e.busy = false; return true }
+        return settle({ data, error: null, seq: (e.snap.seq ?? 0) + 1 }, true)
+      },
       err => settle({ data: e.snap.data, error: err instanceof Error ? err.message : String(err), seq: (e.snap.seq ?? 0) + 1 }, false),
     )
   }

@@ -6,6 +6,7 @@ import { hostname } from 'node:os'
 import { assets, BUDDY_BUNDLE, CANVAS_BUNDLE, HIGHLIGHT_BUNDLE, UI_BUNDLE, UI_CSS, XTERM_BUNDLE } from '../lib/core/assets.ts'
 import { built } from './ui-built.ts'
 import { acceptsGzip } from './compress.ts'
+import { etagMatches } from '../lib/core/etag.ts'
 import { botRoster, type RosterOpts } from '../agents/index.ts'
 import { knownBots } from './route-kit.ts'
 import type { RouteCtx } from '../access/index.ts'
@@ -119,8 +120,7 @@ export function bundleResponse(req: Request, js: Uint8Array): Response {
   // a year, no round trip on a launch. Any other address stays revalidated.
   const pinned = new URL(req.url).searchParams.get('v') === bundleTag(js)
   const base = { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': pinned ? 'public, max-age=31536000, immutable' : 'no-cache', etag, vary: 'Accept-Encoding' }
-  const asked = req.headers.get('if-none-match')
-  if (asked && asked.split(',').some(t => t.trim().replace(/^W\//, '') === etag)) return new Response(null, { status: 304, headers: base })
+  if (etagMatches(req, etag)) return new Response(null, { status: 304, headers: base })
   if (acceptsGzip(req)) return new Response(gz, { headers: { ...base, 'content-encoding': 'gzip' } })
   return new Response(js, { headers: base })
 }

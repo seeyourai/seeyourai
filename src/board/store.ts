@@ -14,13 +14,13 @@
 // Reads only backlog/: no transcripts. Import-free of the DOM, so the dashboard page shares
 // the pure parts (assigneeKind, isDone).
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { basename, join, sep } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { boardDir, inDefaultSpace, prefixClash, spacesActive } from './spaces.ts'
 import { MAX_LINKS, cleanLabel, linksFrom, normalizeLinkUrl } from './links.ts'
-import { boardUsage } from './usage.ts'
+import { boardUsage, usageFiles } from './usage.ts'
 import { checkCardPrs, prLinks, type PrCheckOpts, type PrVerdict } from './pr-checks.ts'
 import { BOARD_BUSY, BoardBusyError, holdsBoardLock, withBoardLock } from './lock.ts'
 import { readFeed, reconcileFeed, type CardSnapshot, type DiffExtra, type DraftSnapshot, type FeedBy, type FeedEvent, type FeedKind, type FeedLimits } from './feed.ts'
@@ -533,6 +533,27 @@ export async function loadBoard(botDir: string, bot?: string): Promise<Board> {
   const board = toBoard(exists, cfg, loaded.map(l => withUsage(l.task)), drafts.map(l => l.task))
   const warnings = [...report.skipped.map(k => `${k.file} is not shown: ${k.why}`), ...(report.hidden ? [`${report.hidden} cards are not shown (more than ${MAX_TASKS} card files): archive done cards`] : [])]
   return warnings.length ? { ...board, warnings, ...(report.hidden ? { hiddenCards: report.hidden } : {}) } : board
+}
+
+/**
+ * Changes when anything loadBoard reads does: which folder the board is, and each card, config and
+ * usage file's name, inode, size and times. Stats only, no file is read, so a poll can ask it first.
+ */
+export function boardStamp(botDir: string): string {
+  const dir = boardDir(botDir)
+  const parts = [dir, String(existsSync(dir))]
+  const add = (path: string) => {
+    const st = statSync(path, { throwIfNoEntry: false })
+    if (st) parts.push(`${path}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`)
+  }
+  for (const n of ['config.yml', 'config.yaml']) add(join(dir, n))
+  for (const folder of [tasksDir(botDir), draftsDir(botDir)]) {
+    let names: string[] = []
+    try { names = readdirSync(folder) } catch { /* no such folder yet */ }
+    for (const n of names.sort()) if (n.endsWith('.md') && !n.startsWith('.')) add(join(folder, n))
+  }
+  for (const f of usageFiles(botDir)) add(f)
+  return String(Bun.hash(parts.join('\n')))
 }
 
 /** The card files a board read leaves out (too big, unreadable) and how many it cannot hold; for brain-check. */

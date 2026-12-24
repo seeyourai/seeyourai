@@ -1,4 +1,5 @@
-// A bot's board (board/store.ts): GET /api/bot/<name>/board reads the bot's backlog/ folder,
+// A bot's board (board/store.ts): GET /api/bot/<name>/board reads the bot's backlog/ folder (with an
+// ETag: a 304 while nothing in it changed),
 // POST changes it (add, edit, move, done, note, check, idea, accept, sendback, link) and mails the bot one short line about the
 // change, from the dashboard, so it notices. GET /api/board/waiting is the tasks assigned to
 // the person, across this computer's bots, for Home, in the order to do them (priority, then
@@ -15,7 +16,7 @@
 // Only the bot's own folder is read, from its declared BOT_DIR, and only backlog/.
 
 import { botRefs, resolveBotRef, type RosterOpts } from '../agents/index.ts'
-import { BoardError, changeBoard, loadBoard, loadFeed, priorityOf, waitingOnHuman, type BoardAction } from './store.ts'
+import { BoardError, boardStamp, changeBoard, loadBoard, loadFeed, priorityOf, waitingOnHuman, type BoardAction } from './store.ts'
 import { HUMAN } from '../lib/core/board-model.ts'
 import { mergeFeeds, type FeedEvent } from './feed.ts'
 import { loadSpaces, workByBot } from './all.ts'
@@ -28,6 +29,8 @@ import type { RemoteServices } from '../computers/index.ts'
 import { errorText, homeOf, knownBots, remoteBotIn } from '../commands/route-kit.ts'
 import { requireFull, type RouteCtx } from '../access/index.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
+import { etagMatches } from '../lib/core/etag.ts'
+import { localHost } from '../plan/cost.ts'
 
 export interface BoardOpts {
   botsDir?: string
@@ -46,6 +49,15 @@ const FEED_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/board\/feed$/
 /** The same two for a bot on another computer: `<bot>@<host>` (the `@` arrives as %40). Read-only. */
 const REMOTE_BOARD_RE = /^\/api\/bot\/([^/]+)\/board$/
 const REMOTE_FEED_RE = /^\/api\/bot\/([^/]+)\/board\/feed$/
+/** In every board ETag, so a restart (an update may change the answer's shape) reads each board anew. */
+const STARTED = crypto.randomUUID()
+
+/** The ETag of one viewer's read of one board: who is asking, and what is on disk (boardStamp). */
+function boardTag(ctx: RouteCtx, bot: string, dir: string): string {
+  const viewer = [ctx.access, ctx.via, ctx.scope, ctx.person?.id, ctx.person?.agents, ctx.host?.name, ctx.host?.chat]
+  return `W/"${Bun.hash(JSON.stringify([STARTED, bot, localHost(), viewer, boardStamp(dir)])).toString(36)}"`
+}
+
 const ACTIONS = new Set(['add', 'edit', 'move', 'done', 'note', 'idea', 'accept', 'sendback', 'check', 'link'])
 
 /** Who a board change through the dashboard API is credited to. */
@@ -169,7 +181,12 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
     const ref = await resolveBotRef(m[1]!, bots)
     if (!ref) return no(`unknown agent: ${m[1]} (unknown bot)`, 404)
     if (ctx.via === 'host' && isMaintainerBot(homeOf(o), ref.name)) return no('this is a computer\'s Steward: only its owner reads it, on that computer\'s own dashboard', 403)
-    if (req.method === 'GET') return Response.json({ bot: ref.name, ...(await loadBoard(ref.dir, ref.name)) }, nostore)
+    if (req.method === 'GET') {
+      // Taken before the read: a change made during it leaves an old tag, so the next poll reads again.
+      const headers = { 'cache-control': 'private, no-store', etag: boardTag(ctx, ref.name, ref.dir) }
+      if (etagMatches(req, headers.etag)) return new Response(null, { status: 304, headers })
+      return Response.json({ bot: ref.name, ...(await loadBoard(ref.dir, ref.name)) }, { headers })
+    }
 
     const body = (await req.json().catch(() => null)) as (Record<string, unknown> & { action?: string }) | null
     if (!body || typeof body.action !== 'string' || !ACTIONS.has(body.action)) return no('action must be add, edit, move, done, note, check, link, idea, accept or sendback', 400)
