@@ -598,7 +598,7 @@ Tap the folder button beside **Agents** to make one and name it, tap a group's n
 expand it (the list remembers), and use its **...** menu to rename it or delete it (its agents go
 back to **Other agents**; an agent is never deleted). To put an agent in a group, use the **...** on its
 row, **Move to** a group. Agents in no group show under **Other agents**, so nothing disappears, and
-the lead agent is moved and grouped like any other (make a "Lead agent" group to keep it at the top). Agents on other computers are not in your groups: each computer's stand under its own name, below.
+the lead agent is moved and grouped like any other (make a "Lead agent" group to keep it at the top). Agents on other computers are not in your groups: each computer's stand under its own name, below; the arrow beside the name opens that computer's page.
 
 ![The agent list with groups: the lead in Home, then Projects and Other agents](media/bot-groups-desktop.webp)
 

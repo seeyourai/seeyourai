@@ -392,6 +392,7 @@ describe('the column, drawn', () => {
     expect(rowsOf(html)).toEqual(['gardenbot', 'helperbot', 'researchbot', 'codebot@demo-mac'])
     expect(headings(html)).toEqual([['demo-mac, 1 agent', 'true'], ['demo-linux, offline, 1 agent', 'false']])
     expect(html).toContain('aria-label="Agents on demo-mac"')
+    expect(html).toContain('href="/machines/demo-mac"')
     // Not stopped: only out of reach. The row has no tag; a screen reader still hears the computer.
     expect(html).not.toContain('Stopped · ')
     expect(html).not.toContain('data-testid="sidebar-host"')

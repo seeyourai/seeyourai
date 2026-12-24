@@ -49,14 +49,17 @@ describe('the list', () => {
     expect(isOpenBot(steward('demo-mac', 'ready'), route)).toBe(false)
   })
   test("in the sidebar: under its computer's name, which says when it is offline; its row shows either way", () => {
-    const draw = (s: State) => {
+    const draw = (s: State, o: object = {}) => {
       const factsOf = (b: ListBot) => rowFacts(b, null, null, null)
       const c = listLayout(computerGroups({ bots: [{ bot: 'helperbot', running: true }, steward('demo-linux', s)] }, null, factsOf), { factsOf, unreadOf: () => 0, now: Date.parse(AT) }).others[0]
-      return renderToStaticMarkup(createElement(SidebarProvider, null, createElement(ComputerGroup, { c, onToggle() {}, row: (b: ListBot) => b.bot, folds: null })))
+      return renderToStaticMarkup(createElement(SidebarProvider, null, createElement(ComputerGroup, { c, onToggle() {}, row: (b: ListBot) => b.bot, folds: null, ...o })))
     }
     expect(draw('ready')).toMatch(/demo-linux.*steward@demo-linux/s)
     expect(draw('ready')).not.toContain('offline')
     expect(draw('offline')).toMatch(/demo-linux.*offline.*steward@demo-linux/s)
+    // The arrow to its page is beside the name's button, not in it; none for who may not see that page.
+    expect(draw('offline', { onOpen() {} })).toMatch(/<\/button><a [^>]*href="\/machines\/demo-linux"/)
+    expect(draw('ready')).not.toContain('/machines/')
   })
 })
 

@@ -10,7 +10,7 @@
 // What a row says and the order of the rows is bot-list.ts; the data is useBotList.ts, shared with Home.
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { BotIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon, CpuIcon, LaptopIcon, PlusIcon } from 'lucide-react'
+import { ArrowUpRightIcon, BotIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon, CpuIcon, LaptopIcon, PlusIcon } from 'lucide-react'
 import { useLiveCallBot } from '../CallSession.tsx'
 import { OnCallTag } from './CallFloat.tsx'
 import { type BotBrief, api, type InstanceBrief } from '../api.ts'
@@ -39,6 +39,7 @@ import { BotPicture } from './BotPicture.tsx'
 import { BotRowMenu } from './BotRowMenu.tsx'
 import { GroupLabel, NewGroupButton, useBotGroups, type BotGroupsApi } from './BotGroups.tsx'
 import { computersAction } from '../app-computers.ts'
+import { computerHref } from '../computer-page.ts'
 import { MenuPanel, pageActions, ReloadButton, SettingsFold } from './NavMenu.tsx'
 import { AccountItem } from './AccountItem.tsx'
 import { VersionText } from './DashboardVersion.tsx'
@@ -239,16 +240,16 @@ function NewAgentRow({ onPick, current }: { onPick: () => void; current: boolean
   )
 }
 
-/** Another computer's agents under its name. Closed, the heading counts what it hides: how many need you, and unread replies. */
-export function ComputerGroup<B>({ c, iconsOnly = false, onToggle, row, folds }: { c: ComputerPart<B>; iconsOnly?: boolean; onToggle: () => void; row: (b: B) => ReactNode; /** Its Sleeping and Stopped folds. */ folds: ReactNode }) {
+/** Another computer's agents under its name, with an arrow to its page (`onOpen`: may be seen by this visitor). Closed, the heading counts what it hides: how many need you, and unread replies. */
+export function ComputerGroup<B>({ c, iconsOnly = false, onToggle, onOpen, row, folds }: { c: ComputerPart<B>; iconsOnly?: boolean; onToggle: () => void; onOpen?: () => void; row: (b: B) => ReactNode; /** Its Sleeping and Stopped folds. */ folds: ReactNode }) {
   const need = needYouText(c.needs)
   const agents = `${c.count} agent${c.count === 1 ? '' : 's'}`
   const said = [c.host, c.trouble, agents, ...(c.open ? [] : [need, c.unread ? `${c.unread} unread` : ''])].filter(Boolean).join(', ')
   const all = c.open || iconsOnly
   return (
     <SidebarGroup className="border-t border-sidebar-border py-1 lg:last:mb-2 lg:last:border-b" data-testid="sidebar-computer" data-host={c.host}>
-      <div className="group-data-[collapsible=icon]:hidden">
-        <SidebarGroupLabel asChild className={FOLD}>
+      <div className="flex items-center group-data-[collapsible=icon]:hidden">
+        <SidebarGroupLabel asChild className={`${FOLD} min-w-0 flex-1`}>
           <button type="button" aria-expanded={c.open} aria-label={said} title={c.host} onClick={onToggle} data-testid="sidebar-computer-toggle">
             <Chevron open={c.open} />
             <LaptopIcon aria-hidden className="size-4" />
@@ -266,6 +267,12 @@ export function ComputerGroup<B>({ c, iconsOnly = false, onToggle, row, folds }:
             )}
           </button>
         </SidebarGroupLabel>
+        {onOpen && (
+          <Link to={computerHref(c.host)} onClick={onOpen} aria-label={`Open ${c.host}'s page`} title={`Open ${c.host}'s page`} data-testid="sidebar-computer-open"
+            className="flex size-11 flex-none items-center justify-center rounded-md text-dim hover:bg-sidebar-accent hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
+            <ArrowUpRightIcon aria-hidden className="size-4" />
+          </Link>
+        )}
       </div>
       {(all || c.kept.length > 0) && <SidebarMenu aria-label={`Agents on ${c.host}`}>{(all ? [...c.stewards, ...c.awake] : c.kept).map(row)}</SidebarMenu>}
       {all && folds}
@@ -307,6 +314,7 @@ function Places({ route }: { route: SidebarRoute }) {
 /** The column: agents, pages, and Account (unlock owner actions, Sign out) in the Other section. */
 export function BotSidebar({ route: page }: { route: SidebarRoute }) {
   const { computers, factsOf, needCount, list } = useBotList()
+  const scope = useSessionScope()
   useBotNames()
   const { isMobile, setOpenMobile, open } = useSidebar()
   const bg = useBotGroups()
@@ -443,7 +451,7 @@ export function BotSidebar({ route: page }: { route: SidebarRoute }) {
                 )
               })}
               {folds(here)}
-              {others.map(c => <ComputerGroup key={c.host} c={c} iconsOnly={iconsOnly} onToggle={() => setFold(`computer:${c.host}`, !c.open)} row={row} folds={folds(c, c.host)} />)}
+              {others.map(c => <ComputerGroup key={c.host} c={c} iconsOnly={iconsOnly} onToggle={() => setFold(`computer:${c.host}`, !c.open)} onOpen={canSeeNavItem('machines', scope) ? close : undefined} row={row} folds={folds(c, c.host)} />)}
             </div>
           )
         })()}
