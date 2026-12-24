@@ -1338,7 +1338,7 @@ function ChatThreadBody({
   reactions: reactionsOn = false, reactor, links = false, others, filter, showSchedules, history, focus, replies = false, onJumpTo, lineFooter, rowAfter, whoOf, ownEdits = true,
 }: Omit<ChatThreadProps, 'caps' | 'fixedStatus'>) {
   const caps = useChatCaps()
-  // A chat that fills a computer's window: one centred column, no box round the agent's words, only the time under a message (styles.css .chat-wide).
+  // A chat that fills a computer's window: one centred column, a thin outline round the agent's words, only the time under a message (styles.css .chat-wide).
   const wide = useComputer() && !fit
   // The bot's display name (BOT_DISPLAY_NAME) unless the page names it itself; else its address.
   const named = useBotLabel(bot)

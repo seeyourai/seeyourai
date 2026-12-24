@@ -1116,7 +1116,7 @@ html.call-float-on .chat-status.is-live { display: none; }
   .chat-shell .chat-scroll, .talk-shell .chat-scroll { border: 0; border-radius: 0; background: transparent; padding-inline: 2px; }
 }
 /* A chat that fills a computer's window (ChatThread `wide`): one centred column, at most 820px with its own margins, and the
-   message box as wide. The agent's words have no box, the owner's are filled bubbles at the right. */
+   message box as wide. The agent's words have a thin outline, the owner's are filled bubbles at the right. */
 .chat-wide { --chat-side: max(14px, calc((100% - 776px) / 2)); }
 .chat-wide .chat-scroll { gap: 14px; padding: 18px var(--chat-side); border: 0; border-radius: 0; background: transparent; }
 .chat-wide .chat-dock { max-width: none; padding-inline: var(--chat-side); }
@@ -1125,7 +1125,8 @@ html.call-float-on .chat-status.is-live { display: none; }
 .chat-wide .chat-row.out .chat-col { max-width: 88%; }
 .chat-wide .chat-row.in .chat-col { max-width: 76%; }
 .chat-wide .chat-turn .chat-row.out .chat-col { max-width: 100%; }
-.chat-wide .chat-row.out .chat-bubble { padding: 0 4px; border: 0; border-radius: 6px; background: none; }
+/* A thin outline and no fill: it shows where each message starts and stops, and the ☺ sits at its edge. */
+.chat-wide .chat-row.out .chat-bubble { flex: 0 1 auto; padding: 10px 14px; border: 1px solid var(--border-strong); border-radius: 14px 14px 14px 4px; background: none; }
 .chat-wide .chat-row.in .chat-bubble { padding: 10px 14px; border-radius: 14px 14px 4px 14px; background: color-mix(in srgb, var(--text) 10%, var(--bg)); }
 /* The ☺ is taller than one line of text: it must not push the time away. */
 .chat-wide .chat-react-btn { margin-block: -6px; }
