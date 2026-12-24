@@ -16,7 +16,7 @@ import { JOB_ID_RE } from './job-store.ts'
 import { ensureSelfCheck, readSelfCheck, type SelfCheckRun } from './worker-self-check.ts'
 import { COMMAND_NONCE_RE, parseCommandClaim } from './worker-commands.ts'
 import { keptRoot, removeJobDir, workerJobsRoot } from './workspace.ts'
-import { deliverLate, dropAllLate, dropLate, LATE_FIRST_WAIT_MS, lateEnrollment } from './late-delivery.ts'
+import { asideLate, deliverLate, dropAllLate, LATE_FIRST_WAIT_MS, lateEnrollment, nothingLate } from './late-delivery.ts'
 import { autoRoom, readMachine } from './local-jobs.ts'
 import { parseCapacityHeader, type WorkerCapacity } from './worker-tokens.ts'
 import { jobSlotsHeld, MAX_JOB_SLOTS, tryAllJobSlots, tryJobSlot } from './worker-maintenance.ts'
@@ -290,10 +290,12 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
       d.onJobLoop?.('identity')
       if (!await stillPrimary()) return
       let res: Response
+      // With nothing to send, and nothing that may end now, a job this worker lost can be given to it again at once.
+      const none = !running.size && await nothingLate(d.home)
       const deadline = pollDeadline()
       d.onJobLoop?.('sent')
       try {
-        res = await f(`${primary.url}/api/worker/next?wait=${cutOff ? 0 : may === 'reviewer' ? Math.min(waitS, 5) : waitS}${may === 'reviewer' ? '&only=reviewer' : ''}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,package-v2,job-tools,sdk-runner,instance,steer,web-tools,browser-preflight,late-delivery,helper-start,terminal,take-over,with-main,second-start,pick-up' } })
+        res = await f(`${primary.url}/api/worker/next?wait=${cutOff ? 0 : may === 'reviewer' ? Math.min(waitS, 5) : waitS}${may === 'reviewer' ? '&only=reviewer' : ''}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': `package,package-v2,job-tools,sdk-runner,instance,steer,web-tools,browser-preflight,late-delivery,helper-start,terminal,take-over,with-main,second-start,pick-up${none ? ',nothing-late' : ''}` } })
       } catch (e) {
         cutOff = true
         d.onJobLoop?.('failed')
@@ -405,7 +407,7 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
             const beat = setInterval(() => { void direct.report({ seq: 0, events: [] }).catch(() => {}) }, 20_000)
             try { await earlier.run } finally { clearInterval(beat) }
           }
-          await dropLate(d.home, payload.id)
+          if (await asideLate(d.home, payload.id)) kickLate()
           const link = trackAsking(direct, (on, review) => { if (on) asking.add(payload.id); else asking.delete(payload.id); if (on && review) reviewed.add(payload.id); else reviewed.delete(payload.id) })
           out = await runClear(payload, link, { ...d, primaryNodeId: primary.primaryNodeId, leftPrimary: async () => (await loadPrimary(d.home))?.token !== primary.token, signal: AbortSignal.any([loopAc.signal, mine.signal]), lateKept: kickLate, lateEnrollment: enrollment, ...(payload.before ? { before: d.jobsRoot ?? workerJobsRoot(d.home) } : {}) })
         } finally { asking.delete(payload.id); reviewed.delete(payload.id); slotRelease(); d.onJobLoop?.('job-end') }

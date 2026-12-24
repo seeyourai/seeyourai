@@ -379,6 +379,18 @@ describe('the worker keeps an end it could not send (rule 4)', () => {
     expect(await w.run()).toBeNull()
     expect(w.delivered).toEqual(['j-aaaaaa'])
   })
+  test('a kept checkout stays after its commits are delivered when files of the job did not come back: they are nowhere else', async () => {
+    const w = await outbox()
+    for (const [id, filesLeft] of [['j-aaaaaa', [{ name: 'page.png', why: 'the primary did not take it' }]], ['j-bbbbbb', []]] as const) {
+      const b = join(w.home, 'run.bundle')
+      await writeFile(b, 'BUNDLE\n')
+      await keepForLater(w.home, { id, jobKey: 'k1', enrollment: 'e1', at: w.clock.t++, body: { status: 'done', result: 'ok', filesLeft: [...filesLeft] }, bundle: { commits: 2 } }, b)
+      w.answers.bundle.push('ok')
+      w.answers.finish.push('ok')
+    }
+    expect(await w.run()).toBeNull()
+    expect(w.delivered).toEqual(['j-aaaaaa', 'j-bbbbbb with commits'])
+  })
   test('a restarted worker picks up where it was (nothing is in memory); the pauses stop growing at their cap', async () => {
     const w = await outbox()
     await keepForLater(w.home, { id: 'j-bbbbbb', jobKey: 'k2', enrollment: 'e1', at: w.clock.t, body: { status: 'failed', result: 'no' } })

@@ -27,6 +27,8 @@ const MAX_ENTRIES = 1000
 
 /** Where the primary keeps a job's files. */
 export const jobOutputsDir = (home: string, id: string): string => join(home, 'jobs', `${id}.files`)
+/** Those of a run that lost its worker, until its end is taken (job-lost.ts). */
+export const firstOutputsDir = (home: string, id: string): string => join(home, 'jobs', `${id}.first.files`)
 export function jobOutputPath(home: string, id: string, name: string): string | null {
   return JOB_ID_RE.test(id) && checkOutputName(name) ? join(jobOutputsDir(home, id), name) : null
 }
