@@ -31,7 +31,9 @@ import { carriedVerdict, strictestCarried, type CarriedVerdict } from './job-ver
 import { NEEDS_COMMITS, withToolReminder, type ToolResult } from './job-tools.ts'
 import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness } from './job-store.ts'
 import { PackageError, unlockForRemoval, unpackPackage, WEB_UNTRUSTED_LINE } from '../link/agent-package.ts'
-import { browserJobNote, findJobBrowser, isHeadlessShell } from './browser-check.ts'
+import { linuxCard } from './gpu-check.ts'
+import { checkSandboxRefusal } from './job-sandbox.ts'
+import { browserJobNote, findJobBrowser, startsInCheck } from './browser-check.ts'
 import { browserPreflight } from './browser-preflight.ts'
 import { applyStart, bundleLostWhy, bundleNote, headOf, KEEP_DAYS, leftOutWords, skippedWords, makeJobBundle, startedAt, makeUnfinishedBundle, sandboxedGit, untrustedConfig, untrustedGitDir, type KeptCheckout, type MadeBundle } from './job-bundle.ts'
 import type { DiffStat } from './diff-stat.ts'
@@ -715,17 +717,21 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // The check tool: also for a job that did not say --needs browser, which gets nothing else from the browser found here. Looking
     // for one reads a folder or two; nothing is started.
     const os = d.platform ?? platform()
-    let checkBrowser = browser && (os !== 'darwin' || isHeadlessShell(browser)) ? browser : null
-    if (!browser && job.repo && !persistent && job.trustedComputer === true && os === 'darwin' && (harness === 'claude' || harness === 'ollama')) {
+    const toolDirs = [...homeToolDirs(d.userHome), ...linuxbrewToolDirs()]
+    let checkBrowser = browser && startsInCheck(browser, os, toolDirs) ? browser : null
+    if (!browser && job.repo && !persistent && job.trustedComputer === true && (os === 'darwin' || os === 'linux') && (harness === 'claude' || harness === 'ollama')) {
       const found = await (d.findBrowser ?? findJobBrowser)({ env: d.env, userHome: d.userHome, platform: os })
-      if (found && isHeadlessShell(found)) checkBrowser = { executable: found.executable, readPath: found.readPath }
+      if (found && startsInCheck(found, os, toolDirs)) checkBrowser = { executable: found.executable, readPath: found.readPath }
     }
     if (harness === 'claude' || harness === 'ollama') {
-      checkPlan = planCheck({ jobJson, repo: !!job.repo, trustedComputer: job.trustedComputer === true, platform: os, browser: checkBrowser !== null, wanted: needsBrowser, tools: !!link.tool && d.toolServer !== null, instance: persistent })
+      checkPlan = planCheck({ jobJson, repo: !!job.repo, trustedComputer: job.trustedComputer === true, platform: os, browser: checkBrowser !== null, wanted: needsBrowser, tools: !!link.tool && d.toolServer !== null, instance: persistent,
+        noSandbox: os === 'linux' && checkBrowser && job.repo && !persistent && job.trustedComputer === true ? await (d.checkRefusal ?? checkSandboxRefusal)() : null })
     }
     if (checkPlan.kind === 'skip') setup.step(checkPlan.note)
     if (checkPlan.kind === 'run') setup.step(`The agent may look at pages in a headless browser (${checkBrowser!.executable})${checkPlan.repo ? `, or run the repo's check: ${maskTerminal(checkPlan.repo.run, { head: 300 }).text} (${JOB_JSON_PATH})` : ''}`)
-    const browserNote = browserJobNote({ browser: checkBrowser, trusted: job.trustedComputer === true, platform: platform(), ...(checkPlan.kind === 'run' ? { check: { run: checkPlan.repo?.run } } : {}) })
+    const noCard = checkPlan.kind === 'run' && os === 'linux' ? (await (d.checkCard ?? linuxCard)()).why : undefined
+    if (noCard) setup.step(`Its 3D pages are drawn in software: ${noCard}`)
+    const browserNote = browserJobNote({ browser: os === 'darwin' ? checkBrowser : browser ?? (checkPlan.kind === 'run' ? checkBrowser : null), own: !!browser, trusted: job.trustedComputer === true, platform: platform(), ...(checkPlan.kind === 'run' ? { check: { run: checkPlan.repo?.run } } : {}) })
 
     // The agent package: fetched over the same link, its hash checked, then written into a
     // READ-ONLY folder outside the job's own and given to Claude Code as extra system prompt.
@@ -780,7 +786,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         checks = createJobChecks({
           say: text => say(text), repo: checkPlan.repo, noRepo: checkPlan.noRepo,
           // The list of what it may not read is made for each check: other jobs come and go while this one runs.
-          run: async (signal, work) => (d.runCheck ?? runCheck)({ jobId: job.id, jobDir: dir, root: checksRoot, ...work, browser, readDeny: await stepReadDeny(d, dir, job.id, pkgRoot), path: d.env.PATH ?? '/usr/bin:/bin', cacheDir: systemCacheDir, signal, log }),
+          run: async (signal, work) => (d.runCheck ?? runCheck)({ jobId: job.id, jobDir: dir, root: checksRoot, ...work, browser, readDeny: await stepReadDeny(d, dir, job.id, pkgRoot), toolDirs, path: d.env.PATH ?? '/usr/bin:/bin', cacheDir: systemCacheDir, signal, log }),
           clear: () => removeShaders(checksRoot, job.id).catch(e => log(`job ${job.id}: could not remove its shader folder: ${e instanceof Error ? e.message : String(e)}`)),
         })
       }

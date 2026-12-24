@@ -138,7 +138,7 @@ export async function sweepChecks(root: string, log: (line: string) => void, kil
       continue
     }
     const dir = join(at, name)
-    // Checks run on macOS only. From the beginning of time: when that check began is not known, and what its sandbox may write says enough.
+    // On Linux a check died with its worker (its PID namespace). From the beginning of time: when that check began is not known, and what its sandbox may write says enough.
     if (process.platform === 'darwin' && await kill(dir, 0) === null) { log(`left the old check folder ${dir}: could not make sure nothing of it still runs`); continue }
     await removeCheckFolder(dir).catch(() => log(`could not remove ${dir}`))
   }

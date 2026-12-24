@@ -165,20 +165,20 @@ describe('looking at pages', () => {
   let dir = ''
   beforeAll(async () => { dir = await temp('run') })
   let n = 0
-  async function look(ask: unknown, o: { ms?: number; gpu?: string; answering?: () => Promise<string | null> } = {}) {
+  async function look(ask: unknown, o: { ms?: number; gpu?: string; platform?: string; /** What the browser says it draws with, by a word of its flags. */ draws?: Record<string, string>; answering?: () => Promise<string | null> } = {}) {
     const at = join(dir, `r${++n}`)
     const [files, work, log] = [join(at, 'files'), join(at, 'work'), join(at, 'asked')]
     await mkdir(files, { recursive: true })
     await mkdir(join(work, 'dist'), { recursive: true })
     await writeFile(log, '')
     const chrome = join(at, 'chrome-headless-shell')
-    await writeFile(chrome, `#!/bin/sh\nprintf '%s\\n' "$@" > ${JSON.stringify(join(at, 'flags'))}\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(import.meta.dir, 'helpers', 'fake-chrome.ts'))} ${JSON.stringify(log)} "$@"\n`)
+    await writeFile(chrome, `#!/bin/sh\nprintf '%s\\n' "$@" >> ${JSON.stringify(join(at, 'flags'))}\ncase "$*" in ${Object.entries(o.draws ?? {}).map(([k, v]) => `*${k}*) export FAKE_RENDERER='${v}';; `).join('')}esac\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(import.meta.dir, 'helpers', 'fake-chrome.ts'))} ${JSON.stringify(log)} "$@"\n`)
     await chmod(chrome, 0o755)
     await writeFile(join(at, 'request.json'), JSON.stringify({ look: good(ask), work, ms: o.ms ?? 30_000 }))
     let out = ''
     const served: string[] = []
     const ok = await lookPages(join(at, 'request.json'), {
-      env: { PORT: '41000', CHECK_BROWSER: chrome, CHECK_FILES: files, CHECK_GPU: o.gpu },
+      env: { PORT: '41000', CHECK_BROWSER: chrome, CHECK_FILES: files, CHECK_GPU: o.gpu }, platform: o.platform ?? 'darwin',
       parts: { write: t => { out += t }, serveFolder: (root, port) => { served.push(`${root.slice(work.length + 1)} ${port}`); return { stop: () => { served.push('stopped') } } }, answering: o.answering ?? (async () => null) },
     })
     const asked = (await readFile(log, 'utf8')).trim().split('\n').filter(Boolean).map(l => JSON.parse(l) as [string, Record<string, unknown>])
@@ -204,6 +204,22 @@ describe('looking at pages', () => {
       expect(flags.filter(f => metal.includes(f))).toEqual([...want])
       expect(flags).toContain('--enable-unsafe-swiftshader')
     }
+  }, 20_000)
+
+  test('Linux: software drawing is named, for a browser left to choose loses its canvas', async () => {
+    const r = await look({ serve: 'dist', pages: [{ path: '/' }] }, { platform: 'linux' })
+    expect(r.flags.filter(f => /angle|gpu|swift/.test(f))).toEqual(['--use-angle=swiftshader', '--enable-unsafe-swiftshader'])
+    expect(r.out).not.toContain('graphics card')
+  }, 20_000)
+  test('Linux with a card: OpenGL, else Vulkan, else software, which the report says; the browser is asked what it draws with', async () => {
+    const angles = async (draws: Record<string, string>) => {
+      const r = await look({ serve: 'dist', pages: [{ path: '/' }] }, { platform: 'linux', gpu: '1', draws, ms: 6_000 })
+      return [r.flags.filter(f => f.startsWith('--use-angle=')).map(f => f.slice(12)), r.out.split('3D was drawn in software').length - 1] as const
+    }
+    const soft = 'ANGLE (Mesa, llvmpipe (LLVM 1.0, 256 bits), OpenGL ES 3.2)'
+    expect(await angles({ 'gl-egl': 'ANGLE (Demo, Demo Graphics, OpenGL ES 3.2)' })).toEqual([['gl-egl'], 0])
+    expect(await angles({ 'gl-egl': soft, vulkan: 'ANGLE (Demo, Vulkan 1.4 (Demo Graphics))' })).toEqual([['gl-egl', 'vulkan'], 0])
+    expect(await angles({ 'gl-egl': '', vulkan: soft })).toEqual([['gl-egl', 'vulkan', 'swiftshader'], 1])
   }, 20_000)
 
   test('what is wrong with a page is told: errors, failed requests, dialogs, too wide', async () => {

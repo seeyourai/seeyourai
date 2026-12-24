@@ -1,12 +1,12 @@
 // `job run --needs` picks a computer by what it can do, and a computer that could not download a repo is passed over for
 // it, with the job tried once more elsewhere. Invented names, temp homes, no network, no ports.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtemp } from './tmp.ts'
 import { authDir } from '../src/access/auth-store.ts'
-import { hasGpu } from '../src/workers/gpu-check.ts'
+import { hasGpu, linuxCard } from '../src/workers/gpu-check.ts'
 import { runJobCli } from '../src/workers/job-cli.ts'
 import { createJobService } from '../src/workers/job-files.ts'
 import { moveOnRepoRefusal } from '../src/workers/job-setup-move.ts'
@@ -300,5 +300,60 @@ describe('worker list', () => {
     await mkdir(join(commandsDir(home), 'info'), { recursive: true })
     await writeFile(join(commandsDir(home), 'info', 'demo-mac.json'), JSON.stringify({ enrollment: 'h', savedAt: 1, info: report({ platform: 'macOS', gpu: true }) }))
     expect((await workerLines(home, [{ name: 'demo-mac', tokenHash: 'h' }], 2)).get('demo-mac')!.needs).toEqual(['mac', 'gpu'])
+  })
+})
+
+/** A computer's graphics cards as Linux shows them: `node` is the mode of its device file, or none. */
+async function cards(list: { n: number; driver: string; vendor?: string; node?: number }[], nvidia: string[] = []) {
+  const root = await temp()
+  const at = { sys: join(root, 'sys'), dev: join(root, 'dev'), group: join(root, 'group') }
+  await mkdir(join(at.dev, 'dri'), { recursive: true })
+  await writeFile(at.group, `root:x:0:\ndemo-render:x:${process.getgid!()}:\n`)
+  for (const f of nvidia) await writeFile(join(at.dev, f), '')
+  for (const c of list) {
+    for (const name of [`renderD${c.n}`, `card${c.n - 128}`]) {
+      const d = join(at.sys, 'class', 'drm', name)
+      await mkdir(join(d, 'device'), { recursive: true })
+      await writeFile(join(d, 'dev'), `226:${name.startsWith('render') ? c.n : c.n - 128}\n`)
+      await writeFile(join(d, 'device', 'vendor'), `${c.vendor ?? '0x8086'}\n`)
+      await symlink(`../../../bus/pci/drivers/${c.driver}`, join(d, 'device', 'driver'))
+      if (c.node !== undefined) { await writeFile(join(at.dev, 'dri', name), ''); await chmod(join(at.dev, 'dri', name), c.node) }
+    }
+  }
+  return at
+}
+
+describe('the graphics card a check on Linux may draw with', () => {
+  const asRoot = process.getuid?.() === 0
+  test('the render nodes that may be opened, never card*; and only named files of /sys and /etc', async () => {
+    const at = await cards([{ n: 128, driver: 'i915', node: 0o600 }, { n: 129, driver: 'amdgpu', vendor: '0x1002', node: 0o600 }, { n: 130, driver: 'virtio-pci', vendor: '0x1af4', node: 0o600 }])
+    const { card, why } = await linuxCard(at)
+    expect(why).toBeUndefined()
+    expect(card!.devices).toEqual([128, 129].map(n => join(at.dev, 'dri', `renderD${n}`)))
+    for (const f of card!.files) expect(f).toMatch(/^\/sys\/dev\/char\/226:12[89]\/(device\/)?(uevent|vendor|device|subsystem_vendor|subsystem_device|revision)$|^\/etc\/(vulkan\/icd\.d|glvnd\/egl_vendor\.d)$/)
+    expect(card!.dirs).toEqual([128, 129].map(n => `/sys/dev/char/226:${n}/device/drm/renderD${n}`))
+  })
+  test.skipIf(asRoot)('a card that is there and may not be opened: none, and the command that changes it', async () => {
+    const at = await cards([{ n: 128, driver: 'i915', node: 0 }])
+    const r = await linuxCard(at)
+    expect(r.card).toBeNull()
+    expect(r.why).toBe(`this computer has a graphics card (renderD128, driver i915), but the worker may not open ${join(at.dev, 'dri', 'renderD128')}. Once, on that computer: sudo usermod -aG demo-render "$USER", then restart it`)
+    // Another one that may be: that is used, and nothing is said.
+    expect(await linuxCard(await cards([{ n: 128, driver: 'i915', node: 0 }, { n: 129, driver: 'amdgpu', node: 0o600 }]))).toMatchObject({ card: { devices: [expect.stringContaining('renderD129')] } })
+  })
+  test('NVIDIA\'s own driver: its control and card files too, never the one that sets the display; not there yet, the command that makes them', async () => {
+    const one = [{ n: 128, driver: 'nvidia', vendor: '0x10de', node: 0o600 }]
+    const at = await cards(one, ['nvidiactl', 'nvidia0', 'nvidia-modeset', 'nvidia-uvm'])
+    expect((await linuxCard(at)).card!.devices).toEqual([join(at.dev, 'dri', 'renderD128'), join(at.dev, 'nvidiactl'), join(at.dev, 'nvidia0')])
+    const r = await linuxCard(await cards(one))
+    expect(r).toMatchObject({ card: null, why: expect.stringContaining('sudo systemctl enable --now nvidia-persistenced') })
+  })
+  test('no card: nothing, and nothing to say; one without a render node is said', async () => {
+    expect(await linuxCard(await cards([]))).toEqual({ card: null })
+    expect((await linuxCard(await cards([{ n: 128, driver: 'i915' }]))).why).toContain('is not there')
+    const at = await cards([])
+    await mkdir(join(at.sys, 'class', 'drm', 'card0', 'device'), { recursive: true })
+    await writeFile(join(at.sys, 'class', 'drm', 'card0', 'device', 'vendor'), '0x10de\n')
+    expect((await linuxCard(at)).why).toContain('no driver offers it')
   })
 })

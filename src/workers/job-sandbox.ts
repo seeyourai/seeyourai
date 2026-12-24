@@ -11,9 +11,11 @@
 //           A repo's check (check-phase.ts) uses setup's profile with no proxy, a few ports of its own (`ports`) and what a headless browser needs (`browser`).
 //   Linux : bwrap --unshare-all --die-with-parent (new pid, net, ipc, uts namespaces), the whole disk read-only, the deny-read list
 //           hidden behind empty folders, writes only into the folders named.
-//           A job's setup step gets a stricter one, built from an empty disk (setup-bwrap.ts).
+//           A job's setup step and a check get a stricter one, built from an empty disk (setup-bwrap.ts).
 
-import { bwrapDisablesUserns, closedInTools, noSandboxError, setupBwrapArgs, setupBwrapRefusal, trySetupBwrap, withForwarder, SETUP_INFO_FD } from './setup-bwrap.ts'
+import type { LinuxCard } from './gpu-check.ts'
+import { bwrapDisablesUserns, closedInTools, noSandboxError, runSetupBwrap, setupBwrapArgs, setupBwrapRefusal, trySetupBwrap, withForwarder, SETUP_INFO_FD } from './setup-bwrap.ts'
+import { SETUP_REFUSAL } from './setup-platform.ts'
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, parse } from 'node:path'
 import { CONTAINER_DIRS } from '../lib/bot/app-guard.ts'
@@ -47,18 +49,22 @@ export interface SandboxSpec {
   readAllow?: string[]
   /**
    * Ports it may listen on and connect to, on this computer. macOS cannot hold a listener to loopback (it takes `localhost` for
-   * every address of this computer), so whoever uses this must watch what listens (check-ports.ts). macOS only.
+   * every address of this computer), so whoever uses this must watch what listens (check-ports.ts). Linux
+   * needs no rule: the loopback in there is the command's own.
    */
   ports?: number[]
   /**
    * Folders of `writeDirs` whose paths the caller uses again after the command (a check's): it may not move or remove them, and it may
-   * mount nothing and hard-link no file from outside `writeDirs` (a link would be a way to write the file itself). macOS only.
+   * mount nothing and hard-link no file from outside `writeDirs` (a link would be a way to write the file itself). On Linux each is a mount
+   * of its own, which holds it in place; the other two cannot be done in there anyway.
    */
   pinned?: string[]
   /** With `execAny`: also what a headless Chromium needs to talk to its own processes (BROWSER_RULES). */
   browser?: boolean
   /** With `browser`: also this Mac's graphics chip (GPU_RULES). Only a check asks for it (check-phase.ts). */
   gpu?: boolean
+  /** The same on Linux: the graphics card's own files (gpu-check.ts). */
+  card?: LinuxCard
 }
 
 export type SandboxKind = 'seatbelt' | 'bwrap'
@@ -220,8 +226,8 @@ export async function sandboxedCommand(cmd: string[], spec: SandboxSpec): Promis
   if (!kind) return { ok: false, error: noSandboxError(!!spec.execAny) }
   if (kind === 'seatbelt') return { ok: true, argv: [SANDBOX_EXEC, '-p', seatbeltProfile(spec, spec.execAny ? { literals: [], subpaths: [] } : await gitExecAllow()), ...cmd], env: spec.env }
   const env = { PATH: process.env.PATH }
-  // bwrap cuts the whole network: a port on the host is out of its reach. A repo's check (`ports`, `browser`) is for macOS only.
-  if (spec.loopbackPort || spec.ports?.length || spec.browser) return { ok: false, error: 'a loopback port cannot be opened to a command in bwrap' }
+  // bwrap cuts the whole network: a port on the host is out of its reach. A repo's check (`ports`, `browser`) runs in setup's sandbox, never in the looser one.
+  if (spec.loopbackPort || (!spec.execAny && (spec.ports?.length || spec.browser || spec.card))) return { ok: false, error: 'a loopback port cannot be opened to a command in bwrap' }
   if (spec.execAny) {
     // A step that may run anything: its own sandbox, tried once with nothing in it. Refused, never run looser.
     const help = await execCapture(['bwrap', '--help'], { env, timeoutMs: 15_000 })
@@ -238,8 +244,15 @@ export async function sandboxedCommand(cmd: string[], spec: SandboxSpec): Promis
 export async function runSandboxed(cmd: string[], spec: SandboxSpec): Promise<SandboxResult> {
   const c = await sandboxedCommand(cmd, spec)
   if (!c.ok) return { ran: false, error: c.error }
+  if (spec.execAny && sandboxKind() === 'bwrap') { const { code, stderr } = await runSetupBwrap(c.argv, c.env, spec.timeoutMs); return { ran: true, code: code ?? 1, stdout: '', stderr } }
   const r = await execCapture(c.argv, { cwd: spec.cwd, env: c.env, stdin: spec.stdin, bytes: spec.bytes, maxBytes: spec.maxBytes, ...(spec.timeoutMs ? { timeoutMs: spec.timeoutMs } : {}) })
   return { ran: true, ...r }
+}
+
+/** Why a check cannot run in this Linux computer's sandbox, or null. */
+export async function checkSandboxRefusal(): Promise<string | null> {
+  const c = await sandboxedCommand(['/usr/bin/true'], { cwd: '/', readDeny: [], writeDirs: [], env: {}, execAny: true, browser: true })
+  return c.ok ? null : c.error.replace(`${SETUP_REFUSAL}: `, '')
 }
 
 /** Does a sandbox actually work here (a real run of `true`)? On some Linux hosts bwrap is installed but user namespaces are refused. */
