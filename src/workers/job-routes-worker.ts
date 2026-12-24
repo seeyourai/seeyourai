@@ -183,7 +183,10 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
     o.workerCommands.pollerEnter(enrollment)
     try {
       const cmd = await o.workerCommands.claimNext(worker, enrollment, waitOf(url))
-      if (!cmd) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
+      // Told here too: a worker with no room for a job does not ask for one, so it would not hear that the owner gave it more.
+      const capacity = workerCapacity((await loadWorkers(aDir)).workers.find(w => w.tokenHash === enrollment))
+      const told = { 'cache-control': 'no-store', 'x-worker-slots': String(capacity.cap), 'x-worker-capacity': capacityHeader(capacity) }
+      if (!cmd) return new Response(null, { status: 204, headers: told })
       return Response.json({
         deliveryNonce: cmd.deliveryNonce,
         command: {
@@ -195,7 +198,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
           ...(cmd.source ? { source: cmd.source } : {}),
           ...(cmd.order ?? {}),
         },
-      }, nostore)
+      }, { headers: { ...nostore.headers, ...told } })
     } finally {
       o.workerCommands.pollerLeave(enrollment)
     }

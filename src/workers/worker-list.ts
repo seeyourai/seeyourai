@@ -5,6 +5,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { commandsDir, parseWorkerInfo, readSeen, usageWords, type WorkerInfo } from './worker-commands.ts'
 import { autoRoom } from './local-jobs.ts'
+import { heldInUse, type InUse, inUseWords, mostNow } from './in-use.ts'
 import type { WorkerCapacity } from './worker-tokens.ts'
 import { factsOfInfo, metNeeds, type JobNeed } from './needs.ts'
 import { selfCheckWords } from './worker-self-check.ts'
@@ -22,7 +23,7 @@ export const CONNECTED_MS = 60_000
  */
 export const BRIEFLY_AWAY_MS = 10 * 60_000
 
-export interface WorkerLine { connected: boolean; lastSeen: number | null; jobId: string | null; /** Jobs open on it now (live instances left out). */ busy: number; /** "memory 41% · CPU 12%" from its last report. */ usage: string | null; version: string | null; harnesses: string[]; selfCheck: string | null; /** The `--needs` words it meets (workers/needs.ts). */ needs: JobNeed[]; /** What its jobs cannot reach now (repo-access.ts). */ unreachable?: Unreachable[] }
+export interface WorkerLine { connected: boolean; lastSeen: number | null; jobId: string | null; /** Jobs open on it now (live instances left out). */ busy: number; /** "memory 41% · CPU 12%" from its last report. */ usage: string | null; version: string | null; harnesses: string[]; selfCheck: string | null; /** The `--needs` words it meets (workers/needs.ts). */ needs: JobNeed[]; /** What its jobs cannot reach now (repo-access.ts). */ unreachable?: Unreachable[]; /** Someone is using it, by its last report. */ inUse?: InUse }
 
 const ACTIVE = new Set(['claimed', 'running'])
 
@@ -45,6 +46,7 @@ export async function workerLines(home: string, workers: ReadonlyArray<{ name: s
     let selfCheck: string | null = null
     let usage: string | null = null
     let needs: JobNeed[] = []
+    let inUse: InUse | undefined
     let seen = 0
     if (WORKER_NAME_RE.test(w.name)) {
       try {
@@ -56,6 +58,7 @@ export async function workerLines(home: string, workers: ReadonlyArray<{ name: s
           selfCheck = selfCheckWords(info.selfCheck)
           usage = usageWords(info)
           needs = metNeeds(factsOfInfo(info))
+          inUse = info.inUse ?? undefined
           seen = typeof p.savedAt === 'number' ? p.savedAt : 0
         }
       } catch { /* never reported */ }
@@ -63,7 +66,7 @@ export async function workerLines(home: string, workers: ReadonlyArray<{ name: s
     seen = Math.max(seen, polled[w.tokenHash] ?? 0)
     const active = jobs.filter(j => j.worker === w.name && ACTIVE.has(j.status)).sort((a, b) => b.beatAt - a.beatAt)[0]
     if (active) seen = Math.max(seen, active.beatAt)
-    out.set(w.name, { connected: seen > 0 && now - seen < CONNECTED_MS, lastSeen: seen || null, jobId: active?.id ?? null, busy: jobs.filter(j => j.worker === w.name && ACTIVE.has(j.status) && !j.instance).length, usage, version, harnesses, selfCheck, needs, ...(cut.has(w.name) ? { unreachable: cut.get(w.name)! } : {}) })
+    out.set(w.name, { connected: seen > 0 && now - seen < CONNECTED_MS, lastSeen: seen || null, jobId: active?.id ?? null, busy: jobs.filter(j => j.worker === w.name && ACTIVE.has(j.status) && !j.instance).length, usage, version, harnesses, selfCheck, needs, ...(cut.has(w.name) ? { unreachable: cut.get(w.name)! } : {}), ...(inUse ? { inUse } : {}) })
   }
   return out
 }
@@ -74,10 +77,10 @@ export const sampleOf = (info: WorkerInfo | null) => info && (typeof info.load1 
   : null
 const lowDisk = (info: WorkerInfo | null, c: WorkerCapacity): boolean => !!info?.disk && info.disk.freeBytes < c.minFreeDiskGb * 1024 ** 3
 
-/** Would this worker take one more job now, by its setting and its last report? In Auto with jobs running and nothing reported: no (it runs one at a time). `beside`: as in autoRoom. */
+/** Would this worker take one more job now, by its setting and its last report? In Auto with jobs running and nothing reported: no (it runs one at a time). `beside`: as in autoRoom; the job it is for only waits, so the limit of a computer in use does not count it (the worker itself decides). */
 export function workerHasRoom(o: { busy: number; capacity: WorkerCapacity; info: WorkerInfo | null; beside?: boolean }): boolean {
   const { busy, capacity: c, info } = o
-  if (busy >= c.cap) return false
+  if (busy >= (o.beside ? c.cap : mostNow(c, info))) return false
   if (!c.auto) return true
   if (lowDisk(info, c)) return false
   const m = sampleOf(info)
@@ -89,10 +92,12 @@ export function workerHasRoom(o: { busy: number; capacity: WorkerCapacity; info:
  * taken: then it truly waits behind the jobs there). In Auto the worker itself asks for another job only while its memory,
  * load and free disk stay inside the owner's shares (worker-agent.ts roomForAnotherJob), so the primary hands nothing out
  * and the queue looks stuck behind whatever runs there, a job blocked on a question included. Said from the worker's last
- * report, with its age; a fixed setting with a free slot says only that the worker has not asked yet.
+ * report, with its age; a fixed setting with a free slot says only that the worker has not asked yet. While someone is using it, that is why.
  */
 export function workerHoldWords(o: { worker: string; busy: number; capacity: WorkerCapacity; info: WorkerInfo | null; now: number }): string | null {
   const { worker, busy, capacity: c, info } = o
+  const held = heldInUse(c, info)
+  if (held !== null && busy >= held) return inUseWords(worker, held)
   // Every slot taken, or nothing running (with none running the worker always asks for one): nothing to explain here.
   if (busy >= c.cap || busy === 0) return null
   const slots = `${busy} of up to ${c.cap} running`

@@ -59,6 +59,8 @@ export interface PlacementCandidate {
   busy: number
   /** How many jobs it runs at once (the owner's setting; absent = 1). A worker with a free slot is free: a job sent there starts at once. */
   slots?: number
+  /** Someone is using it, so `slots` is fewer than it runs otherwise (in-use.ts). */
+  inUse?: true
   /** The billable pool for each tool, shared by computers signed in to the same account. */
   planIds?: Partial<Record<JobHarness, string>>
   /** Tools installed there whose usage meter shows no credit left, each with its short reason ("out of credit", "limit reached, back Dec 15 22:34"). A tool not listed is available or its meter is unknown. */

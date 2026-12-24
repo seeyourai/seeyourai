@@ -7,18 +7,18 @@ import type { ToolResult } from '../src/workers/job-tools.ts'
 import type { WorkerCapacity } from '../src/workers/worker-tokens.ts'
 
 const GB = 1024 ** 3
-const auto: WorkerCapacity = { auto: true, cap: 10, memoryPct: 70, cpuPct: 80, minFreeDiskGb: 10 }
+const auto: WorkerCapacity = { auto: true, cap: 10, memoryPct: 70, cpuPct: 80, minFreeDiskGb: 10, inUseCap: 3 }
 const roomy = { totalMemBytes: 32 * GB, availableMemBytes: 28 * GB, cores: 8, load1: 0.5 }
 const full = { totalMemBytes: 32 * GB, availableMemBytes: 2 * GB, cores: 8, load1: 0.5 }
 const cpuFull = { totalMemBytes: 32 * GB, availableMemBytes: 28 * GB, cores: 8, load1: 2, cpuBusy: 0.9 }
 const highLoadIdleCpu = { totalMemBytes: 32 * GB, availableMemBytes: 28 * GB, cores: 8, load1: 15, cpuBusy: 0.3 }
 
-function check(o: { running?: number; blocked?: number; reviewed?: number; slots?: number; capacity?: WorkerCapacity | null; starts?: number[]; now?: number; disk?: number | null; machine?: (typeof roomy & { cpuBusy?: number }) | null }) {
+function check(o: { running?: number; blocked?: number; reviewed?: number; slots?: number; inUseMost?: number | null; capacity?: WorkerCapacity | null; starts?: number[]; now?: number; disk?: number | null; machine?: (typeof roomy & { cpuBusy?: number }) | null }) {
   const lines: string[] = []
   const starts = o.starts ?? []
   const state = { diskSaid: false }
   const go = () => roomForAnotherJob({
-    running: o.running ?? 0, blocked: o.blocked, reviewed: o.reviewed, slots: o.slots ?? 10, capacity: o.capacity === undefined ? auto : o.capacity, starts, now: () => o.now ?? 1_000_000,
+    running: o.running ?? 0, blocked: o.blocked, reviewed: o.reviewed, slots: o.slots ?? 10, inUseMost: o.inUseMost, capacity: o.capacity === undefined ? auto : o.capacity, starts, now: () => o.now ?? 1_000_000,
     log: l => lines.push(l), state,
     freeDiskBytes: async () => o.disk === undefined ? 500 * GB : o.disk,
     machine: async () => o.machine === undefined ? roomy : o.machine,
@@ -30,6 +30,19 @@ describe('roomForAnotherJob', () => {
   test('fixed: only while fewer than the slots run', async () => {
     expect(await check({ capacity: null, slots: 2, running: 1 }).go()).toBe(true)
     expect(await check({ capacity: null, slots: 2, running: 2 }).go()).toBe(false)
+  }, 10_000)
+
+  test('someone is using it: a job that waits for its reviewer holds no place against that reviewer', async () => {
+    for (const capacity of [auto, null]) {
+      const at = (running: number, reviewed: number, inUseMost: number | null = 3) => check({ running, reviewed, blocked: reviewed, inUseMost, capacity }).go()
+      expect([await at(2, 0), await at(3, 0), await at(3, 3), await at(3, 1)]).toEqual([true, false, 'reviewer', 'reviewer'])
+      // Three wait and their three reviewers run: that is three at work, so no more.
+      expect([await at(5, 3), await at(6, 3), await at(5, 0, null)]).toEqual(['reviewer', false, true])
+    }
+    // The other limits still hold: the normal number, memory and disk.
+    expect(await check({ running: 10, reviewed: 9, inUseMost: 3 }).go()).toBe(false)
+    expect(await check({ running: 4, reviewed: 3, blocked: 3, inUseMost: 3, machine: full }).go()).toBe(false)
+    expect(await check({ running: 3, reviewed: 3, blocked: 3, inUseMost: 3, disk: 5 * GB }).go()).toBe(false)
   }, 10_000)
 
   test('auto: room while memory is under the share; none when it is not, once one job runs', async () => {

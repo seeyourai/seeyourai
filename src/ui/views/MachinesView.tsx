@@ -21,7 +21,7 @@ import { AiSetupSection, PeerAiSetup } from '../components/AiSetupSection.tsx'
 import type { AiSetup } from '../../ai-setup/view.ts'
 import { usePoll, type Async } from '../hooks.ts'
 import { useMayReadClones } from '../useClones.ts'
-import { factsOfInfo, metNeeds, type Unreachable, unreachableWords } from '../../workers/view.ts'
+import { factsOfInfo, heldInUse, inUseWords, limitsInUse, metNeeds, type Unreachable, unreachableWords } from '../../workers/view.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -364,6 +364,14 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
           )
         })()}
         <CannotReach list={worker.unreachable} />
+        {(() => {
+          const most = worker.connected && worker.capacity ? heldInUse(worker.capacity, worker.info) : null
+          return most !== null && (
+            <div role="status" className="small mt-1.5 text-warn" data-testid="worker-in-use">
+              {inUseWords(`${worker.name} (since ${timeOf(worker.info!.inUse!.since)})`, most).replace(/^s/, 'S')}.
+            </div>
+          )
+        })()}
         <WorkerSlotsRow worker={worker} isOwner={isOwner} onChanged={onChanged} />
         {info ? (
           <div className="mt-2.5 flex flex-col gap-1.5 text-xs text-dim">
@@ -619,7 +627,9 @@ export function workerSlotsBusy(w: Pick<WorkerInstance, 'slots' | 'busy' | 'capa
   return `${Math.min(w.busy ?? 0, cap)} of ${w.capacity?.auto ? 'up to ' : ''}${cap} running${mem}${cpu}`
 }
 
-/** How a worker takes jobs: Auto (by memory, CPU and free disk) or a fixed number; and the most it takes at once. The owner changes it; anyone else reads it. */
+const timeOf = (t: number): string => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+
+/** How a worker takes jobs: Auto (by memory, CPU and free disk) or a fixed number; the most it takes at once; and the most while someone is using it. The owner changes it; anyone else reads it. */
 function WorkerSlotsRow({ worker, isOwner, onChanged }: { worker: WorkerInstance; isOwner: boolean; onChanged: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -654,9 +664,26 @@ function WorkerSlotsRow({ worker, isOwner, onChanged }: { worker: WorkerInstance
             </select>
           </label>
         )}
+        {c.inUseCap !== undefined && (
+          <label className="row gap-2">
+            while someone is using it
+            <select className={select} aria-label={`Most jobs ${worker.name} takes while someone is using it`} data-testid="worker-slots-in-use" disabled={busy || !isOwner}
+              value={c.inUseCap} onChange={e => void change({ inUseCap: Number(e.target.value) })}>
+              <option value={0}>no limit</option>
+              {numbers.map(n => <option key={n} value={n}>at most {n}</option>)}
+            </select>
+          </label>
+        )}
         {!isOwner && <span className="tiny faint">Only the owner can change this.</span>}
       </div>
       {c.auto && <div className="tiny faint mt-1">Takes another job while memory stays under {c.memoryPct}%, CPU under {c.cpuPct}% and {c.minFreeDiskGb} GB of disk is free.</div>}
+      {limitsInUse(c) && (
+        <div className="tiny faint mt-1">
+          In use: a key or the mouse in the last 10 minutes. Jobs that already run go on.
+          {worker.info && worker.info.inUse === undefined && ' It follows this only after an update of this computer.'}
+          {worker.info?.os.platform !== undefined && worker.info.os.platform !== 'macOS' && ' On Linux only a GNOME desktop can tell.'}
+        </div>
+      )}
       {error && <div role="status" className="tiny mt-1 text-err">{error}</div>}
     </div>
   )

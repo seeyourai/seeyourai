@@ -59,8 +59,8 @@ async function rig() {
 describe('the slot setting', () => {
   test('a worker with no setting is in Auto up to 10; a number is clamped to 1..10', async () => {
     expect([0, -3, 1, 4, 10, 11, 99, NaN, 2.9, 'x'].map(clampSlots)).toEqual([1, 1, 1, 4, 10, 10, 10, 1, 2, 1])
-    expect(sanitizeCapacity({ memoryPct: 5, cpuPct: 500, minFreeDiskGb: -4, cap: 50 })).toEqual({ auto: true, cap: 10, memoryPct: 10, cpuPct: 95, minFreeDiskGb: 0 })
-    expect(parseCapacityHeader(capacityHeader({ auto: true, cap: 4, memoryPct: 70, cpuPct: 60, minFreeDiskGb: 20 }))).toEqual({ auto: true, cap: 4, memoryPct: 70, cpuPct: 60, minFreeDiskGb: 20 })
+    expect(sanitizeCapacity({ memoryPct: 5, cpuPct: 500, minFreeDiskGb: -4, cap: 50 })).toEqual({ auto: true, cap: 10, memoryPct: 10, cpuPct: 95, minFreeDiskGb: 0, inUseCap: 3 })
+    expect(parseCapacityHeader(capacityHeader({ auto: true, cap: 4, memoryPct: 70, cpuPct: 60, minFreeDiskGb: 20, inUseCap: 2 }))).toEqual({ auto: true, cap: 4, memoryPct: 70, cpuPct: 60, minFreeDiskGb: 20, inUseCap: 2 })
     expect(parseCapacityHeader(null)).toBeNull()
     const r = await rig()
     try {
@@ -101,7 +101,7 @@ describe('the slot setting', () => {
       expect(await cli(['slots', 'demo-mac', '4'], async () => null)).toBe(0)
       expect(workerCapacity((await loadWorkers(r.dir)).workers[0])).toMatchObject({ auto: false, cap: 4 })
       expect(await cli(['slots', 'demo-mac', 'auto', '--cap', '6', '--memory', '70', '--cpu', '60', '--disk', '20'], async () => null)).toBe(0)
-      expect(workerCapacity((await loadWorkers(r.dir)).workers[0])).toEqual({ auto: true, cap: 6, memoryPct: 70, cpuPct: 60, minFreeDiskGb: 20 })
+      expect(workerCapacity((await loadWorkers(r.dir)).workers[0])).toEqual({ auto: true, cap: 6, memoryPct: 70, cpuPct: 60, minFreeDiskGb: 20, inUseCap: 3 })
       expect(await cli(['slots', 'demo-mac', 'lots'], async () => null)).toBe(1)
       expect(slotsWords(2, { ...DEFAULT_CAPACITY, auto: true })).toBe('2 of up to 10 running')
       expect(slotsWords(1, { ...DEFAULT_CAPACITY, auto: false, cap: 1 })).toBeNull()

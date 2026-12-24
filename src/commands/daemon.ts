@@ -16,7 +16,7 @@ import { assets, compiledBinary, launcherOf } from '../lib/core/assets.ts'
 import { join } from 'node:path'
 import { daemonUnit, createDaemonTick, everyMinute, spawnTick, type DaemonTick, createBackgroundWatch, isInstalledCopy, type BackgroundWatch } from '../service/index.ts'
 import { CRON_WAITS, daemonServiceInstalled, installDaemonService, retireTickJob } from '../service/app.ts'
-import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, computerTrustedFor, createBusyHistory, keepBusyHistory, createLocalJobRunner, createWorkerAutoUpdater, createTerminalRelay, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, loadApprovals, type LocalJobRunner, type MachineSample, matchWorkerTerminalWs, moveOnRepoRefusal, moveOnUnreachable, moveWaitingJobs, notePeerPort, OFFICIAL_RELEASE_SOURCE, pageSocket, probeCert, probedEndpoint, type RelayPeer, type RelaySocket, RESERVED_WORKER_NAMES, terminalAudit, workerAutoUpdateOn, workerEndpoint, workerOfAddress, workerSocket, workerStewardSocket, type WorkerServiceOpts } from '../workers/app.ts'
+import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, computerTrustedFor, createBusyHistory, keepBusyHistory, createLocalJobRunner, createWorkerAutoUpdater, createTerminalRelay, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, lastInputAgo, loadApprovals, type LocalJobRunner, type MachineSample, matchWorkerTerminalWs, moveOnRepoRefusal, moveOnUnreachable, moveWaitingJobs, notePeerPort, OFFICIAL_RELEASE_SOURCE, pageSocket, probeCert, probedEndpoint, type RelayPeer, type RelaySocket, RESERVED_WORKER_NAMES, terminalAudit, workerAutoUpdateOn, workerEndpoint, workerOfAddress, workerSocket, workerStewardSocket, type WorkerServiceOpts } from '../workers/app.ts'
 import { isWorkerPath, workersAt } from '../workers/index.ts'
 import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { botsDirOf } from '../lib/core/declared.ts'
@@ -424,6 +424,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
             port: opts.port,
             tailnet: opts.tailnet,
             selfCheck: {},
+            lastInput: lastInputAgo,
             // The primary's owner may talk to this computer's Steward over the worker's own connection (host/owner-link.ts).
             steward: { port: stewardForPrimary({
               home: opts.seeyouraiHome,

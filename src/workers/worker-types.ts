@@ -142,6 +142,10 @@ export interface RunDeps {
   now?: () => number
   /** Tests: this machine's memory and CPU, for the room check. */
   machine?: () => Promise<MachineSample | null>
+  /** How long ago the last key or mouse input was on this computer, in ms, or null when it cannot be told (person-here.ts lastInputAgo). Absent = never told: nobody is there. */
+  lastInput?: () => Promise<number | null>
+  /** Since when a person has been using this computer, for the info report (worker-agent.ts gives it). */
+  inUseSince?: () => number | null
   /** Call `fn` every so often (default every 10 s); returns how to stop. A test calls it by hand. */
   beat?: (fn: () => void) => () => void
   /** The same, for the setup before the run starts (its own, so a test driving the run's beat is not caught by it). */
