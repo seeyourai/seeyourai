@@ -16,7 +16,8 @@
 // messages" line goes.
 //
 // Lines of the shared thread (THREAD) that arrive while the page is showing count as seen on
-// this device (chat-seen.ts): the Home list's unread count. In the Android app, the bot whose
+// this device (chat-seen.ts): the Home list's unread count. Once someone is there to see them (read-report.ts) the server
+// hears it too, and their notifications go on this person's other devices. In the Android app, the bot whose
 // shared thread is open gets no message notification while the app is on screen (notify-row.ts).
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -26,6 +27,7 @@ import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
 import { cloneKey, deviceKV, markSeen, readSeen } from './chat-seen.ts'
 import { moreAfterLook, moreAfterPage, prependPage, type MoreState } from './chat-history.ts'
 import { reachHit, REACH_MAX_PAGES } from './chat-search.ts'
+import { readReport } from './useReadReport.ts'
 import { tellAppViewing } from './notify-row.ts'
 import { canvasStore } from './canvas/store.ts'
 import { requestCanvasView } from './canvas/navigation.ts'
@@ -41,7 +43,8 @@ export function useChatThread(
   bot: string | null,
   thread: string,
   ensure = true,
-  { inCall = false, viewing = true }: { inCall?: boolean; viewing?: boolean } = {},
+  /** `report: false`: the page shows only some of the thread, so nothing of it is told as read. */
+  { inCall = false, viewing = true, report = true }: { inCall?: boolean; viewing?: boolean; report?: boolean } = {},
 ): {
   lines: ChatLine[]; live: boolean; error: string | null; refresh: () => void
   /** Show a message's reactions now (e.g. from a react POST's answer), before the socket says so. */
@@ -89,8 +92,12 @@ export function useChatThread(
     let start = false // the first line of the thread is held
     // The newest line held, marked seen whenever the page is in view.
     let newest = ''
+    let newestId = ''
     const markRead = () => {
-      if (viewingRef.current && newest && !document.hidden) markSeen(deviceKV, thread === THREAD ? bot : cloneKey(bot, thread), newest)
+      if (!viewingRef.current || !newest || document.hidden) return
+      markSeen(deviceKV, thread === THREAD ? bot : cloneKey(bot, thread), newest)
+      // An agent on another computer: its notifications are that computer's.
+      if (report && !bot.includes('@')) readReport().saw({ bot, thread, id: newestId, ts: newest })
     }
     markReadRef.current = markRead
 
@@ -108,7 +115,7 @@ export function useChatThread(
         knownEdits.set(m.id, { text: m.text, edited: m.edited })
       }
       for (const m of fresh) seen.add(m.id)
-      for (const m of fresh) if (Date.parse(m.ts) > Date.parse(newest || '0')) newest = m.ts
+      for (const m of fresh) if (Date.parse(m.ts) >= Date.parse(newest || '0')) { newest = m.ts; newestId = m.id }
       if (fresh.length) markRead()
       if (!fresh.length && !known.size && !deletedInLook?.size) return
       setLines(prev => {
@@ -275,6 +282,7 @@ export function useChatThread(
 
     return () => {
       closed = true
+      readReport().left(bot, thread)
       markReadRef.current = () => {}
       refreshRef.current = () => {}
       reactRef.current = () => {}
@@ -291,9 +299,9 @@ export function useChatThread(
 
   useEffect(() => {
     if (!bot || !viewing) return
-    if (thread === THREAD) markReadRef.current()
+    markReadRef.current()
     tellAppViewing(bot, thread === THREAD ? undefined : thread)
-    return () => tellAppViewing(null)
+    return () => { readReport().left(bot, thread); tellAppViewing(null) }
   }, [bot, thread, viewing])
 
   const refresh = useCallback(() => refreshRef.current(), [])

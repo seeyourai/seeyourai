@@ -13,7 +13,7 @@ import { useChatThread } from '../useChatThread.ts'
 import { useJumpTo } from '../useJumpTo.ts'
 import { registerNames } from '../bot-names.ts'
 import { deviceKV } from '../chat-seen.ts'
-import { hasList, markSeenAt, MESSENGER_WORDS, messengerRoute, readSeenAt, type MemberAgent, type MessengerRoute } from '../messenger.ts'
+import { hasList, markSeenAt, MESSENGER_WORDS, messengerRoute, readSeenAt, seenAnywhere, type MemberAgent, type MessengerRoute } from '../messenger.ts'
 import { usePushSwitch } from '../usePush.ts'
 import { ChatThread, CHAT_BUTTON_SIZE } from '../components/ChatThread.tsx'
 import { MemberPicture, MessengerList, type Tail } from '../components/MessengerList.tsx'
@@ -166,7 +166,7 @@ export function MessengerView() {
   const route = useMemo(() => (me.data ? messengerRoute(pathname, agents) : null), [pathname, agents, me.data])
   useEffect(() => { if (route?.kind === 'redirect') navigate(route.to, { replace: true }) }, [route])
   const tails = useTails(agents, route?.kind === 'list')
-  return <MessengerScreen me={me.data} failed={!!me.error && !me.data} route={route} tails={tails} seen={readSeenAt(deviceKV)} />
+  return <MessengerScreen me={me.data} failed={!!me.error && !me.data} route={route} tails={tails} seen={seenAnywhere(readSeenAt(deviceKV), agents)} />
 }
 
 /** The messenger as drawn from what is known: no reads of its own here, so a test can draw it. */

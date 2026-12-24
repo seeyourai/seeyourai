@@ -152,7 +152,8 @@ as an update.
     messages are a conversation of their own, titled "Helper: Plan the trip", and a tap opens the clone's chat. **Reply**
     sends from the notification through the chat's own send, and the conversation shows your
     line (or that it did not go). **Mark as read** clears it. Opening the chat clears it
-    too, and while it is on screen nothing is notified for it. Only messages in the
+    too, and while it is on screen nothing is notified for it. What you read on another device goes from the
+    phone as well, and **Mark as read** counts on all of them. Only messages in the
     web chat (the thread Talk and the agent's Chat show) and only from this computer's agents;
     never your own lines, never the app talk API's thread.
   - **Channels, priority, watch.** One notification channel per agent (named after it, in the

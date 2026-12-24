@@ -21,6 +21,8 @@ export interface LastChat {
   ts: string
   /** Bot messages at the end, after the person's last one (counted within the bytes read). */
   replies: number
+  /** The message's id: what a "read up to here" names. */
+  id?: string
 }
 
 /**
@@ -68,7 +70,7 @@ function lastIn(st: LastState, text: string, truncated: boolean): void {
   for (let i = lines.length - 1; i >= 0; i--) {
     const l = lines[i]!.trim()
     if (!l) continue
-    let m: Partial<ChatMessage> & { kind?: string; target?: unknown }
+    let m: Partial<ChatMessage> & { kind?: string; target?: unknown; system?: unknown }
     try {
       m = JSON.parse(l)
     } catch {
@@ -77,6 +79,7 @@ function lastIn(st: LastState, text: string, truncated: boolean): void {
     if (isDeleteLine(m)) { deleted.add(m.target); continue }
     if (isEditLine(m)) { if (!edited.has(m.target)) edited.set(m.target, m.text); continue }
     if (m.kind || (m.direction !== 'in' && m.direction !== 'out') || typeof m.text !== 'string') continue
+    if (m.system === true) continue // the harness's line about a clone's start or end: no news
     if (typeof m.id === 'string' && deleted.has(m.id)) continue
     const msgText = m.direction === 'in' && typeof m.id === 'string' && edited.has(m.id) ? edited.get(m.id)! : m.text
     if (!st.last) {
@@ -86,6 +89,7 @@ function lastIn(st: LastState, text: string, truncated: boolean): void {
         text: words.length > LAST_CHAT_CHARS ? `${words.slice(0, LAST_CHAT_CHARS - 1)}…` : words,
         ts: typeof m.ts === 'string' ? m.ts : '',
         replies: 0,
+        ...(typeof m.id === 'string' && m.id ? { id: m.id } : {}),
       }
     }
     if (m.direction === 'in') { st.done = true; return }

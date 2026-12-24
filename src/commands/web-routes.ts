@@ -46,7 +46,7 @@ import type { ChatFeed } from '../chat/index.ts'
 import { chatFeedFor, chatRoutes } from '../chat/app.ts'
 import { hostDoor } from '../host/index.ts'
 import { notifyRoutes, pushRoutes } from '../notifications/app.ts'
-import { createPush, type PushDeps, type PushService } from '../notifications/index.ts'
+import { createPush, type PushDeps, type PushService, readMarksOf } from '../notifications/index.ts'
 import { botEnvPath, botsDirOf } from '../lib/core/declared.ts'
 import { parseEnvFile } from '../lib/core/env-file.ts'
 import { insightRoutes } from './insight-routes.ts'
@@ -492,7 +492,7 @@ export function sessionsOf(dir: string): PushDeps['sessions'] {
 
 /** Web Push over this computer's own chat feed; its keys and subscriptions live in <home>/push. */
 export function localPush(o: { seeyouraiHome?: string }, feed: ChatFeed): PushService {
-  return createPush({ dir: join(homeOf(o), 'push'), feed, log: l => console.error(`daemon: ${l}`), sessions: sessionsOf(authDir(o.seeyouraiHome)), people: peopleOf(o.seeyouraiHome) })
+  return createPush({ dir: join(homeOf(o), 'push'), feed, reads: readMarksOf(homeOf(o)), log: l => console.error(`daemon: ${l}`), sessions: sessionsOf(authDir(o.seeyouraiHome)), people: peopleOf(o.seeyouraiHome) })
 }
 
 /** A person NOW, for push: the agents they may still reach, or null when they are gone or no longer a member. */

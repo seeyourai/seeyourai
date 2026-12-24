@@ -10,6 +10,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import android.app.NotificationChannelGroup
@@ -57,6 +58,13 @@ internal object MessageNotifier {
     const val EXTRA_LABEL = "label"
     const val EXTRA_THREAD_LABEL = "threadLabel"
     const val EXTRA_PATH = "path"
+    /** Up to where the notification showed, two lists side by side: the threads, and the newest message's id in each. */
+    const val EXTRA_READ_THREADS = "readThreads"
+    const val EXTRA_READ_IDS = "readIds"
+    /** In the notification itself: every message it shows, for a mark that comes after this process was restarted. */
+    private const val SHOWN_THREADS = "seeyourai.threads"
+    private const val SHOWN_IDS = "seeyourai.ids"
+    private const val SHOWN_TIMES = "seeyourai.times"
 
     /** The channel group and the shared quiet channel (the summary's too); a bot's own are made when it first writes. */
     fun ensureChannel(context: Context) {
@@ -138,7 +146,9 @@ internal object MessageNotifier {
                 .putExtra(EXTRA_THREAD, c.thread)
                 .putExtra(EXTRA_LABEL, c.label)
                 .putExtra(EXTRA_THREAD_LABEL, c.threadLabel)
-                .putExtra(EXTRA_PATH, c.path),
+                .putExtra(EXTRA_PATH, c.path)
+                .putExtra(EXTRA_READ_THREADS, c.shown.map { it.thread }.toTypedArray())
+                .putExtra(EXTRA_READ_IDS, c.shown.map { it.id }.toTypedArray()),
             // RemoteInput fills the reply in, so Reply's intent must be mutable (it is explicit: only our receiver gets it).
             (if (mutable) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE) or PendingIntent.FLAG_UPDATE_CURRENT,
         )
@@ -185,6 +195,12 @@ internal object MessageNotifier {
             PendingIntent.getActivity(context, code(c.key, 2), it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
         val alert = newMessage && plan.alert
+        val theirs = c.messages.filter { !it.fromMe }
+        val shown = Bundle().apply {
+            putStringArray(SHOWN_THREADS, theirs.map { it.thread }.toTypedArray())
+            putStringArray(SHOWN_IDS, theirs.map { it.id }.toTypedArray())
+            putStringArray(SHOWN_TIMES, theirs.map { it.ts }.toTypedArray())
+        }
         val n = NotificationCompat.Builder(context, plan.channel.id)
             .setSmallIcon(R.drawable.ic_notify_message)
             .setContentTitle(c.title)
@@ -202,6 +218,7 @@ internal object MessageNotifier {
                     .setDismissalId("bot:${c.key}")
                     .setContentIntentAvailableOffline(false),
             )
+            .addExtras(shown)
             .setAutoCancel(true)
             .setOnlyAlertOnce(!alert)
             .setSilent(!alert)
@@ -249,6 +266,17 @@ internal object MessageNotifier {
         val nm = NotificationManagerCompat.from(context)
         nm.cancel(key, MESSAGE_ID)
         summary(context, gone = key)
+    }
+
+    /** A chat's notification from before this process started: it goes only when the mark covers every message it shows. */
+    fun cancelIfRead(context: Context, m: ReadMark) {
+        val key = chatKey(m.bot, m.thread)
+        val extras = runCatching { NotificationManagerCompat.from(context).activeNotifications.firstOrNull { it.id == MESSAGE_ID && it.tag == key }?.notification?.extras }.getOrNull() ?: return
+        val threads = extras.getStringArray(SHOWN_THREADS) ?: return
+        val ids = extras.getStringArray(SHOWN_IDS) ?: return
+        val times = extras.getStringArray(SHOWN_TIMES) ?: return
+        if (ids.isEmpty() || ids.size != threads.size || ids.size != times.size) return
+        if (ids.indices.all { markCovers(m, threads[it], ids[it], times[it]) }) cancel(context, key)
     }
 
     fun cancelAll(context: Context) {

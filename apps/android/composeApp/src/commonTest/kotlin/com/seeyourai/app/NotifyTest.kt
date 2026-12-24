@@ -130,6 +130,74 @@ class NotifyTest {
         assertEquals(0, c.unread)
     }
 
+    // --- read on another device
+
+    private fun at(s: Int) = "2026-01-01T12:00:${s.toString().padStart(2, '0')}.000Z"
+    private fun msg(s: Int, bot: String = "helperbot", thread: String = "voice") = item("m$s", bot).copy(ts = at(s), thread = thread)
+    private fun readTo(s: Int, bot: String = "helperbot", thread: String = "voice") = ReadMark(bot, thread, "m$s", at(s))
+
+    @Test fun theFeedSaysWhatWasReadOnOtherDevices() {
+        val p = parseFeedPage("""{"cursor":"e1.4.2","items":[],"reads":[{"bot":"helperbot","thread":"voice","id":"m1","ts":"${at(1)}"},{"bot":"","thread":"voice","id":"x"},{"bot":"helperbot","id":"y"}]}""")!!
+        assertEquals(listOf(readTo(1)), p.reads)
+        assertTrue(parseFeedPage("""{"cursor":"e1.4","items":[]}""")!!.reads.isEmpty()) // an older dashboard
+        assertEquals("https://demo-host:4301/api/notify/feed?reads=1&cursor=e1.4.2&waitMs=210000", feedUrl("https://demo-host:4301", "e1.4.2", null, reads = true))
+        assertEquals("""{"marks":[{"bot":"helperbot","thread":"voice","id":"m1"}]}""", readBody(listOf(readTo(1))))
+    }
+
+    @Test fun readElsewhereItGoesAndWhatCameAfterStays() {
+        val inbox = Inbox()
+        inbox.add(listOf(msg(1), msg(2), msg(3), msg(9, bot = "notesbot")))
+        val some = inbox.read(listOf(readTo(2))).single()
+        assertEquals(listOf("m3"), some.left!!.messages.map { it.id })
+        assertEquals(1, some.left!!.unread)
+        // An older mark that comes late, and the same one again: nothing changes.
+        assertTrue(inbox.read(listOf(readTo(1), readTo(2))).isEmpty())
+        assertEquals(listOf(Inbox.Settled("helperbot", null)), inbox.read(listOf(readTo(3))))
+        assertEquals(listOf("notesbot"), inbox.active().map { it.key }) // another chat keeps its own
+        // Read messages are not shown again; a new one is.
+        assertEquals(listOf("m4"), inbox.add(listOf(msg(3), msg(4))).single().messages.map { it.id })
+    }
+
+    @Test fun twoThreadsUnderOneNotificationAreReadEachOnItsOwn() {
+        val inbox = Inbox()
+        inbox.add(listOf(msg(1, thread = "main"), msg(2)))
+        assertEquals(listOf(ReadMark("helperbot", "main", "m1", at(1)), readTo(2)), inbox.conversation("helperbot")!!.shown)
+        assertEquals(listOf("m1"), inbox.read(listOf(readTo(9))).single().left!!.messages.map { it.id })
+        // A clone's chat is another notification.
+        inbox.add(listOf(msg(5, thread = "i-0a1b2c3d")))
+        assertTrue(inbox.read(listOf(readTo(9))).isEmpty())
+        assertEquals("helperbot/i-0a1b2c3d", inbox.read(listOf(readTo(5, thread = "i-0a1b2c3d"))).single().key)
+    }
+
+    @Test fun inDoubtItStays() {
+        val m = readTo(5)
+        assertTrue(markCovers(m, "voice", "m5", "")) // the message itself, whatever its time
+        assertTrue(markCovers(m, "voice", "m4", at(4)))
+        assertFalse(markCovers(m, "voice", "other", at(5))) // the same moment, another message
+        assertFalse(markCovers(m, "main", "m4", at(4)))
+        for (odd in listOf("", "2026", "2026-01-01T12:00:04Z", "2026-01-01 12:00:04.000Z", "yesterday, at some time.")) {
+            assertFalse(markCovers(m, "voice", "m4", odd), odd)
+            assertFalse(markCovers(m.copy(ts = odd), "voice", "m4", at(4)), odd)
+        }
+    }
+
+    @Test fun theOrderInTheChatDecidesWhenTheMessageIsThere() {
+        val inbox = Inbox()
+        // The second came later but says an earlier time (the computer's clock was set back).
+        inbox.add(listOf(msg(5), msg(2)))
+        assertEquals(listOf("m2"), inbox.read(listOf(readTo(5))).single().left!!.messages.map { it.id })
+    }
+
+    @Test fun ownLinesGoWithWhatTheyAnswered() {
+        val inbox = Inbox()
+        inbox.add(listOf(msg(1)))
+        inbox.replied(inbox.conversation("helperbot")!!, "thanks", at(2))
+        inbox.add(listOf(msg(3)))
+        assertEquals(listOf("me-${at(2)}", "m3"), inbox.read(listOf(readTo(1))).single().left!!.messages.map { it.id })
+        assertNull(inbox.read(listOf(readTo(3))).single().left)
+        assertTrue(inbox.active().isEmpty())
+    }
+
     // --- a clone's chat
 
     @Test fun aClonesMessageOpensTheClonesChat() {

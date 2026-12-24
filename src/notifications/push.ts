@@ -18,6 +18,10 @@
 // Whether to SHOW the notification is decided on the device, where the truth is (ui/sw.js): a
 // page that is visible and showing that chat, or a call in progress, means no notification.
 //
+// READ ON ANOTHER DEVICE (notifications/read-marks.ts): a message its person has read already is not sent, and one read after it
+// was sent is taken away again by a push that names it (`read`). Only the devices it was sent to get that, once each, and only
+// while the message is the newest one sent there for that chat: a newer one, not read, keeps its notification.
+//
 // The sender is a parameter (the real one is the `web-push` package: the encryption and the VAPID
 // signing are its job, not ours), so a test sends nothing over the network.
 
@@ -28,6 +32,7 @@ import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
 import { talkHref } from '../lib/core/links.ts'
 import type { ChatFeed, FeedItem } from '../chat/index.ts'
 import type { MessagePriority } from './settings.ts'
+import { markCovers, OWNER_READER, type Moved, type ReadMark, type ReadMarks } from './read-marks.ts'
 import { dropPushFor, PERSON_ID_RE, threadOk } from '../access/index.ts'
 import { noticeTag, openedText, terminalText, type PermissionEventKind } from '../permissions/index.ts'
 
@@ -46,6 +51,8 @@ export interface PushMessage {
   bot: string
   thread: string
   id: string
+  /** When it was written, as the thread has it. Absent: not a message. */
+  ts?: string
   /** Where tapping it goes. */
   url: string
   /** What the bot marked it (absent = normal): `low` shows without a sound, `urgent` is sent ahead. */
@@ -54,6 +61,8 @@ export interface PushMessage {
   kind?: PermissionEventKind
   /** What a later push replaces or removes this one by (one prompt = one tag). */
   tag?: string
+  /** Not a message: the person has read this chat up to `id`, so its notification goes if that is what it shows. */
+  read?: { thread: string; id: string; ts: string }
 }
 
 /** The result of one send: the push service's HTTP status (0: could not be reached at all). */
@@ -191,7 +200,12 @@ export function pushFor(item: FeedItem): PushMessage | null {
   if (body.length > BODY_CHARS) body = `${body.slice(0, BODY_CHARS - 1)}…`
   if (!body) body = item.attachment === 'image' ? 'Sent a picture' : item.attachment ? 'Sent a file' : ''
   if (!body) return null
-  return { title: `${item.botLabel || item.bot}${item.threadLabel ? `: ${item.threadLabel}` : ''}`, body, bot: item.bot, thread: item.thread, id: item.id, url: item.href ?? talkHref(item.bot), ...(item.priority ? { priority: item.priority } : {}) }
+  return { title: `${item.botLabel || item.bot}${item.threadLabel ? `: ${item.threadLabel}` : ''}`, body, bot: item.bot, thread: item.thread, id: item.id, ...(item.ts ? { ts: item.ts } : {}), url: item.href ?? talkHref(item.bot), ...(item.priority ? { priority: item.priority } : {}) }
+}
+
+/** The push that takes a chat's notification away. It is shaped as the end of a prompt that is not showing, which a worker from before `read` closes at once instead of announcing a reply. */
+function readFor(m: ReadMark, url: string): PushMessage {
+  return { title: '', body: '', bot: m.bot, thread: m.thread, id: m.id, url, kind: 'terminal-closed', tag: `perm-read-${m.bot}`, read: { thread: m.thread, id: m.id, ts: m.ts } }
 }
 
 /** The push for an agent asking for something: no action buttons, the tap opens its chat (or terminal); the same tag replaces or removes it. */
@@ -249,6 +263,8 @@ export interface PushDeps {
    * person is gone (or no longer a member). Asked at every send. Absent: a person's subscription gets nothing (fail closed).
    */
   people?: (personId: string) => Promise<{ agents: string[] } | null>
+  /** How far each person has read. Absent: nothing is held back or taken away. */
+  reads?: ReadMarks
   /** Run `fn` after `ms` (the pump's retry after a failed feed read); injectable for tests. */
   later?: (fn: () => void, ms: number) => void
 }
@@ -259,6 +275,7 @@ export const VAPID_SUBJECT = 'https://seeyour.ai'
 const PUMP_WAIT_MS = 200_000
 const RETRY_MS = 10_000
 const MAX_TOLD = 200
+const MAX_SHOWN = 1000
 
 export function createPush(d: PushDeps): PushService {
   const log = d.log ?? (() => {})
@@ -283,9 +300,33 @@ export function createPush(d: PushDeps): PushService {
   /** tag -> the devices a prompt's notification was sent to, until its closing goes to them. */
   const told = new Map<string, Set<string>>()
 
+  /** The newest message sent to each device for each chat (its url: one notification), until it is read. */
+  const shown = new Map<string, { sub: StoredSubscription; url: string; item: FeedItem }>()
+  const readerOfSub = (sub: PushSubscription) => sub.personId ?? OWNER_READER
+
+  /** Take a device's notification away. A session that ended gets nothing. */
+  async function takeAway(key: string, mark: ReadMark): Promise<void> {
+    const s = shown.get(key)
+    if (!s) return
+    shown.delete(key)
+    if (!store.list().some(x => x.endpoint === s.sub.endpoint)) return
+    if (s.sub.session && d.sessions && !(await d.sessions(s.sub.session).catch(() => null))?.live) return
+    await send(s.sub, JSON.stringify(readFor(mark, s.url)), { urgency: 'normal' }).catch(() => ({ status: 0 }))
+  }
+  async function onRead(m: Moved): Promise<void> {
+    await Promise.all([...shown].map(async ([key, s]) => {
+      if (readerOfSub(s.sub) !== m.reader || s.item.bot !== m.mark.bot || !markCovers(m.mark, s.item)) return
+      // The browser that said so has taken its own away (ui/read-report.ts).
+      if (m.by && s.sub.session === m.by) { shown.delete(key); return }
+      await takeAway(key, m.mark)
+    }))
+  }
+  d.reads?.onMove(m => { void onRead(m).catch(e => log(`push: read: ${e instanceof Error ? e.message : String(e)}`)) })
+
   async function deliver(item: FeedItem): Promise<void> {
     const msg = pushFor(item)
     if (!msg) return
+    const heard = d.reads?.now()
     const payload = JSON.stringify(msg)
     const urgency = msg.priority === 'urgent' ? 'high' : 'normal'
     const notice = msg.kind !== undefined
@@ -295,6 +336,8 @@ export function createPush(d: PushDeps): PushService {
     const reached = new Set<string>()
     await Promise.all(store.list().map(async sub => {
       if (closing && !closing.has(sub.endpoint)) return
+      const isRead = () => !notice && !!d.reads?.covers(readerOfSub(sub), item, heard)
+      if (isRead()) return
       if (sub.personId) {
         // A person's device: only that person's own replies, never a prompt or a terminal notice; dropped once the person is gone.
         const who = await d.people?.(sub.personId).catch(() => undefined)
@@ -312,7 +355,18 @@ export function createPush(d: PushDeps): PushService {
       // The push service says this device is gone for good: forget it.
       if (status === 404 || status === 410) { store.remove(sub.endpoint); log('push: dropped a subscription the push service no longer knows') }
       else if (status < 200 || status >= 300) log(`push: a send answered ${status || 'no reply'}`)
-      else reached.add(sub.endpoint)
+      else {
+        reached.add(sub.endpoint)
+        if (!notice && d.reads) {
+          const key = `${sub.endpoint}\n${msg.url}`
+          shown.delete(key)
+          shown.set(key, { sub, url: msg.url, item })
+          if (shown.size > MAX_SHOWN) shown.delete(shown.keys().next().value!)
+          // Read while it was on its way.
+          const mark = isRead() ? d.reads.of(readerOfSub(sub), item.bot, item.thread) : undefined
+          if (mark) await takeAway(key, mark)
+        }
+      }
     }))
     if (notice && !msg.kind!.endsWith('-closed') && msg.tag && reached.size) {
       told.set(msg.tag, reached)

@@ -66,6 +66,8 @@ export interface ChatMessage {
   receipt?: ChatReceipt
   /** Set on the harness's own "has not received this yet" notice, which is not the bot answering. */
   undelivered?: string
+  /** The harness's own line about a clone's start or end (instances/instances.ts): shown in the thread, never a notification and never unread. */
+  system?: true
   /** A decision card the bot asked with its `ask` tool (chat/decision.ts): on an "out" line. */
   decision?: unknown
   /** The person's tap on a decision card: the choice's index, on an "in" line that replies to the card. */
@@ -416,6 +418,11 @@ export async function appendMessage(
   }
   const rec: ChatMessage = { direction, text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), ...(fromHost ? { from_host: fromHost } : {}), ...(parseSurface(surface) ? { surface: parseSurface(surface) } : {}), ...parseSender(sender), ...(readSource(source) ? { source: readSource(source) } : {}), ...(reply ? { replyTo: reply } : {}) }
   return appendThreadLine(home, bot, threadId, rec)
+}
+
+/** The harness's own line about a clone's start or end: read in the thread, no notification, never unread (`system`). */
+export async function appendSystem(home: string, bot: string, threadId: string, text: string): Promise<ChatMessage> {
+  return appendThreadLine<ChatMessage>(home, bot, threadId, { direction: 'out', text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), system: true })
 }
 
 /** A side message in a clone's thread: the clone and its original talking, shown as a compact row (instances/clone-chat.ts). Always an 'out' line (never the owner's). */

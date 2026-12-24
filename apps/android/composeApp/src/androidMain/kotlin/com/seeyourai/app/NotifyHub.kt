@@ -34,6 +34,10 @@ internal class NotifyPrefs(context: Context) {
     var since: String?
         get() = p.getString("since", null)
         set(v) { p.edit().putString("since", v).apply() }
+    /** Read here with no way to tell the dashboard then: bot, thread and id, one to a line, each, told when the connection is back. */
+    var untoldReads: Set<String>
+        get() = p.getStringSet("untold_reads", emptySet()).orEmpty().toSet()
+        set(v) { p.edit().putStringSet("untold_reads", v).apply() }
     var state: FeedState
         get() = FeedState.of(p.getString("state", null))
         set(v) { p.edit().putString("state", v.wire).apply() }
@@ -86,9 +90,12 @@ object NotifyHub {
         onChange?.invoke()
     }
 
-    /** New messages from the feed: their notifications. */
-    internal fun deliver(context: Context, items: List<FeedItem>) = post {
+    /** What the feed brought: what was read on another device goes first, then the new messages' notifications. */
+    internal fun deliver(context: Context, items: List<FeedItem>, reads: List<ReadMark> = emptyList()) = post {
         if (!NotifyPrefs(context).enabled) return@post
+        // The app was restarted since: Android still shows chats this process never heard of.
+        for (m in reads) if (inbox.conversation(chatKey(m.bot, m.thread)) == null) MessageNotifier.cancelIfRead(context, m)
+        for (s in inbox.read(reads)) s.left?.let { MessageNotifier.show(context, it, newMessage = false) } ?: MessageNotifier.cancel(context, s.key)
         // An agent asking for something is not a message: its own notification, per prompt, replaced or removed with it.
         val (notices, messages) = items.partition { it.kind != null }
         for (n in notices) if (n.isNotice()) { if (n.isNoticeClosed()) PermissionNotifier.cancel(context, n) else PermissionNotifier.show(context, n) }
@@ -100,7 +107,10 @@ object NotifyHub {
         inbox.viewing(key, foreground)?.let { MessageNotifier.cancel(context, it) }
     }
 
-    internal fun foreground(context: Context, on: Boolean) = viewing(context, inbox.viewingChat, on)
+    internal fun foreground(context: Context, on: Boolean) {
+        viewing(context, inbox.viewingChat, on)
+        if (on) MessageService.appOpened() // what was read elsewhere meanwhile goes now
+    }
 
     /** Read, swiped away, or opened: the chat's notification goes ([key]: its [chatKey]). */
     internal fun clear(context: Context, key: String) = post {

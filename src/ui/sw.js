@@ -97,7 +97,7 @@ function raceShell(network, lookup, ms) {
 
 // ---- Web Push: a bot's reply, when the page is closed or in the background.
 //
-// The daemon pushes { title, body, bot, url, priority? } (notifications/push.ts). What is decided HERE, where the
+// The daemon pushes { title, body, bot, thread, id, ts, url, priority? } (notifications/push.ts). What is decided HERE, where the
 // truth is: no notification when a page of this device is visible and showing that bot's chat (the
 // person is reading it), or when any page of it says a call is running (the bot is speaking
 // there). A page answers the worker's `sya-state?` question over a message port; one that does not
@@ -125,12 +125,31 @@ function showsChat(client, bot, url) {
   } catch { return false }
 }
 
+/** A chat was read on another device (notifications/push.ts): is what a notification shows part of it? The same rule as markCovers (notifications/view.ts). */
+const covers = (read, d) => !!d && d.thread === read.thread && (d.id === read.id || Date.parse(d.ts) < Date.parse(read.ts))
+
+/** Take the chat's notification away, unless it shows something newer. With no page on screen a push must show something: a silent one, closed at once, under a tag of its own, so a new message that arrives meanwhile keeps its notification. */
+async function onRead(read, tag, wins) {
+  const open = await self.registration.getNotifications({ tag })
+  if (open.some(n => !covers(read, n.data))) return
+  open.forEach(n => n.close())
+  if (wins.some(c => c.visibilityState === 'visible')) return
+  const own = `read-${tag}`
+  await self.registration.showNotification('Read', { tag: own, silent: true, renotify: false })
+  const shown = await self.registration.getNotifications({ tag: own })
+  shown.forEach(n => n.close())
+}
+
 async function onPush(event) {
   let msg = null
   try { msg = event.data ? event.data.json() : null } catch { msg = null }
   if (!msg || typeof msg !== 'object') msg = {}
   const bot = typeof msg.bot === 'string' ? msg.bot : ''
   const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+  const url = typeof msg.url === 'string' && msg.url.startsWith('/') && !msg.url.startsWith('//') ? msg.url : '/'
+  // One per chat (a bot's, or one of its clones').
+  const chatTag = bot ? `bot-${clonePath(url) ?? bot}` : 'reply'
+  if (msg.read && typeof msg.read === 'object') { if (bot) await onRead(msg.read, chatTag, wins); return }
   const isNotice = typeof msg.kind === 'string' && /^(permission|terminal)(-closed)?$/.test(msg.kind) && typeof msg.tag === 'string' && /^perm-[\w:.-]{1,200}$/.test(msg.tag)
   // The prompt ended: take its notification away (whatever page is open), directly. If the person already
   // dismissed it, a push must still show something (else the browser adds its own generic notice): a silent
@@ -143,7 +162,6 @@ async function onPush(event) {
     shown.forEach(n => n.close())
     return
   }
-  const url = typeof msg.url === 'string' && msg.url.startsWith('/') && !msg.url.startsWith('//') ? msg.url : '/'
   if (bot && wins.some(c => c.visibilityState === 'visible' && showsChat(c, bot, url))) return
   const states = await Promise.all(wins.map(askClient))
   if (states.some(s => s && s.inCall)) return
@@ -161,12 +179,13 @@ async function onPush(event) {
   }
   await self.registration.showNotification(String(msg.title || BRAND_NAME), {
     body: String(msg.body || 'New reply'),
-    // One per chat (a bot's, or one of its clones'): a second reply replaces the first and sounds again.
-    tag: bot ? `bot-${clonePath(url) ?? bot}` : 'reply',
+    // A second reply replaces the first and sounds again.
+    tag: chatTag,
     // A message the bot marked `low` is shown without a sound; any other sounds, a repeat too.
     renotify: msg.priority !== 'low',
     silent: msg.priority === 'low',
-    data: { url },
+    // Which message it is: a chat read elsewhere takes it away only if it was read this far.
+    data: { url, ...(bot && msg.ts ? { bot, thread: String(msg.thread), id: String(msg.id), ts: String(msg.ts) } : {}) },
   })
 }
 

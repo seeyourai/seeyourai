@@ -133,7 +133,7 @@ describe('the subscription store', () => {
 describe('what a notification says', () => {
   test('the bot, the start of the reply, and where tapping goes', () => {
     expect(pushFor(item({ thread: 'i-0a1b2c3d', threadLabel: 'Plan the trip', href: '/bot/helperbot/clone/i-0a1b2c3d' }))).toMatchObject({ title: 'helperbot: Plan the trip', url: '/bot/helperbot/clone/i-0a1b2c3d' })
-    expect(pushFor(item())).toEqual({ title: 'helperbot', body: 'The report is ready.', bot: 'helperbot', thread: 'main', id: 'm1', url: '/talk?bot=helperbot' })
+    expect(pushFor(item())).toEqual({ title: 'helperbot', body: 'The report is ready.', bot: 'helperbot', thread: 'main', id: 'm1', ts: '2026-12-02T10:00:00Z', url: '/talk?bot=helperbot' })
     const long = pushFor(item({ text: `${'word '.repeat(80)}` }))!
     expect(long.body.length).toBeLessThanOrEqual(140)
     expect(long.body.endsWith('…')).toBe(true)

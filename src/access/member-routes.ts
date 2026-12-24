@@ -2,7 +2,7 @@
 //
 //   GET /api/me → {
 //     person: { id, name, role } | null,
-//     agents: [{ name, displayName, picture, running, thread }],
+//     agents: [{ name, displayName, picture, running, thread, read? }],   read: how far they read it, on any of their devices
 //     voice: { transcribe, speak },
 //     push: { publicKey }
 //   }
@@ -17,7 +17,7 @@ import { botRefs } from '../agents/index.ts'
 import { pictureImage } from '../pictures/index.ts'
 import type { VoiceService } from '../voice/index.ts'
 import { displayNameOf } from './people-routes.ts'
-import type { PushService } from '../notifications/index.ts'
+import { type PushService, readMarksOf } from '../notifications/index.ts'
 import { homeOf, knownBots, type Route } from '../commands/route-kit.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 
@@ -27,6 +27,11 @@ export type MemberRouteOpts = {
   hasSession: (session: string) => Promise<boolean>
   voice: VoiceService
   push: PushService
+}
+
+const readOf = (home: string, person: string, agent: string): { read?: { id: string; ts: string } } => {
+  const m = readMarksOf(home).of(person, agent, person)
+  return m ? { read: { id: m.id, ts: m.ts } } : {}
 }
 
 export const memberRoutes: Route<MemberRouteOpts> = async (req, url, ctx, o) => {
@@ -46,6 +51,7 @@ export const memberRoutes: Route<MemberRouteOpts> = async (req, url, ctx, o) => 
     picture: (await pictureImage(r.dir).catch(() => null)) !== null,
     running: await o.hasSession(r.session).catch(() => false),
     thread: person.id,
+    ...readOf(home, person.id, r.name),
   })))
   // The role is the person's record's; a member is always 'member' here.
   return Response.json({ person: { id: person.id, name: person.name, role: 'member' as const }, agents, voice, push }, nostore)

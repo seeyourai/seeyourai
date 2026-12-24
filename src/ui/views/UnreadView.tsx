@@ -1,17 +1,18 @@
 // Recent (`/unread`): a quick glance at what the agents said lately, newest first, so nothing needs
 // opening to find out. Unread ones are marked; read ones stay listed, quieter; "Unread only" narrows it. Each row is an agent's message (ui/unread-glance.ts);
 // a tap opens that agent's chat, which marks it read, and "Mark all read" does the same for all. What
-// counts as unread is the per-device mark Home and the menu use (chat-seen.ts), not a second one.
+// counts as unread is the mark Home and the menu use (chat-seen.ts), not a second one.
 
 import { useEffect, useState } from 'react'
 import { CheckCheckIcon } from 'lucide-react'
 import { THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { api, type BotBrief, type ChatLine, type InstanceBrief } from '../api.ts'
-import { cloneKey, deviceKV, markSeen, onSeen, seedSeen, totalUnread, unreadByBot, unreadByClone } from '../chat-seen.ts'
+import { cloneKey, deviceKV, markSeen, onSeen, seedSeen, totalUnread, unreadByBot, unreadByClone, withClones } from '../chat-seen.ts'
+import { readReport } from '../useReadReport.ts'
 import { cloneHref, isCloneDiagnostic, cloneTitle } from '../../instances/view.ts'
 import { cloneSpeaker } from '../clones.ts'
 import { rowHref } from '../bot-list.ts'
-import { ago, botsWithRecent, botsWithUnread, GLANCE_PAGE, GLANCE_READ, markAllRead, readUnreadOnly, recentRows, RECENT_DAYS, writeUnreadOnly, type GlanceRow } from '../unread-glance.ts'
+import { ago, allReadMarks, botsWithRecent, botsWithUnread, GLANCE_PAGE, GLANCE_READ, markAllRead, readUnreadOnly, recentRows, RECENT_DAYS, writeUnreadOnly, type GlanceRow } from '../unread-glance.ts'
 import { useBots } from '../useBotList.ts'
 import { useSharedPoll } from '../shared-poll.ts'
 import { useAllClones } from '../useClones.ts'
@@ -78,8 +79,8 @@ export function UnreadView() {
   const [limit, setLimit] = useState(GLANCE_PAGE)
   useEffect(() => onSeen(() => tick(n => n + 1)), [])
   const bots = list.data?.bots ?? []
-  const seen = list.data ? seedSeen(deviceKV, bots) : {}
   const clones = useAllClones().data?.instances ?? []
+  const seen = list.data ? withClones(seedSeen(deviceKV, bots), clones) : {}
   const cloneBy = new Map(clones.map(c => [cloneKey(c.agent, c.id), c]))
   const by = { ...unreadByBot(bots, seen), ...unreadByClone(clones, seen) }
   const now = Date.now()
@@ -92,7 +93,7 @@ export function UnreadView() {
     const got = await Promise.all(who.map(async w => {
       const c = cloneBy.get(w)
       const msgs = (await api.chatThread(c ? c.agent : w, c ? c.id : THREAD, { limit: GLANCE_READ })).messages
-      return [w, c ? msgs.filter(m => m.direction !== 'out' || !isCloneDiagnostic(m.text)) : msgs] as const
+      return [w, c ? msgs.filter(m => m.direction !== 'out' || !(m.system || isCloneDiagnostic(m.text))) : msgs] as const
     }))
     return Object.fromEntries(got) as Record<string, ChatLine[]>
   }, 30_000)
@@ -110,7 +111,7 @@ export function UnreadView() {
       <div className="ph mb-2 flex items-center gap-2">
         <h1 className="flex-1">Unread{shown > 0 && <span className="unread ml-2 align-middle" data-testid="unread-count">{shown}</span>}</h1>
         {count > 0 && (
-          <Button variant="outline" size="sm" className="max-desk:h-11" onClick={() => markAllRead(deviceKV, bots, clones)} data-testid="unread-mark-all">
+          <Button variant="outline" size="sm" className="max-desk:h-11" onClick={() => { markAllRead(deviceKV, bots, clones); readReport().read(allReadMarks(bots, clones)) }} data-testid="unread-mark-all">
             <CheckCheckIcon aria-hidden /> Mark all read
           </Button>
         )}

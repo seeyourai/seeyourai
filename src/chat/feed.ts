@@ -23,6 +23,7 @@
 //   - the person's own lines ("in"), reactions and any other line with a `kind`;
 //   - the harness's own notices in a thread, not the bot talking: `undelivered` (channels/web/server.ts),
 //     `unmatched` and `unsure` (reply-fallback.ts postNotice);
+//   - a line the harness wrote about a clone's start or end (`system`, instances/instances.ts);
 //   - an empty line, and the threads that are not a person's (FEED_SKIP_THREADS: `app`, the app talk
 //     API's thread, whose users are an application's, not this dashboard's);
 //   - by construction, everything that is not a web chat thread: a schedule's injection and its run
@@ -30,6 +31,11 @@
 //
 // The owner's per-bot setting (notifications/settings.ts: on / urgent only / off) is applied when a
 // page is answered, for every reader; the cursor still moves past what it hides.
+//
+// READ ELSEWHERE. A reader that says whose it is (`reader`) also gets `reads`: how far that person has read their chats
+// (notifications/read-marks.ts), what moved since its cursor, which then ends in the marks' revision
+// (`<epoch>.<seq>.<rev>`). A message that person has already read is left out of its items. A mark answers a held read at
+// once only when it newly covers a message; any other goes with the next answer. After a stale cursor it gets every mark.
 //
 // Everything outside the process is a parameter (the bot list, fs.watch, the timers, the clock),
 // so a test drives it without sleeping.
@@ -53,7 +59,7 @@ import { INSTANCE_ID_RE } from '../instances/index.ts'
 import { resolveBotRef, declaredBot } from '../agents/index.ts'
 import { authDir, loadAuth, signInMode } from '../access/index.ts'
 import { capturePane } from '../lib/system/tmux.ts'
-import { passesMode, priorityOf, readNotifyModes, type MessagePriority, type NotifyMode } from '../notifications/index.ts'
+import { passesMode, priorityOf, readNotifyModes, type MessagePriority, type NotifyMode, type ReadMark, type ReadMarks, markCovers, readMarksOf } from '../notifications/index.ts'
 
 /** What a phone shows for one message. */
 export interface FeedItem {
@@ -91,6 +97,8 @@ export interface FeedPage {
   gap?: boolean
   /** The cursor was stale or absent: `items` are a backfill from `since` (maybe none). */
   reset?: boolean
+  /** Only for a `reader`, when there are any: the chats that person has read, up to which message. */
+  reads?: ReadMark[]
 }
 
 export const FEED_RING = 200
@@ -138,12 +146,15 @@ export interface ChatFeedDeps {
   permDirOf?: (bot: string) => string
   /** Prompts that wait for the person (permissions/watch.ts), looked at with each scan. Absent: none. */
   permissions?: PermissionWatch
+  /** How far each person has read. Absent: `reader` changes nothing. */
+  reads?: ReadMarks
 }
 
 export interface ChatFeed {
   /** What is new after `cursor`; held up to `waitMs` when there is nothing yet. `kinds`: also the notices that an agent
-   *  asks for something (only for a reader that may answer it: the caller decides). */
-  read(q: { cursor?: string | null; since?: string | null; waitMs?: number; signal?: AbortSignal; kinds?: boolean }): Promise<FeedPage>
+   *  asks for something (only for a reader that may answer it: the caller decides). `reader`: whose device it is
+   *  (notifications/read-marks.ts), to be told what that person reads elsewhere. */
+  read(q: { cursor?: string | null; since?: string | null; waitMs?: number; signal?: AbortSignal; kinds?: boolean; reader?: string }): Promise<FeedPage>
   /** Look at every bot's threads now (what the watcher and the sweep do). */
   scan(): Promise<void>
   /** How much it holds: for the memory test and a curious operator. */
@@ -164,10 +175,10 @@ export const isHarnessNotice = (r: { undelivered?: unknown; unmatched?: unknown;
 /** One "out" line as a feed item (without its seq), or null when it is not a message for the phone. */
 export function feedItemOf(bot: string, thread: string, rec: unknown): Omit<FeedItem, 'seq'> | null {
   if (FEED_SKIP_THREADS.has(thread)) return null
-  const r = rec as { direction?: unknown; kind?: unknown; text?: unknown; id?: unknown; ts?: unknown; undelivered?: unknown; unmatched?: unknown; unsure?: unknown; priority?: unknown } | null
+  const r = rec as { direction?: unknown; kind?: unknown; text?: unknown; id?: unknown; ts?: unknown; undelivered?: unknown; unmatched?: unknown; unsure?: unknown; priority?: unknown; system?: unknown } | null
   if (!r || typeof r !== 'object' || r.kind !== undefined || r.direction !== 'out') return null
   if (typeof r.text !== 'string' || !r.text.trim() || typeof r.id !== 'string' || !r.id) return null
-  if (isHarnessNotice(r)) return null
+  if (isHarnessNotice(r) || r.system === true) return null
   const first = splitMarkers(bot, r.text).find(p => p.kind !== 'text')
   let words = stripMarkers(r.text).replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
   if (words.length > FEED_TEXT_CHARS) words = `${words.slice(0, FEED_TEXT_CHARS - 1)}…`
@@ -194,6 +205,12 @@ export function parseCursor(c: string | null | undefined): { epoch: string; seq:
   return m ? { epoch: m[1]!, seq: Number(m[2]) } : null
 }
 
+/** A cursor with the marks' revision at its end, taken apart; without one, every mark is still to come (-1). */
+export function splitCursor(c: string | null | undefined): { base: string; rev: number } {
+  const m = /^([^.]*\.\d{1,15})\.(\d{1,15})$/.exec(String(c ?? ''))
+  return m ? { base: m[1]!, rev: Number(m[2]) } : { base: String(c ?? ''), rev: -1 }
+}
+
 /** The lines of a JSONL chunk that are whole, parsed (a broken line is skipped). */
 function parseLines(text: string): unknown[] {
   const out: unknown[] = []
@@ -216,6 +233,8 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
   interface Bot { name: string; dir: string; handle: WatchHandle | null; permHandle?: WatchHandle | null; offsets: Map<string, number>; inos: Map<string, number> }
   const bots = new Map<string, Bot>()
   const ring: FeedItem[] = []
+  /** When each item of the ring got here, by its seq (the marks' clock). */
+  const heard = new Map<number, number>()
   let seq = 0
   let running = false
   let starting: Promise<void> | null = null
@@ -233,8 +252,20 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
 
   function push(item: Omit<FeedItem, 'seq'>): void {
     ring.push({ ...item, seq: ++seq })
-    if (ring.length > FEED_RING) ring.splice(0, ring.length - FEED_RING)
+    if (d.reads) heard.set(seq, d.reads.now())
+    if (ring.length > FEED_RING) for (const gone of ring.splice(0, ring.length - FEED_RING)) heard.delete(gone.seq)
   }
+
+  /** Per person: the last mark that may take a notification away. Only that one is worth waking a phone for; a mark on the person's own line is not. */
+  const telling = new Map<string, number>()
+  /** The marks' revision when the feed last began to watch: what was said before it, the ring does not know. */
+  let watchedFrom = Infinity
+  d.reads?.onMove(m => {
+    const mayShow = !running || !m.was || m.wasRev <= watchedFrom
+    if (!mayShow && !ring.some(i => !i.kind && i.bot === m.mark.bot && markCovers(m.mark, i) && !markCovers(m.was, i))) return
+    telling.set(m.reader, m.rev)
+    wake()
+  })
 
   /** Read what was appended to one thread file since its offset. */
   function readFile(b: Bot, file: string): boolean {
@@ -385,6 +416,7 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
   function ensureStarted(): Promise<void> {
     if (running) return starting ?? Promise.resolve()
     running = true
+    watchedFrom = d.reads?.rev() ?? Infinity
     const armSweep = () => { if (running) sweepTimer = setTimer(() => { void scan().finally(armSweep) }, d.sweepMs ?? FEED_SWEEP_MS) }
     const armRescan = () => { if (running) rescanTimer = setTimer(() => { void rescan().finally(armRescan) }, d.rescanMs ?? FEED_RESCAN_MS) }
     starting = rescan().then(pollPermissions).finally(() => { starting = null; armSweep(); armRescan() })
@@ -413,10 +445,10 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
   const cursorNow = () => `${epoch}.${seq}`
 
   /** What the owner's per-bot settings let through (read again for each page, so a change is at once). */
-  const allowed = (items: FeedItem[], kinds = false): FeedItem[] => {
+  const allowed = (items: FeedItem[], kinds = false, reader?: string): FeedItem[] => {
     const modes = d.modes?.() ?? {}
     // Notices of an agent asking for something go only to a reader that asked for them (and may answer).
-    const kept = items.filter(i => (kinds || !i.kind) && passesMode(modes[i.bot] ?? 'on', i.priority))
+    const kept = items.filter(i => (kinds || !i.kind) && passesMode(modes[i.bot] ?? 'on', i.priority) && !(reader && !i.kind && i.seq > 0 && d.reads?.covers(reader, i, heard.get(i.seq))))
     if (!d.labelOf) return kept
     const names = new Map<string, string>()
     const nameOf = (bot: string) => { let n = names.get(bot); if (n === undefined) { n = d.labelOf!(bot) || bot; names.set(bot, n) } return n }
@@ -426,8 +458,8 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
     })
   }
 
-  /** Messages newer than `since` from the end of every thread changed since then. */
-  function backfill(since: string): FeedItem[] {
+  /** Messages newer than `since` from the end of every thread changed since then; without what `reader` has read, told by the order of the lines. */
+  function backfill(since: string, reader?: string): FeedItem[] {
     const sinceMs = Date.parse(since)
     if (!Number.isFinite(sinceMs)) return []
     const found: Omit<FeedItem, 'seq'>[] = []
@@ -444,11 +476,14 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
           if (!t) continue
           const lines = t.text.split('\n')
           if (t.truncated) lines.shift()
-          for (const rec of parseLines(lines.join('\n'))) {
+          const recs = parseLines(lines.join('\n'))
+          const mark = reader ? d.reads?.of(reader, b.name, threadOf(f)) : undefined
+          const readTo = mark ? recs.findIndex(x => (x as { id?: unknown } | null)?.id === mark.id && (x as { kind?: unknown }).kind === undefined) : -1
+          for (const rec of recs.slice(readTo + 1)) {
             const item = feedItemOf(b.name, threadOf(f), rec)
             if (item && Date.parse(item.ts) > sinceMs) found.push(item)
           }
-          if (t.truncated) break
+          if (t.truncated || readTo >= 0) break
         }
       }
     }
@@ -462,15 +497,25 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
       readerIn()
       try {
         await ensureStarted()
-        const c = parseCursor(q.cursor)
+        const marks = q.reader ? d.reads : undefined
+        const reader = marks ? q.reader! : ''
+        const at = marks ? splitCursor(q.cursor) : { base: q.cursor, rev: 0 }
+        /** The page with what was read since `from`, taken at one moment with its items. */
+        const page = (p: FeedPage, from: number): FeedPage => {
+          if (!marks) return p
+          const reads = marks.since(reader, from)
+          return { ...p, cursor: `${p.cursor}.${marks.rev()}`, ...(reads.length ? { reads } : {}) }
+        }
+        const c = parseCursor(at.base)
         if (!c || c.epoch !== epoch || c.seq > seq) {
-          return { cursor: cursorNow(), items: q.since ? allowed(backfill(q.since), q.kinds) : [], reset: true }
+          return page({ cursor: cursorNow(), items: q.since ? allowed(backfill(q.since, reader), q.kinds) : [], reset: true }, -1)
         }
         const after = () => ring.filter(i => i.seq > c.seq)
         const gap = () => c.seq < seq && (ring[0]?.seq ?? seq + 1) > c.seq + 1
-        let shown = allowed(after(), q.kinds)
+        const readElsewhere = () => !!marks && (at.rev < 0 || (telling.get(reader) ?? 0) > at.rev)
+        let shown = allowed(after(), q.kinds, reader)
         const waitMs = Math.min(FEED_MAX_WAIT_MS, Math.max(0, Math.floor(q.waitMs ?? 0)))
-        if (!shown.length && waitMs > 0 && running && !q.signal?.aborted) {
+        if (!shown.length && !readElsewhere() && waitMs > 0 && running && !q.signal?.aborted) {
           await new Promise<void>(resolve => {
             let timer: unknown
             let looking: unknown
@@ -490,7 +535,7 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
             // another request, and a radio woken for nothing.
             function woken(): void {
               if (finished) return
-              if (!running || allowed(after(), q.kinds).length) finish()
+              if (!running || allowed(after(), q.kinds, reader).length || readElsewhere()) finish()
               else waiters.add(woken)
             }
             waiters.add(woken)
@@ -503,9 +548,9 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
             looking = setTimer(look, d.heldScanMs ?? FEED_HELD_SCAN_MS)
             q.signal?.addEventListener('abort', finish)
           })
-          shown = allowed(after(), q.kinds)
+          shown = allowed(after(), q.kinds, reader)
         }
-        return { cursor: cursorNow(), items: shown, ...(gap() ? { gap: true } : {}) }
+        return page({ cursor: cursorNow(), items: shown, ...(gap() ? { gap: true } : {}) }, at.rev)
       } finally {
         readerOut()
       }
@@ -520,6 +565,7 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
 export function chatFeedFor(o: { home: string; bots: () => Promise<string[]> }, extra: Partial<ChatFeedDeps> = {}): ChatFeed {
   return createChatFeed({
     bots: o.bots, dirOf: bot => threadsDir(o.home, bot), permDirOf: bot => chatDir(o.home, bot), modes: () => readNotifyModes(o.home), labelOf: bot => declaredLabel(o.home, bot), threadLabelOf: (bot, thread) => cloneLabel(o.home, bot, thread),
+    reads: readMarksOf(o.home),
     permissions: createPermissionWatch({
       home: o.home,
       botDir: async bot => (await resolveBotRef(bot, { seeyouraiHome: o.home, includeDeclared: true }))?.dir ?? null,

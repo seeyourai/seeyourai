@@ -13,7 +13,8 @@ import java.net.URL
  *  - Reply: the words typed in the notification go to the bot through the chat's own send
  *    (POST /api/chat/<bot>/threads/<thread>/send, with the session cookie), and the conversation
  *    then shows "You: …" (or that it did not go).
- *  - Mark as read, and swiping it away: the notification and its history go.
+ *  - Mark as read, and swiping it away: the notification and its history go. Mark as read, and a reply, also tell the
+ *    dashboard how far the person read ([ReadTeller]), so it goes on their other devices; swiping it away says nothing.
  */
 class MessageActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -25,7 +26,15 @@ class MessageActionReceiver : BroadcastReceiver() {
             intent.getStringExtra(MessageNotifier.EXTRA_PATH)?.takeIf(::isPagePath) ?: chatPath(bot, thread),
         )
         when (intent.action) {
-            MessageNotifier.ACTION_READ, MessageNotifier.ACTION_DISMISSED -> NotifyHub.clear(context, chat.key)
+            MessageNotifier.ACTION_DISMISSED -> NotifyHub.clear(context, chat.key)
+            MessageNotifier.ACTION_READ -> {
+                NotifyHub.clear(context, chat.key)
+                val app = context.applicationContext
+                val pending = goAsync()
+                Thread({
+                    try { ReadTeller.tell(app, readOf(intent, bot)) } finally { pending.finish() }
+                }, "seeyourai-read").start()
+            }
             MessageNotifier.ACTION_REPLY -> {
                 val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(MessageNotifier.KEY_REPLY)?.toString()?.trim()
                 if (text.isNullOrEmpty()) return
@@ -36,11 +45,19 @@ class MessageActionReceiver : BroadcastReceiver() {
                     NotifyHub.post {
                         val shown = if (error == null) text else "Not sent ($error): $text"
                         MessageNotifier.show(app, NotifyHub.inbox.replied(chat, shown, isoNow()), newMessage = false)
-                        pending.finish()
                     }
+                    // After it shows: what comes back then takes the whole chat's notification away.
+                    try { if (error == null) ReadTeller.tell(app, readOf(intent, bot)) } finally { pending.finish() }
                 }, "seeyourai-reply").start()
             }
         }
+    }
+
+    /** What the notification showed when its button was tapped: the newest message of each thread in it. */
+    private fun readOf(intent: Intent, bot: String): List<ReadMark> {
+        val threads = intent.getStringArrayExtra(MessageNotifier.EXTRA_READ_THREADS) ?: return emptyList()
+        val ids = intent.getStringArrayExtra(MessageNotifier.EXTRA_READ_IDS) ?: return emptyList()
+        return threads.zip(ids).map { (t, id) -> ReadMark(bot, t, id, "") }
     }
 
     /** null when it went; else why not. */
@@ -63,6 +80,54 @@ class MessageActionReceiver : BroadcastReceiver() {
             }
         } finally {
             h.disconnect()
+        }
+    }
+}
+
+/**
+ * Tells the dashboard what the person read from a notification (POST /api/notify/read). What could not be told is kept and told
+ * by [MessageService] when it has a connection again. Never on the main thread.
+ */
+internal object ReadTeller {
+    private const val KEEP = 100
+
+    @Synchronized
+    fun tell(context: Context, marks: List<ReadMark>) {
+        val prefs = NotifyPrefs(context)
+        val before = prefs.untoldReads
+        val all = before + marks.map { "${it.bot}\n${it.thread}\n${it.id}" }
+        if (all.isEmpty()) return
+        val left = if (send(context, all.mapNotNull(::markOf))) emptySet() else all.toList().takeLast(KEEP).toSet()
+        if (left != before) prefs.untoldReads = left
+    }
+
+    /** What is still untold, if anything. */
+    fun flush(context: Context) = tell(context, emptyList())
+
+    private fun markOf(line: String): ReadMark? = line.split('\n').takeIf { it.size == 3 }?.let { ReadMark(it[0], it[1], it[2], "") }
+
+    /** False when it is worth another try: no connection, or the dashboard failed. An older dashboard's 404 is final. */
+    private fun send(context: Context, marks: List<ReadMark>): Boolean {
+        val origin = serverOf(context)?.let(::originOf) ?: return true
+        return try {
+            val h = URL("$origin/api/notify/read").openConnection() as HttpURLConnection
+            try {
+                h.instanceFollowRedirects = false
+                h.connectTimeout = 10_000
+                h.readTimeout = 20_000
+                h.requestMethod = "POST"
+                h.doOutput = true
+                h.setRequestProperty("Content-Type", "application/json")
+                NotifyPrefs(context).cookie?.takeIf { it.isNotEmpty() }?.let { h.setRequestProperty("Cookie", it) }
+                h.outputStream.use { it.write(readBody(marks).toByteArray(Charsets.UTF_8)) }
+                // Signed out: kept until the person signs in again.
+                h.responseCode.let { it < 500 && it != 401 }
+            } finally {
+                h.disconnect()
+            }
+        } catch (e: Exception) {
+            Log.i("seeyourai", "read marks not sent: ${e.message}")
+            false
         }
     }
 }

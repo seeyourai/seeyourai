@@ -24,6 +24,7 @@ export type { JobFull, JobEventView }
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
 import type { ChatReceipt, EveryAgentResult, ReactionSummary, SearchHit, Surface } from '../chat/view.ts'
 import { currentSurface } from './surface.ts'
+import type { ReadMark } from '../notifications/view.ts'
 import { withWindowKey } from './window-key-store.ts'
 export { windowSocketProtocols as terminalSocketProtocols } from './window-key-store.ts'
 import { actionFor, CONFIRM_READ_TEXT, hasOwnerSignInHost, noteRefusedRead, retryAfterSignIn } from './owner-signin.ts'
@@ -140,7 +141,9 @@ export interface FleetBot {
   modelsToday?: FleetModelUse[]
   /** The newest message of its web chat (chat/store.ts lastChat): one cleaned line, and how many
    *  bot messages end the thread. Absent: no chat, a bot on another computer, or no full access. */
-  lastChat?: { direction: 'in' | 'out'; text: string; ts: string; replies: number }
+  lastChat?: { direction: 'in' | 'out'; text: string; ts: string; replies: number; id?: string }
+  /** How far you have read its web chat, on any of your devices. Absent: not known (an older host too). */
+  read?: { id: string; ts: string }
   /** Its newest message on ANY channel (web, Telegram, mail, schedule; lib/claude/last-activity.ts).
    *  Absent: none, no full access, or a host that is older than this field (then lastChat is all there is). */
   lastActivity?: { source: 'web' | 'telegram' | 'buzz' | 'mail' | 'schedule'; direction: 'in' | 'out'; text: string; ts: string; who?: string }
@@ -247,7 +250,7 @@ export interface HostSwitchState { state: 'on' | 'off' | 'removed'; isOwner: boo
 /** GET /api/maintainer/primary: may this worker's primary talk to the Steward here? `joined` = this computer is a worker. */
 export interface StewardPrimary { joined: boolean; primary: string | null; trusted: boolean; on: boolean; isOwner: boolean }
 
-export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'displayName' | 'description' | 'username' | 'lead' | 'leadFullScope' | 'maintainer' | 'workerSteward' | 'lastChat' | 'lastActivity'> &
+export type BotBrief = Pick<FleetBot, 'bot' | 'read' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'displayName' | 'description' | 'username' | 'lead' | 'leadFullScope' | 'maintainer' | 'workerSteward' | 'lastChat' | 'lastActivity'> &
   Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'schedulesHeld' | 'working' | 'sleep' | 'disabled' | 'sleepRefusal' | 'sleepNote' | 'permissionsWaiting' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions' | 'auth' | 'harness'>>
 /** A fleet change the lead bot asked for (agents/fleet-change.ts FleetRequest). */
 export interface FleetRequestView {
@@ -1241,6 +1244,8 @@ export interface BotActivity { bot: string; items: ChannelItem[] }
 /** One line of a bot's web-chat thread — mirrors ChatMessage in chat/store.ts. */
 export interface ChatLine {
   direction: 'in' | 'out'; text: string; ts: string; id: string
+  /** The harness's own line about a clone's start or end: no news, never unread. */
+  system?: true
   /** Emoji reactions on it, folded on the host (chat/reactions). Absent = none. */
   reactions?: ReactionSummary[]
   /** The other host it was sent through. */
@@ -1413,16 +1418,18 @@ export interface PersonBrief { id: string; name: string; role: 'owner' | 'member
 /** GET /api/me: who this browser is and the one list of agents a member ever gets. `person: null` and no agents for an owner. */
 export interface MeInfo {
   person: { id: string; name: string; role: 'owner' | 'member' } | null
-  agents: { name: string; displayName: string; picture: boolean; running: boolean; thread: string }[]
+  agents: { name: string; displayName: string; picture: boolean; running: boolean; thread: string; /** How far this person has read it, on any of their devices. */ read?: { id: string; ts: string } }[]
   voice: { transcribe: boolean; speak: boolean }
   push: { publicKey: string }
 }
 /** GET /api/notify/feed, as far as the messenger reads it. */
 export interface MemberFeed { cursor: string; items: { seq: number; bot: string; botLabel: string; thread: string; id: string; ts: string; text: string }[]; gap?: boolean; reset?: boolean }
 
-export interface InstanceBrief { id: string; agent: string; task: string; /** Its short name (always sent by the server). */ title?: string; state: 'running' | 'ended'; created: number; /** The version it started on (absent: unknown). */ startedOn?: string; /** The clone that replaced it after a restart. */ restartedAs?: string; /** Set once an ended clone was continued: the new clone's id. */ continuedAs?: string; /** The ended clone this one continues. */ continuedFrom?: string; ended?: number; endReason?: string; address: string; thread: string; card?: string; /** The worker computer it runs on; absent = this one. */ on?: string; /** Its clone job, for a clone started on this computer (absent: an older record of its own). */ job?: string; /** Liveness, the owner's view of a running clone; each absent = not known (an older server sends none). */ working?: boolean; waitingForAnswer?: boolean; lastActivityAt?: number; /** Its newest turn failed with the plan-limit error (an older server sends none); resetsAt in ms when known. */ planLimit?: { resetsAt?: number }; /** Your message waits for its terminal (owner's view, a clone on this computer): since when, in ms. */ undelivered?: { since: number }; /** Its newest chat line (no words; the owner's view of a running clone on this computer only). */ lastChat?: { direction: 'in' | 'out'; ts: string; replies: number } }
+export interface InstanceBrief { id: string; agent: string; task: string; /** Its short name (always sent by the server). */ title?: string; state: 'running' | 'ended'; created: number; /** The version it started on (absent: unknown). */ startedOn?: string; /** The clone that replaced it after a restart. */ restartedAs?: string; /** Set once an ended clone was continued: the new clone's id. */ continuedAs?: string; /** The ended clone this one continues. */ continuedFrom?: string; ended?: number; endReason?: string; address: string; thread: string; card?: string; /** The worker computer it runs on; absent = this one. */ on?: string; /** Its clone job, for a clone started on this computer (absent: an older record of its own). */ job?: string; /** Liveness, the owner's view of a running clone; each absent = not known (an older server sends none). */ working?: boolean; waitingForAnswer?: boolean; lastActivityAt?: number; /** Its newest turn failed with the plan-limit error (an older server sends none); resetsAt in ms when known. */ planLimit?: { resetsAt?: number }; /** Your message waits for its terminal (owner's view, a clone on this computer): since when, in ms. */ undelivered?: { since: number }; /** Its newest chat line (no words; the owner's view of a running clone on this computer only). */ lastChat?: { direction: 'in' | 'out'; ts: string; replies: number; id?: string }; /** How far you have read it, on any of your devices. */ read?: { id: string; ts: string } }
 
 export const api = {
+  /** You have read these chats up to these messages (notifications/read-marks.ts); the answer has the marks as they stand. */
+  markRead: (marks: { bot: string; thread: string; id: string }[]) => postJSON<{ marks: ReadMark[] }>('/api/notify/read', { marks }),
   /** The running instances (copies you can talk to) of an agent. */
   instances: (bot: string) => getJSON<{ isOwner: boolean; now: number; version?: string; instances: InstanceBrief[] }>(`/api/instances?agent=${encodeURIComponent(bot)}`),
   archivedClones: (bot: string) => getJSON<{ instances: InstanceBrief[] }>(`/api/instances?agent=${encodeURIComponent(bot)}&recent=1`),

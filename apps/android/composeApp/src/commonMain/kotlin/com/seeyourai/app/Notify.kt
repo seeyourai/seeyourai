@@ -65,8 +65,24 @@ fun noticeTag(pid: String): String = "perm-$pid"
 /** Where tapping a notice goes: the agent's chat (where its card is). A terminal question is answered in the terminal, which the chat links to. */
 fun noticeBot(item: FeedItem): String = item.bot
 
-/** One answer of the feed. */
-data class FeedPage(val cursor: String, val items: List<FeedItem>, val reset: Boolean, val gap: Boolean)
+/** How far the person has read one thread, on any of their devices: up to the message [id], written at [ts] (the dashboard's time, never this phone's). */
+data class ReadMark(val bot: String, val thread: String, val id: String, val ts: String)
+
+/**
+ * Does [m] say that a message was read? The message itself, or one of the same thread written before it. Both times are the
+ * dashboard's and are compared as text, so only when both have its one form; anything else is not known to be read, and stays.
+ */
+fun markCovers(m: ReadMark, thread: String, id: String, ts: String): Boolean =
+    m.thread == thread && (m.id == id || (isFeedTime(m.ts) && isFeedTime(ts) && ts < m.ts))
+
+/** "2026-01-01T12:00:00.000Z", the one form whose text sorts as its time. */
+private fun isFeedTime(s: String): Boolean =
+    s.length == 24 && s[10] == 'T' && s[23] == 'Z' && s.withIndex().all { (i, c) ->
+        when (i) { 4, 7 -> c == '-'; 10 -> c == 'T'; 13, 16 -> c == ':'; 19 -> c == '.'; 23 -> c == 'Z'; else -> c in '0'..'9' }
+    }
+
+/** One answer of the feed. [reads]: what the person read since the last one, on any device (an older dashboard says nothing). */
+data class FeedPage(val cursor: String, val items: List<FeedItem>, val reset: Boolean, val gap: Boolean, val reads: List<ReadMark> = emptyList())
 
 /** Longest the app asks the dashboard to hold a read (the dashboard allows 240 s). */
 const val FEED_WAIT_MS = 210_000L
@@ -110,10 +126,12 @@ fun retryDelayMs(backoffMs: Long, networkUsable: Boolean): Long =
     if (networkUsable) backoffMs else maxOf(backoffMs, FEED_OFFLINE_WAIT_MS)
 
 /** The feed's address for a read after [cursor] (null: the first read) and [since] (the newest message notified). */
-fun feedUrl(origin: String, cursor: String?, since: String?, waitMs: Long = FEED_WAIT_MS, notices: Boolean = false): String {
+fun feedUrl(origin: String, cursor: String?, since: String?, waitMs: Long = FEED_WAIT_MS, notices: Boolean = false, reads: Boolean = false): String {
     val q = buildList {
         // Also the notices that an agent asks to use a tool (the dashboard sends them only to the owner's signed-in session).
         if (notices) add("kinds=permission")
+        // Also what the person reads on their other devices: those notifications go. An older dashboard ignores it.
+        if (reads) add("reads=1")
         if (cursor != null) add("cursor=${urlEncode(cursor)}")
         if (since != null) add("since=${urlEncode(since)}")
         if (cursor != null) add("waitMs=$waitMs") // the first read is answered at once anyway
@@ -147,8 +165,20 @@ fun parseFeedPage(text: String): FeedPage? {
             threadLabel = (i["threadLabel"] as? String)?.trim()?.take(120)?.takeIf { it.isNotEmpty() },
         )
     }
-    return FeedPage(cursor, items, o["reset"] == true, o["gap"] == true)
+    val reads = (o["reads"] as? List<*>).orEmpty().mapNotNull { raw ->
+        val r = raw as? Map<*, *> ?: return@mapNotNull null
+        val bot = r["bot"] as? String ?: return@mapNotNull null
+        val thread = r["thread"] as? String ?: return@mapNotNull null
+        val id = r["id"] as? String ?: return@mapNotNull null
+        if (!BridgeDispatcher.validBot(bot) || thread.isBlank() || id.isBlank()) return@mapNotNull null
+        ReadMark(bot, thread, id, r["ts"] as? String ?: "")
+    }
+    return FeedPage(cursor, items, o["reset"] == true, o["gap"] == true, reads)
 }
+
+/** The body of POST /api/notify/read: the person has read each thread up to that message (the dashboard knows its time). */
+fun readBody(marks: List<ReadMark>): String =
+    jsonOf(mapOf("marks" to marks.map { mapOf("bot" to it.bot, "thread" to it.thread, "id" to it.id) }))
 
 const val PRIORITY_LOW = "low"
 const val PRIORITY_URGENT = "urgent"
@@ -282,10 +312,11 @@ fun hslToArgb(hue: Int, s: Double, l: Double): Int {
  *
  *  - A chat that is open and on screen gets no notification: the page shows the message.
  *  - Opening a chat clears its notification ([viewing]); so do Mark as read and swiping it away.
+ *  - What was read on another device goes ([read]); what came after it, and other chats, stay.
  *  - A message already shown (the same id, as after a reconnect) is not shown again.
  */
 class Inbox(private val keepPerChat: Int = 6, private val rememberIds: Int = 300) {
-    data class Message(val id: String, val text: String, val ts: String, val fromMe: Boolean, val priority: String? = null)
+    data class Message(val id: String, val text: String, val ts: String, val fromMe: Boolean, val priority: String? = null, val thread: String = MAIN_THREAD)
 
     data class Conversation(
         val bot: String, val label: String, val thread: String, val messages: List<Message>,
@@ -301,6 +332,10 @@ class Inbox(private val keepPerChat: Int = 6, private val rememberIds: Int = 300
 
         /** The bot's messages since the person last wrote here. */
         val unread: Int get() = messages.takeLastWhile { !it.fromMe }.size
+
+        /** Up to where the person has read when they say they read what this shows: the newest message of each thread in it. */
+        val shown: List<ReadMark>
+            get() = messages.filter { !it.fromMe }.groupBy { it.thread }.map { (t, l) -> ReadMark(bot, t, l.last().id, l.last().ts) }
 
         /** The newest message's priority: what the notification is posted as. */
         val priority: String? get() = messages.lastOrNull()?.takeIf { !it.fromMe }?.priority
@@ -326,12 +361,43 @@ class Inbox(private val keepPerChat: Int = 6, private val rememberIds: Int = 300
             val key = chatKey(item.bot, item.thread)
             if (onScreen(key)) continue
             val prev = conversations.remove(key)
-            val msg = Message(item.id, messageText(item), item.ts, fromMe = false, priority = item.priority)
+            val msg = Message(item.id, messageText(item), item.ts, fromMe = false, priority = item.priority, thread = item.thread)
             conversations[key] = Conversation(item.bot, item.botLabel, item.thread, ((prev?.messages ?: emptyList()) + msg).takeLast(keepPerChat), item.threadLabel, item.href ?: chatPath(item.bot, item.thread))
             changed.remove(key)
             changed += key
         }
         return changed.mapNotNull { conversations[it] }
+    }
+
+    /** What a chat's notification does after [read]: post it again with what is left, or go. */
+    data class Settled(val key: String, val left: Conversation?)
+
+    /**
+     * The person read these on another device: each message a mark covers goes, and the person's own lines before it. A chat
+     * with nothing unread left goes whole. Only the chats that changed are returned.
+     */
+    fun read(marks: List<ReadMark>): List<Settled> {
+        val out = LinkedHashMap<String, Settled>()
+        for (m in marks) {
+            val key = chatKey(m.bot, m.thread)
+            val c = conversations[key] ?: continue
+            // In the order they came: all of the thread up to the message named, or, when it is not here, those written before it.
+            val at = c.messages.indexOfLast { !it.fromMe && it.thread == m.thread && it.id == m.id }
+            val covered = c.messages.withIndex().filter { (i, x) -> !x.fromMe && x.thread == m.thread && (if (at >= 0) i <= at else markCovers(m, x.thread, x.id, x.ts)) }
+            if (covered.isEmpty()) continue
+            val gone = covered.map { it.index }.toSet()
+            val last = gone.max()
+            val left = c.messages.filterIndexed { i, x -> i !in gone && !(x.fromMe && i < last) }
+            if (left.none { !it.fromMe }) {
+                conversations.remove(key)
+                out[key] = Settled(key, null)
+            } else {
+                val next = c.copy(messages = left)
+                conversations[key] = next
+                out[key] = Settled(key, next)
+            }
+        }
+        return out.values.toList()
     }
 
     /** The person replied from the notification: their line joins the conversation. [from]: what its notification says of the chat, for when the app was closed since. */
