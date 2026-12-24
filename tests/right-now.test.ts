@@ -1,5 +1,5 @@
 // "Right now" on a bot's Chat tab: which sections show for which board, the links,
-// the folded rail, and nothing at all for a bot with no work. Over right-now.ts and server-rendered
+// the lines that open in place, and what the chat's row holds with the panel open and closed. Over right-now.ts and server-rendered
 // markup, so no browser is needed; tools/media/scenes/right-now.ts looks at the same page in a real one.
 
 import { describe, expect, test } from 'bun:test'
@@ -13,8 +13,8 @@ import { stamp } from '../src/board/store.ts'
 const ui = (f: string) => import(`../src/ui/${f}`)
 const rn = (await ui('right-now.ts')) as typeof import('../src/ui/right-now.ts')
 const { RightNowPanel, RightNowSplit } = (await ui('components/RightNow.tsx')) as {
-  RightNowPanel: (p: { bot: string; data: import('../src/ui/right-now.ts').RightNow; now: number; collapsed: boolean; onToggle: () => void }) => ReactElement
-  RightNowSplit: (p: { bot: string; children: ReactNode; full?: boolean; wide?: boolean }) => ReactElement
+  RightNowPanel: (p: { bot: string; data: import('../src/ui/right-now.ts').RightNow; now: number; onToggle: () => void; opened?: readonly import('../src/ui/right-now.ts').FoldSection[] }) => ReactElement
+  RightNowSplit: (p: { bot: string; children: ReactNode; side: { available: boolean; open: boolean; over: boolean; toggle: () => void; row: number } }) => ReactElement
 }
 const { pollStore } = (await ui('shared-poll.ts')) as { pollStore: { prime(key: string, data: unknown): void } }
 
@@ -45,8 +45,8 @@ const FEED: FeedEvent[] = [
   { ts: new Date(NOW - 3 * 60 * MIN).toISOString(), bot: 'helperbot', id: 'task-2', title: 'Order new soil sensor batteries', kind: 'status', from: 'Done', to: 'In Progress', by: 'bot' },
 ]
 
-const panel = (data: ReturnType<typeof rn.rightNowOf>, collapsed = false, runningOpen?: boolean) =>
-  renderToStaticMarkup(createElement(RightNowPanel as never, { bot: 'helperbot', data, now: NOW, collapsed, onToggle: () => {}, runningOpen }))
+const panel = (data: ReturnType<typeof rn.rightNowOf>, opened: readonly import('../src/ui/right-now.ts').FoldSection[] = []) =>
+  renderToStaticMarkup(createElement(RightNowPanel as never, { bot: 'helperbot', data, now: NOW, onToggle: () => {}, opened }))
 const hrefs = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map(m => m[1]!)
 
 describe('what the panel reads from the board', () => {
@@ -83,25 +83,36 @@ describe('what the panel reads from the board', () => {
 })
 
 describe('the panel', () => {
-  test('a labelled region, a real button to fold it, every section with something in it', () => {
-    const h = panel(rn.rightNowOf('helperbot', BUSY, NOW, { feed: FEED, agents: 2 }))
+  test('a labelled region with a real button to hide it; the cards in progress, and the rest as one closed line each', () => {
+    const h = panel(rn.rightNowOf('helperbot', BUSY, NOW, { feed: FEED, items: rn.runningOf([helper('a1', 'Check the soil sensors', null, 5)], []) }))
     expect(h).toMatch(/<aside[^>]*aria-label="What helperbot is doing"/)
-    expect(h).toMatch(/<button[^>]*aria-expanded="true"[^>]*aria-label="Hide what helperbot is doing"/)
+    expect(h).toMatch(/<button[^>]*aria-label="Hide what helperbot is doing"/)
     for (const s of ['right-now-working', 'right-now-running', 'right-now-finished', 'right-now-next']) expect(h).toContain(`data-testid="${s}"`)
-    expect(h).toContain('started 18 min ago')
-    expect(h).toContain('2 helpers at work')
-    expect(h).toContain('4 today')
-    expect(h).toContain('4 queued')
-    expect(h).not.toContain('Plan the weekend trip')
+    expect(h.match(/<button[^>]*aria-expanded="false"/g)).toHaveLength(3)
+    expect(h).toContain('Order new soil sensor batteries')
+    expect(h).not.toContain('Water the tomatoes')
+    expect(h).not.toContain('Check the smoke alarms')
   })
-  test('links: each card to its page, Show all to the Board tab', () => {
+  test('a card is one line of id and time over at most two of title, with no box and no badge', () => {
     const h = panel(rn.rightNowOf('helperbot', BUSY, NOW, { feed: FEED }))
+    const row = h.match(/<a[^>]*data-testid="right-now-card"[^>]*>.*?<\/a>/)![0]
+    expect(row).toContain('task-2')
+    expect(row).toMatch(/title="started 18 min ago"[^>]*>18 min</)
+    expect(row).toMatch(/line-clamp-2[^>]*>Order new soil sensor batteries</)
+    expect(row).not.toContain('Now')
+    expect(row).not.toMatch(/\bborder\b|rounded/)
+  })
+  test('links: each card to its page, Show all to the Board tab; the whole row is the link', () => {
+    const h = panel(rn.rightNowOf('helperbot', BUSY, NOW, { feed: FEED }), ['finished', 'next'])
     expect(hrefs(h)).toEqual([
       '/bot/helperbot/task/task-2',
       '/bot/helperbot/task/task-1', '/bot/helperbot/task/task-5', '/bot/helperbot/task/task-6',
       '/bot/helperbot/task/task-7', '/bot/helperbot/task/task-3', '/bot/helperbot/task/task-4',
       '/bot/helperbot/board',
     ])
+    expect(h).not.toContain('Plan the weekend trip')
+    expect(h).toMatch(/Just finished<\/span><span[^>]*>4</)
+    expect(h).toMatch(/Up next<\/span><span[^>]*>4</)
   })
   test('a section with nothing in it is left out', () => {
     const h = panel(rn.rightNowOf('helperbot', board([task('task-3', 'Pick the plumber', 'To Do')]), NOW))
@@ -109,29 +120,20 @@ describe('the panel', () => {
     for (const s of ['right-now-working', 'right-now-finished']) expect(h).not.toContain(`data-testid="${s}"`)
     // Running now is always there on an open panel: it says so when nothing runs, and cannot be opened.
     expect(h).toContain('Nothing running')
-    expect(h).not.toContain('right-now-collapsible')
-    expect(h).not.toContain('aria-expanded="false"')
+    expect(h).not.toContain('right-now-running-toggle')
   })
-  test('folded: only the button that opens it again, nothing of the lists', () => {
-    const h = panel(rn.rightNowOf('helperbot', BUSY, NOW), true)
-    expect(h).toContain('data-collapsed="true"')
-    expect(h).toMatch(/<button[^>]*aria-expanded="false"[^>]*aria-label="Show what helperbot is doing"/)
-    expect(h).not.toContain('Order new soil sensor batteries')
-    expect(h).not.toContain('<a ')
-  })
-  test('open by default, hiding is remembered on the device: one key, junk reads as open', () => {
+  test("the owner's choice is remembered on the device, open or closed; nothing said or junk is no choice", () => {
     const m = new Map<string, string>()
-    const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) }
-    expect(rn.readCollapsed(store)).toBe(false)
-    rn.writeCollapsed(true, store)
-    expect(m.get(rn.COLLAPSED_KEY)).toBe('closed')
-    expect(rn.readCollapsed(store)).toBe(true)
-    rn.writeCollapsed(false, store)
-    expect(m.has(rn.COLLAPSED_KEY)).toBe(false)
-    expect(rn.readCollapsed(store)).toBe(false)
-    expect(rn.readCollapsed({ getItem: () => 'yes' })).toBe(false)
-    expect(rn.readCollapsed({ getItem: () => { throw new Error('no storage') } })).toBe(false)
-    expect(rn.readCollapsed(null)).toBe(false)
+    const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) }
+    expect(rn.readPanelChoice(store)).toBeNull()
+    rn.writePanelChoice('closed', store)
+    expect(m.get(rn.PANEL_KEY)).toBe('closed')
+    expect(rn.readPanelChoice(store)).toBe('closed')
+    rn.writePanelChoice('open', store)
+    expect(rn.readPanelChoice(store)).toBe('open')
+    expect(rn.readPanelChoice({ getItem: () => 'yes' })).toBeNull()
+    expect(rn.readPanelChoice({ getItem: () => { throw new Error('no storage') } })).toBeNull()
+    expect(rn.readPanelChoice(null)).toBeNull()
   })
 })
 
@@ -165,20 +167,21 @@ describe('Running now: the live list', () => {
   })
   const data = () => rn.rightNowOf('helperbot', BUSY, NOW, { items: rn.runningOf([helper('a1', 'Check the soil sensors', 'general-purpose', 12)], [job({ startedAt: NOW - 5 * MIN })]) })
   test('collapsed: a button that says how many and can open; the list is not drawn', () => {
-    const h = panel(data(), false, false)
-    expect(h).toMatch(/<button[^>]*aria-expanded="false"[^>]*data-testid="right-now-helpers"|<button[^>]*data-testid="right-now-helpers"[^>]*aria-expanded="false"/)
-    expect(h).toContain('2 running')
+    const h = panel(data())
+    const button = h.match(/<button[^>]*data-testid="right-now-running-toggle"[^>]*>.*?<\/button>/)![0]
+    expect(button).toContain('aria-expanded="false"')
+    expect(button).toMatch(/Running now<\/span><span[^>]*>2</)
     expect(h).not.toContain('Check the soil sensors')
     expect(h).not.toContain('right-now-running-item')
   })
   test('open: the list sits right under the line, a label, which agent, how long', () => {
-    const h = panel(data(), false, true)
+    const h = panel(data(), ['running'])
     expect(h).toMatch(/aria-expanded="true"/)
     expect(h).toContain('Check the soil sensors')
     expect(h).toContain('general-purpose · running 12 min')
     expect(h).toContain('on demo-linux · running 5 min')
     expect((h.match(/data-testid="right-now-running-item"/g) ?? []).length).toBe(2)
-    expect(h.indexOf('right-now-helpers')).toBeLessThan(h.indexOf('Check the soil sensors'))
+    expect(h.indexOf('right-now-running-toggle')).toBeLessThan(h.indexOf('Check the soil sensors'))
   })
   test('a job is tappable (it opens its run), a helper is not', () => {
     const items = rn.runningOf([helper('a1', 'Check the soil sensors', 'general-purpose', 12)], [job({ id: 'job-7', card: { bot: 'helperbot', id: 'task-2' }, startedAt: NOW - 5 * MIN })])!
@@ -186,7 +189,7 @@ describe('Running now: the live list', () => {
     expect(rn.openJobId({ id: 'job:x', kind: 'job', label: 'Job', who: 'on demo-linux', since: 0 })).toBeNull()
   })
   test('open: a job row is a labelled link to its page; a helper row is no link', () => {
-    const h = panel(rn.rightNowOf('helperbot', BUSY, NOW, { items: rn.runningOf([helper('a1', 'Check the soil sensors', 'general-purpose', 12)], [job({ id: 'job-7', card: { bot: 'helperbot', id: 'task-2' }, startedAt: NOW - 5 * MIN })]) }), false, true)
+    const h = panel(rn.rightNowOf('helperbot', BUSY, NOW, { items: rn.runningOf([helper('a1', 'Check the soil sensors', 'general-purpose', 12)], [job({ id: 'job-7', card: { bot: 'helperbot', id: 'task-2' }, startedAt: NOW - 5 * MIN })]) }), ['running'])
     const links = h.match(/<a[^>]*data-testid="right-now-running-item"[^>]*>/g) ?? []
     expect(links.length).toBe(1)
     expect(links[0]).toContain('href="/job/job-7"')
@@ -195,88 +198,78 @@ describe('Running now: the live list', () => {
     expect(h).toMatch(/<div[^>]*data-testid="right-now-running-item"[^>]*data-kind="helper"/)
   })
   test('nothing running: "Nothing running", no button', () => {
-    const h = panel(rn.rightNowOf('helperbot', BUSY, NOW, { items: [] }), false, true)
+    const h = panel(rn.rightNowOf('helperbot', BUSY, NOW, { items: [] }), ['running'])
     expect(h).toContain('Nothing running')
-    expect(h).not.toContain('right-now-helpers')
+    expect(h).not.toContain('right-now-running-toggle')
   })
   test('list not readable: just the fleet count, not tappable', () => {
-    const h = panel(rn.rightNowOf('helperbot', BUSY, NOW, { agents: 2 }), false, true)
+    const h = panel(rn.rightNowOf('helperbot', BUSY, NOW, { agents: 2 }), ['running'])
     expect(h).toContain('2 helpers at work')
     expect(h).not.toContain('right-now-running-item')
-    expect(h).not.toContain("right-now-collapsible")
+    expect(h).not.toContain('right-now-running-toggle')
   })
-  test('closed unless opened; the choice is remembered on the device, junk reads as closed', () => {
+  test('each line is closed unless opened, and remembered on the device by itself; junk reads as closed', () => {
     const m = new Map<string, string>()
     const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) }
-    expect(rn.readRunningOpen(store)).toBe(false)
-    rn.writeRunningOpen(true, store)
-    expect(m.get(rn.RUNNING_OPEN_KEY)).toBe('open')
-    expect(rn.readRunningOpen(store)).toBe(true)
-    rn.writeRunningOpen(false, store)
-    expect(m.has(rn.RUNNING_OPEN_KEY)).toBe(false)
-    expect(rn.readRunningOpen({ getItem: () => 'maybe' })).toBe(false)
-    expect(rn.readRunningOpen({ getItem: () => { throw new Error('no storage') } })).toBe(false)
+    for (const s of ['running', 'finished', 'next'] as const) {
+      expect(rn.readFoldOpen(s, store)).toBe(false)
+      rn.writeFoldOpen(s, true, store)
+      expect([...m]).toEqual([[rn.foldKey(s), 'open']])
+      expect(rn.readFoldOpen(s, store)).toBe(true)
+      rn.writeFoldOpen(s, false, store)
+      expect(m.size).toBe(0)
+    }
+    expect(rn.readFoldOpen('running', { getItem: () => 'maybe' })).toBe(false)
+    expect(rn.readFoldOpen('running', { getItem: () => { throw new Error('no storage') } })).toBe(false)
   })
 })
 
 describe('around the chat', () => {
-  const split = (bot: string) => renderToStaticMarkup(createElement(RightNowSplit, { bot, children: createElement('div', { id: 'the-chat' }, 'chat') }))
-  test('an idle bot: the chat and nothing else', () => {
-    pollStore.prime('board:idlebot', board([]))
-    const h = split('idlebot')
-    expect(h).toBe('<div class="contents"><div class="contents"><div id="the-chat">chat</div></div></div>')
-  })
-  test('not read yet: the chat alone', () => {
-    expect(split('unreadbot')).not.toContain('right-now')
-  })
-  test('a busy bot on a screen with no panel (a phone, a narrow window, a canvas open): the chat alone, no "Working on" line', () => {
+  const side = { available: true, open: true, over: false, toggle: () => {}, row: 1174 }
+  const split = (o: Partial<typeof side>) => renderToStaticMarkup(createElement(RightNowSplit, { bot: 'helperbot', side: { ...side, ...o }, children: createElement('div', { id: 'the-chat' }, 'chat') }))
+  const chatIn = (h: string) => h.slice(0, h.indexOf('id="the-chat"')).replace(/data-panel-size="[^"]*"|flex-grow:[^;]*;|flex:[^"]*"|id="[^"]*"|data-panel-group-id="[^"]*"/g, '')
+  test('no panel to show (a phone, a canvas open): the chat alone, wrapped in nothing that takes height', () => {
     pollStore.prime('board:helperbot', BUSY)
-    const h = split('helperbot')
-    expect(h).not.toContain('right-now')
-    expect(h).not.toContain('<aside')
-    expect(h).not.toContain('Resize')
-    expect(h).toContain('the-chat')
+    expect(split({ available: false, open: false })).toBe('<div class="contents"><div id="the-chat">chat</div></div>')
   })
-  test('a wide screen with the side panel open: a handle between the chat and the pane, as tall as the row in the markup', () => {
+  test('open beside the chat: a handle between the two, as tall as the row', () => {
     pollStore.prime('board:helperbot', BUSY)
-    const h = renderToStaticMarkup(createElement(RightNowSplit, { bot: 'helperbot', wide: true, full: true, collapsed: false, children: createElement('div', { id: 'the-chat' }, 'chat') } as never))
-    expect(h).toContain('id="the-chat"')
+    const h = split({})
     expect(h).toContain('role="separator"')
     expect(h).toContain('aria-label="Resize Right now"')
     expect(h).toContain('data-testid="right-now"')
-    // The row stretches its children, so the handle is as tall as the chat, not a zero-height sliver.
     expect(h).toContain('items-stretch')
-    expect(h).not.toContain('h-auto!')
+    expect(h).not.toContain('right-now-over')
   })
-  test('hidden on a wide screen: no rail and no handle', () => {
+  test('closed: no panel and no handle, and the chat sits in the same elements, so it keeps its place and a half-written message', () => {
     pollStore.prime('board:helperbot', BUSY)
-    const h = renderToStaticMarkup(createElement(RightNowSplit, { bot: 'helperbot', wide: true, collapsed: true, children: createElement('div', { id: 'the-chat' }, 'chat') } as never))
-    expect(h).toBe('<div class="contents"><div class="contents"><div id="the-chat">chat</div></div></div>')
+    const closed = split({ open: false })
+    expect(closed).not.toContain('role="separator"')
+    expect(closed).not.toContain('data-testid="right-now"')
+    expect(chatIn(closed)).toBe(chatIn(split({})))
   })
-  test('open by default on a wide screen (nothing remembered)', () => {
+  test('no room beside the chat: the panel lies over it, with no handle, and the chat keeps the whole row', () => {
     pollStore.prime('board:helperbot', BUSY)
-    const prev = globalThis.localStorage
-    const mem = new Map<string, string>()
-    globalThis.localStorage = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => { mem.set(k, v) }, removeItem: k => { mem.delete(k) }, clear: () => mem.clear(), key: () => null, length: 0 }
-    try {
-      const h = renderToStaticMarkup(createElement(RightNowSplit, { bot: 'helperbot', wide: true, children: createElement('div', { id: 'the-chat' }, 'chat') }))
-      expect(h).toContain('data-collapsed="false"')
-      expect(h).toContain('aria-label="Resize Right now"')
-    } finally {
-      if (prev === undefined) delete (globalThis as { localStorage?: Storage }).localStorage
-      else globalThis.localStorage = prev
-    }
+    const h = split({ over: true, row: 660 })
+    expect(h).toContain('data-testid="right-now-over"')
+    expect(h).toContain('data-testid="right-now"')
+    expect(h).not.toContain('role="separator"')
+    expect(h.match(/data-panel-id=/g)).toHaveLength(1)
+  })
+})
+
+describe('the button in the bar above the chat', () => {
+  test('says how many cards are in progress and whether the panel is open', async () => {
+    const { RightNowButton } = (await ui('components/ChatBar.tsx')) as { RightNowButton: (p: { bot: string; side: { open: boolean; toggle: () => void } }) => ReactElement }
+    pollStore.prime('board:helperbot', BUSY)
+    const draw = (open: boolean) => renderToStaticMarkup(createElement(RightNowButton, { bot: 'helperbot', side: { open, toggle: () => {} } }))
+    expect(draw(true)).toMatch(/<button[^>]*aria-expanded="true"/)
+    expect(draw(false)).toMatch(/<button[^>]*aria-expanded="false"/)
+    expect(draw(false)).toMatch(/Right now <span[^>]*>1</)
   })
 })
 
 describe('the Chat tab fills the window', () => {
-  test('with the panel and `full`, the row and its column may shrink, so the list inside is what scrolls', () => {
-    pollStore.prime('board:helperbot', BUSY)
-    const h = renderToStaticMarkup(createElement(RightNowSplit, { bot: 'helperbot', full: true, children: createElement('div', {}, 'chat') }))
-    // The server render has no wide screen, so no panel: the chat alone, wrapped in nothing that takes height.
-    expect(h).toContain('contents')
-    expect(h).not.toContain('<aside')
-  })
   test('only a bot page on its Chat tab is the window-height shell', async () => {
     const { isChatShell } = (await ui('components/AppLayout.tsx')) as { isChatShell: (r: unknown) => boolean }
     expect(isChatShell({ kind: 'bot', bot: 'helperbot' })).toBe(true)
@@ -305,7 +298,7 @@ describe('Needs you tag', () => {
     const data = rn.rightNowOf('helperbot', b, NOW)
     expect(data.working[0]!.waiting).toBe(true)
     expect(data.next.map(c => c.waiting)).toEqual([true, undefined])
-    const h = panel(data)
+    const h = panel(data, ['next'])
     expect(h.match(/data-testid="needs-you-chip"/g)).toHaveLength(2)
     expect(h.indexOf('Order batteries')).toBeLessThan(h.indexOf('Water plants'))
   })

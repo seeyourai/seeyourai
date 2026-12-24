@@ -42,8 +42,9 @@ import { BotRuns } from '../components/BotRuns.tsx'
 import { BotPageTitle } from '../components/BotPageTitle.tsx'
 import { BotWaiting } from '../components/BotWaiting.tsx'
 import { PermissionNotice } from '../components/PermissionNotice.tsx'
-import { useWide } from '../components/RightNow.tsx'
-import { readCollapsed, writeCollapsed } from '../right-now.ts'
+import { useRightNow } from '../components/RightNow.tsx'
+import { ChatBar, RightNowButton } from '../components/ChatBar.tsx'
+import { useComputer } from '../use-media.ts'
 import { useChatChannels } from '../components/ChatChannels.tsx'
 import { useBotChatSearch } from '../components/ChatSearchBar.tsx'
 import { useBotChatShared } from '../components/ChatSharedSheet.tsx'
@@ -90,9 +91,9 @@ function LocalBotPage({ bot, tab, initialPath, openedView, found }: BotPageProps
   const channels = useChatChannels(tab === 'chat' ? bot : null)
   const chatSearch = useBotChatSearch(bot)
   const chatShared = useBotChatShared(bot)
-  const wideOn = useWide()
-  const [sideCollapsed, setSideCollapsed] = useState(() => readCollapsed())
-  const toggleSidePanel = () => setSideCollapsed(c => { writeCollapsed(!c); return !c })
+  // On a computer the chat has one bar above it, and Right now beside it; a phone keeps its lines.
+  const computer = useComputer()
+  const { box, ...side } = useRightNow(bot)
   const [cloning, setCloning] = useState(false)
   const [archiveFor, setArchiveFor] = useState<string | null>(null)
   const [sleepErr, setSleepErr] = useState<string | null>(null)
@@ -117,7 +118,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView, found }: BotPageProps
     chatSearch,
     chatShared,
     channels,
-    sidePanel: { open: !sideCollapsed, toggle: toggleSidePanel, available: wideOn },
+    sidePanel: { open: side.open, toggle: side.toggle, available: side.available },
   }
   useProvideBotMenu(embed ? null : menuConfig)
   // Chat / Terminal, where the menu's Terminal link shows too: only on a device that may see this computer's terminals.
@@ -129,19 +130,22 @@ function LocalBotPage({ bot, tab, initialPath, openedView, found }: BotPageProps
   // Only Memory and Settings show what the inventory says: the other tabs (Chat above all) are drawn
   // at once, so the chat's own reads start with the page's first ones instead of after this one.
   const needsInv = tab === 'memory' || tab === 'settings'
+  const bar = computer && !embed && tab === 'chat'
+  const tabs = menuConfig.terminalAllowed ? <ViewSwitch name="agent" view={view} onView={setView} line={bar} /> : null
+  const instances = <BotInstances key={bot} bot={bot} showLine={tab === 'chat'} bar={bar} open={archiveFor === bot} onOpenChange={open => setArchiveFor(open ? bot : null)} />
   const page = (inv: Inventory | null) => (
     <>
       {/* In the agent canvas's frame (embed.ts) the tab is the content: the pane's own header says whose it is. */}
       {!embed && (
         <>
           <BotPageTitle bot={bot} name={inv?.bot ?? bot} host={host ?? null} status={live.state ? PICTURE_STATUS[statusOfState(live.state.state, live.state.stuck)] : undefined}
-            description={mine?.description} runs={<BotRuns bot={mine} />} menu={<ConnectedBotPageMenu {...menuConfig} />} />
+            description={mine?.description} runs={<BotRuns bot={mine} short={bar} />} compact={bar} menu={<ConnectedBotPageMenu {...menuConfig} />} />
           {tab !== 'settings' && showPictureNudge({ listed: !!list.data, chosen: !!picture, dismissed: false }) && <PictureNudge bot={bot} />}
           {sleepErr && <div className="small text-warn wrap" role="alert" data-testid="sleep-error">{sleepErr}</div>}
           <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
           <PermissionNotice permissions={mine?.permissions} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
-          <BotWaiting bot={bot} />
-          <BotInstances key={bot} bot={bot} showLine={tab === 'chat'} open={archiveFor === bot} onOpenChange={open => setArchiveFor(open ? bot : null)} />
+          {!bar && <BotWaiting bot={bot} />}
+          {!bar && instances}
           {mine?.lead && <FleetRequestCards from={bot} />}
           {tab !== 'chat' && <BotBackToChat bot={bot} tab={tab} openedView={openedView} />}
         </>
@@ -149,11 +153,18 @@ function LocalBotPage({ bot, tab, initialPath, openedView, found }: BotPageProps
       {cloning && <StartCloneDialog bot={bot} open onOpenChange={o => { if (!o) setCloning(false) }} />}
       {tab === 'chat' && (
         // One box round both views, also with no switch, so the chat (a half-written message, its place) stays as it was.
-        <div className={embed ? 'contents' : 'flex min-h-0 min-w-0 flex-1 flex-col gap-1.5'}>
-          {menuConfig.terminalAllowed && <ViewSwitch name="agent" view={view} onView={setView} />}
-          {inTerminal && <AgentPageTerminal key={bot} name={bot} />}
+        // On a computer it goes to the window's edges (over the page's padding), so the bar's line and the panel's do too.
+        <div ref={box} className={embed ? 'contents' : bar ? '-mx-6 -mb-2 flex min-h-0 min-w-0 flex-1 flex-col' : 'flex min-h-0 min-w-0 flex-1 flex-col gap-1.5'}>
+          {bar ? (
+            <ChatBar tabs={tabs}>
+              <BotWaiting bot={bot} bar />
+              {instances}
+              {side.available && !inTerminal && <RightNowButton bot={bot} side={side} />}
+            </ChatBar>
+          ) : tabs}
+          {inTerminal && <div className={bar ? 'flex min-h-0 flex-1 flex-col px-6 pt-2 pb-2' : 'contents'}><AgentPageTerminal key={bot} name={bot} /></div>}
           <div className={inTerminal ? 'hidden' : embed ? 'contents' : 'flex min-h-0 min-w-0 flex-1 flex-col'}>
-            <BotChatTab bot={bot} shown={!inTerminal} found={found} channels={channels} chatSearch={chatSearch} chatShared={chatShared} filterHere={embed} rightNow={!embed} fill={!embed} sidePanel={{ collapsed: sideCollapsed, onToggle: toggleSidePanel }} />
+            <BotChatTab bot={bot} shown={!inTerminal} found={found} channels={channels} chatSearch={chatSearch} chatShared={chatShared} filterHere={embed} side={embed ? undefined : side} fill={!embed} />
           </div>
         </div>
       )}

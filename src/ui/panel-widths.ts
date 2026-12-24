@@ -13,16 +13,25 @@ export const LIST_ICON_PX = 68
 /** "Right now" beside the chat: today's 18.75rem (w-75) to start. `max` is only the outer bound of what is remembered;
  *  what fits is `rightNowMax(row)`: the pane may take nearly the row, leaving the chat a readable column. */
 export const RIGHT_NOW_WIDTH: WidthSpec = { key: 'sya:panel-right-now', def: 300, min: 240, max: 4000 }
-/** The chat column always keeps at least this much of the row (or a fifth of it, whichever is more): the pane may take 80%. */
+/** The chat column always keeps at least this much of the row (or a fifth of it, whichever is more). */
 export const CHAT_MIN_SHARE = 0.2
-export const CHAT_MIN_PX = 320
-/** The pane folded to its rail (w-11): not draggable. */
-export const RIGHT_NOW_RAIL = 44
+export const CHAT_MIN_PX = 480
+/** A comfortable chat: "Right now" opens by itself only when the chat keeps this much beside it. */
+export const CHAT_COMFORT_PX = 720
 
 /** The widest "Right now" can be in a row `total` px wide: all but the chat's share, never under its own minimum. */
 export function rightNowMax(total: number): number {
   const chat = Math.max(CHAT_MIN_PX, total * CHAT_MIN_SHARE)
   return Math.max(RIGHT_NOW_WIDTH.min, Math.min(RIGHT_NOW_WIDTH.max, Math.floor(total - chat)))
+}
+
+/** Is there room for "Right now" beside the chat in a row `total` px wide? If not, it lies over the chat. */
+export const rightNowFits = (total: number): boolean => total - RIGHT_NOW_WIDTH.min >= CHAT_MIN_PX
+
+/** Whether "Right now" is open beside the chat: this device's own choice, else whether the chat stays comfortable. */
+export function rightNowOpens(total: number, choice: 'open' | 'closed' | null): boolean {
+  if (!rightNowFits(total)) return false
+  return choice ? choice === 'open' : total - RIGHT_NOW_WIDTH.def >= CHAT_COMFORT_PX
 }
 
 /** Past this share of the window, the pane is wide enough that the left list folds to its icons to make room. */

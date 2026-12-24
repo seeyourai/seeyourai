@@ -7,22 +7,13 @@
 // The sidebar is drawn by shadcn's Sidebar, which is `position: fixed` and reads its width from `--sidebar-width`,
 // so the left Panel is the in-flow column (the Sidebar's own gap sits in it) and its width is handed to that variable.
 
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ImperativePanelHandle } from 'react-resizable-panels'
 import { deviceKV } from '../chat-seen.ts'
 import { LIST_ICON_PX, LIST_WIDTH, clampWidth, readWidth, resetWidth, saveWidth, toPercent, toPx } from '../panel-widths.ts'
+import { COMPUTER_QUERY, useMedia } from '../use-media.ts'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './ui/resizable.tsx'
 import { useSidebar } from './ui/sidebar.tsx'
-
-const QUERY = '(min-width: 1024px)'
-const subscribe = (fn: () => void) => {
-  if (typeof matchMedia === 'undefined') return () => {}
-  const m = matchMedia(QUERY)
-  m.addEventListener('change', fn)
-  return () => m.removeEventListener('change', fn)
-}
-/** Whether the list is a column (the Sidebar's `lg:`); without a window (a server-side render) it is. */
-const useColumn = (): boolean => useSyncExternalStore(subscribe, () => typeof matchMedia === 'undefined' || matchMedia(QUERY).matches, () => true)
 
 function useViewportWidth(): number {
   const [w, setW] = useState(() => (typeof window === 'undefined' ? 1440 : window.innerWidth))
@@ -36,7 +27,8 @@ function useViewportWidth(): number {
 
 /** `wide` says whether the list is a column; left out, the screen says (a test gives it). */
 export function ListSplit({ sidebar, children, wide }: { sidebar: ReactNode; children: ReactNode; wide?: boolean }) {
-  const media = useColumn()
+  // The Sidebar's own `lg:`; without a window (a server-side render) the list is a column.
+  const media = useMedia(COMPUTER_QUERY, true)
   const column = wide ?? media
   const { state } = useSidebar()
   const folded = state === 'collapsed'

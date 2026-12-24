@@ -19,7 +19,7 @@ import { canGoBackToChat, canvasViewLabel, useCanvasNavigation } from '../canvas
 import type { CanvasView } from '../../canvas/index.ts'
 import { botLabel } from '../bot-identity.ts'
 import { navigate } from '../hooks.ts'
-import { RightNowSplit } from './RightNow.tsx'
+import { RightNowSplit, type RightNowSide } from './RightNow.tsx'
 import { Button } from './ui/button.tsx'
 import { useChatThread } from '../useChatThread.ts'
 import { useJumpTo } from '../useJumpTo.ts'
@@ -80,17 +80,17 @@ function ThreadPeek({ bot, thread, hitId, nudge }: { bot: string; thread: string
  * (components/ChatThread.tsx). The filter chooses what shows; it sits in the page's tab row
  * (BotTabBar `end`, from the page that owns `channels`), or above the chat when there is no tab
  * row (`filterHere`: the agent canvas's frame). Calling the bot is the Call button by its name;
- * the composer sends on the web thread. `rightNow` (a bot on this computer): what it is doing, beside
- * the chat on a wide screen and nothing elsewhere (components/RightNow.tsx). `fill`: the page is the window's
+ * the composer sends on the web thread. `side` (a bot on this computer): the panel with what it is doing,
+ * beside the chat on a computer and nothing on a phone (components/RightNow.tsx). `fill`: the page is the window's
  * height (AppLayout), the list is the only thing that scrolls.
  */
-export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere = false, rightNow = false, fill = false, sidePanel, found, shown = true }: {
+export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere = false, side, fill = false, found, shown = true }: {
   bot: string; channels: ChatChannels; chatSearch: BotChatSearch; chatShared?: BotChatShared
   /** A message the search on Home found: shown when the chat opens. */
   found?: FoundMessage
   /** False while the agent's Terminal shows in its place: what arrives then is not read yet. */
   shown?: boolean
-  filterHere?: boolean; rightNow?: boolean; fill?: boolean; sidePanel?: { collapsed: boolean; onToggle: () => void }
+  filterHere?: boolean; side?: RightNowSide; fill?: boolean
 }) {
   useCanvasNavigation(bot)
   const { sdk, state, avail, lines, live, chatHistory, loadUntil, refreshThread, threadError } = usePageSDK({ profile: 'owner', bot, viewing: shown })
@@ -201,5 +201,5 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
       )}
     </CanvasSplit>
   )
-  return rightNow ? <RightNowSplit bot={bot} full={fill} collapsed={sidePanel?.collapsed} onToggle={sidePanel?.onToggle}>{chat}</RightNowSplit> : chat
+  return side ? <RightNowSplit bot={bot} side={side}>{chat}</RightNowSplit> : chat
 }

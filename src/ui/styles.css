@@ -1115,6 +1115,29 @@ html.call-float-on .chat-status.is-live { display: none; }
 @media (max-width: 859px) {
   .chat-shell .chat-scroll, .talk-shell .chat-scroll { border: 0; border-radius: 0; background: transparent; padding-inline: 2px; }
 }
+/* A chat that fills a computer's window (ChatThread `wide`): one centred column, at most 820px with its own margins, and the
+   message box as wide. The agent's words have no box, the owner's are filled bubbles at the right. */
+.chat-wide { --chat-side: max(14px, calc((100% - 776px) / 2)); }
+.chat-wide .chat-scroll { gap: 14px; padding: 18px var(--chat-side); border: 0; border-radius: 0; background: transparent; }
+.chat-wide .chat-dock { max-width: none; padding-inline: var(--chat-side); }
+.chat-wide > .chat-status, .chat-wide > .chat-err { padding-inline: var(--chat-side); }
+.chat-wide .chat-row.out > :not(.chat-col):not([data-testid="clone-avatar"]) { display: none !important; }
+.chat-wide .chat-row.out .chat-col { max-width: 88%; }
+.chat-wide .chat-row.in .chat-col { max-width: 76%; }
+.chat-wide .chat-turn .chat-row.out .chat-col { max-width: 100%; }
+.chat-wide .chat-row.out .chat-bubble { padding: 0 4px; border: 0; border-radius: 6px; background: none; }
+.chat-wide .chat-row.in .chat-bubble { padding: 10px 14px; border-radius: 14px 14px 4px 14px; background: color-mix(in srgb, var(--text) 10%, var(--bg)); }
+/* The ☺ is taller than one line of text: it must not push the time away. */
+.chat-wide .chat-react-btn { margin-block: -6px; }
+.chat-wide .chat-row.in .chat-bubble:not(.failed) { border-color: transparent; }
+.chat-under { display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 18px; padding-inline: 4px; }
+.chat-under:has(.chat-tick-note) { flex-wrap: wrap; justify-content: flex-end; }
+.chat-under .chat-tag { margin-right: 0; }
+.chat-more { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; white-space: nowrap; opacity: 0; transition: opacity .12s; }
+.chat-more > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.chat-row:hover .chat-more, .chat-row:focus-within .chat-more { opacity: 1; }
+/* A big touch screen has no hover. */
+@media (hover: none) { .chat-more { opacity: 1; } }
 /* A text or Markdown file's preview: its first lines above the download bubble; tap to show all (chat-media-parts.tsx). */
 .chat-textfile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; max-width: 100%; min-width: 0; }
 .chat-textprev { width: 100%; max-width: 100%; box-sizing: border-box; margin: 2px 0; padding: 6px 10px 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); overflow: hidden; }

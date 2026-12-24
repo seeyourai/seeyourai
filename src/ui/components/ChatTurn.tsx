@@ -56,6 +56,8 @@ function MadeRow({ m, onOpen }: { m: Made; onOpen: (url: string) => void }) {
 }
 
 interface TurnBlockProps {
+  /** A computer's chat: no box round the answers, and the pictures side by side (ChatThread `wide`). */
+  wide?: boolean
   view: TurnView
   /** What gets a row under "Made in this turn" (chat-turns.ts madeRows). */
   rows: readonly Made[]
@@ -68,6 +70,16 @@ interface TurnBlockProps {
   children?: ReactNode
 }
 
+/** One picture the turn made, as a thumbnail with its name under it (a computer's chat). */
+function MadePicture({ m, onOpen }: { m: Made; onOpen: (url: string) => void }) {
+  return (
+    <button type="button" className="group/pic flex w-29.5 min-w-0 cursor-pointer flex-col gap-1 rounded-lg border-0 bg-transparent p-0 text-left font-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onOpen(m.url)} title={m.name} data-testid="chat-turn-made-item" data-kind={m.kind}>
+      <img src={m.url} alt="" loading="lazy" className="h-18.5 w-full rounded-lg border border-line object-cover group-hover/pic:border-(--border-strong)" />
+      <span className="w-full truncate text-xs text-dim">{m.name}</span>
+    </button>
+  )
+}
+
 /**
  * The block around a turn's answers. `view` null: no block (a quick reply, or not known yet), only the answers, in the
  * same place of the same element, so they are not drawn anew when a header comes or goes.
@@ -75,16 +87,20 @@ interface TurnBlockProps {
 export function TurnBlock(p: TurnBlockProps | { view: null; children?: ReactNode }) {
   const [open, setOpen] = useState(false)
   const view = p.view
+  const wide = !!view && !!p.wide
+  const pictures = wide ? p.rows.filter(m => m.kind === 'image') : []
+  const list = !view ? [] : wide ? p.rows.filter(m => m.kind !== 'image') : p.rows
   return (
     <div {...(view
-      ? { role: 'group', className: 'chat-turn flex min-w-0 max-w-full flex-col gap-2 rounded-card border border-line bg-surface p-2 desk:max-w-[min(94%,720px)] desk:self-start', 'data-testid': 'chat-turn', 'data-state': view.state, 'aria-label': `${p.label}: ${view.spoken}` }
+      ? { role: 'group', className: `chat-turn flex min-w-0 max-w-full flex-col gap-2 ${wide ? 'w-[88%] self-start' : 'rounded-card border border-line bg-surface p-2 desk:max-w-[min(94%,720px)] desk:self-start'}`, 'data-testid': 'chat-turn', 'data-state': view.state, 'aria-label': `${p.label}: ${view.spoken}` }
       : { className: 'contents' })}>
       {view && <TurnHead {...p} open={open} onToggle={() => setOpen(o => !o)} />}
       {p.children}
       {view && p.rows.length > 0 && (
         <div className="flex flex-col gap-1" data-testid="chat-turn-made">
           <p className="m-0 px-1 text-xs font-medium text-dim">Made in this turn</p>
-          {p.rows.map(m => <MadeRow key={m.url} m={m} onOpen={p.onOpen} />)}
+          {pictures.length > 0 && <div className="flex flex-wrap gap-2 px-1 py-1">{pictures.map(m => <MadePicture key={m.url} m={m} onOpen={p.onOpen} />)}</div>}
+          {list.map(m => <MadeRow key={m.url} m={m} onOpen={p.onOpen} />)}
         </div>
       )}
     </div>
