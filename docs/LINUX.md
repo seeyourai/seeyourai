@@ -179,6 +179,15 @@ job. When the dashboard starts, it gives units written before this the same line
 `seeyourai-oom.conf`, and reloads systemd without restarting anything; a unit or drop-in of
 yours that sets `OOMPolicy` is left as it is. It needs systemd 243 or newer.
 
+`systemd-oomd`, the memory guard on Ubuntu and Fedora, works another way: when memory is short
+for a while it ends a whole unit. So each job runs in a unit of its own (its AI tool, its setup
+step and each check, as `seeyourai-j-….scope` and the like), and the guard ends one job instead
+of the service with every job in it. `systemd-cgls --user` shows them. The dashboard's unit also
+says `ManagedOOMPreference=avoid`, so the guard takes it last; the same drop-in adds the line,
+unless you set it. An older systemd does not heed it from a user's unit. All this works when the
+dashboard runs under your systemd user manager. Elsewhere jobs run in the unit of the dashboard
+as before, and its log says so. When systemd only did not answer, it is asked again five minutes later.
+
 **Survive reboots with no login** (headless box): enable lingering so the user
 manager starts at boot instead of at first graphical login:
 

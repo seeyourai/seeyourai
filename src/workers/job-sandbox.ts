@@ -14,6 +14,7 @@
 //           A job's setup step and a check get a stricter one, built from an empty disk (setup-bwrap.ts).
 
 import type { LinuxCard } from './gpu-check.ts'
+import type { JobUnit } from './job-unit.ts'
 import { bwrapDisablesUserns, closedInTools, noSandboxError, runSetupBwrap, setupBwrapArgs, setupBwrapRefusal, trySetupBwrap, withForwarder, SETUP_INFO_FD } from './setup-bwrap.ts'
 import { SETUP_REFUSAL } from './setup-platform.ts'
 import { existsSync, realpathSync, statSync } from 'node:fs'
@@ -31,6 +32,8 @@ export interface SandboxSpec {
   /** The whole environment of the command (nothing is inherited). */
   env: Record<string, string>
   timeoutMs?: number
+  /** With `execAny` on Linux: the systemd unit it runs in (job-unit.ts). */
+  unit?: JobUnit
   /** As in execCapture (lib/core/proc.ts). */
   stdin?: string
   bytes?: boolean
@@ -244,7 +247,7 @@ export async function sandboxedCommand(cmd: string[], spec: SandboxSpec): Promis
 export async function runSandboxed(cmd: string[], spec: SandboxSpec): Promise<SandboxResult> {
   const c = await sandboxedCommand(cmd, spec)
   if (!c.ok) return { ran: false, error: c.error }
-  if (spec.execAny && sandboxKind() === 'bwrap') { const { code, stderr } = await runSetupBwrap(c.argv, c.env, spec.timeoutMs); return { ran: true, code: code ?? 1, stdout: '', stderr } }
+  if (spec.execAny && sandboxKind() === 'bwrap') { const { code, stderr } = await runSetupBwrap(c.argv, c.env, spec.timeoutMs, spec.unit); return { ran: true, code: code ?? 1, stdout: '', stderr } }
   const r = await execCapture(c.argv, { cwd: spec.cwd, env: c.env, stdin: spec.stdin, bytes: spec.bytes, maxBytes: spec.maxBytes, ...(spec.timeoutMs ? { timeoutMs: spec.timeoutMs } : {}) })
   return { ran: true, ...r }
 }

@@ -16,6 +16,7 @@ import { browserPreflight } from './browser-preflight.ts'
 import type { SendTerminal } from './terminal-feed.ts'
 import type { TakeOverOrder, TakeOverReport } from './take-over-view.ts'
 import type { runCheck } from './check-phase.ts'
+import type { OpenJobUnit } from './job-unit.ts'
 import type { linuxCard } from './gpu-check.ts'
 import type { checkSandboxRefusal } from './job-sandbox.ts'
 import { type SelfCheckRun } from './worker-self-check.ts'
@@ -112,6 +113,8 @@ export interface RunDeps {
   browserPreflight?: typeof browserPreflight
   /** Tests: a stand-in for running a check. */
   runCheck?: typeof runCheck
+  /** Tests: the systemd unit a job's program runs in (Linux). */
+  jobUnit?: OpenJobUnit
   /** Tests: does the sandbox of a check work here, and which graphics card is there (Linux)? */
   checkRefusal?: typeof checkSandboxRefusal
   checkCard?: typeof linuxCard

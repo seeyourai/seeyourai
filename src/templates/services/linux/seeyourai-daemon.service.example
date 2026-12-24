@@ -31,6 +31,8 @@ ExecStart=%h/.seeyourai/bin/seeyourai internal daemon
 KillMode=process
 # A job that runs out of memory dies alone: the default (stop) restarts this service and cuts off every job.
 OOMPolicy=continue
+# systemd-oomd ends a whole unit when memory is short: anything else first, a job in its own unit say.
+ManagedOOMPreference=avoid
 Restart=always
 RestartSec=5
 

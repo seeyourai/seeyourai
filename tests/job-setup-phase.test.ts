@@ -309,6 +309,16 @@ async function rig(o: { hosts?: string[]; deny?: string[] } = {}) {
 }
 
 describe('the setup sandbox', () => {
+  needs('listen', 'sandbox-exec').test('it is started in the unit it is given, and says when the memory ran out there', async () => {
+    const r = await rig()
+    try {
+      const names: string[] = []
+      const out = await r.run('exit 3', { unit: async name => { names.push(name); return { start: p => p(), ranOut: () => true } } })
+      expect(out).toMatchObject({ ok: false, reason: 'setup did not finish: it was killed, most likely because this computer ran out of memory' })
+      expect(names).toEqual(['setup-j-setup01'])
+    } finally { r.stop() }
+  })
+
   needs('listen').test('a trusted setup runs in the checkout; its output is in the log and the lines', async () => {
     if (!seatbelt) return
     const r = await rig()

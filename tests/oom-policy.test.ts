@@ -41,6 +41,8 @@ test('both templates carry the line under [Service]', () => {
   for (const f of ['seeyourai-daemon.service.example', 'seeyourai.service.example']) {
     const service = readFileSync(join(templates, f), 'utf8').split('\n[Service]\n')[1]!.split('\n[Install]')[0]!
     expect(service).toContain('\nOOMPolicy=continue')
+    // What grows in an agent's unit is for the guard to find.
+    expect(service.includes('\nManagedOOMPreference=avoid')).toBe(f.includes('daemon'))
   }
 })
 
@@ -48,7 +50,8 @@ test('old units get a drop-in and one reload, and the second time nothing happen
   const daemon = put('seeyourai-daemon.service', old('internal daemon'))
   const agent = put('seeyourai-helperbot.service', old('launch helperbot'))
   await repair()
-  for (const u of [daemon, agent]) expect(readFileSync(dropIn(u), 'utf8')).toBe('[Service]\nOOMPolicy=continue\n')
+  expect(readFileSync(dropIn(daemon), 'utf8')).toBe('[Service]\nOOMPolicy=continue\nManagedOOMPreference=avoid\n')
+  expect(readFileSync(dropIn(agent), 'utf8')).toBe('[Service]\nOOMPolicy=continue\n')
   expect(calls).toEqual(['systemctl --user daemon-reload'])
   expect(said).toHaveLength(1)
   await repair()
@@ -72,8 +75,32 @@ test.each([
   const daemon = put('seeyourai-daemon.service', old('internal daemon'))
   put(at, `${at.endsWith('.service') ? old('internal daemon') : '[Service]\n'}OOMPolicy=kill\n`)
   await repair()
-  expect(existsSync(dropIn(daemon))).toBe(false)
-  expect(calls).toEqual([])
+  expect(readFileSync(dropIn(daemon), 'utf8')).toBe('[Service]\nManagedOOMPreference=avoid\n')
+  await repair()
+  expect(calls).toHaveLength(1)
+})
+
+test('a drop-in from before gets the second line, once; not where its owner chose, nor one that says anything else', async () => {
+  const daemon = put('seeyourai-daemon.service', old('internal daemon'))
+  const before = '[Service]\nOOMPolicy=continue\n'
+  put('seeyourai-daemon.service.d/seeyourai-oom.conf', before)
+  code = 1
+  await repair()
+  expect(readFileSync(dropIn(daemon), 'utf8')).toBe(before) // systemd did not take it: as it was
+  code = 0
+  await repair()
+  expect(readFileSync(dropIn(daemon), 'utf8')).toBe('[Service]\nOOMPolicy=continue\nManagedOOMPreference=avoid\n')
+  await repair()
+  expect(calls).toHaveLength(2)
+  writeFileSync(dropIn(daemon), before)
+  const mine = put('seeyourai-daemon.service.d/mine.conf', '[Service]\nManagedOOMPreference=none\n')
+  await repair()
+  expect(readFileSync(dropIn(daemon), 'utf8')).toBe(before)
+  rmSync(mine)
+  writeFileSync(dropIn(daemon), '[Service]\nOOMPolicy=stop\n')
+  await repair()
+  expect(readFileSync(dropIn(daemon), 'utf8')).toBe('[Service]\nOOMPolicy=stop\n')
+  expect(calls).toHaveLength(2)
 })
 
 test("foreign units and another home's are not touched", async () => {

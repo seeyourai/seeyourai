@@ -31,6 +31,7 @@ import { closeSync, existsSync, lstatSync, openSync, readlinkSync, realpathSync 
 import { lstat, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { LinuxCard } from './gpu-check.ts'
+import { NO_UNIT, type JobUnit } from './job-unit.ts'
 import { SETUP_REFUSAL } from './setup-platform.ts'
 import { setupFilter, SETUP_SECCOMP_FD, withSetupFilter } from './setup-seccomp.ts'
 
@@ -186,14 +187,14 @@ export const trySetupBwrap = (args: string[], env: Record<string, string | undef
   runSetupBwrap(['bwrap', ...args, '--', '/usr/bin/grep', '-q', '^Seccomp:[[:space:]]*2$', '/proc/self/status'], env, timeoutMs)
 
 /** Run one whole command line of this sandbox, with its system-call filter, to its end. What it writes on stdout is dropped. */
-export function runSetupBwrap(argv: string[], env: Record<string, string | undefined>, timeoutMs?: number): Promise<{ code: number | null; stderr: string }> {
+export function runSetupBwrap(argv: string[], env: Record<string, string | undefined>, timeoutMs?: number, unit: JobUnit = NO_UNIT): Promise<{ code: number | null; stderr: string }> {
   return new Promise(res => {
     // A real /dev/null for what bwrap reports (SETUP_INFO_FD): Bun leaves an 'ignore' there closed, and bwrap then takes that number for
     // something of its own, writes its report into it and never ends.
     const none = openSync('/dev/null', 'w')
     let c
     try {
-      c = withSetupFilter(fd => spawn(argv[0]!, argv.slice(1), { env, ...(timeoutMs ? { timeout: timeoutMs } : {}), killSignal: 'SIGKILL', stdio: ['ignore', 'ignore', 'pipe', none, fd] }))
+      c = withSetupFilter(fd => unit.start(() => spawn(argv[0]!, argv.slice(1), { env, ...(timeoutMs ? { timeout: timeoutMs } : {}), killSignal: 'SIGKILL', stdio: ['ignore', 'ignore', 'pipe', none, fd] })))
     } finally { closeSync(none) }
     let stderr = ''
     c.stderr!.setEncoding('utf8').on('data', (t: string) => { stderr += t })
