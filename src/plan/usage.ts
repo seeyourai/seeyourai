@@ -4,9 +4,10 @@
 // cost at published prices.
 
 import { readdir, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { defaultClaudeProjects } from '../lib/core/harness-home.ts'
 import { expandTilde } from '../lib/core/paths.ts'
+import { allTimeLabel, runningWords, type Spend, SPEND_COVERS, type SpendPart, spendSplit } from './spend-words.ts'
 import { breakTotal, costParts, zeroBreak, type CostBreakdown } from './pricing.ts'
 import { hasAny, TranscriptCache, type TranscriptFold } from '../lib/claude/transcript-cache.ts'
 import { cwdKeys, escapeCwd, isJobSessionDir } from '../lib/core/transcript.ts'
@@ -86,7 +87,32 @@ export interface Usage {
   /** Equivalent cost per 10-minute bucket (key = bucket start, epoch ms) over the last
    *  COST_BUCKET_DAYS days: what plan-meter calibration divides the meter's rise by. */
   buckets: Record<string, number>
+  /** Only when asked for (`UsageOpts.split`): the same walk, told apart by who spent it, with the other accounts' folders added. */
+  split?: UsageSplit
 }
+/** What the transcripts on this computer cost, by who spent it. A message is in one part only. */
+export interface UsageSplit {
+  /** The agents' own sessions, sub-agents included. */
+  sessions: SpendPart
+  /** Clones that ran on this computer. */
+  clones: SpendPart
+  /** Claude Code in any other folder. */
+  other: SpendPart
+  /** The oldest message counted. */
+  first: string | null
+}
+export const zeroPart = (): SpendPart => ({ today: 0, week: 0, month: 0, all: 0 })
+/** Adds `usd` spent at `at` (ms; NaN = not known, all time only) to a part. */
+export function addSpend(p: SpendPart, usd: number, at: number, from: { today: number; week: number; month: number }): void {
+  p.all += usd
+  if (at >= from.today) p.today += usd
+  if (at >= from.week) p.week += usd
+  if (at >= from.month) p.month += usd
+}
+/** When the local day, the week (from Monday) and the month of `now` began, in ms. */
+export const calendarStarts = (now: Date): { today: number; week: number; month: number } => ({
+  today: startOfDay(now).getTime(), week: startOfWeek(now).getTime(), month: new Date(now.getFullYear(), now.getMonth(), 1).getTime(),
+})
 export const COST_BUCKET_MS = 10 * 60_000
 export const COST_BUCKET_DAYS = 14
 
@@ -141,6 +167,10 @@ export interface UsageOpts {
   now?: Date
   /** Map bot dir → bot name so its project gets a friendly label. */
   bots?: Array<{ name: string; dir: string }>
+  /** Also answer `split`. `clones`: session id → since when it is a clone's (ms); what its transcript copied from before is not.
+   *  `roots`: the `projects` folders of other Claude accounts (usage-sources.ts). They count in `split` only: `buckets` calibrate the
+   *  plan of the first account, and the totals and tables beside it stay what they were. */
+  split?: { clones: ReadonlyMap<string, number>; roots: readonly string[] }
 }
 
 /** Every transcript of one project dir: lead sessions (`<sessionId>.jsonl`) AND sub-agents
@@ -172,6 +202,9 @@ export async function collectFiles(projPath: string): Promise<Array<{ path: stri
   }
   return out
 }
+
+/** The session a transcript belongs to: a sub-agent's is its lead's. */
+export const sessionOfFile = (f: { path: string; sub: boolean }): string => (f.sub ? basename(dirname(dirname(f.path))) : basename(f.path, '.jsonl'))
 
 // One priced assistant message, as read from a transcript. Its cost depends on its own
 // timestamp, never on "now", so it is computed once at parse time.
@@ -228,14 +261,17 @@ const usageCache = new TranscriptCache(usageFold, { maxFiles: 8192, maxWeight: 9
 // A short memo: every open dashboard polls the fleet endpoint, and the walk stats every transcript.
 // Bypassed when the caller pins `now` or the projects dir (tests and the one-shot CLI).
 const GATHER_TTL_MS = 15_000
-let cached: { key: string; at: number; usage: Usage } | null = null
+// The split read has its own slot, so it and the fleet's do not push each other out.
+const cached = new Map<'plain' | 'split', { key: string; at: number; usage: Usage }>()
 
 export async function gatherUsage(opts: UsageOpts = {}): Promise<Usage> {
   const cacheable = !opts.now && !opts.claudeProjectsDir
-  const key = JSON.stringify(opts.bots ?? [])
-  if (cacheable && cached && cached.key === key && Date.now() - cached.at < GATHER_TTL_MS) return cached.usage
+  const slot = opts.split ? 'split' : 'plain'
+  const key = JSON.stringify([opts.bots ?? [], opts.split ? [[...opts.split.clones], opts.split.roots] : 0])
+  const hit = cached.get(slot)
+  if (cacheable && hit && hit.key === key && Date.now() - hit.at < GATHER_TTL_MS) return hit.usage
   const usage = await gatherUsageUncached(opts)
-  if (cacheable) cached = { key, at: Date.now(), usage }
+  if (cacheable) cached.set(slot, { key, at: Date.now(), usage })
   return usage
 }
 
@@ -247,12 +283,7 @@ async function gatherUsageUncached(opts: UsageOpts): Promise<Usage> {
   const byEncoded = new Map<string, string>() // encoded dir → bot name
   for (const b of opts.bots ?? []) for (const k of cwdKeys(b.dir)) byEncoded.set(k, b.name)
 
-  let dirs: string[] = []
-  try {
-    dirs = await readdir(base)
-  } catch {
-    return emptyUsage(now)
-  }
+  const dirs = await readdir(base).catch(() => null)
 
   const projects: UsageProject[] = []
   const total = zero()
@@ -278,6 +309,17 @@ async function gatherUsageUncached(opts: UsageOpts): Promise<Usage> {
   // ids are globally unique, so dedupe across all files.
   const seen = new Set<string>()
   const seenPaths = new Set<string>() // what the walk found, so the cache can forget the rest
+
+  const starts = calendarStarts(now)
+  const split: UsageSplit | null = opts.split ? { sessions: zeroPart(), clones: zeroPart(), other: zeroPart(), first: null } : null
+  /** One message, once, in the part of whoever spent it. */
+  const addSplit = (into: UsageSplit, dir: string, session: string, r: UsageRecord) => {
+    const at = r.ts ? Date.parse(r.ts) : NaN
+    const since = opts.split!.clones.get(session)
+    const part = since !== undefined && !(at < since) ? into.clones : byEncoded.has(dir) ? into.sessions : into.other
+    addSpend(part, breakTotal(r.parts), at, starts)
+    if (r.ts && (!into.first || r.ts < into.first)) into.first = r.ts
+  }
 
   const bumpModel = (
     map: Map<string, ModelUsage>,
@@ -317,7 +359,7 @@ async function gatherUsageUncached(opts: UsageOpts): Promise<Usage> {
     map.set(model, m)
   }
 
-  for (const d of dirs) {
+  for (const d of dirs ?? []) {
     if (isJobSessionDir(d)) continue // counted from the job's record (job-costs.ts)
     const projPath = join(base, d)
     if (!(await stat(projPath).then(s => s.isDirectory()).catch(() => false))) continue
@@ -351,6 +393,7 @@ async function gatherUsageUncached(opts: UsageOpts): Promise<Usage> {
           if (seen.has(r.key)) continue
           seen.add(r.key)
         }
+        if (split) addSplit(split, d, sessionOfFile(f), r)
         const ts = r.ts
         const when = ts ? new Date(ts) : undefined
         const isThisMonth = when
@@ -432,7 +475,26 @@ async function gatherUsageUncached(opts: UsageOpts): Promise<Usage> {
     totalMessages += messages
   }
 
-  usageCache.retain(seenPaths, base + '/') // files that are gone (Claude Code ages them out)
+  if (dirs) usageCache.retain(seenPaths, base + '/') // files that are gone (Claude Code ages them out)
+  if (split) for (const root of opts.split!.roots) {
+    if (root === base) continue
+    const found = await readdir(root).catch(() => null)
+    if (!found) continue
+    for (const d of found) {
+      if (isJobSessionDir(d)) continue
+      for (const f of await collectFiles(join(root, d))) {
+        const recs = await usageCache.read(f.path)
+        if (!recs) continue
+        seenPaths.add(f.path)
+        for (const r of recs) {
+          if (r.key && seen.has(r.key)) continue
+          if (r.key) seen.add(r.key)
+          addSplit(split, d, sessionOfFile(f), r)
+        }
+      }
+    }
+    usageCache.retain(seenPaths, root + '/')
+  }
   projects.sort((a, b) => b.cost - a.cost)
   return {
     generatedAt: now.toISOString(),
@@ -455,6 +517,7 @@ async function gatherUsageUncached(opts: UsageOpts): Promise<Usage> {
     series: buildSeries(dayLabelCost, dayModelCost, now, SERIES_DAYS),
     seriesDays: SERIES_DAYS,
     buckets,
+    ...(split ? { split } : {}),
   }
 }
 
@@ -485,35 +548,28 @@ function buildSeries(
   return out
 }
 
-function emptyUsage(now: Date): Usage {
-  return {
-    generatedAt: now.toISOString(),
-    totals: { cost: 0, costToday: 0, costWeek: 0, costMonth: 0, tokens: zero(), messages: 0, subCost: 0, subCostToday: 0 },
-    breakdown: zeroBreak(),
-    models: [],
-    range: { first: null, last: null },
-    monthLabel: now.toLocaleString('en-US', { month: 'long', year: 'numeric' }),
-    weekLabel: formatWeekLabel(startOfWeek(now)),
-    projects: [],
-    series: buildSeries(new Map(), new Map(), now, SERIES_DAYS),
-    seriesDays: SERIES_DAYS,
-    buckets: {},
-  }
-}
-
 const money = (n: number) => `$${n.toFixed(2)}`
 const compact = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : `${n}`)
 
-export function formatUsageText(u: Usage): string {
-  if (!u.projects.length) return 'no Claude Code usage found under ~/.claude/projects'
+export function formatUsageText(u: Usage & { spend: Spend }): string {
+  const t = u.spend.total
+  if (!u.projects.length && !t.all) return 'no Claude Code usage found under ~/.claude/projects, and no finished jobs with a cost'
   const lines: string[] = []
-  const since = u.range.first ? ` (since ${u.range.first.slice(0, 10)})` : ''
-  lines.push(`Today: ${money(u.totals.costToday)}  ·  This week (${u.weekLabel}): ${money(u.totals.costWeek)}  ·  This month (${u.monthLabel}): ${money(u.totals.costMonth)}`)
-  lines.push(`All time${since}: ${money(u.totals.cost)}  ·  ${compact(u.totals.tokens.output)} output + ${compact(u.totals.tokens.input)} input tokens`)
+  lines.push(`Today: ${money(t.today)}  ·  This week (${u.weekLabel}): ${money(t.week)}  ·  This month (${u.monthLabel}): ${money(t.month)}`)
+  lines.push(`${allTimeLabel(u.spend)}: ${money(t.all)}`)
+  for (const [at, name] of [['today', 'today'], ['all', 'all time']] as const) {
+    const split = spendSplit(u.spend, at, money)
+    if (split) lines.push(`  ${name}: ${split}`)
+  }
+  lines.push([SPEND_COVERS, runningWords(u.spend.running)].filter(Boolean).join(' '))
+  if (!u.projects.length) return lines.join('\n')
+  lines.push('')
+  // From here on: the transcripts in ~/.claude/projects only.
+  lines.push(`Sessions on this computer: ${compact(u.totals.tokens.output)} output + ${compact(u.totals.tokens.input)} input tokens`)
   // On a delegating fleet this can be most of the bill.
   if (u.totals.subCost > 0) {
     const pct = Math.round((u.totals.subCost / Math.max(u.totals.cost, 1e-9)) * 100)
-    lines.push(`Sub-agents: ${money(u.totals.subCostToday)} today  ·  ${money(u.totals.subCost)} all time (${pct}% of spend)`)
+    lines.push(`Sub-agents: ${money(u.totals.subCostToday)} today  ·  ${money(u.totals.subCost)} all time (${pct}% of these sessions)`)
   }
   // Cache reads bill at 10% of input; at full price they'd be 10×, so the saving is 9×.
   const saved = u.breakdown.cacheRead * 9

@@ -666,6 +666,19 @@ seeyourai board usage --rebuild-turns --bot helperbot   # rewrite the own-turn l
 
 An agent reads its own board's usage; you read every board's.
 
+### The four numbers on the Usage page
+
+**Today**, the week, the month and **All time** count all your agents: their sessions on this computer, on every Claude
+account you added, and their jobs and clones on every computer. They are what the work would cost at API prices; on a plan
+that is not your bill. The line under them splits all time into sessions here, jobs and clones, and any other Claude Code
+work on this computer. `seeyourai usage` prints the same.
+
+- A job counts on the day it ended. One still running, or one that never said what it cost, adds nothing: no cost is guessed.
+- `seeyourai usage --since 15h` at 15:00 is Today, without the other Claude Code work.
+- **All time** starts with the oldest work still on record. Claude Code deletes old transcripts (after about 30 days by default).
+- Not in it: agents that live on your other computers (see their own dashboards), and the sessions of Codex, Grok, Antigravity and Ollama agents, which have no cost here.
+- "All the numbers" below, and the per-agent lists of `seeyourai usage`, are the transcripts of this computer's first account only, unless a section says otherwise.
+
 The page's **Spend** tab also has, after your Claude accounts, a card for each of Codex, Antigravity and Grok that is installed and signed in on this computer. Their numbers are read again in the background while the page is open and they are more than 5 minutes old (15 minutes after a failed read), by a device that may press **Refresh**; a window that has reset since the last read says so.
 
 ## The Schedules page

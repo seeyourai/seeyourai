@@ -349,6 +349,8 @@ export interface Usage {
   weekLabel: string
   series: UsageDay[]
   seriesDays: number
+  /** The four numbers at the top: every account and computer. The rest above is the transcripts of this computer. */
+  spend: Spend
 }
 
 export interface Skill { name: string; description: string; source: string; path: string; via?: string }
@@ -1065,7 +1067,7 @@ export interface CardUsageGroup { key: string; cards: number; meanUsd: number; m
 export interface CardUsagePlace { where: { kind: 'session' | 'clone' | 'job'; host: string; clone?: string; worker?: string }; label: string; slices: number; costUsd: number | null; tokens: { input: number; output: number; cacheRead: number; cacheWrite: number }; /** Part of costUsd that sub-agents spent. */ subagentUsd?: number; /** Part of costUsd that is a list-price equivalent (shown ≈). */ approxUsd?: number }
 export interface CardUsageAgent { agent: string; costUsd: number | null; totalTokens: number; places: CardUsagePlace[] }
 export type { WindowReport } from '../plan/view.ts'
-import type { PacePerDay, WindowReport } from '../plan/view.ts'
+import type { PacePerDay, Spend, WindowReport } from '../plan/view.ts'
 
 export interface CardUsageReport {
   since: string | null

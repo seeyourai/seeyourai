@@ -11,7 +11,7 @@ import { sessionPlanLeft } from '../ai-setup/index.ts'
 import { findHarnessBin } from '../harness/index.ts'
 import { botRefs } from '../agents/index.ts'
 import { formatWindowText, windowHours, WINDOW_BYS, type WindowBy } from './usage-window.ts'
-import { gatherUsage, formatUsageText } from './usage.ts'
+import { formatUsageText } from './usage.ts'
 import { SEEYOURAI_HOME, SELF_RUN } from '../cli/home.ts'
 import type { Command } from '../cli/command.ts'
 
@@ -25,16 +25,19 @@ export const usage: Command['run'] = cmdUsage
 async function cmdUsage(args: string[]): Promise<void> {
   const { values, bools } = parseArgs(args, { valueFlags: ['bots-dir', 'since', 'by'], boolFlags: ['json'] })
   const bots = await botRefs({ botsDir: values['bots-dir'], seeyouraiHome: SEEYOURAI_HOME, includeDeclared: true })
+  const known = bots.map(b => ({ name: b.name, dir: b.dir }))
+  const { usageSources } = await import('./usage-sources.ts')
+  const sources = await usageSources(SEEYOURAI_HOME)
   if (values.since || values.by) {
     const by = (values.by ?? 'trigger') as WindowBy
     if (!WINDOW_BYS.includes(by)) throw new Error(`--by is one of ${WINDOW_BYS.join(', ')} (got '${values.by}')`)
     const { gatherWindow } = await import('./usage-window-run.ts')
-    const { jobsAt } = await import('../workers/index.ts')
-    const report = await gatherWindow({ hours: windowHours(values.since ?? '24h'), bots: bots.map(b => ({ name: b.name, dir: b.dir })), jobs: jobsAt(SEEYOURAI_HOME).reader() })
+    const report = await gatherWindow({ hours: windowHours(values.since ?? '24h'), bots: known, ...sources })
     process.stdout.write((bools.json ? JSON.stringify(report, null, 2) : formatWindowText(report, by)) + '\n')
     return
   }
-  const usage = await gatherUsage({ bots: bots.map(b => ({ name: b.name, dir: b.dir })) })
+  const { gatherSpend } = await import('./spend.ts')
+  const usage = await gatherSpend({ bots: known, ...sources })
   process.stdout.write((bools.json ? JSON.stringify(usage, null, 2) : formatUsageText(usage)) + '\n')
 }
 

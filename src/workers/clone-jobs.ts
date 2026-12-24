@@ -142,3 +142,26 @@ export function allJobsReader(home: string, o: { since?: number } = {}): () => P
     return out
   }
 }
+
+const records = new Map<string, Map<string, { size: number; mtimeMs: number; job: Job }>>()
+/**
+ * Every job record without its words (prompt and result), for adding up what jobs cost. Kept for the whole process and read again when a
+ * file's size or time changed (an end can still be delivered late), so a page that asks every minute costs a stat per job.
+ */
+export async function jobNumbers(home: string): Promise<Job[]> {
+  const folder = jobsFolder(home)
+  const kept = records.get(folder) ?? new Map<string, { size: number; mtimeMs: number; job: Job }>()
+  records.set(folder, kept)
+  const names = new Set((await readdir(folder).catch(() => [] as string[])).filter(n => /^j-[a-z0-9]{6,32}\.json$/.test(n)))
+  for (const n of kept.keys()) if (!names.has(n)) kept.delete(n)
+  for (const n of names) {
+    const st = await stat(join(folder, n)).catch(() => null)
+    const had = kept.get(n)
+    if (!st || (had && had.size === st.size && had.mtimeMs === st.mtimeMs)) continue
+    const j = await readFile(join(folder, n), 'utf8').then(t => JSON.parse(t) as Job).catch(() => null)
+    if (!j || typeof j.id !== 'string') continue
+    const { result: _result, ...rest } = j
+    kept.set(n, { size: st.size, mtimeMs: st.mtimeMs, job: { ...rest, prompt: '' } })
+  }
+  return [...kept.values()].map(k => k.job)
+}

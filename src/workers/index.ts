@@ -16,7 +16,7 @@
 import { enrolledIn } from './enrolled.ts'
 import { authDir } from '../access/index.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
-import { allJobsReader, cloneJobReader } from './clone-jobs.ts'
+import { allJobsReader, cloneJobReader, jobNumbers } from './clone-jobs.ts'
 import { jobsDir } from './job-files.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
 import { workerLines } from './worker-list.ts'
@@ -30,6 +30,8 @@ export function jobsAt(home: string) {
     reader: (o: { since?: number } = {}) => allJobsReader(home, o),
     /** A reader of the clones' job records only. */
     clones: () => cloneJobReader(home),
+    /** Every job record without its prompt and result, for adding up costs; only what changed is read again. */
+    numbers: () => jobNumbers(home),
   }
 }
 

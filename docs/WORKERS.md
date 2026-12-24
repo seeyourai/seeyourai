@@ -855,7 +855,7 @@ by itself.
 - **Remove** takes an account off the list. Its files stay, and it is not signed out. While an open clone or a running job
   uses the account it is refused, and the refusal says which: a clone's conversation is kept with its account.
 - A clone on an added account gets your own Claude Code settings and `CLAUDE.md`, but not your plugins, or skills you keep in
-  `~/.claude`. The usage and cost pages do not count it yet.
+  `~/.claude`. The four numbers on the Usage page and its "Last hours" count it; the per-card costs do not yet.
 
 Only you, signed in to the dashboard with sign-in required, can change any of this: never an agent, a job or another computer.
 

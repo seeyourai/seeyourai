@@ -91,12 +91,12 @@ export const scenes: Scene[] = [
   shot('grid', 'The week, hour by hour', 'demo', desk('/schedules?view=week', 'price-check')),
   shot('activity', 'Activity: every agent, one list', 'demo', desk('/activity?view=messages', 'gardenbot')),
   shot('machines', 'Machines: this computer and what it has', 'demo', desk('/machines', 'demo-mac')),
-  shot('usage', 'Usage: cost by day and by agent', 'demo', desk('/usage', usageReady, { size: [1280, 1030], ...usageAnswer })),
+  shot('usage', 'Usage: cost by day and by agent', 'usage', desk('/usage', usageReady, { size: [1280, 1080], ...usageAnswer })),
   shot('links-phone', 'Links: what the agents serve, one card each (phone)', 'demo', phone('/links', 'Bed planner', { answer: { '**/api/links*': links } })),
   shot('machines-phone', 'Machines: this computer, its computers and the agent mail (phone)', 'demo', phone('/machines', 'demo-mac', { fullPage: true })),
-  shot('usage-phone', 'Usage on a phone: four numbers and the plan meters, the rest behind All the numbers', 'demo', phone('/usage', usageReady, { size: [390, 930], ...usageAnswer })),
-  shot('usage-phone-details', 'Usage on a phone with All the numbers open: what is empty is left out', 'demo', phone('/usage', usageReady, { size: [390, 2400], storage: { 'sya:usage-details': '1' }, ...usageAnswer })),
-  ...([['phone', [390, 844]], ['desktop', [1280, 800]]] as const).map(([kind, size]) => shot(`usage-kinds-${kind}`, `Usage by kind of work (${kind}): what each kind cost and its share, split into main session, sub-agents, clones and jobs`, 'demo', {
+  shot('usage-phone', 'Usage on a phone: four numbers and the plan meters, the rest behind All the numbers', 'usage', phone('/usage', usageReady, { size: [390, 1010], ...usageAnswer })),
+  shot('usage-phone-details', 'Usage on a phone with All the numbers open: what is empty is left out', 'usage', phone('/usage', usageReady, { size: [390, 2400], storage: { 'sya:usage-details': '1' }, ...usageAnswer })),
+  ...([['phone', [390, 844]], ['desktop', [1280, 800]]] as const).map(([kind, size]) => shot(`usage-kinds-${kind}`, `Usage by kind of work (${kind}): what each kind cost and its share, split into main session, sub-agents, clones and jobs`, 'usage', {
     path: '/usage', size: [...size], storage: { 'sya:usage-details': '1' }, ready: `!!document.querySelector('[data-testid="kind-rows"]')`,
     answer: { '**/api/plan-meter*': planMeter, '**/api/board/usage?by=kind*': kindsReport },
     act: async page => { await page.locator('[data-testid="kind-rows"]').evaluate(e => e.closest('section')?.scrollIntoView({ block: 'start' }) ?? e.scrollIntoView({ block: 'center' })) },

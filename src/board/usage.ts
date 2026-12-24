@@ -157,7 +157,7 @@ export function jobUsageLine(job: Job, o: { orphan?: boolean } = {}): UsageLine 
   const clone = job.clone
   if (clone && job.worker === LOCAL_WORKER) return null
   const card = job.card ?? (clone?.card ? { ...clone.card, id: clone.card.id } : undefined)
-  if (!card && !(o.orphan && clone)) return null
+  if (!card && !o.orphan) return null
   if (!clone && !job.tokens && job.costUsd === undefined && job.equivCostUsd === undefined) return null
   const tokens: UsageTokens = { input: job.tokens?.input ?? 0, output: job.tokens?.output ?? 0, cacheRead: job.tokens?.cacheRead ?? 0, cacheWrite: job.tokens?.cacheCreation ?? 0 }
   const model = job.modelUsed ?? job.model ?? null
@@ -195,11 +195,28 @@ export function withJobRecords(lines: readonly UsageLine[], jobs: readonly Job[]
     return { ...l, where }
   })
   for (const j of jobs) {
-    if (!j.clone || !isFinalStatus(j.status) || have.has(`job:${j.id}`)) continue
+    if (!j.clone || !isFinalStatus(j.status) || !Number.isFinite(j.endedAt ?? j.createdAt) || have.has(`job:${j.id}`)) continue
     const l = jobUsageLine(j, { orphan: true })
     if (l) out.push(l)
   }
   return out
+}
+
+/**
+ * What finished jobs and clones cost, one line per job, for a total: every ledger's job lines (the same line may be on two boards) and
+ * the job records, which also know the jobs with no card. The first line of a job that has a cost is the one counted; with none it is left
+ * out, never guessed. Own turns (`turns:` lines) and clones of this computer are left out: their transcripts are counted.
+ */
+export function finishedJobLines(lines: readonly UsageLine[], jobs: readonly Job[], local = localHost()): UsageLine[] {
+  const here = new Set(jobs.filter(j => j.clone && j.worker === LOCAL_WORKER).map(j => `job:${j.id}`))
+  const records = jobs.filter(j => isFinalStatus(j.status) && Number.isFinite(j.endedAt ?? j.createdAt)).flatMap(j => jobUsageLine(j, { orphan: true }) ?? [])
+  const out = new Map<string, UsageLine>()
+  for (const l of [...withJobRecords(lines, jobs, local), ...records]) {
+    if (l.kind !== 'job' || l.costUsd === null || out.has(l.key) || here.has(l.key)) continue
+    if (l.where?.kind === 'clone' && l.where.worker === LOCAL_WORKER) continue
+    out.set(l.key, l)
+  }
+  return [...out.values()]
 }
 const isFinalStatus = (s: string): boolean => s === 'done' || s === 'failed' || s === 'cancelled'
 

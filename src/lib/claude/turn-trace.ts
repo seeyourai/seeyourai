@@ -80,8 +80,8 @@ export interface TraceTurn {
   trigger: Trigger
   /** Cards touched by board commands, plus the trigger's own. */
   cards: string[]
-  /** Each priced assistant message: [time ms, cost USD]. */
-  msgs: [number, number][]
+  /** Each priced assistant message: [time ms, cost USD, message and request id ('' when it has none)]. */
+  msgs: [number, number, string][]
 }
 export interface FileTrace {
   turns: TraceTurn[]
@@ -106,7 +106,7 @@ const NEEDLES = [Buffer.from('"usage"'), Buffer.from('"type":"user"'), Buffer.fr
 
 const traceFold: TranscriptFold<FileTrace> = {
   init: () => ({ turns: [], seen: new Set(), current: null }),
-  weight: s => 256 + s.turns.reduce((n, t) => n + 160 + t.msgs.length * 24, 0) + s.seen.size * 80,
+  weight: s => 256 + s.turns.reduce((n, t) => n + 160 + t.msgs.length * 32, 0) + s.seen.size * 80,
   keep: bytes => hasAny(bytes, NEEDLES),
   clipStrings: 4096,
   line: (s, line) => {
@@ -139,13 +139,9 @@ const traceFold: TranscriptFold<FileTrace> = {
     const u = msg.usage
     const { parts, priced } = costParts(msg.model, u, u.cache_creation, new Date(ts))
     if (!s.current) startTurn(s, ts, UNKNOWN)
-    s.current!.msgs.push([ts, priced ? breakTotal(parts) : 0])
+    s.current!.msgs.push([ts, priced ? breakTotal(parts) : 0, key])
   },
 }
 
 /** Every transcript's turns, kept between calls: a poll costs a stat per file and a parse of the appended bytes. */
 export const traceCache = new TranscriptCache(traceFold, { maxFiles: 4096, maxWeight: 64 * 1024 * 1024 })
-
-/** A turn's cost inside [from, to). */
-export const turnCostIn = (t: TraceTurn, from: number, to: number): number =>
-  t.msgs.reduce((n, [at, c]) => (at >= from && at < to ? n + c : n), 0)

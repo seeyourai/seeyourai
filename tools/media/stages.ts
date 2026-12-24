@@ -47,6 +47,8 @@ export const DEMO_BRAIN_FOLDER: Record<string, unknown> = {
 
 export const STAGES = {
   demo: { host: 'demo-mac', port: 4391, about: 'the made-up agents of examples/demo/seed, their mail, chats and a month of usage' },
+  // Its own machine, so the jobs are not in the other pictures.
+  usage: { module: 'demo', arg: 'jobs', host: 'demo-mac', port: 4391, about: 'the demo machine, with finished jobs that ran on demo-linux' },
   // Not 'home': the folder's name shows in bot paths, and /home/... reads as a home folder.
   bots: { module: 'home', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: 'three agents (one deaf to Telegram, one that crashed), mail between them, two other computers' },
   'no-bots': { module: 'home', arg: 'empty', host: 'demo-host', port: 4398, about: 'no agent yet, every machine check passing' },
