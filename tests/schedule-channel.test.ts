@@ -135,8 +135,9 @@ describe('scanRun', () => {
   for (const stop of ['max_tokens', 'refusal', 'something_new'])
     test(`${stop} is not success`, () => {
       const p = scan(idleArrival(ID), says(stop))
-      expect([p.end, p.bad]).toEqual([undefined, `the answer stopped: ${stop}`])
-      expect(scan(turnEnded(T0 + 2)).end).toEqual({ ok: false, at: T0 + 2, reason: `the answer stopped: ${stop}` })
+      const why = stop === 'refusal' ? 'the safety filter stopped the answer' : `the answer stopped: ${stop}`
+      expect([p.end, p.bad]).toEqual([undefined, why])
+      expect(scan(turnEnded(T0 + 2)).end).toEqual({ ok: false, at: T0 + 2, reason: why })
     })
   test('a turn that only says it is over is not success', () => {
     expect(scan(idleArrival(ID), says('tool_use'), toolResult('x'), turnEnded(T0 + 3)).end).toMatchObject({ ok: false, reason: 'the turn stopped early' })

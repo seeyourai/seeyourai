@@ -314,7 +314,8 @@ export function scanRun(dir: string, id: string, offsets: Record<string, number>
       if (r.type === 'assistant') {
         const turn = assistantTurnFromRecord(r)
         const stop = r.message?.stop_reason
-        if (turn?.error) bad = turn.error
+        if (turn?.filtered) bad = 'the safety filter stopped the answer'
+        else if (turn?.error) bad = turn.error
         else if (stop === 'end_turn') p.end = { ok: true, at: time(r) }
         else if (turn) bad = !stop || stop === 'tool_use' || stop === 'pause_turn' ? undefined : `the answer stopped: ${stop}`
         answered = true

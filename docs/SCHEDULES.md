@@ -65,6 +65,10 @@ agent whose `HEARTBEAT` is `off`). It stands down for an agent with a repeating 
 for this job (`idle-check`, `idle-nudge`, `work-the-queue` or `work-the-backlog`), and is not given to local-model or locked-down agents, or to an
 agent that does not run Claude Code.
 
+## A filtered answer
+
+When the AI provider's safety filter stops one answer, you get one message saying so and that nothing is needed (after three in a row, that a fresh session helps); it waits out quiet hours and no "answering again" follows. Once the agent is idle it also gets one line, built in like the idle check, to leave that item unretried, tell you which item stays open and go on (at most three an hour; the stopped message is never resent or reworded).
+
 ## After a long gap
 
 The tick replays the last 10 minutes it missed, no more. When a computer stops ticking for longer (sleep, an

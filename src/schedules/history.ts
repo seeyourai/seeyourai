@@ -226,9 +226,9 @@ export function foldRecord(f: FileRuns, r: Rec): void {
     for (const o of [...f.open]) {
       o.repliedMs ??= at
       o.lastMs = at
-      if (turn.error) {
-        o.errorKind = turn.error
-        o.error = turn.text.trim() || turn.error
+      if (turn.filtered || turn.error) {
+        o.errorKind = turn.filtered ? 'filtered' : turn.error!
+        o.error = turn.filtered ? 'the safety filter stopped the answer' : turn.text.trim() || turn.error!
         close(f, o)
       } else if (r.message?.stop_reason === 'end_turn') {
         o.endMs = at

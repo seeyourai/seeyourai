@@ -16,9 +16,11 @@ export type AuthStatus =
   | { kind: 'unknown' } // no transcript / no assistant turn found
   | { kind: 'ok'; ts: string }
   | { kind: 'broken'; errorKind: string; ts: string; key: string; text: string }
+  | { kind: 'filtered'; ts: string; key: string; inARow: number } // one answer stopped by the safety filter: not an outage
 
 export function statusFromTurn(turn: AssistantTurn | null): AuthStatus {
   if (!turn) return { kind: 'unknown' }
+  if (turn.filtered) return { kind: 'filtered', ts: turn.ts, key: turn.uuid ?? turn.ts, inARow: turn.inARow ?? 1 }
   if (!turn.error) return { kind: 'ok', ts: turn.ts }
   return { kind: 'broken', errorKind: turn.error, ts: turn.ts, key: turn.uuid ?? turn.ts, text: turn.text }
 }
@@ -64,6 +66,7 @@ export interface Decision {
     | 'seed'
     | 'seed-broken'
     | 'unknown'
+    | 'filtered'
     | 'healthy'
     | 'alert'
     | 'hold-alert'
@@ -160,6 +163,7 @@ export function decide(state: AuthState | null, status: AuthStatus, now: Date, w
   }
 
   if (status.kind === 'unknown') return none(state, 'unknown')
+  if (status.kind === 'filtered') return none(state, 'filtered') // decideFiltered tells it; an outage is left as it is
 
   if (status.kind === 'ok') {
     const o = state.outage
@@ -204,6 +208,38 @@ export function decide(state: AuthState | null, status: AuthStatus, now: Date, w
     ifUnsent: unsent,
     reason: 'alert',
   }
+}
+
+/** The answers the safety filter stopped: the last one seen, and the times of those the owner has not heard of yet. */
+export interface Filtered {
+  key: string
+  inARow: number
+  held: string[]
+}
+
+export function filteredMessage(who: Who, f: Filtered, clock: AlertClock = alertClock()): string {
+  const at = formatLocal(f.held.at(-1)!, clock)
+  if (f.inARow >= 3) {
+    return (
+      `⚠️ ${who.botName}: the AI's safety filter keeps stopping it (${f.inARow} answers in a row, the last at ${at}).\n` +
+      `Starting a fresh session helps: seeyourai agent restart ${who.botName}`
+    )
+  }
+  const what = f.held.length > 1 ? `${f.held.length} answers, the last` : 'one answer'
+  return `ℹ️ ${who.botName}: the AI's safety filter stopped ${what} at ${at}. Nothing is needed from you; the agent carries on.`
+}
+
+/**
+ * Once per stopped answer, held in quiet hours. No recovery message. `seed`: the first look at this agent announces nothing.
+ * Telling is all that is done: a stopped message is never resent, reworded or split, and the model is not switched.
+ */
+export function decideFiltered(prev: Filtered | null, status: AuthStatus, now: Date, who: Who, seed: boolean, clock: AlertClock = alertClock()): { message: string | null; next: Filtered | null; ifUnsent: Filtered | null } {
+  let f = prev
+  if (status.kind === 'filtered' && status.key !== prev?.key) {
+    f = { key: status.key, inARow: status.inARow, held: seed ? [] : [...(prev?.held ?? []), status.ts] }
+  }
+  if (!f?.held.length || isQuietHours(now, clock)) return { message: null, next: f, ifUnsent: f }
+  return { message: filteredMessage(who, f, clock), next: { ...f, held: [] }, ifUnsent: f }
 }
 
 /** Per-bot opt-out: AUTH_WATCH=off (also 0/false/no). Default ON. */
