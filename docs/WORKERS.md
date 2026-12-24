@@ -953,6 +953,19 @@ unchanged. An older worker release keeps running one job at a time.
 
 A job, its setup step and everything they start run at a lower priority than the computer's own use (`nice` 10 on macOS and Linux), so the apps of the person using it come first. Where there is no `nice`, jobs run at normal priority. Agents' own sessions and the dashboard are not lowered. On macOS the dashboard's background service also asks for `ProcessType` Interactive; without it macOS treats the service as a daemon and holds back everything it starts, jobs included, even when the CPU is idle. A dashboard installed before that gets the setting the next time `seeyourai update` restarts it (the service is loaded again once, your edits to its file are kept).
 
+### How busy a computer has been
+
+The **Computers** list shows each computer's CPU and memory over the last 5 minutes and its running jobs, with "▲ full" when the CPU is at 95% or more, or the memory at 90% or more. A computer's own page adds a graph of the last 24 hours or 7 days. Only the owner sees any of it.
+
+![How busy a computer has been: CPU, memory and jobs over the last 24 hours](media/machines-busy-phone.webp)
+
+- **What is kept:** for every 5 minutes, the average and the highest CPU, the average memory and the most jobs at once. Only figures: never the name of a job, a program or a person.
+- **How long and how much:** 7 days, so at most 2,016 lines. The oldest goes first. That is under 100 KB for each computer, and a file over 1 MB is never read or written.
+- **Where:** `<home>/computer-history/<name>.ndjson` on the primary, one JSON object a line, readable by you only. It is not in the brain (so never in git), a backup or what a job is sent.
+- **How it gets there:** a worker sends its own reading about once a minute with a call it makes anyway. The primary keeps the last 5 minutes in memory and writes the file once per 5 minutes, so a crash loses those 5 minutes at most.
+- **Off, asleep or not connected** leaves a gap in the graph, not a zero. A worker on an older release reports only every 10 minutes, so its graph has gaps until it is updated.
+- **Revoking** a worker deletes its file. A damaged file loses only the lines that cannot be read.
+
 ## Managing workers
 
 Because enrolling a worker places it under the primary's management, the primary can inspect and manage it over the same outbound worker channel (the worker dials out). These commands are a fixed list: none carries a command line or a file. A shell is a separate thing, for the owner in the dashboard only: [A terminal on a worker](#a-terminal-on-a-worker).

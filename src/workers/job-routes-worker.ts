@@ -6,7 +6,7 @@ import { assets } from '../lib/core/assets.ts'
 import { approvalFor, loadApprovals, otherAccountWords, requestApproval, type WorkerIdentity } from './worker-approvals.ts'
 import { jobTrustedComputer } from './trusted-computers.ts'
 import { setupGrantFor } from './setup-phase.ts'
-import { JOB_ID_RE, startOfJob, startsOver } from './job-store.ts'
+import { JOB_ID_RE, startOfJob, startsOver, takesSlot } from './job-store.ts'
 import { startsOverBrief } from './job-limit.ts'
 import { getsBefore, secondStartBrief } from './job-lost.ts'
 import { moveOnRepoRefusal, moveOnSetupRefusal } from './job-setup-move.ts'
@@ -23,6 +23,8 @@ import { checkOutputName, OUTPUT_LIMITS, sizeWords } from './job-outputs.ts'
 import { homeOf } from '../commands/route-kit.ts'
 import { JobRouteOpts, body, waitOf } from './job-route-kit.ts'
 import { workerStewardSide } from './steward-routes.ts'
+import { MACHINE_HEADER, type MachineSample, parseMachineHeader } from './local-jobs.ts'
+import { sampleOf } from './worker-list.ts'
 
 export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts): Promise<Response | null> {
   const p = url.pathname
@@ -90,6 +92,10 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
   // (events), tool calls and bundle still arrive. Counting only the polls made a busy worker read "not connected" after
   // a minute, and placement refused jobs that should have queued behind it.
   o.workerCommands?.touchWorker(enrollment)
+  /** Its reading, with the jobs running there now, for the graph on its page. The call does not wait for it. */
+  const noteBusy = (machine: MachineSample): void => {
+    if (o.busy) void o.jobs.list({ worker }).then(js => o.busy!.note(worker, { machine, jobs: js.filter(takesSlot).length }, enrollment)).catch(() => {})
+  }
   const steward = await workerStewardSide(req, url, { worker, enrollment }, o.stewards)
   if (steward) return steward
   if (p === `${WORKER_API}next`) {
@@ -154,6 +160,8 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
     const info = parseWorkerInfo(raw)
     if (!info) return no('expected worker info', 400)
     await o.workerCommands.reportInfo(worker, info, enrollment)
+    const machine = sampleOf(info)
+    if (machine) noteBusy(machine)
     // The worker's plan meter samples (meter numbers and a masked account label only) join this computer's history under its name.
     try { planMeterAt(homeOf(o)).receiveSamples(worker, (raw as { planMeter?: unknown } | null)?.planMeter) } catch { /* a missed sample is not a failed report */ }
     // Its own 10-minute cost buckets (numbers only) let the meter see usage on that computer. An old worker sends none.
@@ -170,6 +178,8 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
     if (req.method !== 'GET') return no('GET only', 405)
     if (!o.workerCommands) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
     o.jobs.polled(worker)
+    const machine = parseMachineHeader(req.headers.get(MACHINE_HEADER))
+    if (machine) noteBusy(machine)
     o.workerCommands.pollerEnter(enrollment)
     try {
       const cmd = await o.workerCommands.claimNext(worker, enrollment, waitOf(url))

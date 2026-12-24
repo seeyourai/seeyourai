@@ -2,7 +2,7 @@
 // them, and a "last 7 days" line from the totals the jobs route sends (or, from an older computer, the records listed).
 // Pure, so the tests compile it. Nothing here is measured anew: a number that is not known is left out, never made up.
 
-import { openWork, type RunRecordJob, WEEK_MS, type WeekByWorker, weekByWorker, type WeekTrend } from '../workers/view.ts'
+import { type BusyNow, openWork, type RunRecordJob, WEEK_MS, type WeekByWorker, weekByWorker, type WeekTrend } from '../workers/view.ts'
 import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { mergeWorkers } from './computer-merge.ts'
 import { clonesOn } from './computer-page.ts'
@@ -31,6 +31,8 @@ export interface ComputerSummary {
   memory: { totalBytes: number; freeBytes: number } | null
   disk: { totalBytes: number; freeBytes: number } | null
   cpuCores: number | null
+  /** CPU and memory in use over the last 5 minutes, when known. */
+  busy: BusyNow | null
 }
 
 /** A computer's week, over every name its jobs may carry; null when there is nothing (nothing is shown then). */
@@ -47,7 +49,7 @@ export const weekTrend = (jobs: readonly Pick<RunRecordJob, 'worker' | 'startedA
 type JobFacts = Pick<RunRecordJob, 'worker' | 'startedAt' | 'endedAt' | 'outcome' | 'status'>
 
 /** Every computer once: this one first, then the online ones, then the rest by name; a worker that is no listed computer follows as its own. */
-export function summarize(peers: readonly Peer[], workers: readonly WorkerInstance[], jobs: readonly JobFacts[], clones: readonly InstanceBrief[], now: number, week: WeekByWorker = weekByWorker(jobs, now)): ComputerSummary[] {
+export function summarize(peers: readonly Peer[], workers: readonly WorkerInstance[], jobs: readonly JobFacts[], clones: readonly InstanceBrief[], now: number, week: WeekByWorker = weekByWorker(jobs, now), busyHere?: BusyNow): ComputerSummary[] {
   const merged = mergeWorkers(peers, workers)
   const open = openWork(jobs as readonly RunRecordJob[])
   // A job or clone names a worker by its worker name, so that name is its row's alone: another computer of the same name does not count it too.
@@ -77,6 +79,7 @@ export function summarize(peers: readonly Peer[], workers: readonly WorkerInstan
       agentsRunning: (peer?.bots ?? []).filter(b => b.status === 'RUNNING').length,
       trend: trendOf(week, names),
       memory: info?.memory ?? null, disk: info?.disk ?? null, cpuCores: info?.cpuCores ?? null,
+      busy: (self ? busyHere : worker?.busyNow) ?? null,
     }
   }
   const all = [...merged.computers.map(c => make(c.peer, c.worker)), ...merged.loose.map(w => make(undefined, w))]

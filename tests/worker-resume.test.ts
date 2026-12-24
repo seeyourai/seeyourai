@@ -24,6 +24,7 @@ import { createInvite, consumeInvite } from '../src/workers/worker-tokens.ts'
 import { newWorkerKeys, signWorkerRequest, spkiPin } from '../src/workers/worker-trust.ts'
 import { jobRoutes } from '../src/workers/job-routes.ts'
 import { runWorker } from '../src/workers/worker-agent.ts'
+import { MACHINE_HEADER, parseMachineHeader } from '../src/workers/local-jobs.ts'
 import { createWorkerService, WORKER_RETRY_MAX_MS, WORKER_RETRY_MIN_MS } from '../src/workers/worker-service.ts'
 import { awayLine } from '../src/ui/run-rows.ts'
 import { setWorkerPaused } from '../src/workers/worker-kit.ts'
@@ -120,6 +121,35 @@ describe('the worker service comes back by itself', () => {
     await primary.polled(before + 1)
     expect((await svc2.status()).running).toBe(true)
     await svc2.stop()
+  })
+
+  test('a connected worker says how busy it is with its own calls, at most about once a minute', async () => {
+    const home = await joinedHome()
+    const said: (string | null)[] = []
+    let t = 1_800_000_000_000
+    const machine = { totalMemBytes: 8 * 1024 ** 3, availableMemBytes: 6 * 1024 ** 3, cores: 4, load1: 1, cpuBusy: 0.25 }
+    let done!: () => void
+    const enough = new Promise<void>(r => { done = r })
+    const stop = new AbortController()
+    const run = runWorker({
+      home, tailnet: workerNet(() => true), waitS: 0, log: () => {}, botDirs: [], env: {}, userHome: home, manage: { collectInfo: async () => info }, pause: async () => {},
+      now: () => t, machine: async () => machine, signal: stop.signal,
+      fetch: async (url: string, init?: RequestInit) => {
+        const path = new URL(url).pathname
+        if (path === '/api/worker/info') return Response.json({ ok: true })
+        // Ten seconds between two calls; twelve calls are two minutes.
+        if (path === '/api/worker/commands/next' && said.length < 12) { said.push(new Headers(init?.headers).get(MACHINE_HEADER)); t += 10_000; return new Response(null, { status: 204 }) }
+        if (said.length === 12) done()
+        return new Promise<Response>((_, no) => { if (init?.signal?.aborted) no(new Error('aborted')); init?.signal?.addEventListener('abort', () => no(new Error('aborted')), { once: true }) })
+      },
+    })
+    await enough
+    stop.abort()
+    await run
+    const sent = said.filter(x => x !== null)
+    expect(sent.length).toBeGreaterThanOrEqual(2)
+    expect(sent.length).toBeLessThanOrEqual(3)
+    expect(parseMachineHeader(sent[0]!)).toEqual(machine)
   })
 
   test('the waits double up to the cap, and the status says it is reconnecting and why', async () => {

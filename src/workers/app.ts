@@ -3,6 +3,7 @@
 // together imports this file (tests/layers.test.ts); everyone else uses index.ts.
 
 export { copyHooks } from './job-helper-start.ts'
+export { type BusyHistory, createBusyHistory, keepBusyHistory } from './busy-history.ts'
 export { claudeAccountUsers } from './claude-account-users.ts'
 export { probeJobBrowser } from './browser-preflight.ts'
 export { runLookPages } from './look-pages.ts'
@@ -24,7 +25,7 @@ export { detectJobSandbox } from './job-sandbox-apparmor.ts'
 export { runJobSdk } from './job-sdk-run.ts'
 export { type QueueGrant, type QueueStart, startQueuedJob } from './job-start.ts'
 export { runCloneReply, runJobCall, runJobTools } from './job-tools-server.ts'
-export { RESERVED_WORKER_NAMES, loadLocalJobs } from './local-jobs.ts'
+export { type MachineSample, RESERVED_WORKER_NAMES, loadLocalJobs } from './local-jobs.ts'
 export { type LocalJobRunner, createLocalJobRunner } from './local-jobs-service.ts'
 export { modelTierRoute } from './model-tier-routes.ts'
 export { sentLine } from './placement.ts'

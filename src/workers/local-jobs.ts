@@ -108,6 +108,22 @@ export interface MachineSample {
   cpuBusy?: number
 }
 
+/** The header a worker sends its reading in, with the call that asks for management commands (worker-agent.ts). */
+export const MACHINE_HEADER = 'x-worker-machine'
+
+export const machineHeader = (m: MachineSample): string =>
+  new URLSearchParams({ total: String(m.totalMemBytes), available: String(m.availableMemBytes), cores: String(m.cores), load: String(m.load1), ...(m.cpuBusy !== undefined ? { cpu: m.cpuBusy.toFixed(3) } : {}) }).toString()
+
+/** It comes from another machine: anything that is not a plain reading is null. */
+export function parseMachineHeader(raw: string | null): MachineSample | null {
+  if (!raw || raw.length > 200) return null
+  const kv = new URLSearchParams(raw)
+  const num = (k: string): number => { const v = kv.get(k); return v && /^\d{1,18}(\.\d{1,18})?$/.test(v) ? Number(v) : NaN }
+  const [totalMemBytes, availableMemBytes, cores, load1, cpuBusy] = [num('total'), num('available'), num('cores'), num('load'), num('cpu')]
+  if (!(totalMemBytes > 0) || !(availableMemBytes >= 0) || !(cores >= 1 && cores <= 4096) || !(load1 >= 0) || (kv.has('cpu') && !(cpuBusy <= 1))) return null
+  return { totalMemBytes, availableMemBytes, cores, load1, ...(kv.has('cpu') ? { cpuBusy } : {}) }
+}
+
 /** What one more job is expected to take. */
 export interface JobCost { memBytes: number; cores: number }
 export const DEFAULT_JOB_COST: JobCost = { memBytes: 2 * 1024 ** 3, cores: 1 }

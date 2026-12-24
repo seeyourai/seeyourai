@@ -55,6 +55,9 @@ export const WORKER_RETRY_MS = 1000
 /** How often a managed worker repeats its info report on its own. */
 export const REPORT_EVERY_MS = 600_000
 
+/** How often it reads its CPU and memory for the primary's graph. Under two of the 25 s calls that carry it, so one goes about every 50 s. */
+export const MACHINE_EVERY_MS = 45_000
+
 /** How long past the long poll's own wait a poll may go unanswered before its connection is taken as dead. */
 export const POLL_GRACE_MS = 30_000
 

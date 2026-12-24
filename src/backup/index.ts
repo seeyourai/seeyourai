@@ -31,6 +31,7 @@ const TOP_LEVEL_SKIPS: Record<string, string> = {
   checkouts: 'agent brain clones (listed under brains; they have their own remote)',
   backups: 'earlier backups',
   signing: "this Mac's signing key (it never leaves the computer; `seeyourai signing on` makes a new one)",
+  'computer-history': 'how busy each computer was in the last 7 days (it fills in again by itself)',
   index: 'the history index (a rebuildable copy; `seeyourai index rebuild` makes it again)',
 }
 const RUNTIME_FILE_RE = /\.(pid|sock|lock|stamp)$|^\.launch-gate\./

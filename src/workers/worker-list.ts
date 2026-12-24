@@ -69,7 +69,7 @@ export async function workerLines(home: string, workers: ReadonlyArray<{ name: s
 }
 
 /** The worker's machine as its last report has it, or null when the report does not say enough. */
-const sampleOf = (info: WorkerInfo | null) => info && (typeof info.load1 === 'number' || typeof info.cpuBusy === 'number') && info.cpuCores > 0 && info.memory.totalBytes > 0
+export const sampleOf = (info: WorkerInfo | null) => info && (typeof info.load1 === 'number' || typeof info.cpuBusy === 'number') && info.cpuCores > 0 && info.memory.totalBytes > 0
   ? { totalMemBytes: info.memory.totalBytes, availableMemBytes: info.memoryAvailableBytes ?? info.memory.freeBytes, cores: info.cpuCores, load1: info.load1 ?? 0, ...(typeof info.cpuBusy === 'number' ? { cpuBusy: info.cpuBusy } : {}) }
   : null
 const lowDisk = (info: WorkerInfo | null, c: WorkerCapacity): boolean => !!info?.disk && info.disk.freeBytes < c.minFreeDiskGb * 1024 ** 3
