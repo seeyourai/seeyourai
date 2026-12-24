@@ -448,6 +448,8 @@ describe('an agent starts its own copy on a worker', () => {
     expect(await runInstanceCli(['start', 'helperbot', '--task', 'x'], d)).toBe(0)
     expect(used).toEqual(['agent:demo-linux:helperbot'])
     expect(out.join('\n')).toContain('sent to demo-linux: it is the least busy')
+    // Said at the start, not found out later: a copy there has no way to the owner's own Chrome.
+    expect(out.join('\n')).toContain('it cannot use your owner\'s own Chrome (Claude in Chrome), not even the one on that computer. A copy started with --here can')
     // Another agent's copy from this agent's session goes down the owner's path (which refuses without sign-in).
     used.length = 0
     expect(await runInstanceCli(['start', 'otherbot', '--task', 'x'], d)).toBe(1)
