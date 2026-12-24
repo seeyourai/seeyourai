@@ -1,4 +1,5 @@
 import type { Report, ReportList } from '../reports/view.ts'
+import type { AwayFacts } from './worker-away.ts'
 import type * as Brain from '../brain-api/owner/types.ts'
 import type { GapRecord } from '../clock/gap-text.ts'
 import type { ExposureReport } from '../exposure/view.ts'
@@ -2211,6 +2212,8 @@ export interface WorkerInstance {
   lastSeen: number | null
   /** What its jobs cannot reach now (absent: nothing known, or an older computer). */
   unreachable?: Unreachable[]
+  /** Silent for minutes (owner sessions only): since when, what is stuck on it, and whether the tailnet lists it online. */
+  away?: AwayFacts
   /** The owner's terminal there: since when one is open, and (owner sessions only) whether one can be opened and as which user. Absent from an older computer. */
   terminal?: { since: number | null; /** The open one is its Steward's session (absent: a shell). */ open?: 'steward'; state?: WorkerTerminalState; /** The same for its Steward's session. */ steward?: WorkerTerminalState; user?: string }
   info: WorkerInstanceInfo | null

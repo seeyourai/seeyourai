@@ -254,6 +254,8 @@ export interface JobService {
   declined(id: string, change: string, reason: string): Promise<{ ok: true; delivered: 'job' | 'card' } | { ok: false; error: string; status: number }>
   /** Run `fn` inside the job service's one-at-a-time chain (the change queue's accept and decline). `fn` must not call another method of this service. */
   exclusive<T>(fn: () => Promise<T>): Promise<T>
+  /** When this computer could last begin to hear its workers (its start, or waking from a stall); 0 = it does not watch that. */
+  awakeSince(): number
   /** Time's effects on every open job (lost, timed out, revoked), and late card notes. */
   sweepAll(): Promise<void>
   /** Wait until the notices sent so far have gone (the daemon never needs this; tests do). */
@@ -2105,6 +2107,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       const job = await applyAnswer(job0, q.id, text, a.by)
       return { ok: true as const, job, question: q.id }
     }),
+    awakeSince: () => aliveSince(),
     sweepAll: () => sharedSweep(),
     flushNotices: async () => { kick(); await flushing },
   }

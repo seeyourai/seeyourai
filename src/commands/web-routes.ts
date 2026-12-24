@@ -237,7 +237,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)
   const stewards = opts.stewards ?? localWorkerStewards(opts, workerCommands)
   const identify = opts.identifyNode ?? createNodeIdentifier()
-  const jobOpts: JobRouteOpts = { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, ...(opts.identifyOtherAccount ? { identifyOtherAccount: opts.identifyOtherAccount } : {}), hidden: remote.computers.hiddenAs, workerService: opts.workerService, readAiSetup, localJobs: opts.localRunner, ...(instances ? { instances } : {}), workerCommands, stewards, ...(opts.busyHistory ? { busy: opts.busyHistory } : {}), ...(opts.workerTerminals ? { terminals: opts.workerTerminals } : {}), workerEndpoint: opts.workerEndpoint, ...(opts.workerClock ? { now: opts.workerClock } : {}) }
+  const jobOpts: JobRouteOpts = { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, ...(opts.identifyOtherAccount ? { identifyOtherAccount: opts.identifyOtherAccount } : {}), hidden: remote.computers.hiddenAs, tailnetOnline: id => remote.computers.onTailnet(id), workerService: opts.workerService, readAiSetup, localJobs: opts.localRunner, ...(instances ? { instances } : {}), workerCommands, stewards, ...(opts.busyHistory ? { busy: opts.busyHistory } : {}), ...(opts.workerTerminals ? { terminals: opts.workerTerminals } : {}), workerEndpoint: opts.workerEndpoint, ...(opts.workerClock ? { now: opts.workerClock } : {}) }
   // A running job's reviewer starts through these same routes' checks (workers/job-helper-start.ts).
   jobs.bindCopies?.(copyHooks(jobOpts))
   jobs.bindUpdates?.(worker => workerUpdate(jobOpts, worker))

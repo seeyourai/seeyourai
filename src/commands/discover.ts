@@ -100,6 +100,21 @@ export function parseTailscaleStatus(raw: unknown): PeerNode[] {
   return nodes
 }
 
+/**
+ * Which machines (by stable node id) a `tailscale status --json` answer lists online. Null when it cannot say: this
+ * computer is not online itself, so it would see every other one as off.
+ */
+export function onlineByNode(raw: unknown): Map<string, boolean> | null {
+  const obj = raw as { Self?: { Online?: unknown }; Peer?: Record<string, unknown> } | null
+  if (!obj?.Self || obj.Self.Online === false) return null
+  const out = new Map<string, boolean>()
+  for (const n of Object.values(obj.Peer ?? {})) {
+    const { ID, Online } = (n ?? {}) as { ID?: unknown; Online?: unknown }
+    if (typeof ID === 'string' && ID && typeof Online === 'boolean') out.set(ID, Online)
+  }
+  return out
+}
+
 // Probe one host's /healthz. Never throws — an unreachable or non-seeyourai
 // host just comes back reachable:false, so the caller can probe the whole
 // tailnet concurrently and filter.
@@ -130,16 +145,20 @@ export interface DiscoverOpts {
   seeyouraiHome?: string
   /** The candidates to probe; default the tailnet's. Injectable so tests never touch it. */
   nodes?: () => Promise<PeerNode[]>
+  /** Given each `tailscale status --json` answer the default candidates are read from, parsed. */
+  onStatus?: (raw: unknown) => void
 }
 
 /** The tailnet's nodes, from `tailscale status --json`; none when Tailscale is not here. */
-async function tailnetNodes(): Promise<PeerNode[]> {
+async function tailnetNodes(onStatus?: (raw: unknown) => void): Promise<PeerNode[]> {
   const ts = tailscaleCommand()
   if (!ts) return []
   const res = await execCapture([...ts, 'status', '--json'])
   if (res.code !== 0 || !res.stdout) return []
   try {
-    return parseTailscaleStatus(JSON.parse(res.stdout))
+    const raw = JSON.parse(res.stdout) as unknown
+    onStatus?.(raw)
+    return parseTailscaleStatus(raw)
   } catch {
     return []
   }
@@ -154,7 +173,7 @@ export async function discover(opts: DiscoverOpts = {}): Promise<DiscoverResult[
   const port = opts.port ?? DEFAULT_PORT
   const timeoutMs = opts.timeoutMs ?? 1500
   const known = readKnownComputers(opts.seeyouraiHome ?? defaultHarnessHome())
-  const nodes = (await (opts.nodes ?? tailnetNodes)()).filter(n => !hiddenIn(known, n))
+  const nodes = (await (opts.nodes ?? (() => tailnetNodes(opts.onStatus)))()).filter(n => !hiddenIn(known, n))
   const results = await Promise.all(nodes.map(n => probe(n, port, timeoutMs)))
   const found = opts.includeUnreachable ? results : results.filter(r => r.reachable)
   // Reachable first, then by name, for a stable readable table.

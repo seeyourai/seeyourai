@@ -7,6 +7,7 @@ import type { NeedsYouItem } from './bot-status.ts'
 import type { PermissionSummary } from '../agent-settings/view.ts'
 import { labelOf } from '../agents/view.ts'
 import { peerDashboardUrl } from '../access/view.ts'
+import { awayDetail, awayRest, hasStuckWork, type AwayFacts } from './worker-away.ts'
 
 // The shapes it reads are its own (api.ts's BotBrief, BotList, Peer and MachineCheck fit them):
 // api.ts is browser code, and this module is tested without a DOM.
@@ -32,7 +33,7 @@ export interface HomeBot {
 /** What is read of the list (api.ts BotList). */
 export interface HomeList<B extends HomeBot = HomeBot> { bots: B[]; remote?: { hosts: readonly { host: string; reachable: boolean; seenAt?: string | null }[] } }
 /** What is read of a discovered computer (api.ts Peer). */
-export interface HomePeer { name: string; self: boolean; reachable: boolean; ip: string; port: number; /** Its https dashboard address, when it reports one (untrusted: peer-url.ts). */ url?: string }
+export interface HomePeer { nodeId?: string; name: string; self: boolean; reachable: boolean; ip: string; port: number; /** Its https dashboard address, when it reports one (untrusted: peer-url.ts). */ url?: string }
 /** What is read of a machine check (api.ts MachineCheck). */
 export interface HomeCheck { id: string; label: string; required: boolean; state: string; detail: string }
 
@@ -203,18 +204,48 @@ const names = (bots: readonly HomeBot[]): string => {
   return n.length <= 2 ? n.join(' and ') : `${n.slice(0, 2).join(', ')} and ${n.length - 2} more`
 }
 
-/** A strip line for each computer that stopped answering: since when, and whose chats wait on it. */
-export function offlineItems(groups: readonly HomeGroup[], when: (iso: string) => string): NeedsYouItem[] {
-  return groups
+/** What is read of a worker (api.ts WorkerInstance); `away` comes to the owner only. */
+export interface HomeWorker { name: string; nodeId?: string; away?: AwayFacts }
+
+/**
+ * A strip line for each computer that stopped answering: since when, and whose chats wait on it. A worker gone silent with
+ * work stuck on it has one too; when its computer already has a line, that line says the jobs. One line for each.
+ */
+export function offlineItems(
+  groups: readonly HomeGroup[],
+  when: (iso: string) => string,
+  workers: readonly HomeWorker[] = [],
+  peers: readonly Pick<HomePeer, 'name' | 'nodeId'>[] = [],
+  /** That computer's page (computer-page.ts). */
+  computerHref: (name: string) => string = () => '/machines',
+): NeedsYouItem[] {
+  const stuck = new Set(workers.filter(w => hasStuckWork(w.away)))
+  // The same computer by its name, or by its machine (a worker may be enrolled under another name).
+  const workerOn = (host: string): HomeWorker | undefined => {
+    const nodeId = peers.find(p => p.name.toLowerCase() === host.toLowerCase())?.nodeId
+    return [...stuck].find(w => w.name.toLowerCase() === host.toLowerCase() || (!!nodeId && w.nodeId === nodeId))
+  }
+  const lines: NeedsYouItem[] = groups
     // A worker that is only its Steward here is not missed: its own row says offline.
     .filter(g => !g.self && !g.reachable && !(g.bots.length && g.bots.every(b => b.workerSteward)))
-    .map(g => ({
-      key: `host:${g.host}`,
-      tone: 'warn' as const,
-      title: `${g.host} is offline`,
-      detail: `${g.seenAt ? `Last seen ${when(g.seenAt)} · ` : ''}${names(g.bots)} can't be reached until it's back.`,
-      action: { label: 'See', href: '/machines' },
-    }))
+    .map(g => {
+      const w = workerOn(g.host)
+      if (w) stuck.delete(w)
+      return {
+        key: `host:${g.host}`,
+        tone: 'warn' as const,
+        title: `${g.host} is offline`,
+        detail: `${g.seenAt ? `Last seen ${when(g.seenAt)} · ` : ''}${names(g.bots)} can't be reached until it's back.${w?.away ? ` ${awayRest(w.away)}` : ''}`,
+        action: { label: 'See', href: w ? computerHref(g.host) : '/machines' },
+      }
+    })
+  return [...lines, ...[...stuck].map(w => ({
+    key: `host:${w.name}`,
+    tone: 'warn' as const,
+    title: `${w.name} is offline`,
+    detail: awayDetail(w.away!, when),
+    action: { label: 'See', href: computerHref(w.name) },
+  }))]
 }
 
 /** A strip line for each bot here that still skips all permission checks only because auto mode would not work on its model. */
