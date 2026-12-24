@@ -81,6 +81,16 @@ describe('saved clone chats', () => {
     expect(html([{ agent: 'helperbot', id: 'i-00000001', state: 'running' }], 0)).toContain('Archived clones')
   })
 
+  test('on a computer the clones are one button: how many, a plan limit at once, and still there for archived ones alone', async () => {
+    const { CloneMenu } = await ui('components/BotInstances.tsx') as { CloneMenu: (props: Record<string, unknown>) => ReactElement | null }
+    const html = (running: object[], archivedCount: number) => renderToStaticMarkup(createElement(CloneMenu, { bot: 'helperbot', running, archivedCount, now: 0, onArchived: () => {} }))
+    const clone = { agent: 'helperbot', id: 'i-00000001', state: 'running', task: 'Sort notes' }
+    expect(html([], 0)).toBe('')
+    expect(html([], 1)).toMatch(/<button[^>]*aria-haspopup="menu"[^>]*>Clones</)
+    expect(html([clone], 0)).toMatch(/>1 clone</)
+    expect(html([clone, { ...clone, id: 'i-00000002', planLimit: {} }], 0)).toMatch(/>2 clones<.*1 blocked by a plan limit/)
+  })
+
   test('each archived clone shows its task, end time, reason and chat link', async () => {
     const { ArchivedCloneList } = await ui('components/BotInstances.tsx') as {
       ArchivedCloneList: (props: { clones: Record<string, unknown>[] }) => ReactElement

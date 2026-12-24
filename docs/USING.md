@@ -680,7 +680,7 @@ to `schedules/.trash/`, it is not erased). Each change mails the agent one short
 
 ## What the helpers are doing
 
-When an agent has helpers (sub-agents) at work, tap **N helpers at work** in Right now beside the chat, or the 🤖 chip on the agent's Settings page on a phone. A list opens with each helper's task, its model, how long it has run (or "done 5 min ago", kept for two hours), and its latest step as one short line such as "Read: login.ts" or "Bash: run tests". Tap a helper to see its last 20 steps. Steps show only the tool and a short safe summary: a file's name (never its path), a command's description (never the command), and never any tool output. Background shell tasks are not listed yet.
+When an agent has helpers (sub-agents) at work, open **Running now** in Right now beside the chat, or the 🤖 chip on the agent's Settings page on a phone. A list opens with each helper's task, its model, how long it has run (or "done 5 min ago", kept for two hours), and its latest step as one short line such as "Read: login.ts" or "Bash: run tests". Tap a helper to see its last 20 steps. Steps show only the tool and a short safe summary: a file's name (never its path), a command's description (never the command), and never any tool output. Background shell tasks are not listed yet.
 
 ![The helpers list on a phone](media/helpers-list-phone.webp)
 

@@ -12,10 +12,13 @@ import { Link } from './bot-parts.tsx'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select.tsx'
 import { COPY_TIER_CHOICES, EMPTY_COPY_FORM, copyFormProblem, copyPlaces, copyRequest, type CopyForm } from '../start-copy.ts'
 import { AGENT_SDK_HINT, claudeHarnessOptions } from '../harness-choices.ts'
-import { cloneFormText, cloneFormTitle, cloneHref, cloneLine, cloneName, clonesRunning } from '../clones.ts'
+import { cloneFormText, cloneFormTitle, cloneHref, cloneLine, cloneName, cloneStatus, clonesRunning } from '../clones.ts'
 import { cloneComputer, computerHref } from '../computer-page.ts'
 import { computerLabel } from '../../lib/core/local-worker.ts'
 import { ErrorBox } from './basics.tsx'
+import { ChevronDownIcon } from 'lucide-react'
+import { BarButton } from './BarButton.tsx'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu.tsx'
 
 // Radix Select cannot hold an empty value, so the "this computer" / "agent's own" choices go by a word.
 const NONE = '_none'
@@ -116,7 +119,43 @@ export function CloneLinks({ bot, running, archivedCount }: { bot: string; runni
   )
 }
 
-export function BotInstances({ bot, showLine, open, onOpenChange }: { bot: string; showLine: boolean; open: boolean; onOpenChange: (open: boolean) => void }) {
+/** What CloneLinks offers, as one button for the bar above the chat: each clone, what it is doing and where it runs, then the computers and the archived ones. */
+export function CloneMenu({ bot, running, archivedCount, now, onArchived }: { bot: string; running: InstanceBrief[]; archivedCount: number; now: number; onArchived: () => void }) {
+  if (!running.length && !archivedCount) return null
+  const blocked = running.filter(c => c.planLimit).length
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <BarButton data-testid="bot-instances">
+          {running.length ? `${running.length} ${running.length === 1 ? 'clone' : 'clones'}` : 'Clones'}
+          {blocked > 0 && <span className="text-warn" data-testid="instances-limit">{blocked} blocked by a plan limit</span>}
+          <ChevronDownIcon aria-hidden="true" />
+        </BarButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-90 max-w-[calc(100vw-2rem)]" data-testid="clone-list">
+        {running.map(c => (
+          <DropdownMenuItem key={c.id} asChild className="px-2.5 py-1.5">
+            <Link to={cloneHref(bot, c.id)} className="flex-col items-start! gap-0! text-inherit no-underline" data-testid="clone-list-item">
+              <span className="max-w-full truncate text-sm">{cloneLine(c) || cloneName(c)}</span>
+              <span className="max-w-full truncate text-xs text-faint">{[c.planLimit ? 'blocked by a plan limit' : cloneStatus(c, now).label, `on ${computerLabel(cloneComputer(c))}`].filter(Boolean).join(' · ')}</span>
+            </Link>
+          </DropdownMenuItem>
+        ))}
+        {running.length > 0 && <DropdownMenuSeparator />}
+        {[...new Set(running.map(cloneComputer))].map(name => (
+          <DropdownMenuItem key={name} asChild className="min-h-8 px-2.5">
+            <Link to={computerHref(name)} className="text-inherit no-underline" data-testid="instances-computer">Go to {computerLabel(name)}</Link>
+          </DropdownMenuItem>
+        ))}
+        {/* A tick later: the menu gives the focus back as it closes, and the dialog takes it. */}
+        <DropdownMenuItem className="min-h-8 px-2.5" onSelect={() => setTimeout(onArchived, 0)}>Archived clones</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/** `bar`: the clones as the bar's button (CloneMenu) instead of a line. */
+export function BotInstances({ bot, showLine, bar = false, open, onOpenChange }: { bot: string; showLine: boolean; bar?: boolean; open: boolean; onOpenChange: (open: boolean) => void }) {
   // A device whose level does not read the clones list is not asked for it (access/scope-policy).
   const may = useMayReadClones()
   const q = usePoll(() => api.instances(bot), 5000, [bot], showLine && may)
@@ -124,7 +163,9 @@ export function BotInstances({ bot, showLine, open, onOpenChange }: { bot: strin
   const recent = usePoll(() => api.archivedClones(bot), 5000, [bot], (showLine || open) && may)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      {showLine && <CloneLinks bot={bot} running={running} archivedCount={recent.data?.instances.length ?? 0} />}
+      {showLine && (bar
+        ? <CloneMenu bot={bot} running={running} archivedCount={recent.data?.instances.length ?? 0} now={q.data?.now ?? Date.now()} onArchived={() => onOpenChange(true)} />
+        : <CloneLinks bot={bot} running={running} archivedCount={recent.data?.instances.length ?? 0} />)}
       <DialogContent className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)]">
         <DialogHeader className="pr-8">
           <DialogTitle>Archived clones</DialogTitle>

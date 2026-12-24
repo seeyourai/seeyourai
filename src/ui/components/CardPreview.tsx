@@ -132,7 +132,7 @@ export function CardPreviewPane({ bot, id, board, now }: { bot: string; id: stri
     return () => document.removeEventListener('keydown', onKey)
   }, [])
   return (
-    <aside className="absolute inset-0 flex flex-col overflow-y-auto overscroll-contain pb-3" aria-label="Card preview" data-testid="right-now" data-collapsed="false" data-preview="true">
+    <aside className="absolute inset-0 flex flex-col overflow-y-auto overscroll-contain px-4 pt-2 pb-3" aria-label="Card preview" data-testid="right-now" data-preview="true">
       <CardPreview bot={bot} id={id} board={board} now={now} onClose={closePreview} />
     </aside>
   )

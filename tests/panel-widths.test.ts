@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { ComponentType, ReactNode } from 'react'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
-import { LIST_WIDTH, RIGHT_NOW_WIDTH, clampWidth, rightNowMax, foldCrossing, shouldFoldList, readWidth, resetWidth, saveWidth, toPercent, toPx } from '../src/ui/panel-widths.ts'
+import { LIST_WIDTH, RIGHT_NOW_WIDTH, clampWidth, rightNowFits, rightNowMax, rightNowOpens, foldCrossing, shouldFoldList, readWidth, resetWidth, saveWidth, toPercent, toPx } from '../src/ui/panel-widths.ts'
 
 describe('panel widths', () => {
   test('nothing saved, or text that is not a number: the default', () => {
@@ -79,10 +79,10 @@ describe('the desktop layout draws its handles', async () => {
 })
 
 describe('Right now can be dragged wide', () => {
-  test('the chat keeps 320px, or a fifth of the row when that is more (the pane may take 80%)', () => {
-    expect(rightNowMax(1000)).toBe(680)
-    expect(rightNowMax(1400)).toBe(1400 - 320)
-    expect(rightNowMax(2000)).toBe(1600)
+  test('the chat keeps 480px, or a fifth of the row when that is more', () => {
+    expect(rightNowMax(1000)).toBe(520)
+    expect(rightNowMax(1400)).toBe(1400 - 480)
+    expect(rightNowMax(3000)).toBe(2400)
   })
   test('a tiny row never goes under the pane minimum', () => {
     expect(rightNowMax(400)).toBe(RIGHT_NOW_WIDTH.min)
@@ -91,7 +91,24 @@ describe('Right now can be dragged wide', () => {
     const kv = memoryKV()
     expect(saveWidth(kv, RIGHT_NOW_WIDTH, 900)).toBe(900)
     expect(readWidth(kv, RIGHT_NOW_WIDTH)).toBe(900)
-    expect(clampWidth({ ...RIGHT_NOW_WIDTH, max: rightNowMax(1000) }, readWidth(kv, RIGHT_NOW_WIDTH))).toBe(680)
+    expect(clampWidth({ ...RIGHT_NOW_WIDTH, max: rightNowMax(1000) }, readWidth(kv, RIGHT_NOW_WIDTH))).toBe(520)
     expect(resetWidth(kv, RIGHT_NOW_WIDTH)).toBe(300)
+  })
+})
+
+describe('when Right now opens', () => {
+  test('by itself only when the chat keeps 720px beside the default panel', () => {
+    expect(rightNowOpens(1020, null)).toBe(true)
+    expect(rightNowOpens(1019, null)).toBe(false)
+  })
+  test("the owner's choice wins wherever there is room", () => {
+    expect(rightNowOpens(800, 'open')).toBe(true)
+    expect(rightNowOpens(1600, 'closed')).toBe(false)
+  })
+  test('never beside a chat that would go under 480px, whatever was chosen', () => {
+    expect(rightNowFits(720)).toBe(true)
+    expect(rightNowFits(719)).toBe(false)
+    expect(rightNowOpens(719, 'open')).toBe(false)
+    for (const row of [720, 800, 1000, 1600]) expect(row - rightNowMax(row)).toBeGreaterThanOrEqual(480)
   })
 })

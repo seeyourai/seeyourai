@@ -14,7 +14,7 @@ import type { BotNames } from '../../agents/view.ts'
 import { Link } from './bot-parts.tsx'
 import { holdFocus, previewCard } from '../card-preview.ts'
 import { useBotBoard } from '../useBotBoard.ts'
-import { useWide } from './RightNow.tsx'
+import { useComputer } from '../use-media.ts'
 import { CardHover } from './CardHover.tsx'
 
 function renderMentions(text: string, bots: readonly BotNames[], at: string): ReactNode[] {
@@ -62,7 +62,7 @@ function WithCards({ text, bot, bots, bare }: { text: string; bot: string; bots:
   const cards = useMemo<CardIds | undefined>(() => board?.exists && board.prefix
     ? { prefix: board.prefix, aliases: board.prefixAliases ?? [], ids: board.tasks.map(t => t.id) }
     : undefined, [board])
-  const wide = useWide()
+  const wide = useComputer()
   return <>{render(text, cards, bot, bots, wide, bare)}</>
 }
 

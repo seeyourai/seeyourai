@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 // Browser modules by a computed path: the server-side type check must not follow them.
 const ui = (f: string) => import(`../src/ui/${f}`)
 
-const { WaitingStrip } = (await ui('components/BotWaiting.tsx')) as { WaitingStrip: (p: { bot: string; items: unknown[]; open?: boolean }) => unknown }
+const { WaitingMenu, WaitingStrip } = (await ui('components/BotWaiting.tsx')) as Record<'WaitingMenu' | 'WaitingStrip', (p: { bot: string; items: unknown[]; open?: boolean }) => unknown>
 
 const card = (id: string, title: string) => ({ bot: 'helperbot', id, title, status: 'To Do', priority: 'none', blocks: 0, updated: '' })
 const draw = (items: unknown[], open?: boolean) => renderToStaticMarkup(createElement(WaitingStrip as never, { bot: 'helperbot', items, open }))
@@ -25,5 +25,15 @@ describe('the agent page strip', () => {
     expect(html).toContain('aria-expanded="false"')
     expect(html).not.toContain('Pick a watering time')
     expect(draw([])).toBe('')
+  })
+})
+
+describe('the button above the chat on a computer', () => {
+  const button = (items: unknown[]) => renderToStaticMarkup(createElement(WaitingMenu as never, { bot: 'helperbot', items }))
+  test('says how many wait and opens a menu; with nothing waiting nothing is drawn', () => {
+    const html = button([card('TASK-4', 'Pick a watering time'), card('TASK-7', 'Approve the kit list')])
+    expect(html).toMatch(/<button[^>]*aria-haspopup="menu"/)
+    expect(html).toMatch(/Waiting on you <span[^>]*data-testid="waiting-count"[^>]*>2</)
+    expect(button([])).toBe('')
   })
 })

@@ -42,7 +42,7 @@ export function HtmlPagePane({ page }: { page: PanePage }) {
     return () => document.removeEventListener('keydown', onKey)
   }, [])
   return (
-    <aside className="absolute inset-0 flex flex-col overflow-hidden" aria-label="Page beside the chat" data-testid="right-now" data-collapsed="false" data-page="true">
+    <aside className="absolute inset-0 flex flex-col overflow-hidden" aria-label="Page beside the chat" data-testid="right-now" data-page="true">
       <HtmlPage page={page} onClose={closePage} />
     </aside>
   )

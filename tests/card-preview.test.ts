@@ -9,7 +9,7 @@ import type { BoardTask } from '../src/lib/core/board-model.ts'
 const ui = (f: string) => import(`../src/ui/${f}`)
 type Ev = { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; button: number; preventDefault: () => void }
 const cp = (await ui('card-preview.ts')) as {
-  setPaneBot(b: string | null): void; setPaneExpand(f: (() => void) | null): void; previewCard(e: Ev, bot: string | undefined, id: string): void; previewOf(bot: string): string | null; closePreview(): void
+  setPaneBot(b: string | null): void; previewCard(e: Ev, bot: string | undefined, id: string): void; previewOf(bot: string): string | null; closePreview(): void
 }
 const { CardPreview, noteWhen } = (await ui('components/CardPreview.tsx')) as {
   CardPreview: (p: { bot: string; id: string; board: unknown; now: number; onClose: () => void }) => ReactElement
@@ -75,21 +75,19 @@ describe('opening it from a link', () => {
   })
 })
 
-describe('a folded pane', () => {
-  test('a plain click unfolds it and opens the card; a new-tab click leaves it folded', () => {
-    let unfolded = 0
-    cp.setPaneBot('helperbot'); cp.setPaneExpand(() => { unfolded++ })
+describe('a closed panel', () => {
+  test('a plain click opens the card in it; a new-tab click does not', () => {
+    cp.setPaneBot('helperbot')
     const tab = click({ metaKey: true }); cp.previewCard(tab, 'helperbot', 'HELP-12')
-    expect(tab.stopped).toBe(false); expect(unfolded).toBe(0)
+    expect(tab.stopped).toBe(false); expect(cp.previewOf('helperbot')).toBeNull()
     const e = click(); cp.previewCard(e, 'helperbot', 'HELP-12')
-    expect(e.stopped).toBe(true); expect(unfolded).toBe(1); expect(cp.previewOf('helperbot')).toBe('HELP-12')
-    cp.closePreview(); cp.setPaneExpand(null); cp.setPaneBot(null)
+    expect(e.stopped).toBe(true); expect(cp.previewOf('helperbot')).toBe('HELP-12')
+    cp.closePreview(); cp.setPaneBot(null)
   })
-  test('narrow (no pane): the link is left to navigate and nothing unfolds', () => {
-    let unfolded = 0
-    cp.setPaneBot(null); cp.setPaneExpand(() => { unfolded++ })
+  test('no panel (a phone): the link is left to navigate', () => {
+    cp.setPaneBot(null)
     const e = click(); cp.previewCard(e, 'helperbot', 'HELP-12')
-    expect(e.stopped).toBe(false); expect(unfolded).toBe(0); cp.setPaneExpand(null)
+    expect(e.stopped).toBe(false); expect(cp.previewOf('helperbot')).toBeNull()
   })
 })
 
@@ -107,19 +105,15 @@ describe('an HTML attachment beside the chat', () => {
     expect(p.pageOf('helperbot')).toBeNull()
   })
 
-  test('a page opens in the pane, unfolding it, and closing returns to the card it replaced', () => {
+  test('a page opens in the pane, and closing returns to the card it replaced', () => {
     cp.setPaneBot('helperbot')
-    let unfolded = 0
-    cp.setPaneExpand(() => { unfolded++ })
     p.openPreview('helperbot', 'HELP-12')
     expect(p.openPage('helperbot', page)).toBe(true)
-    expect(unfolded).toBe(1)
     expect(p.pageOf('helperbot')).toEqual(page)
     expect(p.previewOf('helperbot')).toBeNull()
     p.closePage()
     expect(p.pageOf('helperbot')).toBeNull()
     expect(p.previewOf('helperbot')).toBe('HELP-12')
-    cp.setPaneExpand(null)
   })
 
   test('a page with no card behind it closes to the plain pane; a card link replaces the page', () => {

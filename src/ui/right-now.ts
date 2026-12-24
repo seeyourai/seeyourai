@@ -13,8 +13,8 @@ import { computerLabel } from '../lib/core/local-worker.ts'
 /** Rows "Up next" and "Just finished" show. */
 export const NEXT_ROWS = 3
 export const FINISHED_ROWS = 3
-/** One browser-wide key: the panel folded away on this device. */
-export const COLLAPSED_KEY = 'sya:right-now'
+/** One browser-wide key: the panel opened or closed by the owner on this device. */
+export const PANEL_KEY = 'sya:right-now'
 
 export interface RightNowCard {
   id: string
@@ -47,8 +47,10 @@ export interface RunningItem {
 /** The run a row opens when tapped: a job's id; null for a helper (not tappable yet). */
 export const openJobId = (i: RunningItem): string | null => (i.kind === 'job' && i.jobId ? i.jobId : null)
 
-/** One browser-wide key: the "Running now" list opened on this device (closed unless opened). */
-export const RUNNING_OPEN_KEY = 'sya:right-now-running'
+/** The panel's sections that are one line until opened. */
+export type FoldSection = 'running' | 'finished' | 'next'
+/** One browser-wide key each: the section was opened on this device (closed unless opened). */
+export const foldKey = (s: FoldSection): string => `sya:right-now-${s}`
 
 /**
  * The live list from the bot's helpers (what its session is running) and its jobs (what workers run for it).
@@ -70,18 +72,19 @@ export function runningOf(helpers: readonly HelperLike[] | null, jobs: readonly 
   return out.sort((a, b) => a.since - b.since)
 }
 
-export function readRunningOpen(store?: Pick<Storage, 'getItem'> | null): boolean {
-  try {
-    const s = store === undefined ? (typeof localStorage === 'undefined' ? null : localStorage) : store
-    return s?.getItem(RUNNING_OPEN_KEY) === 'open'
-  } catch { return false }
+type Read = Pick<Storage, 'getItem'> | null
+type Write = Pick<Storage, 'setItem' | 'removeItem'> | null
+const device = (): Storage | null => (typeof localStorage === 'undefined' ? null : localStorage)
+
+export function readFoldOpen(section: FoldSection, store?: Read): boolean {
+  try { return (store === undefined ? device() : store)?.getItem(foldKey(section)) === 'open' } catch { return false }
 }
 
-export function writeRunningOpen(open: boolean, store?: Pick<Storage, 'setItem' | 'removeItem'> | null): void {
+export function writeFoldOpen(section: FoldSection, open: boolean, store?: Write): void {
   try {
-    const s = store === undefined ? (typeof localStorage === 'undefined' ? null : localStorage) : store
-    if (open) s?.setItem(RUNNING_OPEN_KEY, 'open')
-    else s?.removeItem(RUNNING_OPEN_KEY)
+    const s = store === undefined ? device() : store
+    if (open) s?.setItem(foldKey(section), 'open')
+    else s?.removeItem(foldKey(section))
   } catch { /* not remembered */ }
 }
 
@@ -179,18 +182,14 @@ export function whenText(at: RightNowCard['at'], now: number): string {
   return at.kind === 'finished' ? tail : `${at.kind} ${tail}`
 }
 
-/** Whether the panel is hidden on this device. A wide screen shows it until it is hidden there; anything unreadable is open. */
-export function readCollapsed(store?: Pick<Storage, 'getItem'> | null): boolean {
+/** What the owner chose on this device: open or closed. Null = never chosen (or unreadable): the room there is decides (panel-widths.ts rightNowOpens). */
+export function readPanelChoice(store?: Read): 'open' | 'closed' | null {
   try {
-    const s = store === undefined ? (typeof localStorage === 'undefined' ? null : localStorage) : store
-    return s?.getItem(COLLAPSED_KEY) === 'closed'
-  } catch { return false }
+    const v = (store === undefined ? device() : store)?.getItem(PANEL_KEY)
+    return v === 'open' || v === 'closed' ? v : null
+  } catch { return null }
 }
 
-export function writeCollapsed(collapsed: boolean, store?: Pick<Storage, 'setItem' | 'removeItem'> | null): void {
-  try {
-    const s = store === undefined ? (typeof localStorage === 'undefined' ? null : localStorage) : store
-    if (collapsed) s?.setItem(COLLAPSED_KEY, 'closed')
-    else s?.removeItem(COLLAPSED_KEY)
-  } catch { /* not remembered */ }
+export function writePanelChoice(choice: 'open' | 'closed', store?: Pick<Storage, 'setItem'> | null): void {
+  try { (store === undefined ? device() : store)?.setItem(PANEL_KEY, choice) } catch { /* not remembered */ }
 }

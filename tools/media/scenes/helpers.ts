@@ -42,10 +42,10 @@ export const scenes: Scene[] = [
     },
     then: `document.querySelectorAll('[data-testid="helper-step"]').length === 8`,
   }),
-  shot('helpers-list-desktop', 'The helpers beside the chat on a wide screen: tap "2 running" in Right now and the helpers at work open as a list under it', 'board', {
+  shot('helpers-list-desktop', 'The helpers beside the chat on a wide screen: open Running now in Right now and the helpers at work open as a list under it', 'board', {
     path: '/bot/helperbot', size: WIDE, motion: 'reduce', maxChanged: COMPOSER_NOISE, answer, storage: { 'sya:right-now': 'open' },
-    ready: `!!document.querySelector('[data-testid="right-now-helpers"]')`,
-    act: `document.querySelector('[data-testid="right-now-helpers"]').click()`,
+    ready: `!!document.querySelector('[data-testid="right-now-running-toggle"]')`,
+    act: `document.querySelector('[data-testid="right-now-running-toggle"]').click()`,
     then: `document.querySelectorAll('[data-testid="right-now-running-item"]').length === 2`,
     final: `${text('Review the login change')} && ${text('Write the release notes')}`,
   }),

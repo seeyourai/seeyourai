@@ -89,6 +89,7 @@ import {
 import { deviceKV } from '../chat-seen.ts'
 import { readOutbox, writeOutbox } from '../chat-outbox.ts'
 import { useBotWorking } from '../useBotWorking.ts'
+import { useComputer } from '../use-media.ts'
 import { ChatCapsContext, FixedStatusContext, useChatCaps, withCaps, type ChatCaps, type FixedStatus } from '../chat-caps.ts'
 import { isNote, outcomeStore, placeNotes } from '../permission-outcomes.ts'
 import { PermissionOutcome } from './PermissionPrompts.tsx'
@@ -978,10 +979,33 @@ function QuoteHeader({ quote, onTap }: { quote: QuoteView; onTap?: () => void })
   )
 }
 
+/**
+ * Under a message on a computer: the time, and the ticks for your own. How it was sent (channel, surface, device) and by whom
+ * is there on hover and while anything in the row has the keyboard's focus. A channel that is not the thread's own is always
+ * said (Telegram, say), and so is `shown`. A screen reader hears all of it. The hidden part keeps its place: nothing moves when it shows.
+ */
+function UnderMessage({ direction, tags, state, edited, ticks, shown, more }: { direction: 'in' | 'out'; tags?: readonly Channel[]; state: ReactNode; edited?: ReactNode; ticks?: ReactNode; shown?: ReactNode; more: ReactNode }) {
+  const own = tags?.filter(t => t === 'web'), other = tags?.filter(t => t !== 'web')
+  const details = <span className="chat-more" data-testid="chat-more"><ChannelTags tags={own} />{more}</span>
+  return (
+    <div className="chat-under text-xs text-faint" data-testid="chat-under">
+      {direction === 'in' && details}
+      <ChannelTags tags={other} />{shown}
+      <span className="whitespace-nowrap">{state}{edited}</span>
+      {ticks}
+      {direction === 'out' && details}
+    </div>
+  )
+}
+
 /** One message row: the bubble, its reactions, and (when open) the picker. */
-function MessageRow({
-  bot, line, text, reactions, canReact, canReply, canEdit, canDelete, quote, picking, links, youLabel, botLabel, tags, pending, found, onRetry, onDiscard, onOpen, onBroken, onLoad, onReact, onPicker, onReply, onEdit, onDelete, onQuote, footer, cloneBadge,
+export function MessageRow({
+  bot, line, text, reactions, canReact, canReply, canEdit, canDelete, quote, picking, links, youLabel, botLabel, tags, pending, found, onRetry, onDiscard, onOpen, onBroken, onLoad, onReact, onPicker, onReply, onEdit, onDelete, onQuote, footer, cloneBadge, wide = false, whoShown = false,
 }: {
+  /** A computer's chat (ChatThreadBody `wide`): the time and the ticks go under the bubble, the rest shows on hover and focus. */
+  wide?: boolean
+  /** `youLabel` names someone else than the reader (whoOf): always shown. */
+  whoShown?: boolean
   bot: string; line: ChatLine; text: string; reactions: readonly ReactionSummary[] | undefined; canReact: boolean; picking: boolean; links: boolean
   youLabel: string; botLabel: string
   /** The channels it was on, when the chat shows more than one. */
@@ -1020,6 +1044,20 @@ function MessageRow({
   // An agent's /why answer ends with a Sources block: with it checked, the block is drawn as chips instead of text.
   const whyBlock = line.direction === 'out' && caps.sources ? whyBlockOf(text) : null
   const why = useWhySources(bot, whyBlock, !!whyBlock)
+  // What the line under the message can say; where each part goes is the two layouts' (`wide`, below).
+  const mineLine = line.direction === 'in'
+  const sender = line as { person?: unknown; person_id?: unknown }
+  const surface = mineLine ? <SurfaceBadge surface={line.surface} /> : null
+  const device = mineLine ? <DeviceBadge device={line.device} via={line.via} auth={line.auth} deviceId={line.device_id} person={sender.person} personId={sender.person_id} /> : null
+  const who = <>{mineLine ? youLabel : <>{cloneBadge && <span className="clone-pill" data-testid="clone-pill">clone</span>}{botLabel}</>}{line.from_host ? ` via ${line.from_host}` : ''}</>
+  const state = isWaiting
+    ? <span className="chat-waiting-meta inline-flex items-center gap-1" data-testid="chat-waiting-meta"><ClockIcon aria-hidden="true" className="chat-clock size-3" /><span>{stateWord(pending!)}</span></span>
+    : (pending && stateWord(pending)) || timeOf(line.ts)
+  const edited = line.edited ? <span className="chat-edited"> · edited</span> : null
+  const ticks = mineLine && !pending && line.receipt ? <Ticks bot={bot} name={botLabel} receipt={line.receipt} /> : null
+  // Someone else's words (another person, a job's agent) are named at once, not on hover.
+  const named = mineLine && !!parseSender({ person: sender.person, person_id: sender.person_id })?.person
+  const other = mineLine && !!whoShown
   return (
     <div className={`chat-row ${line.direction}${canReact ? ' reactable' : ''}${found ? ' chat-hit' : ''}`} data-state={pending?.state} data-line-id={line.id}>
       {line.direction === 'out' && (cloneBadge
@@ -1046,17 +1084,20 @@ function MessageRow({
             {(!about || about.rest.trim()) && <MessageBody bot={bot} text={about ? about.rest : why && whyBlock ? whyBlock.body : text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links}
               markdown={line.direction === 'out'} fromAgent={line.direction === 'out' ? botLabel : undefined} />}
             {why && <WhySources bot={bot} sources={why} />}
-            <div className="chat-meta tiny faint">
-              <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' && <DeviceBadge device={line.device} via={line.via} auth={line.auth} deviceId={line.device_id} person={(line as { person?: unknown }).person} personId={(line as { person_id?: unknown }).person_id} />}{line.direction === 'in' ? youLabel : <>{cloneBadge && <span className="clone-pill" data-testid="clone-pill">clone</span>}{botLabel}</>}{line.from_host ? ` via ${line.from_host}` : ''}{isWaiting ? (
-                <> · <span className="chat-waiting-meta inline-flex items-center gap-1" data-testid="chat-waiting-meta"><ClockIcon aria-hidden="true" className="chat-clock size-3" /><span>{stateWord(pending!)}</span></span></>
-              ) : pending && stateWord(pending) ? ` · ${stateWord(pending)}` : timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}{line.edited ? <span className="chat-edited"> · edited</span> : null}{line.direction === 'in' && !pending && line.receipt && <Ticks bot={bot} name={botLabel} receipt={line.receipt} />}
-            </div>
+            {!wide && <div className="chat-meta tiny faint">
+              <ChannelTags tags={tags} />{surface}{device}{who}{typeof state === 'string' ? state && ` · ${state}` : <> · {state}</>}{edited}{ticks}
+            </div>}
           </div>
           {canMenu && (
             <Button type="button" variant="ghost" size="icon-xs" className={`chat-react-btn ${REACT_BTN}`} aria-label={canReact ? 'Message actions' : 'Reply'} title={canReact ? 'Message actions' : 'Reply'}
               aria-haspopup="menu" aria-expanded={picking} onClick={() => onPicker(!picking)}>☺</Button>
           )}
         </div>
+        {wide && (
+          <UnderMessage direction={line.direction} tags={tags} state={state} edited={edited} ticks={ticks}
+            shown={named || other ? <>{named && device}{other && who}</> : undefined}
+            more={<>{surface}{!named && device}{!other && <span>{who}</span>}</>} />
+        )}
         {canReact && reactions && reactions.length > 0 && (
           <ReactionChips reactions={reactions} youLabel={youLabel} botLabel={botLabel} onToggle={onReact} />
         )}
@@ -1114,11 +1155,14 @@ function ChannelTags({ tags }: { tags?: readonly Channel[] }) {
 }
 
 /** One of the operator's own Telegram messages, or the bot's answer to one: a bubble like the thread's, in plain text. */
-export function TelegramBubble({ bot, item, youLabel, botLabel, onOpen, onBroken, onLoad }: {
+export function TelegramBubble({ bot, item, youLabel, botLabel, onOpen, onBroken, onLoad, wide = false }: {
+  wide?: boolean
   bot: string; item: ChannelItem; youLabel: string; botLabel: string
   onOpen: (url: string) => void; onBroken: (url: string) => void; onLoad: () => void
 }) {
   const { parts, gone } = mediaParts(bot, item.media)
+  const tags: Channel[] = [item.source in CHANNEL_TAG ? item.source as Channel : 'telegram']
+  const who = item.direction === 'in' ? youLabel : botLabel
   return (
     <div className={`chat-row ${item.direction}`}>
       <div className="chat-col">
@@ -1128,10 +1172,11 @@ export function TelegramBubble({ bot, item, youLabel, botLabel, onOpen, onBroken
             fromAgent={item.direction === 'out' ? botLabel : undefined} />}
           {gone.length > 0 && <div className="chat-other-files tiny faint">{gone.map(m => `📎 ${m.name} ${goneNote(m)}`).join(', ')}</div>}
           {item.files && <div className="chat-other-files tiny faint">📎 {item.files.join(', ')}</div>}
-          <div className="chat-meta tiny faint">
-            <ChannelTags tags={[item.source === 'buzz' ? 'buzz' : 'telegram']} />{item.direction === 'in' ? youLabel : botLabel}{timeOf(item.ts) ? ` · ${timeOf(item.ts)}` : ''}
-          </div>
+          {!wide && <div className="chat-meta tiny faint">
+            <ChannelTags tags={tags} />{who}{timeOf(item.ts) ? ` · ${timeOf(item.ts)}` : ''}
+          </div>}
         </div>
+        {wide && <UnderMessage direction={item.direction} tags={tags} state={timeOf(item.ts)} more={<span>{who}</span>} />}
       </div>
     </div>
   )
@@ -1293,6 +1338,8 @@ function ChatThreadBody({
   reactions: reactionsOn = false, reactor, links = false, others, filter, showSchedules, history, focus, replies = false, onJumpTo, lineFooter, rowAfter, whoOf, ownEdits = true,
 }: Omit<ChatThreadProps, 'caps' | 'fixedStatus'>) {
   const caps = useChatCaps()
+  // A chat that fills a computer's window: one centred column, no box round the agent's words, only the time under a message (styles.css .chat-wide).
+  const wide = useComputer() && !fit
   // The bot's display name (BOT_DISPLAY_NAME) unless the page names it itself; else its address.
   const named = useBotLabel(bot)
   const botLabel = givenLabel ?? named
@@ -1812,7 +1859,7 @@ function ChatThreadBody({
       const lastText = lastLine ? lineText(lastLine) : undefined
       placedTurns.add(k)
       return (
-        <TurnBlock key={`turn-${k}`} view={tv.view} turn={tv.turn} label={botLabel} action={statusRow?.kind === 'permission' ? statusRow.text : undefined} onOpen={setViewing}
+        <TurnBlock key={`turn-${k}`} wide={wide} view={tv.view} turn={tv.turn} label={botLabel} action={statusRow?.kind === 'permission' ? statusRow.text : undefined} onOpen={setViewing}
           rows={madeRows(tv.view.made, bot, lastText)}>
           {children}
         </TurnBlock>
@@ -1838,7 +1885,7 @@ function ChatThreadBody({
   }
 
   return (
-    <div ref={rootRef} className={`chat-thread min-w-0 max-w-full${fit ? ' fit' : ''}${dropping ? ' drop-hot' : ''}${className ? ` ${className}` : ''}`}>
+    <div ref={rootRef} className={`chat-thread min-w-0 max-w-full${fit ? ' fit' : ''}${wide ? ' chat-wide' : ''}${dropping ? ' drop-hot' : ''}${className ? ` ${className}` : ''}`}>
       {dropping && <div className="chat-drop" aria-hidden="true">Drop to attach</div>}
       <div className="chat-scroll-wrap min-w-0">
       <div className="chat-scroll min-w-0 overflow-x-hidden" ref={scrollRef} onScroll={onScroll} onWheel={touched} onTouchMove={touched} onPointerDown={touched} onKeyDown={touched}>
@@ -1863,7 +1910,7 @@ function ChatThreadBody({
           if (r.kind === 'fold') return <FoldRow key={r.key} bot={bot} items={r.items} you={youLabel} />
           if (r.kind === 'runs') return <ScheduleRow key={r.key} bot={bot} items={r.items} />
           if (r.kind === 'event') return <EventRow key={r.key} bot={bot} item={r.item} you={youLabel} />
-          if (r.item) return <TelegramBubble key={r.key} bot={bot} item={r.item} youLabel={youLabel} botLabel={botLabel} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad} />
+          if (r.item) return <TelegramBubble key={r.key} bot={bot} item={r.item} youLabel={youLabel} botLabel={botLabel} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad} wide={wide} />
           const l = r.line!
           const marked = l as CloneMarkedLine
           if (marked.cloneSystem) return <StartedRow key={r.key} text={lineText(l)} ts={l.ts} id={l.id} />
@@ -1877,7 +1924,9 @@ function ChatThreadBody({
                   <DecisionCard decision={decision} state={cardState(shown, l.id)} readOnly={readOnly || !(composer || attach)}
                     onAnswer={choice => api.chatAnswer(bot, thread, l.id, choice).then(() => { pinned.current = true; botWork.ask() })}
                     onSomethingElse={() => setReplyFocus(n => n + 1)} />
-                  <div className="chat-meta tiny faint">{botLabel}{timeOf(l.ts) ? ` · ${timeOf(l.ts)}` : ''}</div>
+                  {wide
+                    ? <UnderMessage direction="out" state={timeOf(l.ts)} more={<span>{botLabel}</span>} />
+                    : <div className="chat-meta tiny faint">{botLabel}{timeOf(l.ts) ? ` · ${timeOf(l.ts)}` : ''}</div>}
                 </div>
               </div>
             )
@@ -1904,7 +1953,7 @@ function ChatThreadBody({
               quote={quoteOf(l)} onQuote={l.replyTo && onJumpTo ? () => goToQuote(l.replyTo!) : undefined}
               youLabel={whoOf?.(l) ?? youLabel} botLabel={botLabel} tags={others ? r.channels : undefined}
               pending={pendingOf(l.id)} found={focus?.id === l.id} onRetry={() => retry(l.id)} onDiscard={() => dropPending(l.id)} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad}
-              onReact={e => react(l, e)} onPicker={open => setPicker(open ? l.id : null)} footer={lineFooter?.(l)} cloneBadge={!!clone} />
+              onReact={e => react(l, e)} onPicker={open => setPicker(open ? l.id : null)} footer={lineFooter?.(l)} cloneBadge={!!clone} wide={wide} whoShown={whoOf?.(l) !== undefined} />
           )
           return after ? <Fragment key={r.key}>{message}{after}</Fragment> : message
           })()
