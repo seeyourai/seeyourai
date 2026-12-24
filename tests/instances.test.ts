@@ -10,6 +10,8 @@
 // Temp homes, an injected clock, fake mail. `bun test` from the repo root only.
 
 import { afterAll, describe, expect, test } from 'bun:test'
+import { feedItemOf } from '../src/chat/feed.ts'
+import { chatOf } from '../src/chat/index.ts'
 import { mkdtemp } from './tmp.ts'
 import { needs } from './helpers/capabilities.ts'
 import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -182,12 +184,47 @@ describe('start', () => {
     if (!r.ok) return
     const url = new URL('http://x/api/instances?agent=helperbot')
     const ask = async (ctx: object) => ((await (await instanceRoutes(new Request(url.href), url, ctx as never, { instances: f.svc, home: f.home }))!.json()) as { instances: { lastChat?: { direction: string; ts: string; replies: number; text?: string } }[] }).instances[0]!
+    // "Clone started" is no news: nothing is unread until the clone speaks.
+    expect((await ask({ access: 'full', via: 'session', signIn: true })).lastChat).toBeUndefined()
+    await chatOf(f.home, 'helperbot').say(r.instance.thread, 'Which notes first?')
     const owner = await ask({ access: 'full', via: 'session', signIn: true })
     expect(owner.lastChat?.direction).toBe('out')
     expect(owner.lastChat?.replies).toBeGreaterThan(0)
     expect(Date.parse(owner.lastChat!.ts)).toBeGreaterThan(0)
     expect(owner.lastChat).not.toHaveProperty('text')
     expect((await ask({ access: 'full', via: 'session', scope: 'member' })).lastChat).toBeUndefined()
+  })
+
+  test('what the system says of a clone\'s start and end is in its thread, but never a notification or unread; what the clone says is', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'Sort the notes' })
+    if (!r.ok) throw new Error('not started')
+    const chat = chatOf(f.home, 'helperbot')
+    await chat.say(r.instance.thread, 'Done: the notes are sorted.')
+    expect((await f.svc.end(r.instance.id, { by: 'helperbot' })).ok).toBe(true)
+    const lines = await chat.read(r.instance.thread)
+    expect(lines.map(l => [l.text.split(':')[0], l.system === true, feedItemOf('helperbot', r.instance.thread, l) !== null])).toEqual([
+      ['Clone started', true, false], ['Done', false, true], [`Instance ${r.instance.id} ended.`, true, false],
+    ])
+    expect(chat.last(r.instance.thread)).toMatchObject({ text: 'Done: the notes are sorted.', replies: 1 })
+  })
+
+  test('a clone that ends by itself is news, with the reason; one that someone ended, that is done, or whose failure is said already is not', async () => {
+    const said = async (end?: Parameters<Awaited<ReturnType<typeof fixture>>['svc']['end']>[1]) => {
+      const f = await fixture()
+      const r = await f.svc.start({ agent: 'helperbot', task: 'Sort the notes' })
+      if (!r.ok) throw new Error('not started')
+      if (end) await f.svc.end(r.instance.id, end)
+      else { f.tmux.sessions.clear(); f.advance(3_600_000); await f.svc.tick() } // its session is gone
+      const line = (await chatOf(f.home, 'helperbot').read(r.instance.thread)).at(-1)!
+      return [line.text.replace(r.instance.id, 'X'), feedItemOf('helperbot', r.instance.thread, line) !== null]
+    }
+    expect(await said()).toEqual(['Instance X ended: its session is gone.', true])
+    expect(await said({ reason: 'its job is gone' })).toEqual(['Instance X ended: its job is gone.', true])
+    expect(await said({ by: 'seeyourai', reason: 'update (start a new clone)' })).toEqual(['Instance X ended: update (start a new clone).', true])
+    for (const quiet of [{ by: 'the owner', owner: true }, { by: 'helperbot' }, { by: 'the owner', reason: 'restarted' }, { done: true, reason: 'done' }, { said: true, reason: 'stalled on login' }]) {
+      expect(await said(quiet)).toEqual(['Instance X ended.', false])
+    }
   })
 
   test('the CLI --title flag names the clone', async () => {

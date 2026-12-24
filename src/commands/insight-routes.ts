@@ -21,6 +21,8 @@ import { aboutOf, harnessOf } from '../harness/which.ts'
 import { providerStateDir } from '../screen/session-notes.ts'
 import { parseEnvFile } from '../lib/core/env-file.ts'
 import { chatOf } from '../chat/index.ts'
+import { OWNER_READER, readMarksOf } from '../notifications/index.ts'
+import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
 import { resolveOperator } from '../lib/core/operator.ts'
 import { gatherActivity } from './activity.ts'
 import { gatherBriefs, gatherFleet } from '../agents/app.ts'
@@ -426,6 +428,14 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       // (?local=1) and not for a device without full access.
       const ownPages = hasFullAccess(ctx.access) && wantRemote
       if (!ownPages) for (const b of list.bots as { startedPath?: unknown }[]) delete b.startedPath
+      // How far the owner has read each chat, on any device: the unread counts use it. Never a peer's or a member's to see.
+      if (ownPages && !ctx.person && ctx.scope !== 'member') {
+        const marks = readMarksOf(homeOf(o))
+        list.bots = (list.bots as { bot: string; remote?: unknown }[]).map(b => {
+          const m = b.remote ? undefined : marks.of(OWNER_READER, b.bot, THREAD)
+          return m ? { ...b, read: { id: m.id, ts: m.ts } } : b
+        }) as typeof list.bots
+      }
       if (!hasFullAccess(ctx.access)) {
         for (const b of list.bots as { lastChat?: unknown; lastActivity?: unknown; permissionsWaiting?: unknown }[]) {
           delete b.lastChat

@@ -13,6 +13,7 @@ import android.net.Network
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -79,6 +80,7 @@ class MessageService : Service() {
 
     private fun begin(server: String) {
         running = true
+        live = this
         NotifyHub.setState(this, FeedState.Connecting)
         val cm = getSystemService(ConnectivityManager::class.java)
         usable = runCatching { cm.activeNetwork != null }.getOrDefault(true)
@@ -108,6 +110,20 @@ class MessageService : Service() {
         synchronized(lock) { wakeEarly = true; lock.notifyAll() }
     }
 
+    /** When the read in progress was asked (elapsed time, which a clock change does not move). */
+    @Volatile private var askedAt = 0L
+
+    /** The app came to the screen: ask again now, unless a read asked a moment ago is open. One held for longer may be on a connection that died while the phone slept. */
+    private fun freshen() {
+        if (!running) return
+        val held = current
+        if (held != null && SystemClock.elapsedRealtime() - askedAt < FRESH_MS) return
+        backoff.reset()
+        wake()
+        // Closing a connection can touch the network, which the main thread may not.
+        if (held != null) Thread({ runCatching { held.disconnect() } }, "seeyourai-freshen").start()
+    }
+
     /** Sleep [ms], or less if [wake] is called. */
     private fun pause(ms: Long) {
         synchronized(lock) {
@@ -126,9 +142,11 @@ class MessageService : Service() {
             var got = 0
             var wasReset = false
             try {
+                if (prefs.untoldReads.isNotEmpty()) ReadTeller.flush(this)
+                askedAt = SystemClock.elapsedRealtime()
                 val cursor = prefs.cursor
                 // since: only used by the dashboard when the cursor is stale (it restarted), to fill the gap.
-                val h = open(feedUrl(origin, cursor, prefs.since, notices = true), prefs.cookie)
+                val h = open(feedUrl(origin, cursor, prefs.since, notices = true, reads = true), prefs.cookie)
                 current = h
                 val code = h.responseCode
                 when (code) {
@@ -138,10 +156,10 @@ class MessageService : Service() {
                         backoff.reset()
                         wasReset = page.reset
                         show(FeedState.Connected, name)
-                        if (page.items.isNotEmpty()) {
-                            got = page.items.size
+                        if (page.items.isNotEmpty() || page.reads.isNotEmpty()) {
+                            got = page.items.size + page.reads.size
                             val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "seeyourai:messages").apply { setReferenceCounted(false); acquire(10_000) }
-                            NotifyHub.deliver(this, page.items)
+                            NotifyHub.deliver(this, page.items, page.reads)
                             NotifyHub.post { if (wl.isHeld) wl.release() }
                             page.items.maxOfOrNull { it.ts }?.takeIf { it.isNotEmpty() }?.let { newest ->
                                 if (prefs.since == null || newest > prefs.since!!) prefs.since = newest
@@ -217,6 +235,7 @@ class MessageService : Service() {
     }
 
     override fun onDestroy() {
+        if (live === this) live = null
         running = false
         wake()
         current?.disconnect()
@@ -232,6 +251,13 @@ class MessageService : Service() {
         const val ACTION_STOP = "com.seeyourai.app.MESSAGES_STOP"
         internal const val CONNECTION_CHANNEL = "connection"
         private const val ONGOING_ID = 43
+        /** A read asked this recently is as good as a new one. */
+        private const val FRESH_MS = 30_000L
+        /** The service while it listens. */
+        @Volatile private var live: MessageService? = null
+
+        /** The app came to the screen: the shade shows what is still unread (nothing when notifications are off). */
+        internal fun appOpened() { live?.freshen() }
 
         private fun serviceType(): Int =
             if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING else 0

@@ -15,7 +15,7 @@ import { attachmentsDir } from './attachments.ts'
 import { type LastChat, lastChat } from './last-chat.ts'
 import type { MessageSource } from './message-source.ts'
 import {
-  answerCard, appendMessage, appendSide, appendThreadLine, chatDir, type ChatMessage, createThread, findThreadMessage, listThreads, readThread,
+  answerCard, appendMessage, appendSide, appendSystem, appendThreadLine, chatDir, type ChatMessage, createThread, findThreadMessage, listThreads, readThread,
   readThreadPage, readThreadSince, threadHasMessage, type ThreadInfo, threadPath, threadsDir,
 } from './store.ts'
 import type { EveryAgentResult } from './search.ts'
@@ -63,6 +63,8 @@ export interface Chat extends Talk {
   answer(thread: string, a: { card: unknown; choice: unknown; sender?: Sender }): Promise<ChatMessage>
   /** A side message between a clone and its original. */
   aside(thread: string, side: NonNullable<ChatMessage['side']>, text: string, ask?: boolean): Promise<ChatMessage>
+  /** The harness's own line about a clone's start or end: in the thread, but no notification and never unread. */
+  system(thread: string, text: string): Promise<ChatMessage>
   /** The thread a page at a time, newest page first, for one too long to read whole. */
   page(thread: string, o: { before?: string; cursor?: string; limit?: number }): Promise<{ messages: ChatMessage[]; hasMore: boolean; cursor?: string }>
   /** The messages that hold `q` (or that `look` picks), newest first, in the threads `allow` lets through. Throws SearchCursorError for a cursor it did not give. */
@@ -89,6 +91,7 @@ export function chatOf(home: string, agent: string): Chat {
     add: (thread, line) => appendThreadLine(home, agent, thread, line),
     answer: (thread, a) => answerCard(home, agent, thread, a),
     aside: (thread, side, text, ask) => appendSide(home, agent, thread, side, text, ask),
+    system: (thread, text) => appendSystem(home, agent, thread, text),
     page: (thread, o) => readThreadPage(home, agent, thread, o),
     search: ({ allow, ...o }) => searchEveryAgent(home, [agent], { ...o, ...(allow ? { allow: (_agent, thread) => allow(thread) } : {}) }),
     last: thread => lastChat(home, agent, thread),

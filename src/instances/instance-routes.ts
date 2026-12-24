@@ -17,6 +17,7 @@ import { interruptClone } from '../session/control.ts'
 import { chatOf, type LastChat } from '../chat/index.ts'
 import { fromThisComputer, isOwnerSession, ownerSessionRefusal, requireFreshProof, requireOwnerSession, type RouteCtx } from '../access/index.ts'
 import { hiddenFrom } from '../host/index.ts'
+import { OWNER_READER, readMarksOf } from '../notifications/index.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 import { answerHoldsSecret, INSTANCE_ID_RE, SECRET_NOT_SENT } from '../workers/index.ts'
 import { callerIsInstance, callerIsJob } from '../workers/job-caller.ts'
@@ -52,12 +53,14 @@ async function ownAgent(req: Request, ctx: RouteCtx, agent: string, b: Record<st
 }
 
 /** A running clone's newest chat line (no words: its time, who spoke and how many replies end it), for the owner only: the dashboard's unread marks. */
-function cloneLastChat(i: { agent: string; thread: string; state: string; remote?: unknown }, ctx: RouteCtx, o: InstanceRouteOpts): { lastChat?: { direction: 'in' | 'out'; ts: string; replies: number } } {
+function cloneLastChat(i: { agent: string; thread: string; state: string; remote?: unknown }, ctx: RouteCtx, o: InstanceRouteOpts): { lastChat?: { direction: 'in' | 'out'; ts: string; replies: number; id?: string }; read?: { id: string; ts: string } } {
   if (!o.home || i.state !== 'running' || i.remote || !isOwnerSession(ctx)) return {}
   // One clone's thread that cannot be read leaves out its unread mark, never the list.
   let last: LastChat | null = null
   try { last = o.lastChat ? o.lastChat(o.home, i.agent, i.thread) : chatOf(o.home, i.agent).last(i.thread) } catch { return {} }
-  return last ? { lastChat: { direction: last.direction, ts: last.ts, replies: last.replies } } : {}
+  // How far the owner has read it, on any device (notifications/read-marks.ts).
+  const read = readMarksOf(o.home).of(OWNER_READER, i.agent, i.thread)
+  return { ...(last ? { lastChat: { direction: last.direction, ts: last.ts, replies: last.replies, ...(last.id ? { id: last.id } : {}) } } : {}), ...(read ? { read: { id: read.id, ts: read.ts } } : {}) }
 }
 
 /** How long one clone's liveness may take before the list is sent without it: a slow clone (a stuck tmux, a worker's events) never holds up the others. */

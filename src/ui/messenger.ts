@@ -61,7 +61,7 @@ export function isUnread(last: { direction: 'in' | 'out'; ts: string } | undefin
   return t > (Date.parse(seenAt ?? '') || 0)
 }
 
-/** This device's own record of when each chat was last seen (never sent anywhere), by agent. */
+/** This device's own record of when each chat was last seen, by agent. */
 export const MESSENGER_SEEN_KEY = 'sya:messenger-seen'
 
 export interface SeenStore { get(k: string): string | null; set(k: string, v: string): void }
@@ -72,6 +72,13 @@ export function readSeenAt(kv: SeenStore): Record<string, string> {
     if (!v || typeof v !== 'object' || Array.isArray(v)) return {}
     return Object.fromEntries(Object.entries(v).filter(([, t]) => typeof t === 'string')) as Record<string, string>
   } catch { return {} }
+}
+
+/** The marks with what the person read on another device, wherever that is later. */
+export function seenAnywhere(seen: Readonly<Record<string, string>>, agents: readonly { name: string; read?: { ts: string } }[]): Record<string, string> {
+  const out = { ...seen }
+  for (const a of agents) if (a.read && (Date.parse(a.read.ts) || 0) > (Date.parse(out[a.name] ?? '') || 0)) out[a.name] = a.read.ts
+  return out
 }
 
 /** Mark an agent's chat seen up to `ts`; never moves back. */

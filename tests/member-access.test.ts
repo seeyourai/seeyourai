@@ -13,7 +13,7 @@
 
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { needs } from './helpers/capabilities.ts'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
@@ -279,6 +279,7 @@ const MEMBER_DECISIONS: Record<string, 'allow' | 'deny'> = {
   "/api/new-bot/models": 'deny',
   "/api/new-bot/plan": 'deny',
   "/api/notify/feed": 'allow',
+  "/api/notify/read": 'allow',
   "/api/notify/settings": 'deny',
   "/api/peers": 'deny',
   "/api/peers/forget": 'deny',
@@ -371,7 +372,7 @@ const MEMBER_DECISIONS: Record<string, 'allow' | 'deny'> = {
 /** Which methods an `allow` path takes for a member. Pages and assets (everything outside /api/, /ws/, /auth/ and /mcp) take GET and HEAD. */
 const ALLOWED_METHODS: Record<string, readonly string[]> = {
   '/api/access': ['GET'], '/api/me': ['GET'], '/api/notify/feed': ['GET'], '/api/voice': ['GET'], '/api/speech': ['GET'], '/api/push/key': ['GET'],
-  '/api/voice/speak': ['POST'], '/api/push/subscribe': ['POST'], '/api/push/unsubscribe': ['POST'], '/api/applog': ['POST'], '/api/devices/app-version': ['POST'],
+  '/api/voice/speak': ['POST'], '/api/notify/read': ['POST'], '/api/push/subscribe': ['POST'], '/api/push/unsubscribe': ['POST'], '/api/applog': ['POST'], '/api/devices/app-version': ['POST'],
   // The sign-in surface.
   '/auth/login/begin': ['GET', 'HEAD', 'POST'], '/auth/login/finish': ['GET', 'HEAD', 'POST'], '/auth/logout': ['GET', 'HEAD', 'POST'], '/auth/pin': ['GET', 'HEAD', 'POST'],
   '/manifest.webmanifest': ['GET', 'HEAD', 'POST'], '/login': ['GET', 'HEAD', 'POST'], '/auth/state': ['GET', 'HEAD', 'POST'], '/auth/password': ['GET', 'HEAD', 'POST'],
@@ -435,6 +436,7 @@ const MEMBER_RULE_REVIEW: Record<string, string> = {
   'read-only boards': 'refused: names every agent',
   'read-only mail and peers': 'refused: mail between agents',
   'read-only notifications': 'allowed: message feed (filtered for the person)',
+  'what this person has read': 'allowed: what I have read (their own marks)',
   'avatar assets': 'refused: not needed (the messenger shows a picture)',
   'read-only agent activity and board': 'refused: an agent\'s inside',
   'agent image picture': 'allowed: agent picture',
@@ -859,6 +861,49 @@ describe('/api/notify/feed', () => {
     expect(out).toMatchObject({ cursor: 'c', gap: true })
     expect(out.items).toHaveLength(1)
     expect(out.items[0]!.thread).toBe(me.id)
+  })
+})
+
+// ------------------------------------------------------------------ what a person has read
+
+describe('/api/notify/read', () => {
+  const say = async (r: Rig, bot: string, thread: string, id: string, ts: string) => {
+    const dir = join(r.home, 'channels', bot, 'web', 'threads')
+    await mkdir(dir, { recursive: true })
+    await appendFile(join(dir, `${thread}.jsonl`), JSON.stringify({ direction: 'out', text: id, ts, id }) + '\n')
+  }
+  const AT = '2026-01-01T12:00:00.000Z'
+  const mark = (r: Rig, token: string, marks: object[]) => r.call('/api/notify/read', token, { method: 'POST', body: { marks } })
+  test('a member marks her own thread, for herself: never the owner\'s, another person\'s, or an agent that is not hers', async () => {
+    const r = await rig()
+    await say(r, 'helperbot', r.alex.id, 'a1', AT)
+    await say(r, 'helperbot', 'voice', 'o1', AT)
+    await say(r, 'helperbot', r.blake.id, 'b1', AT)
+    await say(r, 'gardenbot', r.alex.id, 'g1', AT)
+    const res = await mark(r, r.alexToken!, [
+      { bot: 'helperbot', thread: r.alex.id, id: 'a1' }, { bot: 'helperbot', thread: 'voice', id: 'o1' },
+      { bot: 'helperbot', thread: r.blake.id, id: 'b1' }, { bot: 'gardenbot', thread: r.alex.id, id: 'g1' },
+    ])
+    expect(await r.json(res.res)).toEqual({ marks: [{ bot: 'helperbot', thread: r.alex.id, id: 'a1', ts: AT }] })
+    expect((await r.json((await r.call('/api/me', asAlex(r))).res)).agents[0].read).toEqual({ id: 'a1', ts: AT })
+    // The owner reads the member's thread too: their own mark, which the member never sees, and hers stays as it was.
+    await say(r, 'helperbot', r.alex.id, 'a2', '2026-01-01T12:05:00.000Z')
+    expect((await r.json((await mark(r, r.ownerToken!, [{ bot: 'helperbot', thread: r.alex.id, id: 'a2' }])).res)).marks).toHaveLength(1)
+    expect((await r.json((await r.call('/api/me', asAlex(r))).res)).agents[0].read.id).toBe('a1')
+    expect(JSON.parse(await readFile(join(r.home, 'notify-read.json'), 'utf8')).readers).toEqual({
+      [r.alex.id]: [{ bot: 'helperbot', thread: r.alex.id, id: 'a1', ts: AT }],
+      owner: [{ bot: 'helperbot', thread: r.alex.id, id: 'a2', ts: '2026-01-01T12:05:00.000Z' }],
+    })
+  })
+  test('her feed is asked as hers, the owner\'s as the owner\'s, and an older app that does not ask is no reader', async () => {
+    const r = await rig()
+    const asked: (string | undefined)[] = []
+    r.feed.read = async q => { asked.push(q.reader); return { cursor: 'e.0', items: [], reads: [{ bot: 'gardenbot', thread: r.alex.id, id: 'x', ts: AT }] } }
+    const hers = await r.json((await r.call('/api/notify/feed?reads=1', asAlex(r))).res)
+    await r.call('/api/notify/feed?reads=1', r.ownerToken)
+    await r.call('/api/notify/feed', r.ownerToken)
+    expect(asked).toEqual([r.alex.id, 'owner', undefined])
+    expect(hers.reads).toEqual([]) // an agent she may no longer reach
   })
 })
 

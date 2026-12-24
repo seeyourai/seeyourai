@@ -463,7 +463,7 @@ function MessageBox({ bot, task, sent, onSent }: { bot: string; task: BoardTask;
 
 /** Every message about this card, with the bot's answers, from the chat thread; and the way to the whole chat. */
 function AboutConversation({ bot, id }: { bot: string; id: string }) {
-  const { lines } = useChatThread(bot, THREAD)
+  const { lines } = useChatThread(bot, THREAD, true, { report: false })
   const about = conversationAbout(lines, id)
   return (
     <Section title="Conversation about this task" testid="task-conversation" action={<Link className={buttonVariants({ variant: 'outline', size: 'sm' })} to={botTabHref(bot, 'chat')}>Open chat</Link>}>

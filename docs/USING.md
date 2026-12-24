@@ -866,11 +866,13 @@ In the Android app (0.5.0 and up), Home offers **Get notified when an agent writ
 
 ![Notifications: one choice for each agent: All messages, Urgent only or Off](media/notify-per-bot-phone.webp)
 
+**Read on one device, gone on all.** Once you have read a chat on any device you are signed in on, its notification goes from your phone and your browsers too, and it no longer counts as unread there; a message that came after what you read keeps its own. **Mark as read** on the notification does the same everywhere. A chat that is only open on a screen counts as read once you touch the page, so a computer you walked away from never clears your phone. A phone that was offline catches up when it connects or you open the app. What you read is yours: people you share an agent with neither see it nor change it. (It needs an updated app on the phone.)
+
 **On a watch.** Android passes these notifications to a paired Wear OS watch by itself, with Reply and Mark as read; a message marked low is silent. (Written to the platform's rules; not yet tried on a real watch.)
 
 **What leaves your network: nothing.** The app keeps one quiet connection to your own computer, at the address and with the sign-in the dashboard already uses; no push service or anyone else is involved. Android shows a silent "Connected to <computer>" line while it listens (turn off its **Connection** category to hide it). **The honest limit:** to save battery, Android can hold that connection back while the phone sits idle, so a message can arrive late; **Notifications** offers **Allow** to let the app run unrestricted. Only this computer's agents notify; for another computer's, connect the app to it. Details: [apps/android/README.md](../apps/android/README.md).
 
-**Only what is written to you.** Every notification is an agent's own message to you in one of your chats: its answer, or something it tells you on its own, including while it works through a schedule. A schedule firing, mail between agents, your own messages and See Your AI's own notices in a chat never notify.
+**Only what is written to you.** Every notification is an agent's own message to you in one of your chats: its answer, or something it tells you on its own, including while it works through a schedule. A schedule firing, mail between agents, your own messages and See Your AI's own notices in a chat ("Clone started", "Instance … ended") never notify or count as unread. A clone that ends by itself, because it failed or its session is gone, does notify, with the reason.
 
 **In a browser (web push).** On a computer or an iPhone, with the dashboard at its https address, **Notifications** has **Notify me when an agent writes**: messages arrive even with the page closed, through the browser's own push service (the start of the message travels encrypted for your browser alone). When the dashboard is installed as an app (Chrome's **Install**, or **Add to Home Screen**), Home offers **Turn on notifications** once; in a plain tab only the switch on Notifications asks. Nothing is shown while you are reading that agent's chat or are in a call.
 
@@ -878,8 +880,8 @@ In the Android app (0.5.0 and up), Home offers **Get notified when an agent writ
 
 While the dashboard is open in a tab you are not looking at, the tab shows how many agent replies wait:
 a count in front of the title ("(3) See Your AI") and on the tab's icon, and on the app badge where
-your browser or installed app offers one. It is the same unread count as on Home, per device, and
-clears as you read the replies.
+your browser or installed app offers one. It is the same unread count as on Home, and clears as you
+read the replies, here or on another device.
 
 **Notifications** has a switch, **Play a sound when an agent replies**, off by default. On, a short quiet sound
 plays when a reply arrives while the page is in the background or you are on another chat, at most

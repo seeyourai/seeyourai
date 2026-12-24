@@ -40,6 +40,8 @@ export const MEMBER_RULES: readonly MemberRule[] = [
   { methods: ['POST'], match: /^\/api\/applog$/, label: 'client error log' },
   { methods: ['GET'], match: /^\/api\/me$/, label: 'who I am and my agents' },
   { methods: ['GET'], match: /^\/api\/notify\/feed$/, label: 'message feed (filtered for the person)' },
+  // Their own threads with their own agents only, for themselves: the route checks each one named in the body (notify-routes.ts readRoute).
+  { methods: ['POST'], match: /^\/api\/notify\/read$/, label: 'what I have read (their own marks)' },
   { methods: ['GET'], match: /^\/api\/access$/, label: 'access summary (trimmed)' },
   { methods: ['GET', 'POST'], match: /^\/api\/chat\/(?<agent>[^/]+)\/threads$/, label: 'chat thread list and create' },
   { methods: ['GET'], match: /^\/api\/chat\/(?<agent>[^/]+)\/threads\/(?<thread>[^/]+)$/, label: 'chat thread messages' },

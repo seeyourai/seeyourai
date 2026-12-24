@@ -1,6 +1,7 @@
-// Unread replies, per device: when this device last saw each bot's chat. Pure over an injected
-// KV; the page passes localStorage. Nothing is sent to the host, so each phone and browser keeps
-// its own count, like a chat app signed in on two devices before they sync.
+// Unread replies: how far this person has read each bot's chat. Pure over an injected KV; the page passes
+// localStorage. Two marks count, the later one wins: when THIS device last saw the chat (kept here), and how far the
+// person has read it on any of their devices (`read` on the lists the server sends, notifications/read-marks.ts;
+// ui/read-report.ts tells the server). A server without the second leaves each device its own count.
 //
 // THE KEY IS A CONTRACT: sya:chat-seen = JSON { "<bot address>": "<ISO time of the newest line seen>" }.
 // A clone's own thread is marked the same way under "<agent>/<clone id>" (cloneKey); an agent name never holds a slash.
@@ -56,14 +57,24 @@ export const NEVER_SEEN = new Date(0).toISOString()
  * another computer is left alone: its chat is never carried here, so having none says nothing.
  * Returns the map with those added.
  */
-export function seedSeen(kv: KV, bots: readonly { bot: string; lastChat?: { ts: string }; remote?: unknown }[]): Record<string, string> {
-  const seen = readSeen(kv)
+export function seedSeen(kv: KV, bots: readonly { bot: string; lastChat?: { ts: string }; remote?: unknown; read?: { ts: string } }[]): Record<string, string> {
+  const seen = withRead(readSeen(kv), bots.map(b => ({ key: b.bot, read: b.read })))
   const add = bots.filter(b => seen[b.bot] === undefined && (b.lastChat?.ts || !b.remote))
   if (!add.length) return seen
   const next = { ...seen, ...Object.fromEntries(add.map(b => [b.bot, b.lastChat?.ts || NEVER_SEEN])) }
   kv.set(SEEN_KEY, JSON.stringify(next))
   return next
 }
+
+/** The marks with what was read on another device in them, wherever that is later. */
+function withRead(seen: Record<string, string>, rows: readonly { key: string; read?: { ts: string } }[]): Record<string, string> {
+  const later = rows.filter(r => r.read && ms(r.read.ts) > ms(seen[r.key]))
+  return later.length ? { ...seen, ...Object.fromEntries(later.map(r => [r.key, r.read!.ts])) } : seen
+}
+
+/** The marks, with the clones' too. */
+export const withClones = (seen: Record<string, string>, clones: readonly CloneTail[]): Record<string, string> =>
+  withRead(seen, clones.map(c => ({ key: cloneKey(c.agent, c.id), read: c.read })))
 
 /** Replies waiting: the bot spoke last, after what this device saw. */
 export function unreadCount(last: ChatTail | undefined, seenTs: string | undefined): number {
@@ -88,7 +99,7 @@ export const totalUnread = (by: Readonly<Record<string, number>>): number => Obj
 export const cloneKey = (agent: string, id: string): string => `${agent}/${id}`
 
 /** A running clone, as the counts read it. */
-export interface CloneTail { id: string; agent: string; lastChat?: ChatTail }
+export interface CloneTail { id: string; agent: string; lastChat?: ChatTail; read?: { ts: string } }
 
 /**
  * Each clone's unread replies on this device, by cloneKey (only those with some). A clone never listed before has no mark, so what it
@@ -96,8 +107,9 @@ export interface CloneTail { id: string; agent: string; lastChat?: ChatTail }
  */
 export function unreadByClone(clones: readonly CloneTail[], seen: Readonly<Record<string, string>>): Record<string, number> {
   const out: Record<string, number> = {}
+  const marks = withClones(seen, clones)
   for (const c of clones) {
-    const n = unreadCount(c.lastChat, seen[cloneKey(c.agent, c.id)])
+    const n = unreadCount(c.lastChat, marks[cloneKey(c.agent, c.id)])
     if (n > 0) out[cloneKey(c.agent, c.id)] = n
   }
   return out

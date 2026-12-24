@@ -12,6 +12,7 @@ import { deviceKV, onSeen, seedSeen, totalUnread, unreadByBot } from './chat-see
 import { appBadge, baseTitle, iconText, readSoundSetting, risen, soundDue, tabTitle, writeSoundSetting } from './reply-alert.ts'
 import { useBots } from './useBotList.ts'
 import { useAnswerWorker, useAutoPush } from './usePush.ts'
+import { useCloseRead } from './useReadReport.ts'
 
 const SOUND_EVENT = 'sya:reply-sound-changed'
 
@@ -116,6 +117,7 @@ function setBadge(count: number): void {
 export function useReplyAlert(viewing: string | null): void {
   useAnswerWorker(() => inCall)
   useAutoPush()
+  useCloseRead()
   const list = useBots()
   const prev = useRef<Record<string, number> | null>(null)
   const lastAt = useRef<number | null>(null)

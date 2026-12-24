@@ -82,7 +82,7 @@ describe('a bot\'s last chat line (server)', () => {
       { id: 'c', direction: 'out', text: 'Also: the parcel.', ts: iso(28) },
       { kind: 'reaction', target: 'c', emoji: '👍', by: 'human', ts: iso(27) },
     ])
-    expect(lastChat(home, 'helperbot', THREAD)).toEqual({ direction: 'out', text: 'Also: the parcel.', ts: iso(28), replies: 2 })
+    expect(lastChat(home, 'helperbot', THREAD)).toEqual({ direction: 'out', text: 'Also: the parcel.', ts: iso(28), replies: 2, id: 'c' })
   })
 
   test('the person spoke last: no replies waiting', () => {

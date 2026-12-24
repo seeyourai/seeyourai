@@ -46,7 +46,7 @@ async function worker(clients: FakeClient[]) {
     },
     registration: {
       showNotification: async (title: string, opts: Record<string, unknown>) => { shown.push({ title, opts }); active.set(String(opts.tag), { title, opts }) },
-      getNotifications: async (q: { tag: string }) => (active.has(q.tag) ? [{ close: () => { active.delete(q.tag); closedByWorker.push(q.tag) } }] : []),
+      getNotifications: async (q: { tag: string }) => (active.has(q.tag) ? [{ data: active.get(q.tag)!.opts.data, close: () => { active.delete(q.tag); closedByWorker.push(q.tag) } }] : []),
     },
   }
   const src = swSource(await readFile(join(import.meta.dir, '..', 'src', 'ui', 'sw.js'), 'utf8'), 'See Your AI')
@@ -137,6 +137,56 @@ describe('when a push becomes a notification', () => {
     const w = await worker([])
     await w.push({ ...reply, url: 'https://elsewhere.example.com/x' })
     expect(w.shown[0]!.opts.data).toEqual({ url: '/' })
+  })
+})
+
+describe('a chat read on another device', () => {
+  const at = (s: number) => new Date(Date.UTC(2026, 0, 1, 12, 0, s)).toISOString()
+  const msg = (id: string, s: number, o: object = {}) => ({ ...reply, thread: 'voice', id, ts: at(s), ...o })
+  const readTo = (id: string, s: number, o: { thread?: string; url?: string } = {}) => ({
+    title: '', body: '', bot: 'helperbot', url: o.url ?? reply.url, kind: 'terminal-closed', tag: 'perm-read-helperbot', read: { thread: o.thread ?? 'voice', id, ts: at(s) },
+  })
+  test('its notification goes, with nothing left behind', async () => {
+    const w = await worker([])
+    await w.push(msg('m1', 1))
+    await w.push(readTo('m1', 1))
+    expect(w.active.size).toBe(0)
+  })
+  test('a newer message, another thread, another chat, or one of unknown time keeps it', async () => {
+    const clone = '/bot/helperbot/clone/i-0a1b2c3d'
+    for (const [shown, read] of [
+      [msg('m2', 2), readTo('m1', 1)],
+      [msg('m1', 1, { thread: 'main' }), readTo('m9', 9)],
+      [msg('m1', 1, { url: clone, thread: 'i-0a1b2c3d' }), readTo('m9', 9)],
+      [msg('m1', 1, { ts: '' }), readTo('m9', 9)],
+      [msg('m2', 1), readTo('m1', 1)], // the same millisecond
+    ] as const) {
+      const w = await worker([])
+      await w.push(shown)
+      await w.push(read)
+      expect([...w.active.values()].map(n => n.opts.body)).toEqual(['The report is ready.'])
+    }
+  })
+  test('with none showing: something is shown and closed (the browser requires it), and nothing at all while a page is on screen', async () => {
+    const away = await worker([])
+    await away.push(readTo('m1', 1))
+    expect([away.shown.length, away.shown[0]!.opts.silent, away.active.size]).toEqual([1, true, 0])
+    const here = await worker([client('/talk?bot=helperbot', { visibilityState: 'visible' })])
+    await here.push(readTo('m1', 1))
+    expect(here.shown).toHaveLength(0)
+  })
+})
+
+describe('a new message while the read one is being taken away', () => {
+  const at = (s: number) => new Date(Date.UTC(2026, 0, 1, 12, 0, s)).toISOString()
+  // The new message's push starts after each of the worker's steps in turn.
+  for (let step = 0; step < 12; step++) test(`keeps its notification (${step} steps in)`, async () => {
+    const w = await worker([])
+    await w.push({ ...reply, thread: 'voice', id: 'm1', ts: at(1) })
+    const reading = w.push({ title: '', body: '', bot: 'helperbot', url: reply.url, kind: 'terminal-closed', tag: 'perm-read-helperbot', read: { thread: 'voice', id: 'm1', ts: at(1) } })
+    for (let i = 0; i < step; i++) await Promise.resolve()
+    await Promise.all([reading, w.push({ ...reply, body: 'A new one.', thread: 'voice', id: 'm2', ts: at(2) })])
+    expect([...w.active.values()].map(n => n.opts.body)).toEqual(['A new one.'])
   })
 })
 

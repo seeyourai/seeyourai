@@ -4,6 +4,8 @@
 // when Home and the menu count it. Pure over injected data and a KV; the page fetches the lines.
 
 import { cloneKey, markSeen, readSeen } from './chat-seen.ts'
+import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
+import type { ReadMark } from '../notifications/view.ts'
 import type { KV } from '../../packages/talk-sdk/src/browser/prefs.ts'
 import { splitMarkers } from '../chat/view.ts'
 
@@ -91,6 +93,12 @@ export function ago(iso: string, now: number): string {
 
 /** The agents with something unread, from the same marks as everywhere (chat-seen.ts), so the page reads only their chats. */
 export function botsWithUnread(by: Readonly<Record<string, number>>): string[] { return Object.keys(by).sort() }
+
+/** The newest messages "Mark all read" covers, for the server (read-report.ts): this computer's chats, those whose newest message is named. */
+export function allReadMarks(bots: readonly { bot: string; lastChat?: { ts: string; id?: string }; remote?: unknown }[], clones: readonly { agent: string; thread: string; lastChat?: { ts: string; id?: string } }[]): ReadMark[] {
+  return [...bots.filter(b => !b.remote).map(b => ({ bot: b.bot, thread: THREAD, last: b.lastChat })), ...clones.map(c => ({ bot: c.agent, thread: c.thread, last: c.lastChat }))]
+    .flatMap(({ bot, thread, last }) => (last?.id ? [{ bot, thread, id: last.id, ts: last.ts }] : []))
+}
 
 /** Mark all read: each agent's chat (and each running clone's) is seen up to its newest message. Returns how many agents were marked. */
 export function markAllRead(kv: KV, bots: readonly { bot: string; lastChat?: { ts: string } }[], clones: readonly { id: string; agent: string; lastChat?: { ts: string } }[] = []): number {

@@ -115,6 +115,8 @@ const rows: Row[] = [
   ['GET', '/api/push/key', true],
   ['POST', '/api/push/subscribe', true],
   ['POST', '/api/push/unsubscribe', true],
+  ['POST', '/api/notify/read', true],
+  ['GET', '/api/notify/read', false],
   ['GET', '/api/notify/settings', false],
   // pages
   ['GET', '/', true],
@@ -217,7 +219,7 @@ describe("the 'member' level in scope-policy", () => {
     ['agent canvas state', '/api/bot/helperbot/canvas'], ['agent canvas tap', '/api/bot/helperbot/canvas/action'],
     ['access summary', '/api/access'], ['who I am and my agents', '/api/me'], ['fleet and machine info', '/api/bots'], ['dashboard telemetry', '/api/usage'], ['release and app info', '/api/android/latest'],
     ['read-only agent files', '/api/bot-files'], ['read-only schedules', '/api/schedules'], ['read-only boards', '/api/boards'], ['read-only mail and peers', '/api/mail'],
-    ['read-only notifications', '/api/notify/feed'], ['avatar assets', '/api/avatar-stills'], ['read-only agent activity and board', '/api/bot/helperbot/activity'],
+    ['read-only notifications', '/api/notify/feed'], ['what this person has read', '/api/notify/read'], ['avatar assets', '/api/avatar-stills'], ['read-only agent activity and board', '/api/bot/helperbot/activity'],
     ['agent image picture', '/api/bot/helperbot/picture-image'], ['read-only agent states, many at once', '/api/bot-states'], ['read-only agent details', '/api/bot/helperbot/state'],
     ['computer specs, disk and what seeyourai takes', '/api/computer/insights'], ['measure sizes again', '/api/computer/insights/refresh'], ['check the sources under a /why answer', '/api/bot-why-sources'], ['devices list', '/api/devices'],
     ['agent config read', '/api/bot/helperbot/config'], ['agent settings reads', '/api/bot/helperbot/billing'], ['agent SDK transcript', '/api/bot/helperbot/sdk-transcript'],

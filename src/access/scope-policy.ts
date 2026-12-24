@@ -240,6 +240,8 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:board\/waiting|board\/work|board\/usage|board\/feed|boards|boards\/[^/]+\/board)$/, label: 'read-only boards' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:mail|inbox|peers|mailgraph)$/, label: 'read-only mail and peers' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:push\/key|notify\/settings|notify\/feed)$/, label: 'read-only notifications' },
+  // Whoever reads the chats says how far they read them; it moves nothing but their own notifications.
+  { minScope: 'chat', methods: ['POST'], match: /^\/api\/notify\/read$/, label: 'what this person has read' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:avatar-stills|eyebot|avatar\/eyebot\.vrm|avatar\/eyebot-stills\.webp)$/, label: 'avatar assets' },
   { minScope: 'chat', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT_OR_REMOTE}/(?:activity|board|board/feed)$`), label: 'read-only agent activity and board' },
   { minScope: 'chat', methods: ['GET', 'HEAD'], match: new RegExp(`^/api/bot/${BOT}/picture-image$`), label: 'agent image picture' },

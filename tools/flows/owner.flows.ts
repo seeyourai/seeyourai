@@ -9,6 +9,7 @@
 import { expect } from 'bun:test'
 import { join } from 'node:path'
 import type { Page } from 'playwright-core'
+import { chatOf } from '../../src/chat/index.ts'
 import { updateAuth } from '../../src/access/auth-store.ts'
 import { ageSessions, PIN, setPin, until } from './kit.ts'
 import { flow, todo, type Journey } from './flow.ts'
@@ -260,6 +261,39 @@ flow('e. a new agent: after Create, at the foot of a long form, the screen shows
   await page.evaluate("history.pushState(null, '', '/new?made=helperbot'); dispatchEvent(new PopStateEvent('popstate'))")
   await page.locator('[data-testid="progress"]').waitFor()
   await until(() => page.evaluate<number>('scrollY'), 0, 3_000)
+})
+
+flow('f. read on one device: a message read at the computer goes from the phone and is no longer unread there; the next one stays', async j => {
+  await setPin(j.inst.home)
+  const chat = chatOf(j.inst.home, 'helperbot')
+  await chat.say('voice', 'An earlier hello.')
+  // The other device: its own browser with its own sign-in, asking what the Android app asks.
+  const phone = await j.open()
+  await signInWithPin(phone.page, j.inst.local(), '/unread')
+  type Page1 = { cursor: string; items: { id: string }[]; reads?: { id: string }[] }
+  const feed = (cursor = '', wait = 0) => phone.page.evaluate<Page1>(`fetch('/api/notify/feed?reads=1&cursor=${cursor}&waitMs=${wait}').then(r => r.json())`)
+  const first = await feed()
+  const { id } = (await chat.say('voice', 'The report is ready.'))!
+  const got = await feed(first.cursor, 10_000)
+  expect(got.items.map(i => i.id)).toEqual([id])
+
+  const { page } = await j.open()
+  const held = feed(got.cursor, 20_000)
+  await signInWithPin(page, j.inst.local(), '/bot/helperbot/chat')
+  await page.getByText('The report is ready.').first().waitFor()
+  await page.mouse.wheel(0, 40)
+  // The chat's lines come one by one, so an earlier message may be told first.
+  let read = await held
+  if (read.reads?.[0]?.id !== id) read = await feed(read.cursor, 10_000)
+  expect(read.reads?.map(m => m.id), await j.say(page)).toEqual([id])
+  const unread = () => phone.page.evaluate<string | undefined>(`fetch('/api/bots').then(r => r.json()).then(d => d.bots[0].read && d.bots[0].read.id)`)
+  expect(await unread()).toBe(id)
+  // The person walks away with the chat open: what comes then keeps its notification.
+  await page.close()
+  const next = (await chat.say('voice', 'And one more thing.'))!
+  const after = await feed(read.cursor, 10_000)
+  expect([after.items.map(i => i.id), after.reads]).toEqual([[next.id], undefined])
+  expect(await unread()).toBe(id)
 })
 
 export type { Journey }
