@@ -36,8 +36,10 @@ The sync enforces this for **new** files, in the agent's folder and in the share
 each commit it leaves out any new file that is a secret (below), or an untracked file that is an image or video or archive (`png jpg jpeg gif webp mp4 mov webm mkv heic zip tar tgz gz 7z`; not `pdf`, which can be a real note), is over
 5 MB, or sits in a folder seeyourai owns for state: `.watchdog`, `attachments` and `canvas` at the top of
 the agent's folder, or `node_modules` anywhere.
-Ordinary folder names such as `data` or `logs` are not held by name. Held files are not deleted or moved. Each is written to the agent's log once, and the owner gets at most one warning per sync
-(the count and the first few paths), only for files not warned about before; the rest of the sync carries on. Files git already tracks keep syncing their edits, and a file moved to a new path (same content as a
+Ordinary folder names such as `data` or `logs` are not held by name. Held files are not deleted or moved. Each is written to the agent's log once, and the agent itself gets a mail about the new ones, at most one per sync
+(the count and the first few paths), because they are its own to move. When one is still held a day later, this computer's
+[Steward](STEWARD.md) is told, once. The owner hears only of a held secret, and of files neither the agent nor a Steward could be told about.
+The rest of the sync carries on. Files git already tracks keep syncing their edits, and a file moved to a new path (same content as a
 tracked file that went missing in the same sync) is committed as the move, except when it takes a secret's name on the way (`.env.example` to `.env`). When the new copy of a moved file is held (git sees the move, or the content or the file name is the same), the old one is kept on the remote too until you resolve it, for a day at most; listing the old path in `.brain-allow` ends it at once. A note moved, renamed and edited in one go is not recognised: its old copy leaves the newest version, and git history keeps it.
 When several agents share the repository, a shared note moved into one agent's folder and held there keeps its old copy only in that agent's syncs: another agent's sync can commit the deletion. `history/` (below) is its
 own opt-in and is never held.

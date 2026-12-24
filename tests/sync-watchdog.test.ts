@@ -1399,11 +1399,11 @@ describe('brain guard: working files stay out of the commit', () => {
     await autosync(syncContext(ctx), log)
     await autosync(syncContext(ctx), log)
     const text = await readFile(logFile, 'utf8')
-    expect(text.match(/warned the owner once: 30 new files/g)?.length).toBe(1)
-    expect(text.match(/warned the owner/g)?.length).toBe(1)
+    expect(text.match(/warned once: 30 new files/g)?.length).toBe(1)
+    expect(text.match(/warned once/g)?.length).toBe(1)
     await writeFile(join(brain, 'img30.png'), 'x')
     await autosync(syncContext(ctx), log)
-    expect((await readFile(logFile, 'utf8')).match(/warned the owner once: 1 new file held/g)?.length).toBe(1)
+    expect((await readFile(logFile, 'utf8')).match(/warned once: 1 new file held/g)?.length).toBe(1)
   })
 
   test('moving a tracked image is a move, not a deletion', async () => {
@@ -1471,7 +1471,7 @@ describe('brain guard: working files stay out of the commit', () => {
     await autosync(syncContext(ctx), log)
     await autosync(syncContext(ctx), log)
     const text = await readFile(logFile, 'utf8')
-    expect(text.match(/warned the owner once: 1 new file held/g)?.length).toBe(2) // a.png, then b.png: once each
+    expect(text.match(/warned once: 1 new file held/g)?.length).toBe(2) // a.png, then b.png: once each
     expect(text).not.toContain('brain guard failed')
   })
 
