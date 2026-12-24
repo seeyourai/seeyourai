@@ -58,6 +58,7 @@ import { collectOutputs, makeOutputDir, MAX_LEFT_OUT, OUTPUT_DIR_NAME, outputsTa
 import { noteJobAccount } from './claude-account-users.ts'
 import { trackJob, JOB_TAG_ENV, type JobSweeper } from './job-sweep.ts'
 import { createJobGroups, type JobGroups } from './job-groups.ts'
+import { jobUnit, ranOutWords, type JobUnit } from './job-unit.ts'
 import { chooseJobSandbox, pathWithSandbox, type JobSandboxChoice } from './job-sandbox-apparmor.ts'
 import { JobLink, RunDeps, WorkerJobPayload } from './worker-types.ts'
 import { HEARTBEAT_MS, INIT_WAIT_MS, INSTANCE_LOST_MS, allowHostsOf, defaultSelfRun, oneLine, retry, runDir } from './worker-kit.ts'
@@ -999,6 +1000,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     const userTurn = (text: string): string => `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })}\n`
     interface Program {
       child: ReturnType<typeof processLauncher.start>
+      unit: JobUnit
+      /** The worker itself killed it. */
+      killed?: true
       sweeper: JobSweeper | null
       startedAt: number
       /** Only it has gone (what it left running is ended next). */
@@ -1010,10 +1014,11 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     let live: Program | null = null
     /** After the last program ended, the job's processes could be listed: nothing of it runs any more. */
     let listed = false
-    const launch = (c: ReturnType<typeof commandFor>): Program => {
+    const openUnit = () => (d.jobUnit ?? jobUnit)(job.id, log)
+    const launch = (c: ReturnType<typeof commandFor>, unit: JobUnit): Program => {
       // Only the Claude Code a job starts gets seeyourai's own bwrap copy first on PATH; everything else keeps /usr/bin/bwrap.
       const env = sandboxFirst ? { ...c.env, PATH: pathWithSandbox(c.env.PATH, sandboxFirst) } : c.env
-      const child = processLauncher.start({ argv: c.args, cwd: sdk ? runDir(d.home) : dir, env: { ...env, [JOB_TAG_ENV]: job.id } })
+      const child = unit.start(() => processLauncher.start({ argv: c.args, cwd: sdk ? runDir(d.home) : dir, env: { ...env, [JOB_TAG_ENV]: job.id } }))
       // Everything that stands in the job's folder or came from the harness is found again at the end: a process that left the group (setsid) is killed too.
       const sweeper = child.pid ? trackJob({ rootPid: child.pid, dir, id: job.id, log, ...(setupStartedAt !== undefined ? { since: setupStartedAt } : {}) }) : null
       // When the child exits, anything it left running in its group goes too; then the pipes close.
@@ -1032,7 +1037,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       else if (c.stdin !== undefined) child.stdin.end(c.stdin)
       else child.stdin.end()
       d.onState?.({ job: job.id, state: 'started', pid: child.pid })
-      return (live = { child, sweeper, startedAt: now(), gone: ended.then(() => {}), exited })
+      return (live = { child, unit, sweeper, startedAt: now(), gone: ended.then(() => {}), exited })
     }
     let workerStopped = false
     let killedFor: 'cancel' | 'revoked' | 'timeout' | 'guard' | 'lost' | null = null
@@ -1077,7 +1082,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       if (live !== p) return
       try { p.child.kill('SIGTERM') } catch { /* gone */ }
       const waited = await Promise.race([p.gone.then(() => true), new Promise<false>(r => { setTimeout(() => r(false), 5_000).unref?.() })])
-      if (!waited && live === p) { try { process.kill(-p.child.pid!, 'SIGKILL') } catch { /* gone */ } }
+      if (!waited && live === p) { p.killed = true; try { process.kill(-p.child.pid!, 'SIGKILL') } catch { /* gone */ } }
     }
     const over = createTakeOver({
       can: session !== null, now, note: t => say(t), said: t => feed.owner(t),
@@ -1314,8 +1319,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         if (stderrTail.length > STDERR_KEPT) stderrTail = stderrTail.slice(-STDERR_KEPT).replace(/^\S+/, '')
       })
     }
+    const firstUnit = await openUnit()
     // An earlier folder is one the job could write, .git and all: Claude Code runs no git of its own as it starts (see below).
-    read(launch(tookBefore ? { ...cmd, env: { ...cmd.env, CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: '1' } } : cmd).child)
+    read(launch(tookBefore ? { ...cmd, env: { ...cmd.env, CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: '1' } } : cmd, firstUnit).child)
 
     // Told to stop (Ctrl-C, the service stopping): the job goes first, never left running.
     const onAbort = () => { if (!killedFor) workerStopped = true; kill('cancel') }
@@ -1381,8 +1387,11 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     }
     let code: number | null = null
     let by: 'owner' | 'job' = 'job'
+    let ranOut = false
     for (;;) {
-      code = await live!.exited
+      const p: Program = live!
+      code = await p.exited
+      ranOut = !killedFor && !p.killed && p.unit.ranOut(p.child.signalCode)
       live = null
       if (partial) { handleLine(partial); partial = '' }
       pieces.end()
@@ -1391,10 +1400,11 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       const turnFailed = by === 'owner' && resultOk === null && !over.stopping()
       // Its last words are the reason; what a program prints as it starts comes before them.
       const why = turnFailed ? mask(stderrTail, STDERR_KEPT).trim().split('\n').at(-1) : undefined
-      if (turnFailed) say(`That turn ended before it was done: ${harness} exited ${code ?? 'abnormally'}${why ? `: ${oneLine(why, 300)}` : ''}`)
+      if (turnFailed) say(`That turn ended before it was done: ${ranOut ? ranOutWords('it') : `${harness} exited ${code ?? 'abnormally'}`}${why ? `: ${oneLine(why, 300)}` : ''}`)
       const step = killedFor ? null : await over.next()
       const kept = step && !killedFor ? await session!.args() : null
-      if (!step || !kept || killedFor) break
+      const unit = kept ? await openUnit() : null
+      if (!step || !kept || !unit || killedFor) break
       // The first program began before the job had written anything. This one begins in a folder the job could change, and may
       // run git there outside the job's sandbox: no .git that would make git run a program or read elsewhere.
       const gitWhy = await untrustedCheckout()
@@ -1423,7 +1433,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       const c = commandFor(text, kept)
       // And Claude Code runs no `git status` or `git log` of its own as it starts (it puts them in a session's first words): the
       // two that could run a filter the job set up, in a nested repository say. What is left (ls-files, remote) reads only.
-      read(launch({ ...c, env: { ...c.env, CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: '1' } }).child)
+      read(launch({ ...c, env: { ...c.env, CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: '1' } }, unit).child)
       if (over.stopping()) void stopProgram()
     }
     clearInterval(quick)
@@ -1458,7 +1468,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         : killedFor ? (killedFor === 'timeout' || killedFor === 'guard' || workerStopped ? 'failed' : 'cancelled') : ok ? 'done' : 'failed'
       const tail = mask(stderrTail.trim(), STDERR_KEPT).slice(-500)
       const failMsg = code !== 0
-        ? `${harness} exited ${code ?? 'abnormally'}${tail ? `: ${tail}` : ''}`
+        ? `${ranOut ? ranOutWords('this job') : `${harness} exited ${code ?? 'abnormally'}`}${tail ? `: ${tail}` : ''}`
         : tail
           ? `${harness} printed nothing: ${tail}`
           : `${harness} printed nothing; is it signed in / installed?`
@@ -1596,6 +1606,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         : killedFor === 'timeout' ? `timed out after ${job.timeoutSec}s`
         : killedFor ? undefined
         : limitWhy && !hasOutput ? limitWhy
+        : ranOut ? ranOutWords('this job')
         : code !== 0 ? `${harness} exited ${code ?? 'abnormally'}${stderrLine ? `: ${stderrLine}` : ''}`
         : hasOutput ? `${harness} reported that the job failed`
         : `${harness} printed nothing${stderrLine ? `: ${stderrLine}` : ''}`

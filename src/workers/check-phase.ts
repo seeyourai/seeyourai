@@ -38,6 +38,7 @@ import { niceArgv } from './job-priority.ts'
 import { runSandboxed, sandboxedCommand } from './job-sandbox.ts'
 import { DEFAULT_CHECK_TIMEOUT_S, parseJobSetup, setupRunProblem, type JobCheck } from './job-setup.ts'
 import { JOB_TAG_ENV, trackJob } from './job-sweep.ts'
+import { jobUnit, ranOutWords, type OpenJobUnit } from './job-unit.ts'
 import { LOOK_LIMITS, lookWords, parseLook, placeLook, type LookAsk } from './look.ts'
 import type { ToolResult } from './job-tools.ts'
 import { endNamespace, killSandboxedWriters, watchNamespace } from './sandbox-survivors.ts'
@@ -121,12 +122,14 @@ export interface CheckParts {
   gpu: () => boolean
   card: typeof linuxCard
   killWriters: typeof killSandboxedWriters
+  /** The systemd unit it runs in (Linux): the check's own, not the job's, so a check that fills the memory does not end the job. */
+  unit: OpenJobUnit
   /** Call `fn` once after `ms`; returns how to cancel. */
   timer: (ms: number, fn: () => void) => () => void
 }
 const REAL: CheckParts = {
   platform: process.platform, card: linuxCard,
-  claim: () => claimCheckPorts(), look: lookAtListeners, command: sandboxedCommand, copy: runSandboxed, limit: limitedCommand, gpu: () => checkGpu(process), killWriters: killSandboxedWriters,
+  claim: () => claimCheckPorts(), look: lookAtListeners, command: sandboxedCommand, copy: runSandboxed, limit: limitedCommand, gpu: () => checkGpu(process), killWriters: killSandboxedWriters, unit: jobUnit,
   timer: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t) },
 }
 
@@ -222,7 +225,7 @@ export async function runCheck(o: CheckRun): Promise<CheckOutcome> {
     const names = (await readdir(o.jobDir)).filter(n => !NOT_COPIED.has(n))
     if (names.length) {
       // -c (macOS only): clones on APFS, so a big node_modules takes no room and little time. -P: a link is copied as the link it is.
-      const copied = await parts.copy(['/bin/cp', linux ? '-RpP' : '-cRpP', ...names.map(n => join(o.jobDir, n)), work], { cwd: base, readDeny: o.readDeny, readAllow: [o.jobDir], writeDirs: [base], env: { PATH: '/usr/bin:/bin' }, execAny: true, timeoutMs: CHECK_LIMITS.copyMs })
+      const copied = await parts.copy(['/bin/cp', linux ? '-RpP' : '-cRpP', ...names.map(n => join(o.jobDir, n)), work], { cwd: base, readDeny: o.readDeny, readAllow: [o.jobDir], writeDirs: [base], env: { PATH: '/usr/bin:/bin' }, execAny: true, timeoutMs: CHECK_LIMITS.copyMs, ...(linux ? { unit: await parts.unit(`check-copy-${o.jobId}`, o.log) } : {}) })
       if (!copied.ran) return end(`not run: ${copied.error}`)
       if (copied.code !== 0) return end(`not run: the checkout could not be copied (${maskTerminal(copied.stderr.trim().split('\n').at(-1) ?? '', { head: 200 }).text || `cp exited ${copied.code}`})`)
     }
@@ -247,6 +250,7 @@ export async function runCheck(o: CheckRun): Promise<CheckOutcome> {
       env: checkEnv({ path: o.path, base, work, ports: ports.ports, browser: o.browser, gpu, shaders: shaders?.dir }),
     })
     if (!cmd.ok) return end(`not run: ${cmd.error}`)
+    const unit = await parts.unit(`check-${o.jobId}`, o.log)
     if (o.signal?.aborted) return end(STOPPED)
 
     const wallStart = Date.now()
@@ -255,7 +259,7 @@ export async function runCheck(o: CheckRun): Promise<CheckOutcome> {
     const tag = `${o.jobId}.check`
     const start = (...more: ('pipe' | number)[]) => spawn(argv[0]!, argv.slice(1), { cwd: work, env: { ...cmd.env, [JOB_TAG_ENV]: tag }, detached: true, stdio: ['ignore', 'pipe', 'pipe', ...more] })
     // Linux: as a setup step is started and ended (setup-phase.ts).
-    const child = linux ? withSetupFilter(fd => start('pipe', fd)) : start()
+    const child = unit.start(() => linux ? withSetupFilter(fd => start('pipe', fd)) : start())
     const namespace = linux ? watchNamespace(child.stdio[SETUP_INFO_FD] as unknown as AsyncIterable<unknown>).catch(() => null) : null
     live = !!child.pid
     const sweeper = child.pid ? trackJob({ rootPid: child.pid, dir: base, id: tag, ...(o.log ? { log: o.log } : {}) }) : null
@@ -302,7 +306,7 @@ export async function runCheck(o: CheckRun): Promise<CheckOutcome> {
       await writeFile(join(back, f.name), f.data, { flag: 'wx', mode: 0o600 })
       files.push(f.name)
     }
-    const reason = killedFor ?? (moved ? 'it replaced its own working folder' : null) ?? (code === 0 ? undefined : `exited ${code ?? 'abnormally'}`)
+    const reason = killedFor ?? (moved ? 'it replaced its own working folder' : null) ?? (unit.ranOut(child.signalCode) ? ranOutWords('the check') : null) ?? (code === 0 ? undefined : `exited ${code ?? 'abnormally'}`)
     const result = end(reason)
     await writeFile(join(back, CHECK_LOG_NAME), `${kept.lines().join('\n')}\n`, { flag: 'wx', mode: 0o600 })
     await writeFile(join(back, '.gitignore'), '*\n', { flag: 'wx', mode: 0o600 })

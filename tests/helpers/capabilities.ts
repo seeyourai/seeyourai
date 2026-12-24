@@ -17,12 +17,12 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { closeSync, openSync, writeFileSync } from 'node:fs'
+import { closeSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtempSync } from '../tmp.ts'
 
-export type Capability = 'tmux' | 'ps' | 'lsof' | 'listen' | 'sandbox-exec' | 'bwrap' | 'setup-bwrap' | 'pty' | 'fs-watch' | 'real-home' | 'swift-build'
+export type Capability = 'tmux' | 'ps' | 'lsof' | 'listen' | 'sandbox-exec' | 'bwrap' | 'setup-bwrap' | 'pty' | 'fs-watch' | 'real-home' | 'swift-build' | 'systemd-user'
 
 /** What each one is, in the skip reason. */
 const WHAT: Record<Capability, string> = {
@@ -37,6 +37,7 @@ const WHAT: Record<Capability, string> = {
   'fs-watch': 'file-change events from fs.watch',
   'real-home': "reading the user's own home",
   'swift-build': 'a Swift compiler that can build here',
+  'systemd-user': 'Linux, run under a systemd user manager',
 }
 
 const ok = (cmd: string, args: string[]): boolean => {
@@ -102,6 +103,8 @@ const PROBES: Record<Capability, () => boolean> = {
     catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' }
   },
   'swift-build': swiftBuilds,
+  // From under it: a process of another unit of the system's may not be moved into one of the user's.
+  'systemd-user': () => process.platform === 'linux' && /\/user@\d+\.service\//.test(readFileSync('/proc/self/cgroup', 'utf8')) && ok('systemd-run', ['--user', '--scope', '--quiet', '--collect', '/bin/true']),
 }
 
 const found = new Map<Capability, boolean>()

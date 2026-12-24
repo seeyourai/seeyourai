@@ -444,6 +444,17 @@ mac('a run on Linux, with a stand-in for bwrap', () => {
     const shut = await (await rig(linuxStandIns({ card: async () => ({ card: null, why: 'may not open it' }) }))).run('echo "gpu=$CHECK_GPU"')
     expect(shut.tail).toEqual(['[check] 3D is drawn in software: may not open it', 'gpu='])
   })
+  test('it runs in a unit of its own, beside the copy\'s; killed there by nobody here, it says that the memory ran out', async () => {
+    const names: string[] = []
+    const copies: SandboxSpec[] = []
+    const parts = linuxStandIns({ unit: async name => { names.push(name); return { start: p => p(), ranOut: s => s === 'SIGKILL' } } })
+    const r = await rig({ ...parts, copy: (cmd, spec) => { copies.push(spec); return parts.copy!(cmd, spec) } })
+    expect(await r.run('kill -9 $$')).toMatchObject({ ok: false, reason: 'the check was killed, most likely because this computer ran out of memory' })
+    expect(names).toEqual(['check-copy-j-check01', 'check-j-check01'])
+    expect(copies.map(s => !!s.unit)).toEqual([true, false])
+    expect(await r.run('sleep 30', { parts: { ...parts, timer: (_ms, fn) => { setTimeout(fn, 300); return () => {} } } })).toMatchObject({ reason: 'timed out after 60s' })
+    expect(await (await rig(linuxStandIns())).run('kill -9 $$')).toMatchObject({ reason: 'exited abnormally' })
+  })
   test('the time limit and the job\'s end end it; a sandbox that does not say what it began with stops further checks', async () => {
     const r = await rig(linuxStandIns())
     expect(await r.run('sleep 30', { parts: linuxStandIns({ timer: (_ms, fn) => { setTimeout(fn, 300); return () => {} } }) })).toMatchObject({ ok: false, reason: 'timed out after 60s' })

@@ -33,6 +33,7 @@ import { niceArgv } from './job-priority.ts'
 import { absolutePath } from './job-command.ts'
 import { startEgressProxy, type Dial } from './egress-proxy.ts'
 import { JOB_TAG_ENV, trackJob } from './job-sweep.ts'
+import { jobUnit, ranOutWords, type OpenJobUnit } from './job-unit.ts'
 import { endNamespace, killSandboxedWriters, watchNamespace } from './sandbox-survivors.ts'
 import { limitedCommand, lineSplitter } from './step-limits.ts'
 import { createLineMask } from './terminal-feed.ts'
@@ -233,6 +234,8 @@ export async function runSetupStep(o: {
   /** Call `fn` once after `ms` (default setTimeout); returns how to cancel. Tests fire it by hand. */
   timer?: (ms: number, fn: () => void) => () => void
   signal?: AbortSignal
+  /** Tests: the systemd unit it runs in. */
+  unit?: OpenJobUnit
   now?: () => number
   onLine?: (line: string) => void
   log?: (line: string) => void
@@ -306,6 +309,7 @@ export async function runSetupStep(o: {
     const cmd = await sandboxedCommand(limited.argv, { cwd: o.jobDir, readDeny: o.readDeny, writeDirs: [o.jobDir], writeDeny: [gitDir], env, execAny: true, ...(o.toolDirs ? { toolDirs: o.toolDirs } : {}), ...(unix ? { proxySocket: unix.path } : proxy ? { loopbackPort: proxy.port } : {}) })
     // No sandbox, no setup: never a looser run.
     if (!cmd.ok) return await fail(`setup not run: ${cmd.error}`)
+    const unit = await (o.unit ?? jobUnit)(`setup-${o.jobId}`, o.log)
     if (o.signal?.aborted) return await fail('setup stopped: the job is no longer wanted', { stopped: true })
 
     const wallStart = Date.now()
@@ -313,7 +317,7 @@ export async function runSetupStep(o: {
     const argv = niceArgv(cmd.argv)
     const start = (...more: ('pipe' | number)[]) => spawn(argv[0]!, argv.slice(1), { cwd: o.jobDir, env: { ...cmd.env, [JOB_TAG_ENV]: o.jobId }, detached: true, stdio: ['ignore', 'pipe', 'pipe', ...more] })
     // Linux: descriptors 3 (SETUP_INFO_FD) and 4 (SETUP_SECCOMP_FD), which bwrap itself uses and closes.
-    const child = linux ? withSetupFilter(fd => start('pipe', fd)) : start()
+    const child = unit.start(() => linux ? withSetupFilter(fd => start('pipe', fd)) : start())
     // Linux: which process the sandbox's own PID namespace began with (bwrap says it before anything of setup's runs).
     const namespace = linux ? watchNamespace(child.stdio[SETUP_INFO_FD] as unknown as AsyncIterable<unknown>).catch(() => null) : null
     // Its process group is recorded at once (the caller writes the local jobs' pid file), so a call it makes to this computer's
@@ -359,6 +363,7 @@ export async function runSetupStep(o: {
     const refused = proxy?.refused ?? []
     const nRefused = proxy?.refusedCount ?? 0
     if (refused.length) return await fail(`setup tried to reach ${refused[0]!.host} (${refused[0]!.why})${nRefused > 1 ? ` and ${nRefused - 1} more refused` : ''}`)
+    if (unit.ranOut(child.signalCode)) return await fail(`setup did not finish: ${ranOutWords('it')}`)
     if (code !== 0) return await fail(`setup exited ${code ?? 'abnormally'}`)
     // Setup could not write .git; checked again all the same, as before the commits are packed, before anything runs git on it.
     const gitWhy = await untrustedGitDir(gitDir)
