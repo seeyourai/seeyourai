@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { canonicalId } from '../lib/core/board-model.ts'
 import { withUsageLock } from './lock.ts'
 import { boardDir } from './spaces.ts'
-import { archiveFiles } from '../lib/core/segments.ts'
+import { archiveFiles, listSegmentsSync } from '../lib/core/segments.ts'
 import { TranscriptCache, type TranscriptFold, type TranscriptFs } from '../lib/claude/transcript-cache.ts'
 import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { breakTotal, costParts, hostOfWorker, localHost, type UsageWhere, whereKey, whereLabel, whereOf } from '../plan/cost.ts'
@@ -68,6 +68,8 @@ export interface CardUsage {
 }
 
 const ledgerPath = (botDir: string): string => join(boardDir(botDir), USAGE_LEDGER)
+/** The files a board's usage is read from: its archives, oldest first, then the live ledger. */
+export const usageFiles = (botDir: string): string[] => listSegmentsSync(ledgerPath(botDir))
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
 
 /** What the cache keeps per ledger: its parsed lines and their keys (the dedupe set). */

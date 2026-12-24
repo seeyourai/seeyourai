@@ -918,10 +918,11 @@ function signInIfAsked(status: number, body: unknown): void {
  */
 async function request(
   path: string,
-  o: ConfirmFresh & { method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; json?: unknown; body?: BodyInit; type?: string; /** What this does, for the sign-in sheet if the owner is asked for. */ action?: string } = {},
+  o: ConfirmFresh & { method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; json?: unknown; body?: BodyInit; type?: string; etag?: string; /** What this does, for the sign-in sheet if the owner is asked for. */ action?: string } = {},
 ): Promise<Response> {
   const res = await send(path, o)
-  if (res.ok) return res
+  // 304 only answers an If-None-Match of ours (getKept).
+  if (res.ok || (o.etag && res.status === 304)) return res
   const body: unknown = await res.json().catch(() => null)
   // "Only the owner can change this" / "confirm it is you", on ANY call (read or write): sign in right here,
   // then do what was asked once more. Only the owner's own action opens the sheet: a write, or a read the person asked
@@ -963,7 +964,7 @@ export async function reconnectAfterSignIn(probePath: string, action: string, si
   return asked && !signal?.aborted ? 'signed-in' : 'none'
 }
 
-/** Plain reads in flight, by path: the same read asked for twice at once (startup asks for a few) goes out once. */
+/** Plain reads in flight, by path and If-None-Match: the same read asked for twice at once (startup asks for a few) goes out once. */
 const inFlight = new Map<string, Promise<Response>>()
 
 /**
@@ -973,22 +974,24 @@ const inFlight = new Map<string, Promise<Response>>()
 export function readOnce(path: string, init: RequestInit = {}): Promise<Response> {
   const go = () => fetchWithin((u, i) => fetch(u, i), path, withWindowKey({ cache: 'no-store', ...init }), READ_DEADLINE_MS)
   if (init.signal || (init.method ?? 'GET') !== 'GET') return go()
-  let p = inFlight.get(path)
+  // A 304 is only good to a caller that sent that tag, so the tag is part of which read this is.
+  const key = `${path} ${new Headers(init.headers).get('if-none-match') ?? ''}`
+  let p = inFlight.get(key)
   if (!p) {
-    p = go().finally(() => { if (inFlight.get(path) === p) inFlight.delete(path) })
-    inFlight.set(path, p)
+    p = go().finally(() => { if (inFlight.get(key) === p) inFlight.delete(key) })
+    inFlight.set(key, p)
   }
   return p.then(r => r.clone())
 }
 
 function send(
   path: string,
-  o: { method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; json?: unknown; body?: BodyInit; type?: string; signal?: AbortSignal },
+  o: { method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; json?: unknown; body?: BodyInit; type?: string; etag?: string; signal?: AbortSignal },
 ): Promise<Response> {
   const type = o.json !== undefined ? 'application/json' : o.type
   const init: RequestInit = withWindowKey({
     method: o.method ?? 'GET',
-    ...(type ? { headers: { 'content-type': type } } : {}),
+    ...(type ? { headers: { 'content-type': type } } : o.etag ? { headers: { 'if-none-match': o.etag } } : {}),
     ...(o.json !== undefined ? { body: JSON.stringify(o.json ?? {}) } : o.body !== undefined ? { body: o.body } : {}),
     cache: 'no-store',
     ...(o.signal ? { signal: o.signal } : {}),
@@ -999,7 +1002,10 @@ function send(
 
 /** request(), and its answer as JSON. A 200 that carries an {error} is an error too. */
 async function requestJSON<T>(path: string, o: Parameters<typeof request>[1] = {}): Promise<T> {
-  const res = await request(path, o)
+  return readJSON<T>(await request(path, o))
+}
+
+async function readJSON<T>(res: Response): Promise<T> {
   let body: unknown
   try {
     body = await res.json()
@@ -1013,6 +1019,21 @@ async function requestJSON<T>(path: string, o: Parameters<typeof request>[1] = {
 
 /** GET a JSON endpoint. */
 const getJSON = <T>(path: string): Promise<T> => requestJSON<T>(path)
+
+/** The last answer of each read that carries an ETag. In memory only. */
+const kept = new Map<string, { etag: string; body: unknown }>()
+
+/** getJSON that says which answer it has: unchanged (304) gives back that same object, so nothing is drawn again. */
+async function getKept<T>(path: string): Promise<T> {
+  const last = kept.get(path)
+  const res = await request(path, { etag: last?.etag })
+  if (last && res.status === 304) return last.body as T
+  const body = await readJSON<T>(res)
+  const etag = res.headers.get('etag')
+  if (etag) kept.set(path, { etag, body })
+  else kept.delete(path)
+  return body
+}
 
 /** A query with only what is given. */
 const queryOf = (o: Record<string, string | number | undefined>): string =>
@@ -1452,7 +1473,7 @@ export const api = {
   /** Allow or Deny one prompt, by its pid. A 409 = answered (or closed) already. */
   answerPermission: (bot: string, pid: string, behavior: 'allow' | 'deny') =>
     postJSON<{ ok: true; pid: string; behavior: 'allow' | 'deny'; answeredBy: { surface: 'chat'; label?: string; at: string } }>(`/api/bot/${encodeURIComponent(bot)}/permissions/${encodeURIComponent(pid)}/answer`, { behavior }),
-  board: (bot: string) => getJSON<BotBoard>(`/api/bot/${encodeURIComponent(bot)}/board`),
+  board: (bot: string) => getKept<BotBoard>(`/api/bot/${encodeURIComponent(bot)}/board`),
   /** One change on a bot's board; answers the whole board, and whether the bot was mailed about it. */
   boardChange: (bot: string, act: BoardAction) => postJSON<BotBoard & { ok: true; mailed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/board`, act),
   boardWork: () => getJSON<BoardWork>('/api/board/work'),
