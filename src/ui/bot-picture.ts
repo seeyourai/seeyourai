@@ -98,7 +98,7 @@ export const removeOwnPrompt = (bot: string): string =>
 
 /** The words sent. Plain: the agent looks, sets it with its own command, and says why. */
 export const letItChooseMessage = (): string =>
-  'Please pick a picture that fits you. Look at what you can choose with `seeyourai picture options`, set it with `seeyourai picture set` (--emoji E --color C, or --letters AB --color C, or --avatar ID), then tell me in one line why you chose it.'
+  'Please pick a picture that fits you. Look at what you can choose with `seeyourai picture options`, set it with `seeyourai picture set` (--emoji E --color C, or --letters AB --color C, or --avatar ID, or --file PATH for an image), then tell me in one line why you chose it.'
 
 export type ChooseState =
   | { kind: 'ready' }
