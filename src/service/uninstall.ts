@@ -29,6 +29,7 @@ import { readDeclared, botsDirOf, declaredBotDir } from '../lib/core/declared.ts
 import { expandTilde } from '../lib/core/paths.ts'
 import { xmlUnescape } from '../lib/core/xml.ts'
 import { DAEMON_LABEL, DAEMON_UNIT, type DaemonUnit } from './daemon-unit.ts'
+import { oomDropIn, removeOomDropIn } from './oom-policy.ts'
 import { expand, real, serviceSays } from './service-file.ts'
 import { assertUnitKeepsTmux, serviceLoaded } from './service-manager.ts'
 import type { ExecResult } from '../lib/core/proc.ts'
@@ -259,9 +260,13 @@ export async function planUninstall(o: { purge: boolean }, d: UninstallDeps): Pr
     else if (d.platform === 'darwin') removal('dashboard-service', unit.file, `the dashboard service: ${unit.file} (launchd ${DAEMON_LABEL})`, { before: () => unloadLaunchd(DAEMON_LABEL, d) })
     else {
       const file = unit.file
-      removal('dashboard-service', file, `the dashboard service: ${file} (systemd --user ${DAEMON_UNIT})`, {
+      const extra = exists(oomDropIn(file)) ? `, and ${oomDropIn(file)} if it is as seeyourai wrote it` : ''
+      removal('dashboard-service', file, `the dashboard service: ${file} (systemd --user ${DAEMON_UNIT})${extra}`, {
         before: () => disableUnit(file, d),
-        after: async () => void ((await d.servicesUp()) && (await d.exec(['systemctl', '--user', 'daemon-reload']))),
+        after: async () => {
+          await removeOomDropIn(file, d.fs)
+          if (await d.servicesUp()) await d.exec(['systemctl', '--user', 'daemon-reload'])
+        },
       })
     }
   }

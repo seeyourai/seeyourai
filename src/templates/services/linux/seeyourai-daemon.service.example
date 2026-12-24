@@ -29,6 +29,8 @@ Environment=PATH=%h/.bun/bin:%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/l
 ExecStart=%h/.seeyourai/bin/seeyourai internal daemon
 # Stopping this must not end the tmux server it may have started: every bot is in it.
 KillMode=process
+# A job that runs out of memory dies alone: the default (stop) restarts this service and cuts off every job.
+OOMPolicy=continue
 Restart=always
 RestartSec=5
 

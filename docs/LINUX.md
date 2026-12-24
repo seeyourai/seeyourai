@@ -173,6 +173,12 @@ systemctl --user daemon-reload                   # takes effect without a restar
 Units of other services are not touched. A `KillMode` in a drop-in works; `doctor` reads
 only the file itself.
 
+**Running out of memory** ends only the process the kernel kills: the units set
+`OOMPolicy=continue`, where systemd's default would restart the whole service and cut off every
+job. When the dashboard starts, it gives units written before this the same line in a drop-in,
+`seeyourai-oom.conf`, and reloads systemd without restarting anything; a unit or drop-in of
+yours that sets `OOMPolicy` is left as it is. It needs systemd 243 or newer.
+
 **Survive reboots with no login** (headless box): enable lingering so the user
 manager starts at boot instead of at first graphical login:
 

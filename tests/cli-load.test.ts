@@ -70,7 +70,7 @@ describe('what a command loads before it runs', () => {
     expect(runs.tick).toBeLessThan(690) // 682 with a job that waits for its AI plan (workers/job-limit.ts, plan-limit.ts)
     expect(runs.replyFallback).toBeLessThan(140)
     expect(runs.mail).toBeLessThan(400)
-    expect(runs.watchdog).toBeLessThan(500)
+    expect(runs.watchdog).toBeLessThan(510) // 500 with the drop-in for running out of memory (service/oom-policy.ts)
   })
 
   test('each command loads its code, and the function it calls there is there', async () => {

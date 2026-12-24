@@ -92,6 +92,16 @@ describe('its text', () => {
 })
 
 describe('writing it', () => {
+  test('Linux: a unit from before OOMPolicy is still ours, and its drop-in goes with it', async () => {
+    const f = await addService('one', deps({ platform: 'linux' }))
+    const older = readFileSync(f, 'utf8').replace(/\n# [^\n]*\nOOMPolicy=continue/, '')
+    expect(older).not.toContain('OOMPolicy')
+    writeFileSync(f, older)
+    mkdirSync(`${f}.d`)
+    writeFileSync(join(`${f}.d`, 'seeyourai-oom.conf'), '[Service]\nOOMPolicy=continue\n')
+    expect(await removeOwnService('one', deps({ platform: 'linux' }))).toBe(f)
+    expect(existsSync(`${f}.d`)).toBe(false)
+  })
   test('never over a file, never twice, never the dashboard', async () => {
     const f = await addService('one', deps())
     expect(statSync(f).mode & 0o777).toBe(0o644)

@@ -8,7 +8,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { BOT_NAME_RE } from './name.ts'
 import { execCapture, type ExecResult } from '../lib/core/proc.ts'
-import { serviceFiles, DAEMON_LABEL, DAEMON_UNIT } from '../service/index.ts'
+import { serviceFiles, removeOomDropIn, DAEMON_LABEL, DAEMON_UNIT } from '../service/index.ts'
 import { xmlEscape as xml } from '../lib/core/xml.ts'
 import { launcherOf } from '../lib/core/assets.ts'
 
@@ -79,6 +79,11 @@ function withoutProcessType(plist: string): string {
   return plist.replace(/\n {2}<!-- Interactive:[^\n]*-->\n {2}<key>ProcessType<\/key>\n {2}<string>Interactive<\/string>\n/, '')
 }
 
+/** A unit as renderService wrote it before it set OOMPolicy. */
+function withoutOomPolicy(unit: string): string {
+  return unit.replace(/\n# [^\n]*\nOOMPolicy=continue(?=\n)/, '')
+}
+
 /** Writes the bot's service file (Linux: and enables it). Returns the file. */
 export async function addService(name: string, d: ServiceDeps): Promise<string> {
   const platform = d.platform ?? process.platform
@@ -112,10 +117,11 @@ export async function removeOwnService(name: string, d: ServiceDeps): Promise<st
   const text = await readFile(target.file, 'utf8').catch(() => null)
   if (ours === null || text === null) return null
   const untyped = withoutProcessType(ours)
-  if (![ours, untyped, withoutPath(untyped)].includes(text)) return null
+  if (![ours, untyped, withoutPath(untyped), withoutOomPolicy(ours)].includes(text)) return null
   const linux = (d.platform ?? process.platform) === 'linux'
   if (linux) await (d.exec ?? execCapture)(['systemctl', '--user', 'disable', target.id])
   await rm(target.file)
+  if (linux) await removeOomDropIn(target.file)
   if (linux) await (d.exec ?? execCapture)(['systemctl', '--user', 'daemon-reload'])
   return target.file
 }
@@ -129,6 +135,7 @@ export async function retireService(name: string, s: { id: string; file: string 
   let to = `${s.file}.removed`
   for (let n = 2; existsSync(to); n++) to = `${s.file}.removed-${n}`
   await rename(s.file, to)
+  if (linux) await removeOomDropIn(s.file)
   if (linux) await (d.exec ?? execCapture)(['systemctl', '--user', 'daemon-reload'])
   return `Its service file is not as seeyourai writes it, so it was kept, as ${to}. Nothing loads it under that name.`
 }
