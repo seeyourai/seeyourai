@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CHECK_LIMITS } from '../src/workers/check-phase.ts'
 import { keyOf, LOOK_LIMITS, parseLook, placeLook, type LookAsk } from '../src/workers/look.ts'
-import { AFTER_MS, FIND, lookPages, siteFile } from '../src/workers/look-pages.ts'
+import { AFTER_MS, drawsOnCard, FIND, lookPages, siteFile } from '../src/workers/look-pages.ts'
 import { mkdtemp } from './tmp.ts'
 
 const temp = async (tag: string) => realpath(await mkdtemp(join(tmpdir(), `syai-look-${tag}-`)))
@@ -160,6 +160,12 @@ describe('finding what to click', () => {
 })
 
 // ------------------------------------------------------------------ the program, with a stand-in browser
+
+test('what counts as drawn on a card: not a stand-in program, nor a driver known to draw wrong', () => {
+  const intel = (chip: string) => `ANGLE (Intel, Vulkan 1.2.354 (Intel(R) Graphics (${chip}) (0x00000001)), Intel open-source Mesa driver)`
+  for (const yes of [intel('TGL GT2'), 'ANGLE (Intel, Mesa Intel(R) Graphics (HSW GT3), OpenGL ES 3.1)', 'ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)']) expect([yes, drawsOnCard(yes)]).toEqual([yes, true])
+  for (const no of [intel('HSW GT3'), intel('IVB GT2'), intel('BYT'), 'ANGLE (Mesa, llvmpipe, OpenGL ES 3.2)', '', undefined]) expect([no, drawsOnCard(no)]).toEqual([no, false])
+})
 
 describe('looking at pages', () => {
   let dir = ''
