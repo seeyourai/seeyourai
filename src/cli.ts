@@ -180,6 +180,16 @@ export function healsDaemon(verb: string, args: readonly string[]): boolean {
   return typeof starts === 'function' ? starts(args) : starts
 }
 
+/**
+ * Does `verb args` decide first whether this home is a new install (Locked)? Every command does: many start the dashboard or write in the home
+ * by themselves (`background`, `setup`, `worker join`), and one that is forgotten leaves a new install open. Not `internal`, which the
+ * dashboard and the agents run often (`internal daemon` decides it itself), and not `uninstall`.
+ */
+export function settlesProfile(verb: string, args: readonly string[]): boolean {
+  const name = commandFor(verb)?.name
+  return !!name && (!['internal', 'uninstall'].includes(name) || healsDaemon(verb, args))
+}
+
 /** Says what went wrong, and for an unknown flag where the command's help is. */
 function fail(err: unknown, path: readonly string[]): never {
   if (endsQuietly(err)) process.exit(BROKEN_PIPE_EXIT)
@@ -214,7 +224,7 @@ export async function main(argv: string[]): Promise<void> {
     let daemon: DaemonStart
     // A new install is Locked: settle that before this command or the dashboard it starts writes
     // anything that would make the home look used (access/access-profile).
-    if (process.env.SEEYOURAI_TEST_SANDBOX !== '1' && (verb === 'auth' || healsDaemon(verb, args))) {
+    if (process.env.SEEYOURAI_TEST_SANDBOX !== '1' && settlesProfile(verb, args)) {
       const { resetNote, settleAccessProfile } = await import('./access/app.ts')
       const settled = await settleAccessProfile(SEEYOURAI_HOME, 'locked').catch(() => null)
       if (settled?.kept) process.stderr.write(resetNote(settled.profile) + '\n')
