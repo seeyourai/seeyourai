@@ -20,6 +20,7 @@ import { answerHoldsSecret, SECRET_NOT_SENT } from '../lib/core/secret-text.ts'
 import { agentDataDir } from '../lib/core/data-dir.ts'
 import { indexLineOf, isIndexName, isOnlyEntryOf, withoutNote } from './memory-index-links.ts'
 import { MARKED_PRIVATE, notePrivacy } from './note-rules.ts'
+import { ownSkillsRel } from './skills-dir.ts'
 
 export const CHANGE_ID_RE = /^c-[0-9a-f]{8}$/
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
@@ -306,7 +307,7 @@ export const inTurn = <T>(home: string, agent: string, fn: () => Promise<T>): Pr
   return withMachineLock(join(home, 'locks', `brain-changes-${agent}.lock`), fn, 30_000)
 }
 
-/** The one path (relative to the agent's folder) a change touches: built from kind and slug only. */
+/** The one path (relative to the agent's folder) a change touches: built from kind and slug only. A skill's is the usual one; acceptChange asks where this agent keeps them. */
 export function targetOf(rec: Pick<ChangeRecord, 'kind' | 'name' | 'op'> & { file?: string }): { parts: string[]; rel: string } {
   if (rec.kind === 'instructions') {
     const rel = rec.file ?? 'CLAUDE.md'
@@ -523,6 +524,8 @@ export async function acceptChange(rec: ChangeRecord, o: AcceptOpts): Promise<{ 
     if (secretKinds(rec.content).length) return await fail('the content looks like it holds a secret: decline it', 422)
     const root = await realpath(o.agentDir).catch(() => null)
     if (!root) return await fail('the agent has no folder here', 404)
+    // A skill goes to the folder this agent really keeps its skills in.
+    if (rec.kind === 'skill') { const own = await ownSkillsRel(root); t.parts.splice(0, 2, ...own.split('/')); t.rel = t.parts.join('/') }
     const parentParts = t.parts.slice(0, -1)
     const leaf = t.parts[t.parts.length - 1]!
     const parent = await realDirs(root, parentParts, false)

@@ -1,16 +1,17 @@
 // Archive and restore an agent's OWN skills, and the tidy pass that archives the ones unused for 30 days.
-// "Own" means a real folder inside `<agent>/.agents/skills`. A link (built-in and library skills are links),
+// "Own" means a real folder inside `<agent>/.agents/skills` (an older agent's `.claude/skills`: brain/skills-dir.ts). A link (built-in and library skills are links),
 // and anything from the shared, user, synced or plugin folders, is refused. Nothing is ever deleted: archive
 // is a move to `<agent>/.agents/skills-archived/<name>`, restore is the move back. That folder sits outside
 // the loaded one on purpose, so an archived skill is not loaded.
 
 import { lstat, mkdir, utimes, readdir, realpath, rename, stat } from 'node:fs/promises'
-import { basename, join, sep } from 'node:path'
+import { join, relative, sep } from 'node:path'
+import { ownSkillsRel } from '../brain/skills-dir.ts'
 import { DAY_MS, readUsage, STALE_DAYS } from './usage.ts'
 
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 
-export const ownSkillsDir = (botDir: string): string => join(botDir, '.agents', 'skills')
+export const ownSkillsDir = async (botDir: string): Promise<string> => join(botDir, await ownSkillsRel(botDir))
 export const archivedSkillsDir = (botDir: string): string => join(botDir, '.agents', 'skills-archived')
 
 export class SkillMoveError extends Error {}
@@ -25,27 +26,27 @@ async function move(botDir: string, name: string, from: string, to: string, verb
   if (!SAFE.test(name)) throw new SkillMoveError(`'${name}' is not a plain skill name`)
   const src = join(from, name)
   const st = await lstat(src).catch(() => null)
-  if (!st) throw new SkillMoveError(verb === 'archive' ? `no skill '${name}' in this agent's own .agents/skills (only its own skills can be archived)` : `no archived skill '${name}'`)
+  if (!st) throw new SkillMoveError(verb === 'archive' ? `no skill '${name}' in this agent's own skills (only its own skills can be archived)` : `no archived skill '${name}'`)
   if (st.isSymbolicLink()) throw new SkillMoveError(`'${name}' is a link (built-in or library skill), not one of this agent's own; left alone`)
   if (!st.isDirectory()) throw new SkillMoveError(`'${name}' is not a skill folder`)
   // Both folders must be real (not links) and inside the agent's folder: a linked .agents or skills folder that leaves it is refused.
   const botReal = await realpath(botDir).catch(() => botDir)
   const agentsReal = await realpath(join(botDir, '.agents')).catch(() => null)
-  if (!agentsReal || !agentsReal.startsWith(botReal + sep) || (await realpath(from).catch(() => null)) !== join(agentsReal, basename(from)) || !(await inside(src, botDir))) {
+  if ((agentsReal && !agentsReal.startsWith(botReal + sep)) || (await realpath(from).catch(() => null)) !== join(botReal, relative(botDir, from)) || !(await inside(src, botDir))) {
     throw new SkillMoveError(`'${name}' is outside the agent's folder; left alone`)
   }
   const dest = join(to, name)
   await mkdir(to, { recursive: true })
-  if ((await lstat(to)).isSymbolicLink() || (await realpath(to)) !== join(agentsReal, basename(to))) throw new SkillMoveError(`${to} is not a plain folder inside the agent; left alone`)
+  if ((await lstat(to)).isSymbolicLink() || (await realpath(to)) !== join(botReal, relative(botDir, to))) throw new SkillMoveError(`${to} is not a plain folder inside the agent; left alone`)
   if (await lstat(dest).then(() => true, () => false)) throw new SkillMoveError(`${dest} already exists; nothing moved`)
   await rename(src, dest)
   return dest
 }
 
-export const archiveSkill = (botDir: string, name: string): Promise<string> => move(botDir, name, ownSkillsDir(botDir), archivedSkillsDir(botDir), 'archive')
+export const archiveSkill = async (botDir: string, name: string): Promise<string> => move(botDir, name, await ownSkillsDir(botDir), archivedSkillsDir(botDir), 'archive')
 /** Restoring touches SKILL.md, so tidy treats the skill as new for another 30 days and does not archive it again at once. */
 export async function restoreSkill(botDir: string, name: string, now = Date.now()): Promise<string> {
-  const dest = await move(botDir, name, archivedSkillsDir(botDir), ownSkillsDir(botDir), 'restore')
+  const dest = await move(botDir, name, archivedSkillsDir(botDir), await ownSkillsDir(botDir), 'restore')
   await utimes(join(dest, 'SKILL.md'), now / 1000, now / 1000).catch(() => {})
   return dest
 }
@@ -72,7 +73,7 @@ export async function tidySkills(i: TidyInput): Promise<TidyReport> {
     r.notEnoughData = `not enough data yet: usage has been counted ${usage.coveredFrom ? `since ${usage.coveredFrom}` : 'for no days'}, and a skill is judged only after ${STALE_DAYS} days of counts`
     return r
   }
-  const dir = ownSkillsDir(i.botDir)
+  const dir = await ownSkillsDir(i.botDir)
   for (const name of (await readdir(dir).catch(() => [] as string[])).sort()) {
     const st = await lstat(join(dir, name)).catch(() => null)
     if (!st || !st.isDirectory() || st.isSymbolicLink()) continue // links are not its own

@@ -48,6 +48,26 @@ export async function brainSkills(botDir: string, home: string): Promise<BrainSk
   return skills
 }
 
+const at = (p: string) => lstat(p).catch(() => null)
+
+/**
+ * The folder an agent's OWN skills are written to, relative to the agent's: the real one, and one Claude Code reads.
+ * `.agents/skills`, but `.claude/skills` for an older agent that keeps its skills there: with no `.agents/skills`, an
+ * empty one, or one that is only a link to it (made for the programs that read skills nowhere else). When both are real and hold
+ * something, `.agents/skills`. Any other link is not followed: the answer is then
+ * `.agents/skills`, and whoever writes there refuses a link.
+ */
+export async function ownSkillsRel(botDir: string): Promise<'.agents/skills' | '.claude/skills'> {
+  const own = '.agents/skills', older = '.claude/skills'
+  const [agents, claude, a, c] = await Promise.all([at(join(botDir, '.agents')), at(join(botDir, '.claude')), at(join(botDir, SKILLS_DIR)), at(join(botDir, CLAUDE_SKILLS_DIR))])
+  if (agents?.isSymbolicLink() || !claude?.isDirectory() || !c?.isDirectory()) return own
+  if (!a) return older
+  // An empty one is what an accepted skill once left here (a refused or removed one).
+  if (!a.isSymbolicLink()) return a.isDirectory() && (await readdir(join(botDir, SKILLS_DIR)).catch(() => ['?'])).length === 0 ? older : own
+  const [to, real] = await Promise.all([join(botDir, SKILLS_DIR), join(botDir, CLAUDE_SKILLS_DIR)].map(p => realpath(p).catch(() => null)))
+  return to !== null && to === real ? older : own
+}
+
 async function isDirectory(p: string): Promise<boolean> {
   return (await stat(p).catch(() => null))?.isDirectory() ?? false
 }

@@ -213,7 +213,9 @@ export function frameworkWrites(all: readonly ChangeRecord[]): FrameworkWrite[] 
   for (const r of all) {
     let rel: string
     try { rel = targetOf(r).rel } catch { continue }
-    for (const at of [r.decidedAt, r.flagged?.at, r.restored?.at]) if (typeof at === 'number') { out.push({ path: rel, at }); out.push({ path: `memory/.flagged/${r.name}.md`, at }) }
+    // An older agent keeps its skills in the other folder (skills-dir.ts).
+    const older = r.kind === 'skill' ? rel.replace(/^\.agents\//, '.claude/') : null
+    for (const at of [r.decidedAt, r.flagged?.at, r.restored?.at]) if (typeof at === 'number') { out.push({ path: rel, at }); if (older) out.push({ path: older, at }); out.push({ path: `memory/.flagged/${r.name}.md`, at }) }
   }
   return out
 }
