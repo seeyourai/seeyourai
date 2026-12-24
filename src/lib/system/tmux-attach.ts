@@ -9,6 +9,12 @@ export function shellQuote(s: string): string {
   return `'${s.replaceAll("'", `'\\''`)}'`
 }
 
+/**
+ * The tmux client that shows a session in a terminal of ours: attached to that one session and to nothing else. `-u`: UTF-8 whatever the locale says.
+ * Ending it only detaches. Never `-d` (that would detach everyone else) and never kill-session.
+ */
+export const attachArgs = (session: string): string[] => ['tmux', '-u', 'attach-session', '-t', `=${session}`]
+
 export interface AttachEnv {
   /** TMUX_TMPDIR when set: tmux then keeps its socket in `<it>/tmux-<uid>/default`, not under /tmp. */
   tmuxTmpdir?: string

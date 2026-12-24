@@ -13,6 +13,7 @@ import { planHolds, takesSlot, withRunRecord, type Job } from './job-store.ts'
 import { hostname } from 'node:os'
 import type { WorkerCommandService } from './worker-commands.ts'
 import type { TerminalRelay } from './terminal-relay.ts'
+import type { TerminalOpen } from './terminal-rules.ts'
 import type { TerminalSwitch } from './terminal-switch.ts'
 import type { WorkerStewards } from './steward-hub.ts'
 import type { InstanceCallerDeps } from './job-caller.ts'
@@ -42,7 +43,7 @@ export interface WorkerServiceStatus {
   /** When the primary last answered a job poll (ms); null = not yet in this run of the dashboard. Absent from an older worker. */
   lastPollAt?: number | null
   /** The owner's terminal on this computer: its own switch, and since when one is open. Absent from an older dashboard. */
-  terminal?: { setting: TerminalSwitch; since: number | null }
+  terminal?: { setting: TerminalSwitch; since: number | null } & TerminalOpen
   /** Set while the service runs but its job loop has heard nothing from the primary for minutes, outside a job: it is not taking jobs. */
   stuck?: string
 }

@@ -53,8 +53,7 @@ export async function terminalRoutes(req: Request, url: URL, ctx: RouteCtx, o: T
   if (url.pathname === '/api/terminal/sessions') {
     try {
       const known = await botRoster(running)
-      // Which agents run a program seeyourai runs itself (the Claude Agent SDK): they have a transcript, not a terminal.
-      const sdk = new Set(((await readDeclared(botsDirOf(homeOf(o)), { sort: true, unreadable: 'empty' }).catch(() => null)) ?? []).filter(d => harnessOf(d.env).harness.bin === null).map(d => d.name))
+      const sdk = await sdkAgents(homeOf(o))
       const adhoc = (await listSessions()).filter(s => s.name.startsWith('adhoc-'))
       return Response.json(
         { bots: known.map(b => ({ name: b.name, running: b.running, ...(sdk.has(b.name) ? { sdk: true as const } : {}) })), adhoc },
@@ -132,6 +131,11 @@ export async function terminalRoutes(req: Request, url: URL, ctx: RouteCtx, o: T
     }
   }
   return null
+}
+
+/** The agents whose program seeyourai runs itself (the Claude Agent SDK): they have a transcript, not a terminal. */
+export async function sdkAgents(home: string): Promise<Set<string>> {
+  return new Set(((await readDeclared(botsDirOf(home), { sort: true, unreadable: 'empty' }).catch(() => null)) ?? []).filter(d => harnessOf(d.env).harness.bin === null).map(d => d.name))
 }
 
 /** The tmux session a bot or ad-hoc name stands for, and whether it runs; null = neither. */

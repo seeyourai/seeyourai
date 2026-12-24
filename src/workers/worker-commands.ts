@@ -15,9 +15,10 @@ export type WorkerCommandKind = 'info' | 'update' | 'restart' | 'agent' | 'resum
 /**
  * The commands a worker says it knows beyond the first set (info, update, restart, agent, resume), in its info
  * report. The primary sends one of these only to a worker that listed it: an older worker would not
- * read the offer at all, so it is told to update instead of left waiting.
+ * read the offer at all, so it is told to update instead of left waiting. `terminal-steward` is no command of its own: it says that
+ * a `terminal` order may name the Steward here.
  */
-export const WORKER_EXTRA_COMMANDS = ['inspect', 'claude-account', 'terminal'] as const
+export const WORKER_EXTRA_COMMANDS = ['inspect', 'claude-account', 'terminal', 'terminal-steward'] as const
 export type WorkerCommandStatus = 'queued' | 'running' | 'done' | 'failed'
 
 export interface WorkerAgentInfo {
@@ -127,7 +128,7 @@ export type WorkerCommandSpec =
   | { kind: 'inspect' }
   /** Which of its Claude accounts new work there uses (ai-setup/claude-accounts.ts), by the id the worker reported. */
   | { kind: 'claude-account'; account: string }
-  /** The owner's terminal (terminal-relay.ts): connect back for this one session, with this one-time secret, and give it a shell. */
+  /** The owner's terminal (terminal-relay.ts): connect back for this one session, with this one-time secret, and give it a shell, or this computer's own Steward. */
   | ({ kind: 'terminal' } & TerminalOrder)
 
 export interface WorkerCommand {
@@ -169,7 +170,8 @@ import { COMMAND_TIMEOUT_MS } from './worker-command-words.ts'
 import { parseAiSetup, parseClaudeAccounts } from '../ai-setup/validate.ts'
 import type { AiSetup, ClaudeAccountView, WorkerHarnessInfo } from '../ai-setup/view.ts'
 import { BOT_NAME_RE } from '../agents/view.ts'
-import { isLogName, TERMINAL_LIMITS, TERMINAL_SECRET_RE, TERMINAL_SESSION_RE, terminalSize } from './terminal-rules.ts'
+import { STEWARD_REFUSALS } from '../host/view.ts'
+import { isLogName, TERMINAL_LIMITS, type TerminalOpen, TERMINAL_SECRET_RE, TERMINAL_SESSION_RE, terminalSize } from './terminal-rules.ts'
 import type { TerminalOrder } from './terminal-relay.ts'
 import type { TerminalSwitch } from './terminal-switch.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
@@ -214,8 +216,10 @@ function accountRefusal(worker: string, info: Pick<WorkerInfo, 'version' | 'comm
 }
 
 /** The same for `terminal`. */
-function terminalRefusal(worker: string, info: Pick<WorkerInfo, 'version' | 'commands'> | null): string | null {
+function terminalRefusal(worker: string, info: Pick<WorkerInfo, 'version' | 'commands'> | null, order: TerminalOpen): string | null {
   if (!info) return `${worker} has not reported to this computer yet, so a terminal cannot be opened there`
+  // An older worker reads no `open` and would take the order for a shell's: it is never sent one (and `authorize` would refuse what it makes of it).
+  if (order.open === 'steward' && !info.commands?.includes('terminal-steward')) return `Update this worker to open its Steward's terminal: ${worker} is on an older release (v${info.version}).`
   return info.commands?.includes('terminal') ? null
     : `${worker} is on an older release (v${info.version}) that has no terminal. Update this computer first: seeyourai worker update ${worker}`
 }
@@ -226,7 +230,7 @@ export function isCommandFinal(s: WorkerCommandStatus): boolean {
 
 export type WorkerCommandClaim = { id: string } & WorkerCommandSpec
 export const WORKER_BUSY = 'busy, a job is running'
-const commandErrors = ['command_failed', 'invalid_info', 'worker_revoked', 'command_timed_out', 'worker_not_connected', 'authorization_failed', 'worker_paused', WORKER_BUSY, 'downgrade_refused', 'foreign_release_source', 'command_cancelled', 'claude_account_unknown', 'claude_account_signed_out', 'terminal_off', 'terminal_untrusted', 'terminal_busy', 'terminal_failed'] as const
+const commandErrors = ['command_failed', 'invalid_info', 'worker_revoked', 'command_timed_out', 'worker_not_connected', 'authorization_failed', 'worker_paused', WORKER_BUSY, 'downgrade_refused', 'foreign_release_source', 'command_cancelled', 'claude_account_unknown', 'claude_account_signed_out', 'terminal_off', 'terminal_untrusted', 'terminal_busy', 'terminal_failed', ...STEWARD_REFUSALS] as const
 export type WorkerCommandError = typeof commandErrors[number]
 
 export function workerCommandError(value: unknown): WorkerCommandError {
@@ -246,10 +250,12 @@ export function parseCommandSpec(value: unknown): WorkerCommandSpec | null {
     return typeof account === 'string' && CLAUDE_ACCOUNT_ID_RE.test(account) ? { kind, account } : null
   }
   if (kind === 'terminal') {
-    const { session, secret, cols, rows, trusted, by } = value as Record<string, unknown>
+    const { session, secret, cols, rows, trusted, by, open } = value as Record<string, unknown>
     if (typeof session !== 'string' || !TERMINAL_SESSION_RE.test(session) || typeof secret !== 'string' || !TERMINAL_SECRET_RE.test(secret) || typeof trusted !== 'boolean' || !isLogName(by)) return null
+    // Any other word is refused, never taken for a shell.
+    if (open !== undefined && open !== 'steward') return null
     const size = terminalSize(cols, rows)
-    return size.cols === cols && size.rows === rows ? { kind, session, secret, ...size, trusted, by } : null
+    return size.cols === cols && size.rows === rows ? { kind, session, secret, ...size, trusted, by, ...(open ? { open } : {}) } : null
   }
   if (kind === 'update') {
     const { version, source } = value as Record<string, unknown>
@@ -268,7 +274,8 @@ export function parseCommandClaim(value: unknown): WorkerCommandClaim | null {
   return spec && typeof id === 'string' && WORKER_CMD_ID_RE.test(id) ? { id, ...spec } : null
 }
 
-const orderParts = (o: TerminalOrder) => [o.session, o.secret, o.cols, o.rows, o.trusted, o.by]
+/** What is signed and compared. A shell's is as it was before there was a word, so both sides may be of an older release. */
+const orderParts = (o: TerminalOrder) => [o.session, o.secret, o.cols, o.rows, o.trusted, o.by, ...(o.open ? [o.open] : [])]
 
 export function commandProof(enrollment: string, nonce: string, claim: WorkerCommandClaim, deliveryNonce: string): string {
   return createHmac('sha256', enrollment).update(JSON.stringify(['worker-command-v2', nonce, deliveryNonce, claim.id, claim.kind,
@@ -424,7 +431,8 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
       const enrolled = (await loadWorkers(o.authDirPath)).workers.find(w => w.name === worker)
       if (!enrolled) return { ok: false, error: `no worker called '${worker}' (seeyourai worker list)`, status: 404 }
       if (spec.kind === 'inspect' || spec.kind === 'claude-account' || spec.kind === 'terminal') {
-        const refused = (spec.kind === 'inspect' ? inspectRefusal : spec.kind === 'terminal' ? terminalRefusal : accountRefusal)(worker, (await loadCachedInfo(worker, enrolled.tokenHash))?.info ?? null)
+        const info = (await loadCachedInfo(worker, enrolled.tokenHash))?.info ?? null
+        const refused = spec.kind === 'inspect' ? inspectRefusal(worker, info) : 'order' in spec ? terminalRefusal(worker, info, spec.order) : accountRefusal(worker, info)
         if (refused) return { ok: false, error: refused, status: 409 }
       }
       let id = newCommandId()

@@ -6,7 +6,7 @@ const ui = (f: string) => import(`../src/ui/${f}`)
 const { beforeOpening, refusalAction, stateRefusal } = (await ui('worker-terminal.ts')) as {
   beforeOpening(w: string, u?: string): string
   refusalAction(w: string, reason: string | undefined, path: string): { label: string; href?: string; act?: string }
-  stateRefusal(w: string, state?: string): { reason: string; text: string } | null
+  stateRefusal(w: string, state?: string, kind?: 'shell' | 'steward'): { reason: string; text: string } | null
 }
 const { computerTerminalHref } = (await ui('computer-page.ts')) as { computerTerminalHref(n: string): string }
 const { parseRoute } = (await ui('App.tsx')) as { parseRoute(p: string): Record<string, unknown> }
@@ -34,6 +34,18 @@ describe('the words', () => {
     expect(stateRefusal('demo-linux', 'off')?.text).toContain('seeyourai worker terminal on')
     expect(stateRefusal('demo-linux', 'untrusted')?.text).toContain('trusted')
     expect(stateRefusal('demo-linux', 'away')?.text).toContain('not connected')
+  })
+  test("a Steward's: update the worker, offline, not trusted, and turned off, in its own words", () => {
+    const say = (s?: string) => stateRefusal('demo-linux', s, 'steward')?.text
+    expect(say('ok')).toBeUndefined()
+    expect(say('old')).toContain('Update this worker')
+    expect(say('away')).toBe("demo-linux is offline. Its Steward's terminal opens when it is back.")
+    expect(say('untrusted')).toContain('not marked trusted')
+    expect(say('off')).toContain('seeyourai worker terminal on')
+  })
+  test('a stopped Steward leads to where it is started', () => {
+    expect(refusalAction('demo-linux', 'steward-stopped', '/x')).toEqual({ label: 'Open its page', href: '/machines/demo-linux' })
+    expect(refusalAction('demo-linux', 'steward-off', '/x')).toEqual({ label: 'Try again', act: 'again' })
   })
   test('each refusal has one button', () => {
     expect(refusalAction('demo-linux', 'terminal-old', '/x')).toEqual({ label: 'Update demo-linux', href: '/machines/demo-linux' })

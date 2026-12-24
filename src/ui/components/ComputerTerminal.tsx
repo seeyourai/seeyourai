@@ -17,7 +17,7 @@ export function ComputerTerminal({ worker, onChanged }: { worker?: WorkerInstanc
   const own = usePoll(() => api.workerService().catch(() => null), 15_000, [], !worker)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const since = worker ? worker.terminal?.since : own.data?.terminal?.since
+  const { since, open } = (worker ? worker.terminal : own.data?.terminal) ?? {}
   const end = async () => {
     setBusy(true); setError(null)
     try {
@@ -33,7 +33,7 @@ export function ComputerTerminal({ worker, onChanged }: { worker?: WorkerInstanc
       {since && (
         <span className="small flex flex-wrap items-center gap-2" data-testid="terminal-open">
           <span className="st ok" />
-          <span>Terminal open since {sinceWords(since)}{worker ? '' : `, from ${own.data?.joined ? new URL(own.data.joined.url).hostname : 'its primary'}`}</span>
+          <span>{open === 'steward' ? "The Steward's terminal" : 'Terminal'} open since {sinceWords(since)}{worker ? '' : `, from ${own.data?.joined ? new URL(own.data.joined.url).hostname : 'its primary'}`}</span>
           <Button size="sm" variant="outline" className="max-desk:min-h-11" disabled={busy} onClick={() => void end()}>End</Button>
         </span>
       )}

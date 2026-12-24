@@ -338,7 +338,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
       lastError,
       ...(retryAt !== null ? { retryAt } : {}),
       lastPollAt,
-      terminal: { setting: terminalSwitch(o.home), since: terminal?.now()?.since ?? null },
+      terminal: { setting: terminalSwitch(o.home), since: terminal?.now()?.since ?? null, ...(terminal?.now()?.kind === 'steward' ? { open: 'steward' as const } : {}) },
       ...(controller !== null && quietFor() !== null ? { stuck: `no answer from the primary for ${ago(quietFor()!)}` } : {}),
     }
   }

@@ -7,6 +7,15 @@
 //   worker → primary          binary: the shell's output; text JSON: {"t":"beat"}, {"t":"bye","why":<EndReason>}
 //   primary → page            binary: the shell's output; text JSON: {"t":"note","text":<our own words>}. Never text the worker wrote.
 
+/**
+ * What a terminal shows: a login shell, or the live session of that computer's own Steward. The order carries `open: 'steward'` or no
+ * word at all (= a shell, as before there was a choice): a fixed word, never a session's name, a path or a command. The worker
+ * finds its Steward itself (host/owner-link.ts).
+ */
+export type TerminalKind = 'shell' | 'steward'
+export interface TerminalOpen { open?: 'steward' }
+export const kindOf = (o: TerminalOpen): TerminalKind => o.open === 'steward' ? 'steward' : 'shell'
+
 export const TERMINAL_LIMITS = {
   /** No key pressed for this long ends the session. */
   idleMs: 15 * 60_000,
@@ -65,6 +74,10 @@ export const END_WORDS: Record<EndReason, string> = {
   'primary-stopped': 'the dashboard stopped',
   failed: 'the terminal could not be started',
 }
+
+/** The same for the terminal of a Steward: its session goes on, whatever ends the look at it. */
+export const endWords = (why: EndReason, kind: TerminalKind): string => kind === 'shell' ? END_WORDS[why]
+  : why === 'exit' ? 'it was detached, or the Steward stopped' : why === 'turned-off' ? 'it was turned off for this worker' : END_WORDS[why]
 
 /** Close codes for the page: 4401 and 4403 as on every other socket, ENDED for an end that coming back cannot undo. */
 export const TERMINAL_ENDED = 4410

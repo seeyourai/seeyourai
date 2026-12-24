@@ -73,10 +73,24 @@ export interface StewardLook {
   /** Older messages exist. */
   more: boolean
 }
+/** Why the Steward's terminal cannot be opened from the primary, as the worker answers it. */
+export const STEWARD_REFUSALS = ['steward_off', 'steward_untrusted', 'steward_none', 'steward_stopped', 'steward_no_terminal'] as const
+export type StewardRefused = typeof STEWARD_REFUSALS[number]
+/** The live session of this computer's own Steward. */
+export interface StewardSession {
+  /** Its tmux session, exact. */
+  session: string
+  /** True while it sleeps: its pane is then the watchdog's, and keys are dropped (as on its own page). */
+  asleep: () => boolean
+}
 /** The worker's Steward, as the worker's connection uses it (src/host/owner-link.ts makes one; src/workers calls it). */
 export interface StewardPort {
   /** Something cheap that changes when the thread or the switch does. */
   stamp(link: StewardLink): Promise<string>
   look(link: StewardLink): Promise<StewardLook>
   ask(link: StewardLink, what: StewardAsk): Promise<StewardAnswer>
+  /** May the primary's owner have its terminal open now? Read again each time. `trusted`: what the primary's signed order says of this computer. */
+  terminalAllowed(trusted: boolean): true | StewardRefused
+  /** Its live session, looked up here: the primary never names one. */
+  terminal(): Promise<StewardSession | StewardRefused>
 }

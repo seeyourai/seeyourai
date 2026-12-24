@@ -26,7 +26,7 @@ import { beforeOf, clearEarlierRun, endLeftRunning, packageOf, startOf, runJob, 
 import { reportWorkerInfo, runManagementCommand } from './worker-manage.ts'
 import { stewardLoop } from './steward-loop.ts'
 import { createWorkerTerminal, dialPrimary } from './worker-terminal.ts'
-import { openShell } from './terminal-shell.ts'
+import { attachTo, openShell } from './terminal-shell.ts'
 import { switchAllows, terminalSwitch } from './terminal-switch.ts'
 import { REPORT_EVERY_MS, WORKER_RETRY_MS, allowHostsOf, appendManageLog, currentHarnessVersion, isWorkerPaused, pollDeadlineMs, retry, setWorkerPaused } from './worker-kit.ts'
 
@@ -154,7 +154,12 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
     allowed: async o => {
       const p = await loadPrimary(d.home)
       if (loopAc.signal.aborted || !p || p.token !== primary.token || await isWorkerPaused(d.home)) return 'worker-stopped'
-      return switchAllows(terminalSwitch(d.home), o.trusted)
+      const may = switchAllows(terminalSwitch(d.home), o.trusted)
+      return may === true && o.open === 'steward' ? d.steward?.port.terminalAllowed(o.trusted) ?? 'steward_none' : may
+    },
+    steward: async () => {
+      const s = await d.steward?.port.terminal() ?? 'steward_none'
+      return typeof s === 'string' ? s : (d.terminalParts?.attach ?? attachTo)(s)
     },
   })
   const endTerminal = () => { void terminal.end('worker-stopped') }

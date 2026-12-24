@@ -87,6 +87,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     const workers = await Promise.all(f.workers.map(async w => {
       const a = auto[w.name]?.enrollment === w.tokenHash ? auto[w.name] : undefined
       const cached = o.workerCommands ? await o.workerCommands.cachedInfo(w.name, w.tokenHash) : { info: null, lastSeen: null, connected: false }
+      const trusted = isOwnerSession(ctx) && await computerTrustedFor(homeOf(o), w.name, w.tokenHash)
       return {
         name: w.name,
         // Owner only: the machine's stable tailnet id, how the Computers page knows a worker is a computer it already lists.
@@ -105,7 +106,8 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
         // The owner's terminal there: since when one is open (every device that sees this page, so anybody can end it), and for the owner whether one can be opened, and as whom.
         terminal: {
           since: o.terminals?.on(w.name)?.since ?? null,
-          ...(isOwnerSession(ctx) ? { state: terminalState(cached.info, cached.connected, await computerTrustedFor(homeOf(o), w.name, w.tokenHash)), ...(cached.info?.terminal ? { user: cached.info.terminal.user } : {}) } : {}),
+          ...(o.terminals?.on(w.name)?.kind === 'steward' ? { open: 'steward' as const } : {}),
+          ...(isOwnerSession(ctx) ? { state: terminalState(cached.info, cached.connected, trusted), steward: terminalState(cached.info, cached.connected, trusted, 'steward'), ...(cached.info?.terminal ? { user: cached.info.terminal.user } : {}) } : {}),
         },
         lastSeen: cached.lastSeen,
         ...(cut.has(w.name) ? { unreachable: cut.get(w.name) } : {}),

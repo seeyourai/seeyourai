@@ -23,6 +23,11 @@ export function commandErrorWords(error: string | undefined, worker: string, rea
     case 'terminal_untrusted': return `${worker} opens a terminal only while this computer marks it trusted. Mark it trusted, or allow it there: seeyourai worker terminal on`
     case 'terminal_busy': return `a terminal is already open on ${worker}: end it first`
     case 'terminal_failed': return `the terminal could not be started on ${worker}. Its log says why: seeyourai worker inspect ${worker}`
+    case 'steward_off': return `Talking to this Steward from here is turned off on ${worker}. It is turned on there: Agent settings, Steward.`
+    case 'steward_untrusted': return `${worker} is not marked trusted on this computer, so its Steward's terminal cannot be opened from here.`
+    case 'steward_none': return `${worker} has no Steward yet. Write to it in the chat: your first message makes and starts it.`
+    case 'steward_stopped': return `The Steward on ${worker} is stopped. Start it on that computer's page, then open this again.`
+    case 'steward_no_terminal': return `The Steward on ${worker} runs on the Claude Agent SDK, which has no terminal. Use the chat.`
     case 'command_failed': return `the command failed on ${worker}${reason ? `: ${reason}` : ''}`
     default: return error ?? `the command failed on ${worker}`
   }

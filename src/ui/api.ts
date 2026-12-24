@@ -18,7 +18,7 @@ import type { QuietWatchInfo } from './quiet-watch-words.ts'
 // this file cannot be, as viewerUrl reads `location`. Re-exported so views import one module.
 export * from './format.ts'
 export * from '../lib/core/usage-words.ts'
-import type { Unreachable, WeekByWorker, QueueRun, QueueStatus, JobEventView, JobFull, JobsOverview, TerminalPage, RunRecordJob as Job } from '../workers/view.ts'
+import type { TerminalKind, Unreachable, WeekByWorker, QueueRun, QueueStatus, JobEventView, JobFull, JobsOverview, TerminalPage, RunRecordJob as Job } from '../workers/view.ts'
 export type { JobFull, JobEventView }
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
 import type { ChatReceipt, EveryAgentResult, ReactionSummary, SearchHit, Surface } from '../chat/view.ts'
@@ -2011,8 +2011,11 @@ export const api = {
   workerInfo: (name: string) => postJSON<{ worker: string; info: WorkerInstanceInfo; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/info?wait=25`, {}),
   /** Read-only health of a worker; refused (with the reason) for a worker on a release without it. */
   workerInspect: (name: string) => postJSON<{ worker: string; inspect: WorkerInspectResult; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/inspect?wait=25`, {}),
-  /** Open a terminal on a worker: answers once the worker has a shell ready. `key` is this page's alone: keep it in memory only (never in an address or storage). */
-  workerTerminal: (name: string) => requestJSON<{ session: string; key: string }>(`/api/workers/${encodeURIComponent(name)}/terminal`, { method: 'POST', json: { cols: 80, rows: 24 }, action: `open a terminal on ${name}` }),
+  /** Open a terminal on a worker, a shell or its Steward's session: answers once the worker has it ready. `key` is this page's alone: keep it in memory only (never in an address or storage). */
+  workerTerminal: (name: string, kind: TerminalKind = 'shell') => requestJSON<{ session: string; key: string }>(`/api/workers/${encodeURIComponent(name)}/terminal`, {
+    // Its own Steward is asked for by a fixed word; that computer finds which session it is.
+    method: 'POST', json: { cols: 80, rows: 24, ...(kind === 'steward' ? { open: kind } : {}) }, action: kind === 'steward' ? `open the Steward's terminal on ${name}` : `open a terminal on ${name}`,
+  }),
   workerTerminalEnd: (name: string) => postJSON<{ ok: true }>(`/api/workers/${encodeURIComponent(name)}/terminal/end`, {}),
   /** On the worker itself: end the terminal its primary's owner has open there. */
   ownTerminalEnd: () => postJSON<WorkerServiceState>('/api/worker-service/terminal-end', {}),
@@ -2136,7 +2139,7 @@ export interface WorkerServiceState {
   /** The service runs but has heard nothing from its primary for minutes: it is not taking jobs. */
   stuck?: string
   /** The primary's owner's terminal on this computer: since when one is open. */
-  terminal?: { setting: 'on' | 'off' | 'default'; since: number | null }
+  terminal?: { setting: 'on' | 'off' | 'default'; since: number | null; /** It is the Steward's session (absent: a shell). */ open?: 'steward' }
   /** The visitor is the owner's signed-in session (joining needs it). */
   isOwner?: boolean
   /** This computer's old primary.json is no longer accepted. */
@@ -2162,6 +2165,9 @@ export interface WorkerInstanceInfo {
 
 export interface WorkerCapacitySetting { auto: boolean; cap: number; memoryPct: number; cpuPct: number; minFreeDiskGb: number }
 
+/** Whether a terminal can be opened on a worker now, and if not, why (workers/terminal-door.ts). */
+export type WorkerTerminalState = 'ok' | 'away' | 'old' | 'off' | 'untrusted'
+
 export interface WorkerInstance {
   name: string
   /** The machine's Tailscale node id (owner sessions only). */
@@ -2181,7 +2187,7 @@ export interface WorkerInstance {
   /** What its jobs cannot reach now (absent: nothing known, or an older computer). */
   unreachable?: Unreachable[]
   /** The owner's terminal there: since when one is open, and (owner sessions only) whether one can be opened and as which user. Absent from an older computer. */
-  terminal?: { since: number | null; state?: 'ok' | 'away' | 'old' | 'off' | 'untrusted'; user?: string }
+  terminal?: { since: number | null; /** The open one is its Steward's session (absent: a shell). */ open?: 'steward'; state?: WorkerTerminalState; /** The same for its Steward's session. */ steward?: WorkerTerminalState; user?: string }
   info: WorkerInstanceInfo | null
   /** Where its auto-update to this computer's release stands (absent from an older computer). */
   /** Whether the release it runs passed a tiny real job on that machine (absent from an older computer). */

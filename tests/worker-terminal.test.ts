@@ -8,13 +8,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:tls'
 import { needs } from './helpers/capabilities.ts'
-import { mkdtemp } from './tmp.ts'
+import { mkdtemp, mkdtempSync } from './tmp.ts'
 import { createTerminalRelay, type RelayPeer, type TerminalOrder } from '../src/workers/terminal-relay.ts'
 import { generateSelfSignedCert } from '../src/lib/core/x509-self-signed.ts'
-import { END_REASONS, isTerminalReply, logName, outlet, parseTerminalFrame, SKIPPED, tail, TERMINAL_ENDED, TERMINAL_LEFT, TERMINAL_LIMITS, TERMINAL_SECRET_HEADER, terminalLinkPath } from '../src/workers/terminal-rules.ts'
-import { endSession, leadsSession, openShell, sessionMembers, shellEnv, type Shell } from '../src/workers/terminal-shell.ts'
+import { END_REASONS, endWords, isTerminalReply, logName, outlet, parseTerminalFrame, SKIPPED, tail, TERMINAL_ENDED, TERMINAL_LEFT, TERMINAL_LIMITS, TERMINAL_SECRET_HEADER, terminalLinkPath } from '../src/workers/terminal-rules.ts'
+import { attachTo, endSession, leadsSession, openShell, sessionMembers, shellEnv, type Shell } from '../src/workers/terminal-shell.ts'
 import { setTerminalSwitch, switchAllows, terminalSwitch } from '../src/workers/terminal-switch.ts'
 import { createWorkerTerminal, dialPrimary, type TerminalLink, type WorkerTerminalDeps } from '../src/workers/worker-terminal.ts'
+import type { StewardRefused } from '../src/host/view.ts'
+import { hasSession, newSession } from '../src/lib/system/tmux.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
+import { killTestServer, testSocket } from './tmux-sandbox.ts'
 import { newWorkerKeys, spkiPin } from '../src/workers/worker-trust.ts'
 
 const MIN = 60_000
@@ -409,7 +413,7 @@ describe('the primary: every end', () => {
   test('the End button, and the dashboard stopping', async () => {
     const r = relayRig()
     const x = await r.open()
-    expect(r.relay.on('demo-linux')).toEqual({ since: 1_800_000_000_000 })
+    expect(r.relay.on('demo-linux')).toEqual({ since: 1_800_000_000_000, kind: 'shell' })
     expect(r.relay.endOn('demo-other', 'owner')).toBe(false)
     expect(r.relay.endOn('demo-linux', 'owner')).toBe(true)
     ended(x, 'owner')
@@ -427,8 +431,8 @@ describe('the primary: every end', () => {
     r.relay.endOn('demo-linux', 'owner')
     r.relay.workerLeft(x.s, x.worker.as)
     expect(r.log).toEqual([
-      `terminal worker=demo-linux session=${x.s.slice(0, 8)} status=started by="Demo phone [h1]"`,
-      `terminal worker=demo-linux session=${x.s.slice(0, 8)} status=ended by="Demo phone [h1]" after=1m5s why=owner`,
+      `terminal kind=shell worker=demo-linux session=${x.s.slice(0, 8)} status=started by="Demo phone [h1]"`,
+      `terminal kind=shell worker=demo-linux session=${x.s.slice(0, 8)} status=ended by="Demo phone [h1]" after=1m5s why=owner`,
     ])
   })
   test('every reason fits a close frame (123 bytes)', async () => {
@@ -443,12 +447,14 @@ describe('the primary: every end', () => {
 
 const order = (o: Partial<TerminalOrder> = {}): TerminalOrder => ({ session: 't-00000000000000a1', secret: 'S'.repeat(43), cols: 80, rows: 24, trusted: true, by: 'Demo phone [h1]', ...o })
 
-function workerRig(o: { allowed?: WorkerTerminalDeps['allowed']; dial?: string; shell?: string; audit?: () => boolean } = {}) {
+function workerRig(o: { steward?: 'found' | StewardRefused; allowed?: WorkerTerminalDeps['allowed']; dial?: string; shell?: string; audit?: () => boolean } = {}) {
   const clock = { t: 1_800_000_000_000 }
   const log: string[] = []
   const say = { allowed: true as Awaited<ReturnType<WorkerTerminalDeps['allowed']>> }
   const wire = { sent: [] as (string | Uint8Array)[], closed: 0, full: 0, dials: 0, onMessage: (_: string) => {}, onClose: () => {} }
   const sh = { typed: [] as string[], sizes: [] as number[][], ended: 0, started: 0, onOutput: (_: Uint8Array) => {}, exit: () => {}, leftOver: 0 }
+  /** What a Steward's opener started and was given, apart from the shell's. */
+  const st = { typed: [] as string[], started: 0, ended: 0 }
   let tick = () => {}
   const t = createWorkerTerminal({
     now: () => clock.t, userHome: '/home/demo', every: fn => { tick = fn; return () => { tick = () => {} } },
@@ -466,11 +472,18 @@ function workerRig(o: { allowed?: WorkerTerminalDeps['allowed']; dial?: string; 
       const exited = new Promise<void>(res => { sh.exit = res })
       return { write: d => { sh.typed.push(d) }, resize: (c, r) => { sh.sizes.push([c, r]) }, exited, end: async () => { sh.ended++; return sh.leftOver } } satisfies Shell
     },
+    ...(o.steward ? { steward: async () => {
+      if (o.steward !== 'found') return o.steward!
+      return async s => {
+        st.started++; sh.onOutput = s.onOutput
+        return { write: d => { st.typed.push(d) }, resize: () => {}, exited: new Promise<void>(res => { sh.exit = res }), end: async () => { st.ended++; return 0 } } satisfies Shell
+      }
+    } } : {}),
   })
   const settle = () => new Promise<void>(r => setTimeout(r, 0))
   /** Time goes by with the primary still there. */
   const pass = async (ms: number) => { clock.t += ms; wire.onMessage('{"t":"beat"}'); tick(); await settle() }
-  return { t, clock, log, say, wire, sh, pass, settle, tickNow: async () => { tick(); await settle() } }
+  return { t, clock, log, say, wire, sh, st, pass, settle, tickNow: async () => { tick(); await settle() } }
 }
 const bye = (r: ReturnType<typeof workerRig>) => r.wire.sent.filter(x => typeof x === 'string').map(x => JSON.parse(x as string)).find(f => f.t === 'bye')?.why
 
@@ -481,7 +494,7 @@ describe('the worker: its own say', () => {
       r.say.allowed = allowed
       expect(await r.t.open(order())).toEqual({ ok: false, error })
       expect([r.wire.dials, r.sh.started]).toEqual([0, 0])
-      expect(r.log).toEqual([`terminal session=t-000000 status=refused by="Demo phone [h1]" error=${error}${reason}`])
+      expect(r.log).toEqual([`terminal kind=shell session=t-000000 status=refused by="Demo phone [h1]" error=${error}${reason}`])
     }
   })
   test('turned off while it connects: no shell', async () => {
@@ -539,7 +552,7 @@ describe('the worker: its own say', () => {
     }
     const x = workerRig({ allowed: async () => { throw new Error('the settings cannot be read') } })
     await x.t.open(o)
-    expect(x.log).toEqual([`terminal session=t-000000 status=refused by="Demo phone [h1]" error=terminal_failed reason="the settings cannot be read"`])
+    expect(x.log).toEqual([`terminal kind=shell session=t-000000 status=refused by="Demo phone [h1]" error=terminal_failed reason="the settings cannot be read"`])
     const y = workerRig()
     await y.t.open(o)
     await y.t.end('worker-end')
@@ -561,6 +574,143 @@ describe('the worker: its own say', () => {
     const odd = await mkdtemp(join(tmpdir(), 'syai-term-switch-'))
     await mkdir(join(odd, 'config')) // there, and not a file that can be read
     expect(terminalSwitch(odd)).toBe('off')
+  })
+})
+
+describe('the Steward instead of a shell', () => {
+  const asked = (o: Partial<TerminalOrder> = {}) => order({ open: 'steward', ...o })
+  test('its own opener is used, never the shell\'s; keys and output pass the same way, and both ends of the log say which it was', async () => {
+    const r = workerRig({ steward: 'found' })
+    expect(await r.t.open(asked())).toEqual({ ok: true })
+    r.wire.onMessage('{"t":"in","d":"1"}')
+    r.sh.onOutput(bytes('a picker'))
+    expect([r.sh.started, r.st.started, r.st.typed, r.wire.sent.filter(x => typeof x !== 'string').map(text)]).toEqual([0, 1, ['1'], ['a picker']])
+    expect(r.t.now()).toMatchObject({ kind: 'steward' })
+    await r.t.end('page')
+    expect(r.st.ended).toBe(1)
+    expect(r.log.map(l => l.replace(/after=\S+/, 'after='))).toEqual([
+      'terminal kind=steward session=t-000000 status=started by="Demo phone [h1]"',
+      'terminal kind=steward session=t-000000 status=ended by="Demo phone [h1]" after= why=page',
+    ])
+  })
+  test('none to open, stopped, no terminal, or not able to look: refused with why before anything is connected, and no shell instead', async () => {
+    for (const steward of [undefined, 'steward_none', 'steward_stopped', 'steward_no_terminal'] as const) {
+      const r = workerRig(steward ? { steward } : {})
+      expect(await r.t.open(asked())).toEqual({ ok: false, error: steward ?? 'steward_none' })
+      expect([r.wire.dials, r.sh.started, r.t.now()]).toEqual([0, 0, null])
+      expect(r.log).toEqual([`terminal kind=steward session=t-000000 status=refused by="Demo phone [h1]" error=${steward ?? 'steward_none'}`])
+    }
+  })
+  test('turned off while it is open: only the look at it ends', async () => {
+    const r = workerRig({ steward: 'found' })
+    await r.t.open(asked())
+    r.say.allowed = 'steward_off'
+    await r.tickNow()
+    expect([bye(r), r.st.ended, r.t.now()]).toEqual(['turned-off', 1, null])
+  })
+  test('one at a time with a shell, and the primary says which one is there', async () => {
+    const r = workerRig({ steward: 'found' })
+    await r.t.open(order())
+    expect(await r.t.open(asked({ session: 't-00000000000000a2' }))).toEqual({ ok: false, error: 'terminal_busy' })
+    const p = relayRig()
+    await p.open()
+    expect(p.ask({ open: 'steward' })).toEqual({ ok: false, error: 'A shell is already open on demo-linux, from Demo phone [h1]. There is one terminal at a time there: end it first.' })
+    p.relay.endOn('demo-linux', 'owner')
+    const o = p.ask({ open: 'steward' })
+    if (!o.ok) throw new Error(o.error)
+    expect(o.order.open).toBe('steward')
+    expect(p.ask()).toMatchObject({ ok: false, error: expect.stringContaining("The Steward's terminal is already open") })
+    await p.relay.workerMay(o.order.session, 'demo-linux', 'e1', o.order.secret)
+    expect(p.relay.on('demo-linux')?.kind).toBe('steward')
+    p.relay.endOn('demo-linux', 'owner')
+    expect(p.log.slice(-2).map(l => /^terminal kind=(\w+) .*status=(\w+)/.exec(l)?.slice(1))).toEqual([['steward', 'started'], ['steward', 'ended']])
+    // A shell's order is as it always was: an older worker reads it.
+    const plain = p.ask()
+    expect(plain.ok && Object.keys(plain.order)).not.toContain('open')
+  })
+  test('the words of every end fit a close frame, and none says that a shell ended', () => {
+    for (const why of END_REASONS) {
+      const said = `The terminal ended: ${endWords(why, 'steward')}.`
+      expect(Buffer.byteLength(said)).toBeLessThanOrEqual(123)
+      expect(said).not.toContain('shell')
+    }
+  })
+})
+
+// A tmux server of the test's own (TMUX_TMPDIR; the preload strips $TMUX).
+const real = needs('tmux', 'pty')
+real.describe('a real session, looked at and left', () => {
+  const sock = mkdtempSync('/tmp/bht-stew-')
+  const before = process.env.TMUX_TMPDIR
+  real.beforeAll(async () => {
+    process.env.TMUX_TMPDIR = sock
+    for (const s of ['steward', 'steward2']) expect(await newSession(s, { cwd: '/', command: ['sh'] })).toBe(true)
+  })
+  real.afterAll(async () => {
+    await killTestServer(sock)
+    if (before === undefined) delete process.env.TMUX_TMPDIR
+    else process.env.TMUX_TMPDIR = before
+  })
+  const until = async (ok: () => boolean | Promise<boolean>, what: string) => {
+    const end = performance.now() + 8000
+    while (!await ok()) { if (performance.now() > end) throw new Error(`never: ${what}`); await Bun.sleep(15) }
+  }
+  // The socket by name: a call here must never reach another server.
+  const tmux = async (...a: string[]) => (await execCapture(['tmux', '-S', testSocket(sock), ...a])).stdout.trim()
+  const clients = async () => (await tmux('list-clients', '-F', '#{client_pid} #{session_name}')).split('\n').filter(Boolean).map(l => { const [pid, s] = l.split(' '); return { pid: Number(pid), session: s } })
+  const look = async (o: { asleep?: () => boolean } = {}) => {
+    const p = { out: '', gone: false }
+    const s = await attachTo({ session: 'steward', asleep: o.asleep ?? (() => false) })({ cols: 90, rows: 30, home: '/', onOutput: b => { p.out += text(b) } })
+    void s.exited.then(() => { p.gone = true })
+    await until(async () => (await clients()).length === 1, 'it is attached')
+    const [c] = await clients()
+    return Object.assign(p, { s, pid: c!.pid, session: c!.session })
+  }
+
+  test('exactly its session, typed into, sized like the window; the end detaches, and the session goes on with what was in it', async () => {
+    const x = await look()
+    expect(x.session).toBe('steward')
+    x.s.write('KEPT=st$((40+2))ay; echo "is:$KEPT"\r')
+    await until(() => x.out.includes('is:st42ay'), 'the session answers')
+    x.s.resize(70, 20)
+    await until(async () => await tmux('display-message', '-p', '-t', '=steward:', '#{window_width}') === '70', 'the window follows')
+    expect(await x.s.end()).toBe(0)
+    expect([await clients(), await hasSession('steward'), await sessionMembers(x.pid)]).toEqual([[], true, []])
+    const again = await look()
+    again.s.write('echo "still:$KEPT:"\r')
+    await until(() => again.out.includes('still:st42ay:'), 'the same shell is in it')
+    await again.s.end()
+  })
+  test('detached with the prefix key: the client is gone and nothing is left under it to type into', async () => {
+    const x = await look()
+    x.s.write('\x02d')
+    await until(() => x.gone, 'the client ends')
+    expect(await sessionMembers(x.pid)).toEqual([])
+    const shown = x.out
+    x.s.write('echo un$((4+4))heard\r')
+    expect([await x.s.end(), await hasSession('steward'), x.out]).toEqual([0, true, shown])
+  })
+  test('tmux asked to put a shell in the client\'s place (detach -E): the end ends that one too, and the session goes on', async () => {
+    const x = await look()
+    x.s.write('\x02:')
+    await until(() => /\x1b\[30;1H:/.test(x.out), 'its command line is open')
+    x.s.write("detach-client -E 'echo in-$((3*7))-place; exec sleep 300'")
+    await until(() => x.out.includes('exec sleep 300'), 'the command is typed')
+    x.s.write('\r')
+    await until(() => x.out.includes('in-21-place'), 'it ran in the client\'s place')
+    expect((await sessionMembers(x.pid)).length).toBeGreaterThan(0)
+    expect(await x.s.end()).toBe(0)
+    expect([await sessionMembers(x.pid), await hasSession('steward')]).toEqual([[], true])
+  })
+  test('while it sleeps, keys are dropped: its pane is the watchdog\'s', async () => {
+    let asleep = true
+    const x = await look({ asleep: () => asleep })
+    x.s.write('echo no$((1+1))pe\r')
+    asleep = false
+    x.s.write('echo ye$((2+2))s\r')
+    await until(() => x.out.includes('ye4s'), 'awake again')
+    expect(x.out).not.toContain('no2pe')
+    await x.s.end()
   })
 })
 
@@ -623,8 +773,8 @@ describe('the worker: what passes, and every end', () => {
       await r.settle()
       expect([why, r.sh.ended, r.t.now(), r.wire.closed]).toEqual([why, 1, null, 1])
       expect(r.log).toEqual([
-        'terminal session=t-000000 status=started by="Demo phone [h1]"',
-        expect.stringMatching(new RegExp(`^terminal session=t-000000 status=ended by="Demo phone \\[h1\\]" after=\\d+s why=${why}$`)),
+        'terminal kind=shell session=t-000000 status=started by="Demo phone [h1]"',
+        expect.stringMatching(new RegExp(`^terminal kind=shell session=t-000000 status=ended by="Demo phone \\[h1\\]" after=\\d+s why=${why}$`)),
       ])
     }
   })
