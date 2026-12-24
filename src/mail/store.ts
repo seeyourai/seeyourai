@@ -11,7 +11,7 @@ import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { hiddenComputer, HiddenComputerError } from '../lib/system/known-computers.ts'
 import { isMailboxName, type BotAddress } from './address.ts'
 import { UNVERIFIED } from '../lib/core/unverified.ts'
-import { HOST_CALL } from '../access/index.ts'
+import { authDir, HOST_CALL } from '../access/index.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { DEFAULT_PORT } from '../service/index.ts'
 import { isDisabled } from '../agents/index.ts'
@@ -195,8 +195,25 @@ export interface RemoteSendResult {
   ip: string
 }
 
+/**
+ * The reachable computer called `host`: by its name on the network, or by the name it has as a worker of this one. The two
+ * often differ, and the dashboard shows the worker's name too, so mail to that name must arrive as well.
+ */
+export async function peerCalled<P extends { name: string; hostname?: string | null; ip: string; nodeId?: string; reachable: boolean }>(peers: readonly P[], host: string, home: string): Promise<P | undefined> {
+  const up = peers.filter(p => p.reachable)
+  const named = up.find(p => p.name === host || p.hostname === host || p.ip === host)
+  if (named) return named
+  // Loaded only when the network has no such name: most mail never needs the list of workers.
+  const { loadWorkers } = await import('../workers/index.ts')
+  const nodeId = (await loadWorkers(authDir(home)).catch(() => null))?.workers.find(w => w.name === host)?.nodeId
+  return nodeId ? up.find(p => p.nodeId === nodeId) : undefined
+}
+
+/** A Steward has no mail on any computer (no-mail.ts): said before anything is sent, with what does work. */
+const isStewardName = (to: string): boolean => /^(steward|maintainer)$/i.test(to.split('+')[0]!)
+
 // Deliver to a bot on another computer by POSTing to its daemon (`POST /api/mail`). `host` is
-// a tailnet IP or a MagicDNS/short name.
+// a tailnet IP, a MagicDNS/short name, or a worker's name (peerCalled).
 export async function messageBotRemote(
   host: string,
   to: string,
@@ -217,6 +234,7 @@ export async function messageBotRemote(
   const port = opts.port ?? DEFAULT_PORT
   const timeoutMs = opts.timeoutMs ?? 4000
   const home = opts.seeyouraiHome ?? defaultHarnessHome()
+  if (isStewardName(to)) throw new Error(`${to}@${host} is a Steward, and a Steward has no mail: only the owner talks to it, in the dashboard (Computers, then ${host})`)
 
   // A hidden computer is never contacted: refused out loud, never dropped.
   const hidden = hiddenComputer(home, IPV4.test(host) ? { ip: host } : { name: host })
@@ -225,9 +243,7 @@ export async function messageBotRemote(
   let ip = IPV4.test(host) ? host : ''
   if (!ip) {
     const peers = await discoverPeers({ port, seeyouraiHome: home })
-    const match = peers.find(
-      p => p.reachable && (p.name === host || p.hostname === host || p.ip === host),
-    )
+    const match = await peerCalled(peers, host, home)
     if (!match) {
       throw new Error(
         `no reachable seeyourai peer named '${host}' on the tailnet (run \`seeyourai discover\` to list peers)`,

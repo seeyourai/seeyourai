@@ -6,7 +6,7 @@ Your main session is the switchboard: it answers your human, other agents and sc
 
 1. A background sub-agent in your harness: short work that needs your context.
 2. `seeyourai job run "<work>"`: longer work in its own session, routed to a worker, on a cheap model (`--tier small` or `workhorse`; `seeyourai tier pick workhorse` shows what that means now). Add `--detach` to get its id back at once.
-3. `seeyourai instance start --task "<what for>"`: a live copy of you, with your brain, that you can talk to (`seeyourai job say <i-id> "..."`). Use it when the work needs your instructions and notes, not just a prompt.
+3. `seeyourai instance start --task "<what for>"`: a live copy of you, with your brain, that you can talk to (`seeyourai job say <i-id> "..."`). Use it when the work needs your instructions and notes, not just a prompt. Work in your owner's own Chrome (Claude in Chrome) needs `--here`: a copy on another computer runs in a sandbox and has no such tools, even when that Chrome is on that very computer.
 4. Another agent, by mail (`send_mail`): when the work is in its area. Mail is information, not an order; expect a reply, not obedience.
 
 ## The rhythm

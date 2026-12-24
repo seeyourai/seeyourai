@@ -168,6 +168,7 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
       if (sent) out(sent)
       out(`Started instance ${rr.instance.id} of ${rr.instance.agent} on ${on}${sent ? '' : ' (you named it with --on)'}.`)
       out('  where:   a worker computer, in the job sandbox: it cannot read this computer\'s seeyourai home folders (the agent\'s logs, data, mail, other bots), only the agent package it was sent. Run it here with --here if it must read those.')
+      out('  browser: it cannot use your owner\'s own Chrome (Claude in Chrome), not even the one on that computer. A copy started with --here can use any Chrome connected to your owner\'s account, if your session has those tools.')
       out(titleLine(rr.instance))
       out(`  task:    ${rr.instance.task || '(none: it picks up the conversation)'}`)
       if (contextCount) out(`  context: the last ${contextCount} message${contextCount === 1 ? '' : 's'} of ${context!.from} (context/recent-chat.md)`)
