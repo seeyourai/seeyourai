@@ -15,14 +15,14 @@ import { INSTANCE_ID_RE } from './instance.ts'
 import { JOB_ID_RE } from './job-store.ts'
 import { ensureSelfCheck, readSelfCheck, type SelfCheckRun } from './worker-self-check.ts'
 import { COMMAND_NONCE_RE, parseCommandClaim } from './worker-commands.ts'
-import { keptRoot, removeJobDir } from './workspace.ts'
+import { keptRoot, removeJobDir, workerJobsRoot } from './workspace.ts'
 import { deliverLate, dropAllLate, dropLate, LATE_FIRST_WAIT_MS, lateEnrollment } from './late-delivery.ts'
 import { autoRoom, readMachine } from './local-jobs.ts'
 import { parseCapacityHeader, type WorkerCapacity } from './worker-tokens.ts'
 import { jobSlotsHeld, MAX_JOB_SLOTS, tryAllJobSlots, tryJobSlot } from './worker-maintenance.ts'
 import { JobLink, PrimaryFile, RunDeps, RunOutcome, WorkerJobPayload } from './worker-types.ts'
 import { IDENTITY_DEADLINE_MS, boundedIdentity, latePrimarySender, loadPrimary, primaryFetch, primaryLink, refusals } from './worker-primary.ts'
-import { clearEarlierRun, endLeftRunning, packageOf, startOf, runJob, sweepLeftovers, trackAsking, workerJobGroups } from './worker-run-job.ts'
+import { beforeOf, clearEarlierRun, endLeftRunning, packageOf, startOf, runJob, sweepLeftovers, trackAsking, workerJobGroups } from './worker-run-job.ts'
 import { reportWorkerInfo, runManagementCommand } from './worker-manage.ts'
 import { stewardLoop } from './steward-loop.ts'
 import { createWorkerTerminal, dialPrimary } from './worker-terminal.ts'
@@ -326,7 +326,7 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
       d.onConnected?.()
       if (res.status === 204) continue
       const b = (await res.json().catch(() => null)) as {
-        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; withMain?: unknown; allowHosts?: unknown; web?: unknown; needs?: unknown; setup?: unknown; trustedComputer?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown; terminal?: unknown; takeOver?: unknown; files?: unknown; late?: unknown; unfinished?: unknown; start?: unknown }
+        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; withMain?: unknown; allowHosts?: unknown; web?: unknown; needs?: unknown; setup?: unknown; trustedComputer?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown; terminal?: unknown; takeOver?: unknown; files?: unknown; late?: unknown; unfinished?: unknown; start?: unknown; before?: unknown }
       } | null
       const j = b?.job
       if (!res.ok || !j || typeof j.id !== 'string' || !JOB_ID_RE.test(j.id) || typeof j.prompt !== 'string' || typeof j.jobKey !== 'string') {
@@ -388,6 +388,7 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
         ...(startOf(j.start) ? { start: startOf(j.start)! } : {}),
         ...(j.terminal === true ? { terminal: true as const } : {}),
         ...(j.takeOver === true ? { takeOver: true as const } : {}),
+        ...(beforeOf(j.before) ? { before: beforeOf(j.before)! } : {}),
       }
       const earlier = runs.get(payload.id)
       const mine = new AbortController()
@@ -406,7 +407,7 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
           }
           await dropLate(d.home, payload.id)
           const link = trackAsking(direct, (on, review) => { if (on) asking.add(payload.id); else asking.delete(payload.id); if (on && review) reviewed.add(payload.id); else reviewed.delete(payload.id) })
-          out = await runClear(payload, link, { ...d, primaryNodeId: primary.primaryNodeId, leftPrimary: async () => (await loadPrimary(d.home))?.token !== primary.token, signal: AbortSignal.any([loopAc.signal, mine.signal]), lateKept: kickLate, lateEnrollment: enrollment })
+          out = await runClear(payload, link, { ...d, primaryNodeId: primary.primaryNodeId, leftPrimary: async () => (await loadPrimary(d.home))?.token !== primary.token, signal: AbortSignal.any([loopAc.signal, mine.signal]), lateKept: kickLate, lateEnrollment: enrollment, ...(payload.before ? { before: d.jobsRoot ?? workerJobsRoot(d.home) } : {}) })
         } finally { asking.delete(payload.id); reviewed.delete(payload.id); slotRelease(); d.onJobLoop?.('job-end') }
         if (out === 'revoked') setOutcome({ stopped: 'revoked' })
       })().catch(async err => {

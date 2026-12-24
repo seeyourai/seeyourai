@@ -58,7 +58,8 @@ function limitLine(j: LostParts, limit: NonNullable<NonNullable<LostParts['inter
 export function lostLine(j: LostParts, tz?: string, now = Date.now()): string | null {
   const where = computerLabel(j.worker)
   if (j.status !== 'queued' && j.status !== 'claimed' && j.status !== 'running') return null
-  if (j.away && j.status !== 'queued') return `no word from ${where} since ${clock(j.away.at, tz)}: if it is not back in 10 minutes, the job starts again by itself`
+  // A minute of silence, ten more, and up to five for a worker that is there and may still send its end (job-lost.ts).
+  if (j.away && j.status !== 'queued') return `no word from ${where} since ${clock(j.away.at, tz)}: if none comes, the job starts again by itself 11 to 16 minutes after that`
   const lost = j.interrupted?.lost
   if (!lost && j.interrupted?.limit) return limitLine(j, j.interrupted.limit, now, tz)
   if (!lost) return null
