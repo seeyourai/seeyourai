@@ -17,7 +17,7 @@ import { ensureSelfCheck, readSelfCheck, type SelfCheckRun } from './worker-self
 import { COMMAND_NONCE_RE, parseCommandClaim } from './worker-commands.ts'
 import { keptRoot, removeJobDir, workerJobsRoot } from './workspace.ts'
 import { asideLate, deliverLate, dropAllLate, LATE_FIRST_WAIT_MS, lateEnrollment, nothingLate } from './late-delivery.ts'
-import { autoRoom, readMachine } from './local-jobs.ts'
+import { autoRoom, MACHINE_HEADER, machineHeader, readMachine } from './local-jobs.ts'
 import { parseCapacityHeader, type WorkerCapacity } from './worker-tokens.ts'
 import { jobSlotsHeld, MAX_JOB_SLOTS, tryAllJobSlots, tryJobSlot } from './worker-maintenance.ts'
 import { JobLink, PrimaryFile, RunDeps, RunOutcome, WorkerJobPayload } from './worker-types.ts'
@@ -28,7 +28,7 @@ import { stewardLoop } from './steward-loop.ts'
 import { createWorkerTerminal, dialPrimary } from './worker-terminal.ts'
 import { openShell } from './terminal-shell.ts'
 import { switchAllows, terminalSwitch } from './terminal-switch.ts'
-import { REPORT_EVERY_MS, WORKER_RETRY_MS, allowHostsOf, appendManageLog, currentHarnessVersion, isWorkerPaused, pollDeadlineMs, retry, setWorkerPaused } from './worker-kit.ts'
+import { MACHINE_EVERY_MS, REPORT_EVERY_MS, WORKER_RETRY_MS, allowHostsOf, appendManageLog, currentHarnessVersion, isWorkerPaused, pollDeadlineMs, retry, setWorkerPaused } from './worker-kit.ts'
 
 /** What a job is taken to still need on disk while it is young: its clone, its packages and what it builds arrive over its first minutes. */
 export const JOB_DISK_BYTES = 3 * 1024 ** 3
@@ -427,6 +427,21 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
     }
   }
 
+  // How busy this computer is, for the primary's graph of it (busy-history.ts): the reading Auto uses, sent with the next of
+  // these calls, about once a minute. Nothing waits for it, and one from before a sleep is not sent.
+  let reading: { at: number; words: string } | null = null
+  let readAt = -Infinity
+  const machineSaid = (): { headers?: Record<string, string> } => {
+    const t = now()
+    const fresh = reading && t - reading.at < MACHINE_EVERY_MS ? reading.words : null
+    reading = null
+    if (t - readAt >= MACHINE_EVERY_MS || t < readAt) {
+      readAt = t
+      void (d.machine ?? readMachine)().then(m => { if (m) reading = { at: now(), words: machineHeader(m) } }).catch(() => {})
+    }
+    return fresh ? { headers: { [MACHINE_HEADER]: fresh } } : {}
+  }
+
   const commandLoop = async () => {
     for (;;) {
       if (loopAc.signal.aborted) return
@@ -434,7 +449,7 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
       let res: Response
       const deadline = pollDeadline()
       try {
-        res = await f(`${primary.url}/api/worker/commands/next?wait=${cutOff ? 0 : waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]) })
+        res = await f(`${primary.url}/api/worker/commands/next?wait=${cutOff ? 0 : waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), ...machineSaid() })
       } catch {
         cutOff = true
         if (loopAc.signal.aborted) return

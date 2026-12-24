@@ -64,7 +64,7 @@ import { releaseNotesRoutes, type ReleaseNotesDeps } from './release-notes-route
 import { queueRoutes } from './queue-routes.ts'
 import { createWorkQueue, type WorkQueue } from './work-queue.ts'
 import {
-  claudeAccountUsers, copyHooks, createJobService, createWorkerCommandService, createWorkerStewards, jobNotifier, type JobRouteOpts, jobRoutes, loadLocalJobs, type LocalJobRunner, startQueuedJob, waitStateOf, weekUsedOf, workerUpdate, type WorkerCommandService,
+  type BusyHistory, claudeAccountUsers, copyHooks, createJobService, createWorkerCommandService, createWorkerStewards, jobNotifier, type JobRouteOpts, jobRoutes, loadLocalJobs, type LocalJobRunner, startQueuedJob, waitStateOf, weekUsedOf, workerUpdate, type WorkerCommandService,
   type TerminalRelay, type WorkerEndpoint, type WorkerServiceControl, type WorkerStewards, withWorkerStewards, workerStewardChat,
 } from '../workers/app.ts'
 import { createJobMail, type JobService, loadWorkers, LOCAL_WORKER, readOwnerLimits } from '../workers/index.ts'
@@ -167,6 +167,8 @@ export interface DashboardOpts {
   workerEndpoint?: WorkerEndpoint
   /** Management commands for enrolled workers (daemon passes its own so it can close its watcher). */
   workerCommands?: WorkerCommandService
+  /** How busy each computer is and has been; the daemon passes the one it fills. Absent = the pages do not show it. */
+  busyHistory?: BusyHistory
   /** The owner's terminals on the workers (the daemon passes its own, whose sockets it owns). */
   workerTerminals?: TerminalRelay
   /** The workers' Stewards the owner talks to from here (the daemon passes its own, which its live chats read too). */
@@ -234,7 +236,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)
   const stewards = opts.stewards ?? localWorkerStewards(opts, workerCommands)
   const identify = opts.identifyNode ?? createNodeIdentifier()
-  const jobOpts: JobRouteOpts = { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, ...(opts.identifyOtherAccount ? { identifyOtherAccount: opts.identifyOtherAccount } : {}), hidden: remote.computers.hiddenAs, workerService: opts.workerService, readAiSetup, localJobs: opts.localRunner, ...(instances ? { instances } : {}), workerCommands, stewards, ...(opts.workerTerminals ? { terminals: opts.workerTerminals } : {}), workerEndpoint: opts.workerEndpoint, ...(opts.workerClock ? { now: opts.workerClock } : {}) }
+  const jobOpts: JobRouteOpts = { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, ...(opts.identifyOtherAccount ? { identifyOtherAccount: opts.identifyOtherAccount } : {}), hidden: remote.computers.hiddenAs, workerService: opts.workerService, readAiSetup, localJobs: opts.localRunner, ...(instances ? { instances } : {}), workerCommands, stewards, ...(opts.busyHistory ? { busy: opts.busyHistory } : {}), ...(opts.workerTerminals ? { terminals: opts.workerTerminals } : {}), workerEndpoint: opts.workerEndpoint, ...(opts.workerClock ? { now: opts.workerClock } : {}) }
   // A running job's reviewer starts through these same routes' checks (workers/job-helper-start.ts).
   jobs.bindCopies?.(copyHooks(jobOpts))
   jobs.bindUpdates?.(worker => workerUpdate(jobOpts, worker))

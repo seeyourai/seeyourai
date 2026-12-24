@@ -389,6 +389,7 @@ const MEMBER_RULE_REVIEW: Record<string, string> = {
   'terminal websocket': 'refused: Terminal',
   'open a terminal on a worker': 'refused: the owner\'s alone',
   'worker terminal websocket': 'refused: the owner\'s alone',
+  'how busy a computer is': 'refused: a computer\'s CPU and memory are the owner\'s to see',
   'agent send-command (tmux)': 'refused: types into an agent',
   'instances list': 'refused: not a member thing',
   'end an instance': 'refused: owner',

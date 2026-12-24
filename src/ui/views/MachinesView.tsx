@@ -49,6 +49,7 @@ import { bytes } from '../format.ts'
 import { peerUpdateLine } from '../update-home.ts'
 import { brand } from '../brand.ts'
 import { summarize, totals, withThisComputer, THIS_COMPUTER, runningWords, trendWords, versionWords, type ComputerSummary, sharingLine } from '../computer-overview.ts'
+import { BusyBars } from '../components/ComputerBusy.tsx'
 import { BuzzPanel } from '../components/BuzzPanel.tsx'
 
 // Forget and Hide, and Unhide on the Hidden list: one way to call them, and say a failure.
@@ -786,7 +787,8 @@ export function SummaryCard({ row, newest, trusted, onChanged, selfUpdate, selfN
   const mem = row.memory, disk = row.disk
   const load = [
     row.cpuCores ? `${row.cpuCores} CPU` : null,
-    mem ? `RAM ${bytes(mem.freeBytes)} free` : null,
+    // The bars say memory, from a newer reading.
+    mem && !row.busy ? `RAM ${bytes(mem.freeBytes)} free` : null,
     disk ? `disk ${bytes(disk.freeBytes)} free` : null,
   ].filter(Boolean).join(' · ')
   const peer = row.peer
@@ -814,6 +816,7 @@ export function SummaryCard({ row, newest, trusted, onChanged, selfUpdate, selfN
             {peer ? (workerOnly ? computerStatus(peer, row.worker).text : computerState(peer)) : row.online ? 'Connected worker' : 'Worker not connected'}
           </div>
           {version && <div className="mt-1 text-xs text-faint tabular-nums" data-testid="computer-version">{version}</div>}
+          {row.busy && <BusyBars now={row.busy} />}
           {(running || !notSharing) && <div className="small mt-1.5" data-testid="computer-running">{running ?? <span className="text-faint">Nothing running</span>}</div>}
           {load && <div className="tiny faint mt-1" data-testid="computer-load">{load}</div>}
           {needs.length > 0 && (
@@ -856,7 +859,7 @@ export function MachinesView() {
   const requests = workers.data?.requests ?? []
   const isOwner = workers.data?.isOwner === true
   const [adding, setAdding] = useState(false)
-  const rows = summarize(peerList, workerList, runsOf(jobs.data?.jobs ?? []), clones.data?.instances ?? [], Date.now(), jobs.data?.week)
+  const rows = summarize(peerList, workerList, runsOf(jobs.data?.jobs ?? []), clones.data?.instances ?? [], Date.now(), jobs.data?.week, workers.data?.busyHere)
   const sum = totals(rows)
   const trustedNames = trusted.data?.computers ?? []
   const known = !!(peers.data || workers.data)

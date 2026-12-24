@@ -170,6 +170,8 @@ export async function startExample(o: ExampleOpts): Promise<void> {
     harnessUpdate: { plan: async (dir: string) => ({ kind: 'plan', plan: { dir, branch: 'main', target: 'origin/main', oldSha: 'a'.repeat(40), newSha: 'a'.repeat(40), commits: [], ahead: 0, behind: 0, upToDate: true, depsChanged: false, move: { kind: 'ff', branch: 'main' } } }) },
     // Invented disk, specs and uptime for every stage; a stage's own `insights` in extra wins.
     insights: await warmed(exampleInsights(o.ctx.host, o.ctx.now)),
+    // This machine's own CPU and memory are never in a picture; a stage that shows them gives its own.
+    readMachine: false,
     ...o.extra,
   } as unknown as Parameters<typeof startDaemon>[0])
 }

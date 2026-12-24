@@ -16,7 +16,7 @@ import { assets, compiledBinary, launcherOf } from '../lib/core/assets.ts'
 import { join } from 'node:path'
 import { daemonUnit, createDaemonTick, everyMinute, spawnTick, type DaemonTick, createBackgroundWatch, isInstalledCopy, type BackgroundWatch } from '../service/index.ts'
 import { CRON_WAITS, daemonServiceInstalled, installDaemonService, retireTickJob } from '../service/app.ts'
-import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, computerTrustedFor, createLocalJobRunner, createWorkerAutoUpdater, createTerminalRelay, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, loadApprovals, type LocalJobRunner, matchWorkerTerminalWs, moveOnRepoRefusal, moveOnUnreachable, moveWaitingJobs, notePeerPort, OFFICIAL_RELEASE_SOURCE, pageSocket, probeCert, probedEndpoint, type RelayPeer, type RelaySocket, RESERVED_WORKER_NAMES, terminalAudit, workerAutoUpdateOn, workerEndpoint, workerOfAddress, workerSocket, workerStewardSocket, type WorkerServiceOpts } from '../workers/app.ts'
+import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, computerTrustedFor, createBusyHistory, keepBusyHistory, createLocalJobRunner, createWorkerAutoUpdater, createTerminalRelay, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, loadApprovals, type LocalJobRunner, type MachineSample, matchWorkerTerminalWs, moveOnRepoRefusal, moveOnUnreachable, moveWaitingJobs, notePeerPort, OFFICIAL_RELEASE_SOURCE, pageSocket, probeCert, probedEndpoint, type RelayPeer, type RelaySocket, RESERVED_WORKER_NAMES, terminalAudit, workerAutoUpdateOn, workerEndpoint, workerOfAddress, workerSocket, workerStewardSocket, type WorkerServiceOpts } from '../workers/app.ts'
 import { isWorkerPath, workersAt } from '../workers/index.ts'
 import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { botsDirOf } from '../lib/core/declared.ts'
@@ -144,6 +144,8 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   startedOn?: string | null
   /** Background worker loop: false = off; or overrides for tests. */
   workerService?: false | Partial<WorkerServiceOpts> | DaemonWorkerService
+  /** This computer's CPU and memory for its graph (default: read them every minute); false = never read. */
+  readMachine?: false | (() => Promise<MachineSample | null>)
   /** This computer's own job runner: false = none; or one (tests pass a fake). Default: one on this home, taking jobs only when the owner has turned it on. */
   localRunner?: false | LocalJobRunner
   /**
@@ -276,6 +278,9 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const jobs = opts.jobs ?? localJobs({ ...opts, localActive: () => localRunnerRef?.active() ?? false, localPending: id => !localStaysOff && (localRunnerRef?.pending(id) ?? true), loopMs: opts.jobSweepMs ?? 15_000 })
   const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)
   const stewards = opts.stewards ?? localWorkerStewards(opts, workerCommands)
+  // How busy each computer is: this one read here every minute, a worker's with its own calls (workers/busy-history.ts).
+  const busyHistory = opts.busyHistory ?? (opts.seeyouraiHome ? createBusyHistory({ home: opts.seeyouraiHome, authDirPath: authDir(opts.seeyouraiHome) }) : undefined)
+  const busyKeeper = busyHistory && opts.readMachine !== false ? keepBusyHistory({ history: busyHistory, jobs, ...(opts.readMachine ? { machine: opts.readMachine } : {}) }) : undefined
   // The owner's terminals on the workers: the sessions and their limits (workers/terminal-relay.ts); the sockets are below.
   const workerTerminals = createTerminalRelay({
     audit: line => { console.error(`daemon: ${line}`); return terminalAudit(homeOf(opts), line) },
@@ -484,7 +489,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const ownerNoticeSend = opts.ownerNoticeSend ?? ownerNoticeSender({ push, seeyouraiHome: opts.seeyouraiHome ?? defaultHarnessHome(), botsDir: opts.botsDir, log: l => console.error(`daemon: ${l}`) })
   const ownerNotices = { drain: () => drainOwnerNotices(authDir(opts.seeyouraiHome), ownerNoticeSend) }
   const insights = localComputerInsights(opts)
-  const web = webRoute({ ...opts, verifyHost, insights, ownerNotices, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, instances, workQueue, ...(background ? { background } : {}), workerCommands, workerTerminals, identifyNode, ...(identifyOtherAccount ? { identifyOtherAccount } : {}), terminals: sessionSockets, workerService, localRunner, tlsServing: () => Boolean(https?.server()), browserManager: agentBrowsers, stewards, browserHub })
+  const web = webRoute({ ...opts, verifyHost, insights, ownerNotices, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, instances, workQueue, ...(background ? { background } : {}), workerCommands, workerTerminals, identifyNode, ...(identifyOtherAccount ? { identifyOtherAccount } : {}), terminals: sessionSockets, workerService, localRunner, tlsServing: () => Boolean(https?.server()), browserManager: agentBrowsers, stewards, ...(busyHistory ? { busyHistory } : {}), browserHub })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -1082,12 +1087,13 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     // Live: the port may open late (tailnet came up) or close (nothing needs it).
     get workerPort() { return workerServer?.port },
     // The primary's owner may have a terminal open here: what runs in it is ended too, never left behind.
-    leaveJobs: async () => { workerTerminals.close(); await Promise.all([localRunner?.stop(), workerService?.endTerminal?.()]) },
+    leaveJobs: async () => { workerTerminals.close(); await Promise.all([localRunner?.stop(), workerService?.endTerminal?.(), busyKeeper?.stop()]) },
     stop: () => {
       clearInterval(renewTimer)
       stopTlsWatch()
       stopSocketSweep()
       clearInterval(jobTimer)
+      busyKeeper?.cancel()
       if (instanceTimer) clearInterval(instanceTimer)
       if (telegramWatchTimer) clearInterval(telegramWatchTimer)
       telegramWatch?.stop()

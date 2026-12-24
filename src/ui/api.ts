@@ -29,6 +29,7 @@ import { actionFor, CONFIRM_READ_TEXT, hasOwnerSignInHost, noteRefusedRead, retr
 import type { CanvasState } from '../canvas/index.ts'
 import { registerBots, registerComputer, registerNames, registerPictures } from './bot-identity.ts'
 import type { ChannelItem } from './chat-activity.ts'
+import type { BusyAnswer, BusyDays, BusyNow } from '../workers/view.ts'
 export type { ChannelItem }
 import type { ActivityEvent } from './activity-rows.ts'
 import type { SkillSourcesReport } from '../skills/view.ts'
@@ -1971,6 +1972,8 @@ export const api = {
   quietWatch: () => getJSON<QuietWatchInfo>('/api/peers/watch'),
   setQuietWatch: (name: string, on: boolean) => postJSON<{ ok: true; name: string; on: boolean }>('/api/peers/watch', { name, on }),
   workers: () => getJSON<WorkersResponse>('/api/workers'),
+  /** How busy a worker, or `this-computer`, is and has been (workers/busy-history.ts). Owner sessions only. */
+  computerBusy: (name: string, days: BusyDays) => getJSON<BusyAnswer>(`/api/workers/${encodeURIComponent(name)}/busy?days=${days}`),
   /** What Run now would be billed with, before the press (GET /api/jobs/terms). */
   jobTerms: (bot: string, card: string, runner?: 'claude-code' | 'agent-sdk') => getJSON<JobTerms>(`/api/jobs/terms?${new URLSearchParams({ bot, card, ...(runner ? { runner } : {}) })}`),
   /** Runs (job records) of an agent, a card or a computer. `live`: only the ones that have not ended; a poll that shows what runs now asks for that.
@@ -2183,6 +2186,8 @@ export interface WorkerInstance {
   /** The owner's terminal there: since when one is open, and (owner sessions only) whether one can be opened and as which user. Absent from an older computer. */
   terminal?: { since: number | null; state?: 'ok' | 'away' | 'old' | 'off' | 'untrusted'; user?: string }
   info: WorkerInstanceInfo | null
+  /** Its CPU and memory over the last 5 minutes (owner sessions only; absent when it was not heard from). */
+  busyNow?: BusyNow
   /** Where its auto-update to this computer's release stands (absent from an older computer). */
   /** Whether the release it runs passed a tiny real job on that machine (absent from an older computer). */
   selfCheck?: { status: 'running' | 'passed' | 'failed'; text: string | null } | null
@@ -2222,6 +2227,8 @@ export interface WorkerManageCommand {
 
 export interface WorkersResponse {
   isOwner?: boolean
+  /** This computer's CPU and memory over the last 5 minutes (owner sessions only). */
+  busyHere?: BusyNow
   /** Workers enrolled before join links, no longer accepted. */
   legacyWorkers?: number
   /** Do workers follow this computer's release on their own (install-wide; absent from an older computer)? */

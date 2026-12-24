@@ -12,6 +12,7 @@ import { workerHasRoom, workerHoldWords } from './worker-list.ts'
 import { planHolds, takesSlot, withRunRecord, type Job } from './job-store.ts'
 import { hostname } from 'node:os'
 import type { WorkerCommandService } from './worker-commands.ts'
+import type { BusyHistory } from './busy-history.ts'
 import type { TerminalRelay } from './terminal-relay.ts'
 import type { TerminalSwitch } from './terminal-switch.ts'
 import type { WorkerStewards } from './steward-hub.ts'
@@ -77,6 +78,8 @@ export interface JobRouteOpts {
   /** This computer's own job runner (workers/local-jobs-service.ts); absent = not available here. */
   localJobs?: LocalJobRunner
   workerCommands?: WorkerCommandService
+  /** How busy each computer is and has been (busy-history.ts); absent = not kept here. */
+  busy?: BusyHistory
   /** The owner's terminals on the workers (terminal-relay.ts); absent = not available here. */
   terminals?: TerminalRelay
   /** The workers' Stewards the owner talks to from here (steward-hub.ts); absent = not available here. */

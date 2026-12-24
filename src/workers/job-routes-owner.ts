@@ -27,6 +27,8 @@ import { loadAllowedHosts, saveAllowedHosts, validateAllowHosts } from './allow-
 import { loadTrustedRepos, saveTrustedRepos, validateTrustedRepos } from './trusted-repos.ts'
 import { checkLandingFile, LAND_LIMITS, landingEntry, loadLandings, samePair, saveLandings } from './job-landing.ts'
 import { forgetWorkerSteward } from './steward-hub.ts'
+import { forgetBusyHistory } from './busy-history.ts'
+import type { BusyAnswer } from './busy-view.ts'
 import { computerTrustedFor, forgetTrustedComputer, saveTrustedComputers, trustedComputersNow, validateTrustedComputers } from './trusted-computers.ts'
 import { readAutoMode } from './model-tiers.ts'
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
@@ -42,7 +44,7 @@ import { jobUsageReport } from './job-usage.ts'
 import { overviewRoute } from './job-overview-route.ts'
 import { isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, publicWorkerCommand } from './worker-commands.ts'
 import type { CloneCaller } from './job-caller.ts'
-import { LOCAL_WORKER, MAX_LOCAL_AT_ONCE, MAX_SHARE_PCT, MIN_SHARE_PCT, saveLocalJobs } from './local-jobs.ts'
+import { loadLocalJobs, LOCAL_WORKER, MAX_LOCAL_AT_ONCE, MAX_SHARE_PCT, MIN_SHARE_PCT, saveLocalJobs } from './local-jobs.ts'
 import type { LocalJobsStatus } from './local-jobs-service.ts'
 import { localShareWords } from '../lib/core/local-worker.ts'
 import {
@@ -110,6 +112,8 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
         lastSeen: cached.lastSeen,
         ...(cut.has(w.name) ? { unreachable: cut.get(w.name) } : {}),
         info: isOwnerSession(ctx) ? cached.info : null,
+        // Owner only, as info is: its CPU and memory over the last 5 minutes.
+        ...(isOwnerSession(ctx) && cached.connected && o.busy?.now(w.name) ? { busyNow: o.busy.now(w.name) } : {}),
         // Owner only: it names releases, as info does.
         selfCheck: isOwnerSession(ctx) && cached.info?.selfCheck ? { status: cached.info.selfCheck.status, text: selfCheckWords(cached.info.selfCheck) } : null,
         autoUpdate: a && isOwnerSession(ctx) ? { status: a.status, target: a.target, at: a.at, text: autoUpdateWords(a, (e, detail) => commandErrorWords(e, w.name, detail)) } : null,
@@ -117,6 +121,8 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     }))
     return Response.json({
       isOwner: isOwnerSession(ctx),
+      // This computer's own, for its row on the Computers page.
+      ...(isOwnerSession(ctx) && o.busy?.now(LOCAL_WORKER) ? { busyHere: o.busy.now(LOCAL_WORKER) } : {}),
       autoUpdate: workerAutoUpdateOn(loadGlobalConfig(homeOf(o))),
       legacyWorkers: await countLegacyWorkers(aDir),
       workers,
@@ -257,10 +263,35 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     if (gone) { planMeterAt(homeOf(o)).forget(name); o.terminals?.endOn(name, 'worker-removed') }
     // And what was kept of its Steward's chat (steward-hub.ts).
     await forgetWorkerSteward(homeOf(o), name)
+    // And how busy it was (busy-history.ts).
+    await forgetBusyHistory(homeOf(o), name)
     if (unmarked) (o.log ?? ((l: string) => console.error(l)))(`daemon: TRUSTED COMPUTERS: '${name}' unmarked (revoked)`)
     await o.jobs.sweepAll()
     await o.workerCommands?.sweep()
     return gone ? Response.json({ ok: true }, nostore) : no(`no worker called '${name}'`, 404)
+  }
+  const bz = /^\/api\/workers\/([^/]+)\/busy$/.exec(p)
+  if (bz) {
+    // How busy a worker, or this-computer, is and has been. What its machine is doing is the owner's to see, as its info is.
+    if (req.method !== 'GET') return no('GET only', 405)
+    const owner = requireOwner(ctx)
+    if (owner) return owner
+    const name = decodeURIComponent(bz[1]!).trim().toLowerCase()
+    if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
+    if (!o.busy) return no('how busy a computer is is not kept here', 404)
+    const w = name === LOCAL_WORKER ? null : (await loadWorkers(aDir)).workers.find(x => x.name === name)
+    if (w === undefined) return no(`no worker called '${name}'`, 404)
+    const local = w ? null : await loadLocalJobs(homeOf(o))
+    const c = w ? workerCapacity(w) : null
+    const connected = !w || !o.workerCommands || (await o.workerCommands.cachedInfo(name, w.tokenHash)).connected
+    const answer: BusyAnswer = {
+      now: connected ? o.busy.now(name) : null,
+      jobs: (await o.jobs.list({ worker: name })).filter(takesSlot).length,
+      atOnce: c ? c.cap : local!.enabled ? local!.maxAtOnce : null,
+      limits: c ? (c.auto ? { cpuPct: c.cpuPct, memoryPct: c.memoryPct } : null) : local!.enabled ? { cpuPct: local!.cpuPct, memoryPct: local!.memoryPct } : null,
+      points: await o.busy.points(name, url.searchParams.get('days') === '7' ? 7 : 1),
+    }
+    return Response.json(answer, nostore)
   }
   const wi = /^\/api\/workers\/([^/]+)\/info$/.exec(p)
   if (wi) {

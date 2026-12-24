@@ -18,6 +18,7 @@ import { useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { ClaudeAccounts, WorkerClaudeAccounts } from '../components/ClaudeAccounts.tsx'
 import { jobHref } from '../job-detail.ts'
 import { Link } from '../components/bot-parts.tsx'
+import { ComputerBusy } from '../components/ComputerBusy.tsx'
 import { ComputerTerminal } from '../components/ComputerTerminal.tsx'
 import { Section, SectionStack } from '../components/Section.tsx'
 import { Empty, Loading } from '../components/basics.tsx'
@@ -109,6 +110,7 @@ export function ComputerPage({ name }: { name: string }) {
             </Tabs>
           )}
           {section === 'computer' && (ref.self || ref.worker) && <ComputerTerminal worker={ref.self ? undefined : ref.worker} onChanged={workers.reload} />}
+          {section === 'computer' && isOwner && (ref.self || ref.worker) && <ComputerBusy name={ref.self ? LOCAL_WORKER : ref.worker!.name} />}
           {section === 'computer' && <Now jobWorker={ref.worker?.name ?? LOCAL_WORKER} names={ref.names} />}
           {section === 'computer' && (ref.peer ? (
             <ComputerCard here peer={ref.peer} localSetup={localSetup} onChanged={peers.reload} worker={ref.worker} isOwner={isOwner} newest={newest} ownVersion={peerList.find(p => p.self)?.version} selfName={peerList.find(p => p.self)?.name} onWorkerChanged={workers.reload} />

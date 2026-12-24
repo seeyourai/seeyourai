@@ -1,5 +1,6 @@
 // What the dashboard's pages may use of jobs and workers: pure words, names and shapes, with no files and no Node.
 
+export { BUSY_SLOT_MS, busySentence, type BusyAnswer, type BusyDays, type BusyNow, type BusyPoint, COLLECTING, cpuFull, memoryFull } from './busy-view.ts'
 export { cardWorker } from './card-where.ts'
 export { cloneStartedLine, cloneTitle, nameClone, isCloneStartedText } from './instance-title.ts'
 export { diffStatSummary } from './diff-stat.ts'

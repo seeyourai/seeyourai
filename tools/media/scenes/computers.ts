@@ -146,6 +146,13 @@ const overview: Omit<Shot, 'size'> = {
     && document.querySelectorAll('[data-testid="computer-trend"]').length === 3 && document.body.innerText.includes('1 job')`,
   clip: '[data-testid="computers"]',
 }
+// How busy a computer has been, with invented figures: the CPU was full while six jobs ran.
+const howBusy: Omit<Shot, 'size'> = {
+  ...overview,
+  path: '/machines/demo-linux',
+  ready: `!!document.querySelector('[data-testid="busy-graphs"] [data-run]')`,
+  clip: '[data-testid="computer-busy"]',
+}
 // A lone install: no other computer and no worker. This computer is still listed, with its version and its Update.
 const lone: Omit<Shot, 'size'> = {
   ...overview,
@@ -272,6 +279,8 @@ export const scenes: Scene[] = [
   shot('machines-one-machine-phone', 'Computers on a phone: a computer that is also a worker is ONE card, whose page holds its worker details', 'one-machine', { ...oneMachine('[data-testid="computers"]'), size: [390, 844] }),
   shot('machines-overview-phone', 'Computers overview on a phone: a summary card for this computer and each worker, with what runs there now and its jobs over the last 7 days', 'overview', { ...overview, size: [390, 844] }),
   shot('machines-overview-desktop', 'Computers overview on desktop: a summary card for this computer and each worker, with what runs there now and its jobs over the last 7 days', 'overview', { ...overview, size: [1280, 880] }),
+  shot('machines-busy-phone', 'A computer\'s page on a phone, How busy it is: CPU, memory and jobs now, and a graph of the last 24 hours', 'computers-busy', { ...howBusy, size: [390, 844] }),
+  shot('machines-busy-desktop', 'A computer\'s page on desktop, How busy it is: CPU, memory and jobs now, and a graph of the last 24 hours', 'computers-busy', { ...howBusy, size: [1280, 880] }),
   shot('machines-lone-phone', 'Computers on an install with no other computer, on a phone: this computer is listed, online, with its version and an Update button', 'overview', { ...lone, size: [390, 844] }),
   shot('machines-lone-desktop', 'Computers on an install with no other computer, on desktop', 'overview', { ...lone, size: [1280, 880] }),
   shot('machines-two-cards-phone', 'Computers on a phone, a computer that gives no machine id: the same machine shows as a computer card and, apart, as a worker (how it looked before the merge)', 'two-cards', { ...oneMachine('[data-testid="computers"]'), size: [390, 844] }),

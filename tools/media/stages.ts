@@ -78,6 +78,7 @@ export const STAGES = {
   insights: { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'insights', host: 'demo-host', port: 4393, about: 'the Computers page with example specs, disk and the space seeyourai uses per agent' },
   'worker-management': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'workers', host: 'demo-host', port: 4392, about: 'the Computers page with an enrolled worker instance' },
   'overview': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'overview', host: 'demo-host', port: 4385, about: 'the Computers overview: this computer and two workers (one busy with a job, one idle), each with a week of jobs' },
+  'computers-busy': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'busy', host: 'demo-host', port: 4385, about: 'the overview with how busy each computer is: demo-linux full with six jobs, demo-laptop off for a night, demo-new joined 25 minutes ago' },
   'one-machine': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'one-machine', host: 'demo-host', port: 4392, about: 'a computer that is also a worker (named laptop-worker): one card, the machine known by its node id' },
   'two-cards': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'two-cards', host: 'demo-host', port: 4392, about: 'the same machine from a computer that gives no machine id: a computer card and a worker card apart' },
   'worker-busy': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'worker-busy', host: 'demo-host', port: 4392, about: 'an example worker refusing maintenance while running a job' },

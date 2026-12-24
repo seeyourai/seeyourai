@@ -25,6 +25,7 @@ import {
 import { LOCAL_WORKER, MAX_LOCAL_AT_ONCE, MAX_SHARE_PCT, MIN_SHARE_PCT, loadLocalJobs } from './local-jobs.ts'
 import { localShareWords } from '../lib/core/local-worker.ts'
 import { forgetWorkerSteward } from './steward-hub.ts'
+import { forgetBusyHistory } from './busy-history.ts'
 import { forgetTrustedComputer, normalizeComputerName, trustedComputersNow } from './trusted-computers.ts'
 import { cliOwnerRefusal } from '../agents/index.ts'
 import { inAgentSession } from '../lib/core/agent-session.ts'
@@ -390,6 +391,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       // Its trusted mark goes with it: enrolled again under this name, it is strict until the owner marks it again.
       planMeterAt(d.home).forget(name.trim().toLowerCase())
       await forgetWorkerSteward(d.home, name.trim().toLowerCase())
+      await forgetBusyHistory(d.home, name.trim().toLowerCase())
       if (await forgetTrustedComputer(d.home, name)) d.write(`'${name.trim().toLowerCase()}' is no longer marked trusted.\n`)
       d.write(`Revoked '${name}'. Its next call is refused and it stops; a job it was running ends as failed (worker revoked).\n`)
       return 0

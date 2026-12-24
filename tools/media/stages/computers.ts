@@ -13,8 +13,10 @@ import { createJobService, jobsDir } from '../../../src/workers/job-files.ts'
 import { LOCAL_WORKER, saveLocalJobs } from '../../../src/workers/local-jobs.ts'
 import { saveTrustedComputers } from '../../../src/workers/trusted-computers.ts'
 import { newJob } from '../../../src/workers/job-store.ts'
+import { busyHistoryDir, busyHistoryPath, createBusyHistory } from '../../../src/workers/busy-history.ts'
+import { BUSY_SLOT_MS, type BusyPoint } from '../../../src/workers/busy-view.ts'
 import { createWorkerCommandService, WORKER_BUSY } from '../../../src/workers/worker-commands.ts'
-import { consumeInvite, createInvite } from '../../../src/workers/worker-tokens.ts'
+import { consumeInvite, createInvite, loadWorkers } from '../../../src/workers/worker-tokens.ts'
 import { newWorkerKeys } from '../../../src/workers/worker-trust.ts'
 import { hostStandIns, MIN, psStandIn, standIns, startExample, TAILNET_IP, type StageCtx } from '../lib/serve-kit.ts'
 
@@ -76,7 +78,7 @@ esac`)
 }
 
 export async function serve(ctx: StageCtx): Promise<void> {
-  exampleMachine(ctx.root, ctx.host, ctx.now, ctx.arg === 'overview')
+  exampleMachine(ctx.root, ctx.host, ctx.now, ctx.arg === 'overview' || ctx.arg === 'busy')
   const host = ctx.host
   // Discovery, stubbed: this computer and demo-mac answer; demo-linux does not.
   // The same machine: demo-mac is also a worker the owner named laptop-worker. 'one-machine' knows the machine by its node id
@@ -84,9 +86,9 @@ export async function serve(ctx: StageCtx): Promise<void> {
   const sameMachine = ctx.arg === 'one-machine' || ctx.arg === 'two-cards'
   const MAC_NODE = 'n-demo-mac'
   const findComputers = async () => [
-    { name: host, hostname: host, ip: IP.host, os: 'macOS', port: 4300, online: true, reachable: true, self: true, version: ctx.arg === 'overview' ? OVERVIEW_VERSION : '2026.12.1', rttMs: 1,
+    { name: host, hostname: host, ip: IP.host, os: 'macOS', port: 4300, online: true, reachable: true, self: true, version: ctx.arg === 'overview' || ctx.arg === 'busy' ? OVERVIEW_VERSION : '2026.12.1', rttMs: 1,
       bots: [{ name: 'helperbot', status: 'RUNNING' }, { name: 'notesbot', status: 'RUNNING' }] },
-    ...(ctx.arg === 'overview' ? [] : [{ name: 'demo-mac', hostname: 'demo-mac', ip: IP.mac, os: 'macOS', port: 4300, online: true, reachable: true, version: '2026.12.1', rttMs: 9,
+    ...(ctx.arg === 'overview' || ctx.arg === 'busy' ? [] : [{ name: 'demo-mac', hostname: 'demo-mac', ip: IP.mac, os: 'macOS', port: 4300, online: true, reachable: true, version: '2026.12.1', rttMs: 9,
       ...(ctx.arg === 'one-machine' ? { nodeId: MAC_NODE } : {}),
       bots: [{ name: 'researchbot', status: 'RUNNING' }] }]),
   ]
@@ -95,6 +97,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
   mkdirSync(harnessDir, { recursive: true })
   const home = join(ctx.root, '.seeyourai')
   const worker = ctx.arg === 'overview' ? await exampleOverview(home, ctx.now)
+    : ctx.arg === 'busy' ? await exampleBusy(home, ctx.now)
     : ctx.arg === 'workers' || ctx.arg === 'worker-busy' ? await exampleWorker(home, ctx.now, ctx.arg === 'worker-busy')
     : sameMachine ? await exampleWorker(home, ctx.now, false, { name: 'laptop-worker', nodeId: MAC_NODE })
     : ctx.arg === 'worker-signin-off' || ctx.arg === 'worker-no-pin' ? await exampleSignInOff(home, ctx.now, ctx.arg === 'worker-signin-off')
@@ -202,7 +205,7 @@ async function exampleWorker(home: string, now: number, busy: boolean, as: { nam
  * The Computers overview: this computer and two workers, each with jobs over the last week (so each card has a
  * trend line). demo-linux is busy with a job now; demo-laptop is online and idle.
  */
-async function exampleOverview(home: string, now: number) {
+async function exampleOverview(home: string, now: number, busy = false) {
   const dir = authDir(home)
   const username = await digest('example-media-owner')
   await saveAuth(dir, { ...await loadAuth(dir), enforce: true, pinHash: await digest('example-pin'), sessions: {
@@ -229,8 +232,9 @@ async function exampleOverview(home: string, now: number) {
       agents,
     }, joined.worker.tokenHash)
   }
-  await join_('demo-linux', 'n-demo-linux', 'Ubuntu', 8, 14, 24, [{ name: 'gardenbot', status: 'RUNNING' }])
+  await join_('demo-linux', 'n-demo-linux', 'Ubuntu', 8, busy ? 21 : 14, busy ? 64 : 24, [{ name: 'gardenbot', status: 'RUNNING' }])
   await join_('demo-laptop', 'n-demo-laptop', 'Ubuntu', 4, 6, 16, [{ name: 'notesbot', status: 'stopped' }])
+  if (busy) await join_('demo-new', 'n-demo-new', 'Ubuntu', 4, 10, 16, [])
   mkdirSync(jobsDir(home), { recursive: true })
   const put = (j: { id: string } & Record<string, unknown>) => writeFileSync(join(jobsDir(home), `${j.id}.json`), JSON.stringify(j))
   const DAY = 24 * 60 * MIN
@@ -249,4 +253,53 @@ async function exampleOverview(home: string, now: number) {
   const running = newJob({ id: 'j-0000000001', worker: 'demo-linux', prompt: 'Summarize the example garden notes.', harness: 'claude', askedBy: 'helperbot' }, now - 5 * MIN)
   put({ ...running, status: 'running', claimedAt: now - 4 * MIN, startedAt: now - 4 * MIN, beatAt: now })
   return { workerCommands: commands, jobs: createJobService({ home, authDirPath: dir, botDir: async () => null, now: () => now, localEnabled: async () => true }) }
+}
+
+/**
+ * The overview, with invented figures of how busy each computer has been: demo-linux had its CPU full while six jobs ran,
+ * demo-laptop was off for a night, demo-new joined 25 minutes ago, and this computer had an ordinary week.
+ */
+async function exampleBusy(home: string, now: number) {
+  const has = await exampleOverview(home, now, true)
+  const dir = authDir(home)
+  const GiB = 1024 ** 3
+  // Five more jobs on demo-linux: with the overview's one, six.
+  for (let n = 2; n <= 6; n++) {
+    const job = newJob({ id: `j-000000001${n}`, worker: 'demo-linux', prompt: `Check example page ${n}.`, harness: 'claude', askedBy: 'helperbot' }, now - 30 * MIN)
+    writeFileSync(join(jobsDir(home), `${job.id}.json`), JSON.stringify({ ...job, status: 'running', claimedAt: now - 29 * MIN, startedAt: now - 29 * MIN, beatAt: now }))
+  }
+  mkdirSync(busyHistoryDir(home), { recursive: true })
+  const HOUR = 60 * MIN
+  const clamp = (v: number) => Math.round(Math.max(1, Math.min(100, v)))
+  // The same wobble on every run.
+  const wave = (i: number, size: number) => size * (Math.sin(i * 0.9) * 0.6 + Math.sin(i * 0.37 + 1) * 0.4)
+  const history = (name: string, ago: number, at: (hoursAgo: number, i: number) => Omit<BusyPoint, 't' | 'h'> & { h?: number } | null) => {
+    const lines: string[] = []
+    const from = Math.floor((now - ago) / BUSY_SLOT_MS) * BUSY_SLOT_MS
+    for (let t = from + BUSY_SLOT_MS, i = 0; t < Math.floor(now / BUSY_SLOT_MS) * BUSY_SLOT_MS; t += BUSY_SLOT_MS, i++) {
+      const p = at((now - t) / HOUR, i)
+      if (p) lines.push(JSON.stringify({ t: t / 1000, c: clamp(p.c!), h: clamp(p.h ?? p.c! + 9), m: clamp(p.m!), j: p.j }))
+    }
+    writeFileSync(busyHistoryPath(home, name), lines.map(l => `${l}\n`).join(''))
+  }
+  const WEEK = 7 * 24 * HOUR
+  history('demo-linux', WEEK, (h, i) => {
+    const today = h < 3.1 || (h > 13 && h < 16.9)
+    const before = h > 24 && Math.floor(h / 24) % 2 === 1 && h % 24 > 5 && h % 24 < 9
+    if (today || before) return { c: 98 + wave(i, 1.5), m: 66 + wave(i, 3), j: 6 }
+    const some = h % 24 > 9 && h % 24 < 12
+    return some ? { c: 58 + wave(i, 14), m: 48 + wave(i, 3), j: 2 + (i % 24 < 12 ? 1 : 0) } : { c: 9 + wave(i, 5), m: 31 + wave(i, 1.5), j: 0 }
+  })
+  history('demo-laptop', WEEK, (h, i) => h % 24 > 5.5 && h % 24 < 14.2 ? null : { c: 34 + wave(i, 16), m: 61 + wave(i, 4), j: i % 40 < 14 ? 1 : 0 })
+  history('demo-new', 25 * MIN, (_h, i) => ({ c: 22 + wave(i, 8), m: 38, j: 1 }))
+  history(LOCAL_WORKER, WEEK, (h, i) => ({ c: 30 + wave(i, 12) + (h % 24 > 16 ? 25 : 0), m: 72 + wave(i, 3), j: h % 24 > 16 && i % 50 < 30 ? 1 + (i % 50 < 12 ? 1 : 0) : 0 }))
+  const busyHistory = createBusyHistory({ home, authDirPath: dir, now: () => now })
+  const tokens = Object.fromEntries((await loadWorkers(dir)).workers.map(w => [w.name, w.tokenHash]))
+  const says = (name: string, cores: number, total: number, used: number, cpuBusy: number, jobs: number) =>
+    busyHistory.note(name, { machine: { totalMemBytes: total * GiB, availableMemBytes: (total - used) * GiB, cores, load1: 1, cpuBusy }, jobs }, tokens[name])
+  await says('demo-linux', 8, 64, 43, 0.99, 6)
+  await says('demo-laptop', 4, 16, 10, 0.31, 0)
+  await says('demo-new', 4, 16, 6, 0.24, 0)
+  await says(LOCAL_WORKER, 10, 32, 23.4, 0.37, 0)
+  return { ...has, busyHistory }
 }
