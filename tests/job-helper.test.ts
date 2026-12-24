@@ -354,14 +354,14 @@ describe('a reviewer for the job\'s own commits', () => {
 describe('the worker\'s side', () => {
   const INIT = '{"type":"system","subtype":"init","model":"claude-example-1","mcp_servers":[{"name":"job","status":"connected"}],"plugins":[],"tools":["Bash"],"skills":[],"slash_commands":[],"agents":[],"sandbox_enabled":true,"permissionMode":"dontAsk","apiKeySource":"none","claude_code_version":"2.1.341"}'
   /** Run one job with a stand-in for Claude Code whose script is `body` ($d is its bridge folder), against a link that records. */
-  async function run(job: object, body: string, link: Partial<JobLink>) {
+  async function run(job: object, body: string, link: Partial<JobLink>, deps: Partial<RunDeps> = {}) {
     const home = await mkdtemp(join(tmpdir(), 'syai-helper-run-'))
     const claude = join(home, 'fake-claude')
     await writeFile(claude, `#!/bin/bash\nread -r task\necho '${INIT}'\nOUT=${JSON.stringify(home)}\nd=$(printf '%s\\n' "$@" | grep -o '"--dir","[^"]*"' | sed 's/.*,"//; s/"$//')\n${body}\necho '{"type":"result","subtype":"success","is_error":false,"result":"Over."}'\n`)
     await chmod(claude, 0o755)
     const ended: Record<string, unknown>[] = []
     const full: JobLink = { report: async () => ({ cancel: false }), finish: async b => { ended.push(b) }, tool: async () => ({ ok: true }), ...link }
-    const d = { home, tailnet: {}, claudeBin: claude, userHome: home, botDirs: [], toolServer: ['/opt/demo/seeyourai', 'internal', 'job-tools'], env: { PATH: process.env.PATH, HOME: home }, beat: () => () => {}, setupBeat: () => () => {}, allowLocalRepo: true, scanGit: gitHere, authKind: async () => undefined, bridgeEvery: (fn: () => void) => { const t = setInterval(fn, 10); return () => clearInterval(t) } } as unknown as RunDeps
+    const d = { home, tailnet: {}, claudeBin: claude, userHome: home, botDirs: [], toolServer: ['/opt/demo/seeyourai', 'internal', 'job-tools'], env: { PATH: process.env.PATH, HOME: home }, beat: () => () => {}, setupBeat: () => () => {}, allowLocalRepo: true, scanGit: gitHere, authKind: async () => undefined, bridgeEvery: (fn: () => void) => { const t = setInterval(fn, 10); return () => clearInterval(t) }, ...deps } as unknown as RunDeps
     await runJob({ id: 'j-helper0001', prompt: 'go', timeoutSec: 60, jobKey: 'k', ...job } as never, full, d, () => {})
     return { home, ended }
   }
@@ -383,6 +383,23 @@ describe('the worker\'s side', () => {
     expect(JSON.parse(await readFile(join(none.home, 'res.json'), 'utf8'))).toMatchObject({ ok: false, error: expect.stringContaining('commit your work first') })
     expect(calls).toHaveLength(1)
   }, 20_000)
+
+  test('done with commits that are too big to send: it is told once, while it can still act, and the second done ends it', async () => {
+    const t = await copiesWorld()
+    const calls: unknown[] = []
+    const link: Partial<JobLink> = { tool: async c => { calls.push(c); return { ok: true } }, sendBundle: async () => ({ ok: true }) }
+    const big = 'head -c 40000 /dev/urandom > big.bin; git add big.bin; git -c user.name=Demo -c user.email=demo@example.com -c commit.gpgsign=false commit -q -m big'
+    const done = callTool('{"tool":"done","summary":"over"}')
+    const r = await run({ repo: t.src }, `${big}\n${done}\ncp "$OUT/res.json" "$OUT/first.json"\n${done.replaceAll('00000000000000aa', '00000000000000ab')}`, link, { maxBundleBytes: 20_000 })
+    const first = JSON.parse(await readFile(join(r.home, 'first.json'), 'utf8')) as { ok: boolean; error: string }
+    expect(first).toMatchObject({ ok: false, error: expect.stringMatching(/too big to send .*1 commit; the largest files are big\.bin .*The job has not ended.*call done again/) })
+    expect(JSON.parse(await readFile(join(r.home, 'res.json'), 'utf8'))).toMatchObject({ ok: true })
+    expect(calls).toEqual([{ tool: 'done', summary: 'over' }])
+    expect(r.ended[0]).toMatchObject({ commitsLost: expect.stringMatching(/1 commit; the largest files are big\.bin .*kept on .* for 3 days/) })
+    // Commits that fit: nobody is asked twice.
+    const fits = await run({ repo: t.src }, `${big}\n${done}`, link)
+    expect(JSON.parse(await readFile(join(fits.home, 'res.json'), 'utf8'))).toMatchObject({ ok: true })
+  }, 30_000)
 
   test('a local clone in the temp folder of the job\'s commands does not stop its commits from going along', async () => {
     const t = await copiesWorld()

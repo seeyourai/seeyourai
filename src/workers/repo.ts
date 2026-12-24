@@ -175,7 +175,7 @@ export async function prepareJobWorktree(o: {
   now?: () => number
   /** `job run --with-main`: merge the remote's default branch into `ref`, which it then needs. */
   withMain?: boolean
-}): Promise<{ cloneDir: string } & MainMerge> {
+}): Promise<{ cloneDir: string; /** The commits of the remote's branches, read from the shared copy, where no job can write (job-bundle.ts). */ remoteTips: string[] } & MainMerge> {
   const vUrl = validateRepoUrl(o.repo, { allowLocal: o.allowLocal })
   if (!vUrl.ok) throw new Error(vUrl.error)
   let ref: string | undefined
@@ -205,6 +205,7 @@ export async function prepareJobWorktree(o: {
   const cloneDir = repoCloneDir(o.home, vUrl.url)
   // One job at a time changes or copies the shared copy, across job processes (a second one waits, then finds it current).
   const locked = <T>(fn: () => Promise<T>) => withCloneLock(cloneDir, { ...(o.signal ? { signal: o.signal } : {}), onWait: () => step('Waiting for another job to update the same repo') }, fn)
+  let remoteTips: string[] = []
   await locked(async () => {
     const hasRepo = await exists(join(cloneDir, 'HEAD'))
     let justCloned = false
@@ -231,6 +232,9 @@ export async function prepareJobWorktree(o: {
     if (ft.code !== 0 && isLockError(`${ft.stderr}\n${ft.stdout}`)) { await sleep(500 + Math.floor(Math.random() * 500)); ft = await fetchShared() }
     if (ft.code !== 0) throw gitFail('git fetch', ft)
     if (!justCloned) step(`Updated in ${Math.round((now() - t1) / 1000)} s`, true)
+    // Under the lock, so that the job's copy of these objects, made next, has every one of them.
+    const tips = await git(['git', '-C', cloneDir, 'for-each-ref', '--format=%(objectname)', 'refs/remotes/origin/'])
+    if (tips.code === 0) remoteTips = [...new Set(tips.stdout.split('\n').map(l => l.trim()).filter(l => /^[0-9a-f]{40,64}$/.test(l)))]
     // The copy would grow without end otherwise. A failure here costs the job nothing.
     await git(['git', '-C', cloneDir, ...MAINTAIN_NOW], true)
   })
@@ -285,7 +289,7 @@ export async function prepareJobWorktree(o: {
   if (co.code !== 0) throw gitFail('git checkout', co)
   const head = await jobGit(['git', '-C', o.jobDir, 'rev-parse', '--short', 'HEAD'])
   step(`Checked out ${ref ?? 'the default branch'} at ${head.code === 0 && head.stdout.trim() ? head.stdout.trim().slice(0, 12) : 'its latest commit'}`)
-  if (!o.withMain) return { cloneDir }
+  if (!o.withMain) return { cloneDir, remoteTips }
   const main = await defaultTarget()
   // 'HEAD' is the shared copy's own, which no fetch moves: it could be old.
   const tip = main === 'HEAD' ? null : await git(['git', '-C', cloneDir, 'rev-parse', '--verify', '--quiet', `${main}^{commit}`])
@@ -293,7 +297,7 @@ export async function prepareJobWorktree(o: {
     ? await mergeMain({ jobDir: o.jobDir, main: tip.stdout.trim(), ref: ref!, run: async (cmd, env) => { stopped(); const r = await raw(cmd, { timeoutMs: limit, ...(o.signal ? { signal: o.signal } : {}), env }); stopped(); return r } })
     : { mainNote: mainNotMerged('noMain') }
   step(merged.mainNote ?? (merged.upstream ? 'Merged the default branch in' : 'The default branch is in: nothing to merge beyond it'))
-  return { cloneDir, ...merged }
+  return { cloneDir, remoteTips, ...merged }
 }
 
 /** What `--with-main` did: the line to say when it did not merge, and the two commits of a merge commit it made. */

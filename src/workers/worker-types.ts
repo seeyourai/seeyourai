@@ -98,6 +98,8 @@ export interface RunDeps {
   gitExec?: GitExec
   /** Git for looking through a finished instance's folder for work to keep (tests only; production runs it in the sandbox, workers/unsaved-work.ts). */
   scanGit?: BundleGit
+  /** The most a job's commits may weigh (tests). */
+  maxBundleBytes?: number
   /** Own limit for each clone or fetch of a job's repo (default 15 min). */
   checkoutTimeoutMs?: number
   /** The environment the worker was started with; a job gets only the allowlist of it (workers/job-command). */

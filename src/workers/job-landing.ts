@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto'
 import { isAbsolute, join, sep } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { execGroup, pidAlive, sleep } from '../lib/core/proc.ts'
-import { dropJobBranch, fetchJobBundle, isAncestor, moveJobBranch, remoteDefaultTip, squashCommit, type RemoteTip } from './job-bundle.ts'
+import { dropJobBranch, fetchJobBundle, fetchMissing, isAncestor, moveJobBranch, remoteDefaultTip, squashCommit, type RemoteFetch, type RemoteTip } from './job-bundle.ts'
 import { processStart } from '../service/index.ts'
 import { heldBefore, helperVerdict } from './job-helper.ts'
 import { LAND_UNKNOWN, prOf } from './job-notice.ts'
@@ -119,7 +119,7 @@ export const landDir = (home: string, id: string): string => join(home, 'jobs', 
 /** What of this program's environment the file gets: enough to find git, its host's tool and their sign-in, and nothing an agent was given. */
 const PASS_ENV = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TMPDIR', 'SSH_AUTH_SOCK', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME']
 
-export interface LandInput { home: string; job: Pick<Job, 'id' | 'repo'>; commit: string; base: string; into: string; file: string; /** Where an earlier try of this job may have left its branch in the checkout, if it could not clean up. */ before?: string[]; signal: AbortSignal; timeoutMs?: number; remoteTip?: RemoteTip; /** Write down the process and the commit it lands; the landing file runs only once this is done. */ started?: (p: { pid: number; tip: string }) => Promise<void> }
+export interface LandInput { home: string; job: Pick<Job, 'id' | 'repo'>; commit: string; base: string; into: string; file: string; /** Where an earlier try of this job may have left its branch in the checkout, if it could not clean up. */ before?: string[]; signal: AbortSignal; timeoutMs?: number; remoteTip?: RemoteTip; /** Gets commits the bundle builds on and the checkout lacks (default: from its remote). */ remoteFetch?: RemoteFetch; /** Write down the process and the commit it lands; the landing file runs only once this is done. */ started?: (p: { pid: number; tip: string }) => Promise<void> }
 /** `unknown`: the landing file ran and nobody saw how it ended. */
 export type LandResult = { ok: true; url?: string } | { ok: false; why: string; output?: string; unknown?: true }
 
@@ -148,7 +148,7 @@ export async function runLanding(o: LandInput): Promise<LandResult> {
     if (o.signal.aborted) return { ok: false, why: 'it was cancelled' }
     if (!main.ok) return { ok: false, why: `the repo's default branch could not be fetched: ${main.error}` }
     if (!await isAncestor(o.into, o.base, main.sha)) return { ok: false, why: `the commit this change builds on (${o.base.slice(0, 12)}) is not in the repo's default branch, so commits nobody reviewed here would land with it. Land that work first, or start again from the default branch (a job started with --with-main on a branch with work of its own cannot land by itself)` }
-    const got = await fetchJobBundle({ bundleFile: join(dir, 'commits.bundle'), jobId: o.job.id, repoDir: o.into, expectRepo: o.job.repo! })
+    const got = await fetchJobBundle({ bundleFile: join(dir, 'commits.bundle'), jobId: o.job.id, repoDir: o.into, expectRepo: o.job.repo!, remoteFetch: o.remoteFetch ?? fetchMissing(o.signal) })
     if (!got.ok) return { ok: false, why: `the commits could not be brought into the checkout: ${got.error}` }
     if (got.branches.length !== 1 || got.branches[0]!.sha !== o.commit) return { ok: false, why: 'the commits are not the ones that were reviewed' }
     const one = await squashCommit({ repoDir: o.into, commit: o.commit, base: o.base, messageFile: join(dir, 'message.txt') })
