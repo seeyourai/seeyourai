@@ -25,6 +25,15 @@ const hasEntries = (dir: string): boolean => {
   try { return readdirSync(dir).length > 0 } catch { return false }
 }
 
+/** What a first start leaves before the profile is decided, in `.watchdog` and in the sign-in directory: a new install's own files, not an earlier use. */
+const STARTING = new Set(['daemon-start.lock', 'daemon.lock', 'daemon.pid', 'daemon.log', 'auth.json.lock'])
+
+/** Does `dir` hold more than a start that is under way? The locks are SQLite files, which leave others beside them. A folder that cannot be read counts as used. */
+function usedDir(dir: string): boolean {
+  if (!existsSync(dir)) return false
+  try { return readdirSync(dir).some(n => !STARTING.has(n.replace(/-(journal|wal|shm)$/, ''))) } catch { return true }
+}
+
 /**
  * Has this home been used before? Anything a run of seeyourai leaves behind says so: the sign-in
  * directory (the daemon starts a short sign-in list there at its first start), the "sign-in is
@@ -33,7 +42,7 @@ const hasEntries = (dir: string): boolean => {
  */
 export function homeWasUsed(home: string): boolean {
   const auth = authDir(home)
-  return hasEntries(auth) || existsSync(enforceMarkerPath(auth)) || existsSync(join(home, '.watchdog')) || hasEntries(join(home, 'bots'))
+  return usedDir(auth) || existsSync(enforceMarkerPath(auth)) || usedDir(join(home, '.watchdog')) || hasEntries(join(home, 'bots'))
 }
 
 /**
@@ -45,11 +54,12 @@ export function homeWasUsed(home: string): boolean {
 export async function settleAccessProfile(home: string, fresh: AccessProfile): Promise<{ profile: AccessProfile; decided: boolean; kept?: boolean }> {
   let decided = false
   let kept = false
-  const used = homeWasUsed(home)
   const remembered = await readProfileMarker(authDir(home))
   const state = await updateAuth(authDir(home), s => {
     if (s.profile || s.damaged) return null
     decided = true
+    // Read under the lock: another process may be deciding too.
+    const used = homeWasUsed(home)
     if (remembered) {
       kept = true
       return { ...s, profile: remembered, ...(remembered === 'locked' && s.httpsOnly === undefined ? { httpsOnly: true } : {}) }

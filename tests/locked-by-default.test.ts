@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { accessProfile, authDir, createSession, enforceMarkerPath, loadAuth, lockedTo, saveAuth, signInMode, terminalOn, updateAuth, type AuthState } from '../src/access/auth-store.ts'
 import { homeWasUsed, ignoredWideningNote, looksLikeBrowser, peerAccessFor, settleAccessProfile } from '../src/access/access-profile.ts'
+import { settlesProfile } from '../src/cli.ts'
 import { createGate, type GateDeps } from '../src/access/gate.ts'
 import { HOST_CALL, type HostVerdict } from '../src/access/host-credential.ts'
 import { startDaemon } from '../src/commands/daemon.ts'
@@ -49,10 +50,37 @@ describe('which profile a home starts with', () => {
     }
   })
 
+  test('a new install whose dashboard is only being started is Locked too, however slow the dashboard is to look', async () => {
+    for (const files of [[], ['daemon-start.lock'], ['daemon-start.lock', 'daemon-start.lock-journal', 'daemon.lock', 'daemon.lock-journal', 'daemon.pid', 'daemon.log']]) {
+      const home = await tmp('syai-starting-')
+      await mkdir(join(home, '.watchdog'), { recursive: true })
+      for (const f of files) await writeFile(join(home, '.watchdog', f), '')
+      expect([files, (await settleAccessProfile(home, 'locked')).profile]).toEqual([files, 'locked'])
+    }
+  })
+
+  test('several processes deciding at once, or one that was cut off while deciding, still give Locked', async () => {
+    for (let i = 0; i < 20; i++) {
+      const home = await tmp('syai-many-')
+      const all = await Promise.all([1, 2, 3, 4].map(() => settleAccessProfile(home, 'locked')))
+      expect(all.map(r => r.profile)).toEqual(['locked', 'locked', 'locked', 'locked'])
+    }
+    const home = await tmp('syai-cut-')
+    await mkdir(authDir(home), { recursive: true })
+    for (const f of ['auth.json.lock', 'auth.json.lock-journal']) await writeFile(join(authDir(home), f), '')
+    expect((await settleAccessProfile(home, 'locked')).profile).toBe('locked')
+  })
+
+  test('every command decides it first, by any of its names; the often-run internal ones do not', () => {
+    const settles = (...lines: string[]) => lines.map(l => { const [v, ...a] = l.split(' '); return settlesProfile(v!, a) })
+    expect(settles('install-cron', 'background on', 'daemon start', 'auth pin', 'setup', 'worker join', 'responsibility on', 'update', 'version')).toEqual(Array(9).fill(true))
+    expect(settles('internal daemon', 'uninstall', 'no-such-command')).toEqual([false, false, false])
+  })
+
   test('a home that ran before is Home, whatever it left behind, and nothing about it changes', async () => {
     const traces: [string, (h: string) => Promise<void>][] = [
       ['a bot', async h => { await mkdir(join(h, 'bots'), { recursive: true }); await writeFile(join(h, 'bots', 'helperbot.env'), 'BOT_DIR=/nonexistent\n') }],
-      ['the daemon key folder', async h => { await mkdir(join(h, '.watchdog'), { recursive: true }) }],
+      ['the daemon key', async h => { await mkdir(join(h, '.watchdog'), { recursive: true }); await writeFile(join(h, '.watchdog', 'daemon-key'), 'x') }],
       ['the sign-in folder', async h => { await mkdir(authDir(h), { recursive: true }); await writeFile(join(authDir(h), 'short-signin.json'), '{"devices":[]}') }],
       ['a PIN, never required', async h => { await saveAuth(authDir(h), { ...(await loadAuth(authDir(h))), pinHash: 'x' }) }],
       ['the "sign-in required" marker', async h => { await writeFile(enforceMarkerPath(authDir(h)), '') }],
@@ -66,6 +94,7 @@ describe('which profile a home starts with', () => {
     // Home with sign-in never required: still off, so nobody is locked out by the update.
     const home = await tmp('syai-old-')
     await mkdir(join(home, '.watchdog'), { recursive: true })
+    await writeFile(join(home, '.watchdog', 'daemon-key'), 'x')
     await settleAccessProfile(home, 'locked')
     const s = await loadAuth(authDir(home))
     expect([accessProfile(s), signInMode(s), terminalOn(s)]).toEqual(['home', 'off', true])
@@ -243,7 +272,7 @@ const fakeVoice = {
 
 async function withDaemon(o: { fresh: boolean; pin?: boolean; env?: { extraCidrs?: string; allowAny?: boolean } }, fn: (h: { port: number; home: string; cookie: string; logs: string[] }) => Promise<void>) {
   const home = await tmp('syai-locked-')
-  if (!o.fresh) await mkdir(join(home, '.watchdog'), { recursive: true }) // ran before
+  if (!o.fresh) { await mkdir(join(home, '.watchdog'), { recursive: true }); await writeFile(join(home, '.watchdog', 'daemon-key'), 'x') } // ran before
   await mkdir(join(home, 'bots'), { recursive: true })
   // A new install that has started once and had its PIN set: the profile was settled first.
   if (o.fresh && o.pin) await settleAccessProfile(home, 'locked')
