@@ -15,6 +15,7 @@
 // token, a signature by the worker's key, AND that machine, so a copied token is useless.
 // The file is re-read on every request: invite, join and revoke need no daemon restart.
 
+import { DEFAULT_IN_USE_CAP, limitsInUse } from './in-use.ts'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { RESERVED_WORKER_NAMES } from '../lib/core/local-worker.ts'
@@ -47,8 +48,8 @@ export const MAX_WORKER_SLOTS = 10
  * floor; never more than `cap`. Not auto: exactly `cap`, whatever the machine is doing. A worker that cannot read its own
  * memory and load runs one job at a time in Auto.
  */
-export interface WorkerCapacity { auto: boolean; cap: number; memoryPct: number; cpuPct: number; minFreeDiskGb: number }
-export const DEFAULT_CAPACITY: WorkerCapacity = { auto: true, cap: MAX_WORKER_SLOTS, memoryPct: 80, cpuPct: 80, minFreeDiskGb: 10 }
+export interface WorkerCapacity { auto: boolean; cap: number; memoryPct: number; cpuPct: number; minFreeDiskGb: number; /** The most while a person is using the computer (in-use.ts), Auto or not; 0 = no such limit. */ inUseCap: number }
+export const DEFAULT_CAPACITY: WorkerCapacity = { auto: true, cap: MAX_WORKER_SLOTS, memoryPct: 80, cpuPct: 80, minFreeDiskGb: 10, inUseCap: DEFAULT_IN_USE_CAP }
 /** A slot count made safe: a whole number from 1 to MAX_WORKER_SLOTS (anything else is 1). */
 export const clampSlots = (n: unknown): number => typeof n === 'number' && Number.isFinite(n) ? Math.min(MAX_WORKER_SLOTS, Math.max(1, Math.floor(n))) : 1
 const clampNum = (n: unknown, lo: number, hi: number, dflt: number): number => typeof n === 'number' && Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt
@@ -61,23 +62,25 @@ export function sanitizeCapacity(raw: unknown, base: WorkerCapacity = DEFAULT_CA
     memoryPct: Math.round(clampNum(r.memoryPct, 10, 95, base.memoryPct)),
     cpuPct: Math.round(clampNum(r.cpuPct, 10, 95, base.cpuPct)),
     minFreeDiskGb: Math.round(clampNum(r.minFreeDiskGb, 0, 10_000, base.minFreeDiskGb) * 10) / 10,
+    inUseCap: Math.floor(clampNum(r.inUseCap, 0, MAX_WORKER_SLOTS, base.inUseCap)),
   }
 }
 /** How a worker takes jobs now (a worker with no setting is in Auto). */
 export const workerCapacity = (w: Pick<Worker, 'capacity'> | undefined): WorkerCapacity => w?.capacity ? sanitizeCapacity(w.capacity) : DEFAULT_CAPACITY
 /** The setting in plain words: "Auto, up to 10 at once (memory and CPU under 80%, 10 GB of disk kept free)" or "3 at once". */
 export function capacityWords(c: WorkerCapacity): string {
-  return c.auto
+  const used = limitsInUse(c) ? `, at most ${c.inUseCap} while someone is using it` : ''
+  return (c.auto
     ? `Auto, up to ${c.cap} at once (memory under ${c.memoryPct}% and CPU under ${c.cpuPct}%, ${c.minFreeDiskGb} GB of disk kept free)`
-    : `${c.cap} at once`
+    : `${c.cap} at once`) + used
 }
-/** The header a worker is told its setting in (GET /api/worker/next), and its reading of it. Wire form: "auto=1;cap=10;mem=80;cpu=80;disk=10". */
-export const capacityHeader = (c: WorkerCapacity): string => `auto=${c.auto ? 1 : 0};cap=${c.cap};mem=${c.memoryPct};cpu=${c.cpuPct};disk=${c.minFreeDiskGb}`
+/** The header a worker is told its setting in (GET /api/worker/next), and its reading of it. Wire form: "auto=1;cap=10;mem=80;cpu=80;disk=10;used=3". An older primary says no `used`: then there is no such limit. */
+export const capacityHeader = (c: WorkerCapacity): string => `auto=${c.auto ? 1 : 0};cap=${c.cap};mem=${c.memoryPct};cpu=${c.cpuPct};disk=${c.minFreeDiskGb};used=${c.inUseCap}`
 export function parseCapacityHeader(h: string | null): WorkerCapacity | null {
   if (!h || h.length > 200) return null
   const kv = Object.fromEntries(h.split(';').map(p => p.split('=') as [string, string]))
   if (kv.cap === undefined) return null
-  return sanitizeCapacity({ auto: kv.auto === '1', cap: Number(kv.cap), memoryPct: Number(kv.mem), cpuPct: Number(kv.cpu), minFreeDiskGb: Number(kv.disk) })
+  return sanitizeCapacity({ auto: kv.auto === '1', cap: Number(kv.cap), memoryPct: Number(kv.mem), cpuPct: Number(kv.cpu), minFreeDiskGb: Number(kv.disk), inUseCap: kv.used === undefined ? 0 : Number(kv.used) })
 }
 /** The most jobs the worker may have open at once. */
 export const workerSlots = (w: Pick<Worker, 'capacity'> | undefined): number => workerCapacity(w).cap

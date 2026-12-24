@@ -23,6 +23,8 @@ import { jobSlotsHeld, MAX_JOB_SLOTS, tryAllJobSlots, tryJobSlot } from './worke
 import { JobLink, PrimaryFile, RunDeps, RunOutcome, WorkerJobPayload } from './worker-types.ts'
 import { IDENTITY_DEADLINE_MS, boundedIdentity, latePrimarySender, loadPrimary, primaryFetch, primaryLink, refusals } from './worker-primary.ts'
 import { beforeOf, clearEarlierRun, endLeftRunning, packageOf, startOf, runJob, sweepLeftovers, trackAsking, workerJobGroups } from './worker-run-job.ts'
+import { limitsInUse } from './in-use.ts'
+import { LOOK_AT_PERSON_MS, watchPerson } from './person-here.ts'
 import { reportWorkerInfo, runManagementCommand } from './worker-manage.ts'
 import { stewardLoop } from './steward-loop.ts'
 import { createWorkerTerminal, dialPrimary } from './worker-terminal.ts'
@@ -44,12 +46,15 @@ export const JOB_DISK_MS = 10 * 60_000
  * whose every running job waits on a question takes the next one as an idle worker would.
  * `reviewed`: running jobs that wait for their reviewer. When only the CPU share says no, one of their reviewers may still start
  * ('reviewer'): the job it is for does nothing meanwhile.
+ * `inUseMost`: the most while a person uses this computer. Jobs that wait for their reviewer are left out of that count, for a
+ * reviewer only: else three of them would hold every place and wait for a reviewer that never gets one.
  */
 export async function roomForAnotherJob(o: {
   running: number
   blocked?: number
   reviewed?: number
   slots: number
+  inUseMost?: number | null
   capacity: WorkerCapacity | null
   starts: number[]
   now: () => number
@@ -59,8 +64,11 @@ export async function roomForAnotherJob(o: {
   machine: () => Promise<Awaited<ReturnType<typeof readMachine>>>
 }): Promise<boolean | 'reviewer'> {
   if (o.running >= o.slots) return false
+  const most = o.inUseMost ?? o.slots
+  if (o.running >= most && (!o.reviewed || o.running - o.reviewed >= most)) return false
+  const yes = o.running >= most ? 'reviewer' : true
   const cap = o.capacity
-  if (!cap?.auto) return true
+  if (!cap?.auto) return yes
   const t = o.now()
   const young = o.starts.filter(x => t - x < JOB_DISK_MS)
   o.starts.length = 0
@@ -78,12 +86,12 @@ export async function roomForAnotherJob(o: {
   // Nothing running (jobs blocked on a question left out: they are idle): the next job is always allowed, however recent starts or
   // this machine's memory and load read.
   const working = Math.max(0, o.running - Math.min(o.running, o.blocked ?? 0))
-  if (working === 0) return true
+  if (working === 0) return yes
   const m = await o.machine()
   // The machine cannot be read: one job at a time, never a guess.
   if (!m) return false
   const at = { starting: recent.length, running: working }
-  if (autoRoom(m, cap, at).room > 0) return true
+  if (autoRoom(m, cap, at).room > 0) return yes
   return !!o.reviewed && autoRoom(m, cap, { ...at, beside: true }).room > 0 ? 'reviewer' : false
 }
 
@@ -94,8 +102,10 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
   const log = d0.log ?? ((l: string) => process.stderr.write(`worker: ${l}\n`))
   // Each program of a job is written down while it runs, so that a worker that comes back after a kill ends what the old one left (job-groups.ts).
   const groups = workerJobGroups(d0, log)
+  const person = watchPerson({ ago: d0.lastInput ?? (async () => null), now: d0.now ?? Date.now })
   const d: RunDeps = {
     ...d0,
+    inUseSince: person.since,
     onState: s => {
       if ((s.state === 'setup-started' || s.state === 'started') && s.pid) {
         // A job goes on without its record (a full disk): only a killed worker would miss it.
@@ -244,9 +254,33 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
   /** When each job just claimed started: counted at its estimated cost until the machine's numbers show it. */
   let starts: number[] = []
   const room = { diskSaid: false }
+  /** What the primary was last told of a person here, and when that was last tried. */
+  const told = { since: null as number | null, triedAt: -Infinity, busy: false }
+  let looked = false
+  /** The most jobs while a person is using this computer, or null: nobody is, or the owner wants no such limit (then it is not even read). The primary is told of a change at once. */
+  const mostInUse = async (): Promise<number | null> => {
+    const c = capacity
+    if (d.lastInput && c && limitsInUse(c)) {
+      // Only the first reading is waited for: a slow one later must not hold up the next job.
+      const look = person.look()
+      if (!looked) await look
+      looked = true
+    } else {
+      person.forget()
+      looked = false
+    }
+    const since = person.since()
+    const t = (d.now ?? Date.now)()
+    if (d.manage && since !== told.since && !told.busy && (t < told.triedAt || t - told.triedAt >= LOOK_AT_PERSON_MS)) {
+      told.busy = true
+      told.triedAt = t
+      void reportWorkerInfo(primary, d).then(r => { if (r instanceof Response && r.ok) told.since = since }).finally(() => { told.busy = false })
+    }
+    return since !== null && c ? c.inUseCap : null
+  }
   /** May another job be asked for now? See `roomForAnotherJob`. */
-  const roomForAnother = (): Promise<boolean | 'reviewer'> => roomForAnotherJob({
-    running: running.size, blocked: asking.size, reviewed: reviewersOnly ? reviewed.size : 0, slots, capacity, starts, now: d.now ?? Date.now, log, state: room,
+  const roomForAnother = async (): Promise<boolean | 'reviewer'> => roomForAnotherJob({
+    running: running.size, blocked: asking.size, reviewed: reviewersOnly ? reviewed.size : 0, slots, inUseMost: await mostInUse(), capacity, starts, now: d.now ?? Date.now, log, state: room,
     freeDiskBytes: () => statfs(d.home).then(s => Number(s.bsize) * Number(s.bavail)).catch(() => null),
     machine: () => (d.machine ?? readMachine)().catch(() => null),
   })
@@ -468,6 +502,9 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
         continue
       }
       commandRefusals.ok()
+      // An older primary says it only with a job poll, which a worker with no room does not send.
+      const setting = parseCapacityHeader(res.headers.get('x-worker-capacity'))
+      if (setting) { capacity = setting; slots = Math.min(MAX_JOB_SLOTS, setting.cap) }
       if (res.ok) primaryAnswers()
       d.onConnected?.()
       if (res.status === 204) {

@@ -38,6 +38,8 @@ import { runSandboxCli } from './worker-sandbox-cli.ts'
 import { sandboxStateLine, UNINSTALL_COMMAND, SANDBOX_PROFILE, type SandboxState } from './job-sandbox-apparmor.ts'
 import { setTerminalSwitch, terminalSwitch } from './terminal-switch.ts'
 import { existsSync } from 'node:fs'
+import { heldInUse, noNewJobWords } from './in-use.ts'
+import { lastInputAgo } from './person-here.ts'
 import { runWorker } from './worker-agent.ts'
 import type { RunDeps } from './worker-types'
 import { aboutOfJob } from '../harness/which.ts'
@@ -260,7 +262,8 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
           const l = live.get(w.name)
           const state = !l || l.lastSeen === null ? 'not heard from yet' : l.connected ? 'connected' : `last seen ${ago(now() - l.lastSeen)}`
           const slots = slotsWords(l?.busy ?? 0, workerCapacity(w))
-          const bits = [state, unreachableWords(l?.unreachable, now()), slots ? (l?.jobId ? `${slots} (job ${l.jobId})` : slots) : (l?.jobId ? `job ${l.jobId}` : 'no job'), l?.usage ?? null, l?.version ? `v${l.version}` : null, l?.harnesses.length ? `harnesses: ${l.harnesses.join(', ')}` : null, l?.needs.length ? `can: ${l.needs.join(', ')}` : null, w.autoRoute === false ? 'only jobs that name it' : null].filter(Boolean)
+          const held = l?.connected ? heldInUse(workerCapacity(w), l) : null
+          const bits = [state, held !== null ? `in use, so ${noNewJobWords(held)}` : null, unreachableWords(l?.unreachable, now()), slots ? (l?.jobId ? `${slots} (job ${l.jobId})` : slots) : (l?.jobId ? `job ${l.jobId}` : 'no job'), l?.usage ?? null, l?.version ? `v${l.version}` : null, l?.harnesses.length ? `harnesses: ${l.harnesses.join(', ')}` : null, l?.needs.length ? `can: ${l.needs.join(', ')}` : null, w.autoRoute === false ? 'only jobs that name it' : null].filter(Boolean)
           const a = auto[w.name]?.enrollment === w.tokenHash ? autoUpdateWords(auto[w.name], (e, detail) => commandErrorWords(e, w.name, detail)) : null
           return `  ${w.name}  ${bits.join(' · ')}  · since ${new Date(w.createdAt).toISOString().slice(0, 16).replace('T', ' ')}${a ? `  · auto-update: ${a}` : ''}${l?.selfCheck ? `  · ${l.selfCheck}` : ''}`
         }))
@@ -321,10 +324,10 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       return 0
     }
     case 'slots': {
-      // How a worker takes jobs: Auto (by memory, CPU and free disk, up to a cap) or a fixed number, 1 to MAX_WORKER_SLOTS.
+      // How a worker takes jobs: Auto (by memory, CPU and free disk, up to a cap) or a fixed number, 1 to MAX_WORKER_SLOTS; and the most while someone is using it.
       // No setting given: show it. A setting: the owner, at a terminal.
       const name = rest[0]?.trim().toLowerCase()
-      const bad = () => { d.write(`usage: seeyourai worker slots <worker> [N | auto] [--cap 1-${MAX_WORKER_SLOTS}] [--memory PCT] [--cpu PCT] [--disk GB]\n`); return 1 }
+      const bad = () => { d.write(`usage: seeyourai worker slots <worker> [N | auto] [--cap 1-${MAX_WORKER_SLOTS}] [--memory PCT] [--cpu PCT] [--disk GB] [--in-use 1-${MAX_WORKER_SLOTS} | off]\n`); return 1 }
       if (!name) return bad()
       const patch: Partial<WorkerCapacity> = {}
       const flags: Record<string, keyof WorkerCapacity> = { '--cap': 'cap', '--memory': 'memoryPct', '--cpu': 'cpuPct', '--disk': 'minFreeDiskGb' }
@@ -332,6 +335,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
         const t = rest[i]!
         if (t === 'auto') patch.auto = true
         else if (/^\d{1,3}$/.test(t) && i === 1) { patch.auto = false; patch.cap = Number(t) }
+        else if (t === '--in-use' && /^(off|[1-9]|10)$/.test(rest[i + 1] ?? '')) patch.inUseCap = rest[++i] === 'off' ? 0 : Number(rest[i])
         else if (flags[t] && /^\d+(\.\d+)?$/.test(rest[i + 1] ?? '')) { (patch as Record<string, number>)[flags[t]!] = Number(rest[++i]) }
         else return bad()
       }
@@ -647,7 +651,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
     }
     case 'run': {
       if (!d.run) { d.write('seeyourai: worker run is not available here\n'); return 1 }
-      const r = await runWorker({ ...d.run, home: d.home, tailnet: d.tailnet })
+      const r = await runWorker({ lastInput: lastInputAgo, ...d.run, home: d.home, tailnet: d.tailnet })
       if ('error' in r) { d.write(`seeyourai: ${r.error}\n`); return 1 }
       d.write(r.stopped === 'revoked' ? 'This worker was revoked by its primary; stopped.\n' : 'Stopped.\n')
       return r.stopped === 'revoked' ? 3 : 0

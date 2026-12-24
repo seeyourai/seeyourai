@@ -55,6 +55,8 @@ export interface WorkerServiceOpts {
   /** The worker loop itself (tests drive its job and instance events by hand). */
   /** Check a real job works on each new release before taking work (the daemon turns it on; tests leave it off, so no real Claude Code starts). */
   selfCheck?: RunDeps['selfCheck']
+  /** Is a person using this computer (person-here.ts)? The dashboard gives the real one; absent = nobody is. */
+  lastInput?: RunDeps['lastInput']
   runLoop?: typeof runWorker
   /** Tests: another shell and connection for the owner's terminal. */
   terminalParts?: RunDeps['terminalParts']
@@ -202,6 +204,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
         userHome: o.userHome ?? homedir(),
         botDirs,
         ...(o.selfCheck ? { selfCheck: o.selfCheck } : {}),
+        ...(o.lastInput ? { lastInput: o.lastInput } : {}),
         ...(o.steward ? { steward: o.steward } : {}),
         signal: ac.signal,
         waitS: o.waitS,

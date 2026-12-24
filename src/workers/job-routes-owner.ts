@@ -184,7 +184,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     const name = decodeURIComponent(sl[1]!)
     if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
     const b = await body(req)
-    // {slots: N} is a fixed number; {auto: true|false, cap, memoryPct, cpuPct, minFreeDiskGb} change how it takes jobs. Each is made safe.
+    // {slots: N} is a fixed number; {auto: true|false, cap, memoryPct, cpuPct, minFreeDiskGb, inUseCap} change how it takes jobs (inUseCap 0: no limit while someone is using it). Each is made safe.
     const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : undefined
     const patch = {
       ...(typeof b?.auto === 'boolean' ? { auto: b.auto } : {}),
@@ -192,9 +192,10 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
       ...(num(b?.memoryPct) !== undefined ? { memoryPct: num(b?.memoryPct)! } : {}),
       ...(num(b?.cpuPct) !== undefined ? { cpuPct: num(b?.cpuPct)! } : {}),
       ...(num(b?.minFreeDiskGb) !== undefined ? { minFreeDiskGb: num(b?.minFreeDiskGb)! } : {}),
+      ...(num(b?.inUseCap) !== undefined ? { inUseCap: num(b?.inUseCap)! } : {}),
       ...(num(b?.slots) !== undefined ? { auto: false, cap: num(b?.slots)! } : {}),
     }
-    if (!Object.keys(patch).length) return no(`send {slots: 1-${MAX_WORKER_SLOTS}} or {auto, cap, memoryPct, cpuPct, minFreeDiskGb}`, 400)
+    if (!Object.keys(patch).length) return no(`send {slots: 1-${MAX_WORKER_SLOTS}} or {auto, cap, memoryPct, cpuPct, minFreeDiskGb, inUseCap}`, 400)
     const kept = await setWorkerCapacity(aDir, name, patch)
     if (!kept) return no(`no worker called '${name}'`, 404)
     ;(o.log ?? ((l: string) => console.error(l)))(`daemon: WORKER CAPACITY for '${name}' set by the owner: ${capacityWords(kept)}`)

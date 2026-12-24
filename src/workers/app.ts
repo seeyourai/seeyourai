@@ -5,6 +5,7 @@
 export { copyHooks } from './job-helper-start.ts'
 export { type BusyHistory, createBusyHistory, keepBusyHistory } from './busy-history.ts'
 export { claudeAccountUsers } from './claude-account-users.ts'
+export { lastInputAgo } from './person-here.ts'
 export { probeJobBrowser } from './browser-preflight.ts'
 export { runLookPages } from './look-pages.ts'
 export { BUNDLE_MAX_BYTES } from './job-bundle.ts'

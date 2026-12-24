@@ -7,6 +7,7 @@ import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import { createHmac, randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { loadWorkers, WORKER_NAME_RE } from './worker-tokens.ts'
+import { type InUse, parseInUse } from './in-use.ts'
 import { inspectRefusal, parseWorkerInspect } from './worker-inspect.ts'
 import { failureReason } from './worker-update-failure.ts'
 
@@ -57,6 +58,8 @@ export interface WorkerInfo {
   load1?: number
   /** The share of CPU in use over a short sample (0 to 1), as Auto now decides by; absent from an older worker or when not measured. */
   cpuBusy?: number
+  /** A person is using that computer, and since when; null when nobody is or it cannot tell; absent from an older worker, which knows no such limit. */
+  inUse?: InUse | null
 }
 
 export type UsageFigures = Pick<WorkerInfo, 'memory' | 'cpuCores' | 'memoryAvailableBytes' | 'load1' | 'cpuBusy'>
@@ -85,7 +88,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     const { totalBytes, freeBytes } = record(v)
     return number(totalBytes) && number(freeBytes) ? { totalBytes, freeBytes } : null
   }
-  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, claudeAccounts, agents, uptimeSec, collectedAt, selfCheck, commands, terminal, browser, gpu, jobsApiKey, memoryAvailableBytes, load1, cpuBusy } = record(value)
+  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, claudeAccounts, agents, uptimeSec, collectedAt, selfCheck, commands, terminal, browser, gpu, jobsApiKey, memoryAvailableBytes, load1, cpuBusy, inUse } = record(value)
   const { platform, release, arch } = record(os)
   const mem = bytes(memory)
   const storage = bytes(disk)
@@ -112,6 +115,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
   // Lenient too: a list that is not short plain names is left out (the worker is then taken as knowing none).
   const known = Array.isArray(commands) && commands.length <= 32 && commands.every(c => typeof c === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(c))
     ? commands as string[] : undefined
+  const used = parseInUse(inUse)
   const term = record(terminal)
   const shell = typeof term.user === 'string' && isLogName(term.user) && ['on', 'off', 'default'].includes(term.setting as string)
     ? { user: term.user, setting: term.setting as TerminalSwitch } : undefined
@@ -120,7 +124,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     ...(known ? { commands: known } : {}), ...(shell ? { terminal: shell } : {}), ...(typeof browser === 'boolean' ? { browser } : {}), ...(typeof gpu === 'boolean' ? { gpu } : {}),
     ...(jobsApiKey === true ? { jobsApiKey } : {}),
     ...(number(memoryAvailableBytes) ? { memoryAvailableBytes } : {}), ...(number(load1) ? { load1 } : {}),
-    ...(number(cpuBusy) && cpuBusy <= 1 ? { cpuBusy } : {}) }
+    ...(number(cpuBusy) && cpuBusy <= 1 ? { cpuBusy } : {}), ...(used || inUse === null ? { inUse: used } : {}) }
 }
 
 export type WorkerCommandSpec =

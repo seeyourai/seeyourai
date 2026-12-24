@@ -2187,9 +2187,11 @@ export interface WorkerInstanceInfo {
   collectedAt: number
   memoryAvailableBytes?: number
   load1?: number
+  /** Someone is using that computer, since then (null: nobody, or it cannot tell; absent: an older worker, which knows no such limit). */
+  inUse?: { since: number } | null
 }
 
-export interface WorkerCapacitySetting { auto: boolean; cap: number; memoryPct: number; cpuPct: number; minFreeDiskGb: number }
+export interface WorkerCapacitySetting { auto: boolean; cap: number; memoryPct: number; cpuPct: number; minFreeDiskGb: number; /** The most while someone is using it, 0 = no such limit (absent from an older computer). */ inUseCap?: number }
 
 /** Whether a terminal can be opened on a worker now, and if not, why (workers/terminal-door.ts). */
 export type WorkerTerminalState = 'ok' | 'away' | 'old' | 'off' | 'untrusted'

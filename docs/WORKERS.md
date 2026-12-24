@@ -947,18 +947,34 @@ with no setting is in **Auto**:
   instead of Auto runs exactly that many, whatever the machine is doing; 1 is one job at a time.
 - A job waits ("queued") only when every slot is taken or Auto finds no room, and [moves to another computer](#hand-it-a-job) that has room. The router counts a worker
   with a free slot as free, and picks the one with the most room first.
+- **While someone is using the computer** it takes at most 3 jobs, or its normal number when that is lower
+  ([below](#while-someone-is-using-the-computer)).
 - Live instances keep their own separate limit (three per worker) beside these jobs.
 
 ```sh
 seeyourai worker slots demo-linux                  # show how it takes jobs
 seeyourai worker slots demo-linux 4                # exactly 4 at once
 seeyourai worker slots demo-linux auto --cap 6 --memory 70 --cpu 70 --disk 20
+seeyourai worker slots demo-mac --in-use 2         # at most 2 while someone is using it (off: no such limit)
 ```
 
 Only the owner changes it (at a terminal, or on the worker's card on the Computers page, which also
 shows "2 of up to 10 running · memory 41% · CPU 12%"). A change reaches the worker on its next poll.
 An update or restart of the worker waits until **all** its jobs are done; the start-up self-check is
 unchanged. An older worker release keeps running one job at a time.
+
+### While someone is using the computer
+
+A worker takes at most 3 jobs while a person is using its computer, so that it stays quick for them.
+
+- **In use** means a key or the mouse in the last 10 minutes, not that somebody is signed in. The worker looks at most every 30 seconds. It needs no permission. What a job does in its own headless browser does not count. Control over screen sharing, or a program that moves the mouse, can count.
+- **macOS** can always tell. **Linux** can tell only on a GNOME desktop. A computer that cannot tell works as if nobody is there.
+- **A job that waits for its reviewer is not counted** when that reviewer wants to start: the job does nothing meanwhile.
+- **Jobs that already run go on.** None is stopped or paused. A waiting job goes to another computer that may take it, or waits and says why: "someone is using demo-mac, so it starts no new job while 3 or more run". It starts within about 30 seconds once 10 minutes have passed with no input. Its longest wait (3 hours, or its `--queue-timeout`) stays the same.
+- **Change it** on the computer's page, beside "Jobs at once", or with `seeyourai worker slots demo-mac --in-use 5` (or `off`). While it is off, the worker does not look at all.
+- **What the primary is told:** only that the computer is in use, and since when. Never which app, window, key or person.
+
+This is for workers. Jobs on the primary itself (`this-computer`) go by their own settings. A worker or a primary on an older release works as before.
 
 ### How jobs share the computer
 

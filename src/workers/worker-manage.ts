@@ -124,6 +124,13 @@ function workerTerminalInfo(home: string): Pick<WorkerInfo, 'terminal'> {
 }
 
 export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
+  const info = await computerInfo(d)
+  if (!d.inUseSince) return info
+  const since = d.inUseSince()
+  return { ...info, inUse: since === null ? null : { since } }
+}
+
+async function computerInfo(d: RunDeps): Promise<WorkerInfo> {
   // The commands this release knows beyond the first set, so the primary sends only what it can answer (a test may say otherwise).
   if (d.manage?.collectInfo) { const info = await d.manage.collectInfo(); return { ...info, commands: info.commands ?? [...WORKER_EXTRA_COMMANDS] } }
   const now = d.now ?? Date.now

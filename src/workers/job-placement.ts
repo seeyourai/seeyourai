@@ -19,7 +19,8 @@ import { cannotReach, cannotRead } from './repo-access.ts'
 import { hasUsableBrowser } from './browser-check.ts'
 import { arch, homedir, platform } from 'node:os'
 import { LOCAL_HARNESSES, LOCAL_WORKER, loadLocalJobs } from './local-jobs.ts'
-import { loadWorkers, workerSlots } from './worker-tokens.ts'
+import { heldInUse, mostNow } from './in-use.ts'
+import { loadWorkers, workerCapacity } from './worker-tokens.ts'
 import { homeOf } from '../commands/route-kit.ts'
 import { JobRouteOpts, configOf } from './job-route-kit.ts'
 import { creditOf, lowCreditOf, signedOutOf } from './placement-signals.ts'
@@ -192,7 +193,9 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
     // Not connected this moment: say for how long, and when it was heard from lately (or has a job of its own open) a job
     // placed now waits in its queue for it rather than being refused.
     const busy = busyOn(w.name)
-    const slots = workerSlots(w)
+    // Fewer while someone is using it. One that is away is not known to be used now.
+    const heard = cached.connected ? cached.info : null
+    const slots = mostNow(workerCapacity(w), heard)
     const away = cached.connected ? null : cached.lastSeen === null ? 'has not connected yet' : `is not connected (last seen ${ago(nowMs - cached.lastSeen)})`
     const queueable = !cached.connected && (busy > 0 || (cached.lastSeen !== null && nowMs - cached.lastSeen < BRIEFLY_AWAY_MS))
     // A worker that cannot run jobs (paused by a failed self-check, behind this version) is never picked, not even to queue.
@@ -204,6 +207,7 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
     // A worker on an older version reports no meters: nothing is known, so nothing is greyed out.
     out.push(withCredit({
       computer: w.name, harnesses: hs ? JOB_HARNESSES.filter(h => hs[h]) : ['claude'], models, busy, slots,
+      ...(heldInUse(workerCapacity(w), heard) !== null ? { inUse: true as const } : {}),
       ...factsOfInfo(cached.info),
       ...(cached.info?.os?.platform ? { platform: platformOf(cached.info.os.platform) } : {}),
       available: cached.connected && !unfit,

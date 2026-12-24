@@ -21,6 +21,7 @@ import { homeOf } from '../commands/route-kit.ts'
 import { jobNameOf } from '../harness/which.ts'
 import { computerLabel, LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { reviewsThere } from './job-helper.ts'
+import { mostNow } from './in-use.ts'
 import { lastStart, roomSeen, signInSeen } from './job-limit.ts'
 import { placementLook } from './job-placement.ts'
 import { configOf, type JobRouteOpts } from './job-route-kit.ts'
@@ -33,7 +34,7 @@ import { cannotReach, cannotRead } from './repo-access.ts'
 import { placedWords } from './run-record.ts'
 import { jobTrustedThere } from './trusted-computers.ts'
 import { workerHasRoom } from './worker-list.ts'
-import { loadWorkers, workerCapacity, workerSlots } from './worker-tokens.ts'
+import { loadWorkers, workerCapacity } from './worker-tokens.ts'
 
 /** A connected computer with room asks for a waiting job within seconds. One that has not for this long has no room, whatever its last report says. */
 const NOT_TAKEN_MS = 60_000
@@ -72,7 +73,7 @@ export async function hasRoomNow(o: JobRouteOpts, c: PlacementCandidate, beside 
   const w = (await loadWorkers(authDir(homeOf(o)))).workers.find(x => x.name === c.computer)
   if (!w) return null
   const info = (await o.workerCommands?.cachedInfo(w.name, w.tokenHash))?.info ?? null
-  return workerHasRoom({ busy: c.busy, capacity: workerCapacity(w), info, ...(beside ? { beside: true } : {}) }) ? { cap: workerSlots(w) } : null
+  return workerHasRoom({ busy: c.busy, capacity: workerCapacity(w), info, ...(beside ? { beside: true } : {}) }) ? { cap: beside ? workerCapacity(w).cap : mostNow(workerCapacity(w), info) } : null
 }
 
 /** Each computer with room for one more job now. One job at a time each: a computer with a job already waiting gets no other, unless that one waits for its plan or a sign-in. */
@@ -201,7 +202,7 @@ export async function moveWaitingJobs(o: JobRouteOpts): Promise<Job[]> {
     const p = await look.place({ ...requestOf(job), exclude: all.map(c => c.computer).filter(c => !fit.includes(c)) }, job, beside ? home!.computer : undefined)
     // The package, the permissions and the record were made for this tool and model: another one is another job.
     if (!p.ok || !fit.includes(p.computer) || p.harness !== (job.harness ?? 'claude') || (p.model ?? undefined) !== job.model || p.runner) continue
-    const why = untrusted ? 'you no longer trust' : heldHere ? (job.interrupted!.limit!.holds.some(h => h.worker === job.worker && h.signIn) ? 'had an expired sign-in' : 'had hit the limit of its AI plan') : here.available ? (hereHasRoom ? 'had not taken it for a minute' : 'had no room for it') : (here.updating ? updatingWords(here.updating) : here.unavailable ?? 'was not available').replace(/^is /, 'was ').replace(/^has /, 'had ')
+    const why = untrusted ? 'you no longer trust' : heldHere ? (job.interrupted!.limit!.holds.some(h => h.worker === job.worker && h.signIn) ? 'had an expired sign-in' : 'had hit the limit of its AI plan') : here.available ? (hereHasRoom ? 'had not taken it for a minute' : here.inUse && here.busy >= (here.slots ?? 1) ? 'someone was using' : 'had no room for it') : (here.updating ? updatingWords(here.updating) : here.unavailable ?? 'was not available').replace(/^is /, 'was ').replace(/^has /, 'had ')
     const note = `Moved from ${computerLabel(job.worker)}, which ${why}, to ${computerLabel(p.computer)}, ${beside ? 'where it can start beside the job that waits for it' : 'which has room now'}. ${startsOver(job) ? 'It starts there from the beginning' : 'No worker had started it'} (move ${(job.requeued?.times ?? 0) + 1} of at most ${MAX_QUEUE_MOVES}).`
     const r = await o.jobs.moveWaiting(job.id, job.worker, { computer: p.computer, ...(beside ?? room.get(p.computer)), placed: placedWords(`Moved from ${computerLabel(job.worker)}, which ${why}. ${placedNote(p)}`) }, note, async fresh => {
       const e = await enrollmentOf(o, p.computer)

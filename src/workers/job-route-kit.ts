@@ -8,6 +8,7 @@ import type { AiSetup } from '../ai-setup/view.ts'
 import type { JobService } from './job-files.ts'
 import type { WaitState } from './job-wait-words.ts'
 import { usageWords } from './worker-commands.ts'
+import { heldInUse } from './in-use.ts'
 import { workerHasRoom, workerHoldWords } from './worker-list.ts'
 import { planHolds, takesSlot, withRunRecord, type Job } from './job-store.ts'
 import { hostname } from 'node:os'
@@ -184,6 +185,8 @@ export async function waitStateOf(o: Pick<JobRouteOpts, 'seeyouraiHome' | 'worke
   if (!w || !seen) return null
   if (!seen.connected) return { is: 'away', lastSeen: seen.lastSeen }
   const capacity = workerCapacity(w)
+  const held = heldInUse(capacity, seen.info)
+  if (held !== null && busy >= held) return { is: 'in-use', most: held }
   if (busy >= capacity.cap) return { is: 'full', running: busy }
   return workerHasRoom({ busy, capacity, info: seen.info }) ? { is: 'free' } : { is: 'busy', usage: usageWords(seen.info) }
 }
