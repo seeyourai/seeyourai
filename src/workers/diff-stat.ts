@@ -24,7 +24,7 @@ const COUNT_MAX = 1e9
 const count = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= COUNT_MAX ? v : null)
 
 /** A path as the stat keeps it: one line, no control characters, at most PATH_MAX characters (cut in the middle). */
-function cleanPath(p: string, max = PATH_MAX): string {
+export function cleanPath(p: string, max = PATH_MAX): string {
   // eslint-disable-next-line no-control-regex
   const t = p.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '?').trim()
   if (t.length <= max) return t

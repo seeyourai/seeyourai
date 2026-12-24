@@ -10,6 +10,10 @@
 //   worker  : makeJobBundle()   <jobdir>  ->  one file, one ref refs/heads/job/<id> (the job's HEAD)
 //   primary : checkBundleRefs() / listBundleRefs() on arrival (nothing else about the bundle is trusted)
 //   starter : fetchJobBundle()  <bundle>  ->  refs/heads/job/<id>[-<branch>] in its own checkout; never main, never the current branch
+//
+// A bundle holds everything after the starting commit. Only when that is too big are the commits left out that the remote's branches
+// had when the checkout was made (`remoteTips`: the worker's own list, never a ref of the job's). What a bundle leaves out stands in
+// its header, and git refuses it wherever one of those commits is missing: so it is never less than it looks.
 
 import { constants } from 'node:fs'
 import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
@@ -21,7 +25,7 @@ import { OWN_COMMONDIR } from './job-command.ts'
 import { cleanText, JOB_ID_RE } from './job-store.ts'
 import { maskSecrets } from '../lib/core/mask-secrets.ts'
 import { redactSecrets } from '../lib/core/redact-secrets.ts'
-import { parseNumstat, type DiffStat } from './diff-stat.ts'
+import { cleanPath, parseNumstat, type DiffStat } from './diff-stat.ts'
 import { commitUncommitted, UNFINISHED_LIMITS, UNFINISHED_MS, type UnfinishedLimits } from './job-unfinished.ts'
 import { UNFINISHED_WORDS } from './run-record.ts'
 import { GIT_REDIRECTS, isEmpty } from './sandbox-leftovers.ts'
@@ -137,9 +141,11 @@ export async function inspectBundle(file: string, jobId: string, git?: BundleGit
 
 export type MadeBundle =
   | { kind: 'none'; /** Folders left out of an unfinished commit (job-unfinished.ts). */ skipped?: string }
-  | { kind: 'ok'; skipped?: string; commits: number; bytes: number; file: string; stat?: DiffStat; /** The last commit is the unfinished one (job-unfinished.ts). */ unfinished?: true; /** The commits no longer hold the merge the job started on (`--with-main`), so the base is not in the bundle. */ baseGone?: true }
-  | { kind: 'toobig'; commits: number; bytes: number; stat?: DiffStat }
+  | { kind: 'ok'; skipped?: string; commits: number; bytes: number; file: string; stat?: DiffStat; /** The last commit is the unfinished one (job-unfinished.ts). */ unfinished?: true; /** The commits no longer hold the merge the job started on (`--with-main`), so the base is not in the bundle. */ baseGone?: true; /** So many of `commits` are not in the bundle: the remote had them (slimBundle). */ left?: number }
+  | { kind: 'toobig'; commits: number; bytes: number; stat?: DiffStat; /** As above: they are not what makes it too big. */ left?: number; /** The files that weigh the most in it. */ largest?: BigFile[] }
   | { kind: 'failed'; why: string }
+
+export interface BigFile { path: string; bytes: number }
 
 /** The commit a checkout is at (what the job was given), or null. */
 export async function headOf(dir: string, git: BundleGit = realGit): Promise<string | null> {
@@ -335,6 +341,8 @@ interface BundleOptions {
   baseSha: string
   /** The base is a merge commit made for the job (repo.ts --with-main), which nobody else has: it goes in the bundle, on top of these two. */
   upstream?: { from: string; main: string }
+  /** What the remote's branches were at when the checkout was made, as the WORKER read it from its own copy (repo.ts). */
+  remoteTips?: readonly string[]
   outFile: string
   maxBytes?: number
   readDeny?: string[]
@@ -378,7 +386,7 @@ async function pack(o: BundleOptions, unfinished?: UnfinishedOptions & { until: 
     const fmt = await g(['rev-parse', '--show-object-format'])
     const own = join(outDir, 'own')
     await mkdir(own, { mode: 0o700 })
-    const mine = (args: string[]) => git(args, { cwd: own, isolate: true })
+    const mine: OwnGit = (args, stdin) => git(args, { cwd: own, isolate: true, ...(stdin === undefined ? {} : { stdin }) })
     const init = await mine(['init', '--quiet', '--template=', `--object-format=${fmt.stdout.trim() === 'sha256' ? 'sha256' : 'sha1'}`])
     if (init.code !== 0) return { kind: 'failed', why: `could not make a place to pack in: ${lastLine(init.stderr || init.stdout)}` }
     await mkdir(join(own, '.git', 'objects', 'info'), { recursive: true })
@@ -409,13 +417,91 @@ async function pack(o: BundleOptions, unfinished?: UnfinishedOptions & { until: 
     // What the sandbox wrote is untrusted bytes: a regular file, within the size cap, whose header holds only this job's branch.
     const st = await lstat(made).catch(() => null)
     if (!st || !st.isFile()) return { kind: 'failed', why: 'no bundle was made' }
-    if (st.size > max) return { kind: 'toobig', commits, bytes: st.size, ...(stat ? { stat } : {}) }
+    let bytes = st.size
+    /** Commits that are not in the bundle, because the remote had them. */
+    let leftOut = 0
+    if (bytes > max) {
+      const slim = await slimBundle({ mine, made, name, head, has, tips: o.remoteTips ?? [], max })
+      if (slim) ({ bytes, left: leftOut } = slim)
+      if (bytes > max) return { kind: 'toobig', commits, bytes, ...(stat ? { stat } : {}), ...(leftOut ? { left: leftOut } : {}), largest: unfinished ? [] : await largestFiles(mine, head, slim?.not ?? has) }
+    }
     const seen = await inspectBundle(made, o.jobId)
     if (!seen.ok) return { kind: 'failed', why: `the bundle was refused: ${seen.error}` }
     await rm(o.outFile, { force: true })
     await rename(made, o.outFile)
-    return { kind: 'ok', commits, bytes: st.size, file: o.outFile, ...(baseGone ? { baseGone: true as const } : {}), ...(stat ? { stat } : {}), ...(unfinished ? { unfinished: true as const } : {}), ...(skipped ? { skipped } : {}) }
+    return { kind: 'ok', commits, bytes, file: o.outFile, ...(leftOut ? { left: leftOut } : {}), ...(baseGone ? { baseGone: true as const } : {}), ...(stat ? { stat } : {}), ...(unfinished ? { unfinished: true as const } : {}), ...(skipped ? { skipped } : {}) }
   } finally { await rm(outDir, { recursive: true, force: true }).catch(() => {}) }
+}
+
+// The checkout's objects are the job's: git is not to take their history from an index of it that the job may have written.
+const PLAIN_HISTORY = ['-c', 'core.commitGraph=false']
+/** Everything but what these commits hold, for git's `--stdin`: there may be thousands. One that is not in the checkout leaves nothing out. */
+const without = (shas: readonly string[]) => ({ args: ['--ignore-missing', '--stdin'], stdin: shas.map(s => `^${s}\n`).join('') })
+type OwnGit = (args: string[], stdin?: string) => Promise<ExecResult>
+
+/**
+ * Make `made` again without the commits `tips` hold, which whoever takes it gets from the remote. `tips` is the worker's own list, so a
+ * job cannot have a commit of its own left out by naming it a remote branch; what the job fetched later is not on it and stays in.
+ * Null when that leaves nothing out, or git could not: `made` is then as it was.
+ */
+async function slimBundle(o: { mine: OwnGit; made: string; name: string; head: string; has: string[]; tips: readonly string[]; max: number }): Promise<{ bytes: number; left: number; not: string[] } | null> {
+  const tips = o.tips.filter(s => /^[0-9a-f]{40,64}$/.test(s))
+  if (!tips.length) return null
+  const count = async (not: readonly string[]) => {
+    const w = without(not)
+    const r = await o.mine([...PLAIN_HISTORY, 'rev-list', '--count', ...w.args, o.head], w.stdin)
+    return r.code === 0 && /^\d+$/.test(r.stdout.trim()) ? Number(r.stdout.trim()) : null
+  }
+  let not = [...o.has, ...tips]
+  const all = await count(o.has)
+  let own = await count(not)
+  if (own === 0) {
+    // It only moved on to a commit of the remote. A bundle must hold something: that one commit.
+    const p = await o.mine([...PLAIN_HISTORY, 'rev-parse', `${o.head}^@`])
+    if (p.code !== 0) return null
+    not = [...o.has, ...p.stdout.split('\n').filter(Boolean)]
+    own = await count(not)
+  }
+  if (!all || !own || own >= all) return null
+  const slim = `${o.made}.slim`
+  const w = without(not)
+  const b = await o.mine([...PLAIN_HISTORY, 'bundle', 'create', slim, ...w.args, o.name], w.stdin)
+  if (b.code !== 0 || !(await lstat(slim).catch(() => null))?.isFile()) return null
+  // Git names only the commits right below what it packed. The ones the work is counted from are named too, so that nobody takes
+  // another one for them (job-pick-up-start.ts startOn).
+  const over = (await stat(slim)).size > o.max
+  if (!over && !await alsoNeeds(slim, o.has)) return null
+  await rename(slim, o.made)
+  return { bytes: (await stat(o.made)).size, left: all - own, not }
+}
+
+/** Name `shas` in the header of a bundle as commits it builds on. */
+async function alsoNeeds(file: string, shas: readonly string[]): Promise<boolean> {
+  const has = await bundleNeeds(file)
+  if (!has) return false
+  const add = shas.filter(s => !has.includes(s))
+  if (!add.length) return true
+  const data = await readFile(file)
+  // After the first line and, in version 3, its `@` lines.
+  let at = data.indexOf(10) + 1
+  while (data[at] === 64) at = data.indexOf(10, at) + 1
+  await writeFile(file, Buffer.concat([data.subarray(0, at), Buffer.from(add.map(s => `-${s} \n`).join('')), data.subarray(at)]))
+  return true
+}
+
+/** The files that weigh the most in what was too big to send, all their versions together. None when git cannot say. */
+async function largestFiles(mine: OwnGit, head: string, not: readonly string[]): Promise<BigFile[]> {
+  const w = without(not)
+  const list = await mine([...PLAIN_HISTORY, 'rev-list', '--objects', ...w.args, head], w.stdin)
+  if (list.code !== 0) return []
+  const sizes = await mine(['cat-file', '--batch-check=%(objecttype) %(objectsize:disk) %(rest)'], `${list.stdout}\n`)
+  if (sizes.code !== 0) return []
+  const by = new Map<string, number>()
+  for (const l of sizes.stdout.split('\n')) {
+    const m = /^blob (\d+) (.+)$/.exec(l)
+    if (m) by.set(m[2]!, (by.get(m[2]!) ?? 0) + Number(m[1]))
+  }
+  return [...by].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([path, bytes]) => ({ path: cleanPath(path, 60).replace(/[[\]]/g, '?'), bytes }))
 }
 
 /**
@@ -455,13 +541,20 @@ export async function bundleNeeds(file: string): Promise<string[] | null> {
   const fh = await open(file, 'r').catch(() => null)
   if (!fh) return null
   try {
-    const buf = Buffer.alloc(64 * 1024)
+    const buf = Buffer.alloc(1024 * 1024)
     const { bytesRead } = await fh.read(buf, 0, buf.length, 0)
     const text = buf.toString('latin1', 0, bytesRead)
     const end = text.indexOf('\n\n')
     if (end < 0 || !/^# v[23] git bundle\n/.test(text)) return null
     return text.slice(0, end).split('\n').flatMap(l => /^-([0-9a-f]{40}(?:[0-9a-f]{24})?)(?: |$)/.exec(l)?.[1] ?? [])
   } finally { await fh.close().catch(() => {}) }
+}
+
+const mbWords = (n: number): string => `${(n / 1024 / 1024).toFixed(1)} MB`
+/** What was too big: how many commits, and the largest files among them. */
+export function tooBigWords(made: Extract<MadeBundle, { kind: 'toobig' }>): string {
+  const own = made.commits - (made.left ?? 0)
+  return `${mbWords(made.bytes)}, over the ${BUNDLE_MAX_BYTES / 1024 / 1024} MB limit: ${commitsWords(own)}${made.left ? `, without the ${made.left} the repo's remote has` : ''}${made.largest?.length ? `; the largest files are ${made.largest.map(f => `${f.path} (${mbWords(f.bytes)})`).join(', ')}` : ''}`
 }
 
 /** Why a repo job's commits did not come back, in one plain sentence, or null when nothing was lost. */
@@ -472,7 +565,7 @@ export function bundleLostWhy(made: MadeBundle, sent: { ok: true } | { ok: false
 }
 function bundleLostRaw(made: MadeBundle, sent: { ok: true } | { ok: false; error: string } | null): string | null {
   if (made.kind === 'failed') return `the worker could not pack the commits: ${made.why}`
-  if (made.kind === 'toobig') return `the commits were too big to send (${(made.bytes / 1024 / 1024).toFixed(1)} MB, over the ${BUNDLE_MAX_BYTES / 1024 / 1024} MB limit)`
+  if (made.kind === 'toobig') return `the commits were too big to send (${tooBigWords(made)})`
   if (made.kind === 'ok' && sent && !sent.ok) return `the primary did not take the commits: ${sent.error}`
   return null
 }
@@ -490,11 +583,10 @@ const gitWarning = (made: MadeBundle, kept?: KeptCheckout | null): string => mad
 /** What the result text says about the commits of a job that had a repo (empty when it added none). */
 export function bundleNote(made: MadeBundle, sent: { ok: true } | { ok: false; error: string } | null, jobId: string, kept?: KeptCheckout | null): string {
   if (made.kind === 'none') return ''
-  const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`
-  if (made.kind === 'toobig') return `\n\n[The job made ${commitsWords(made.commits)}, but the bundle is ${mb(made.bytes)}, over the ${mb(BUNDLE_MAX_BYTES)} limit, so they were NOT sent. ${keptWords(kept)} Run it again with a smaller change.]`
+  if (made.kind === 'toobig') return `\n\n[The job made ${commitsWords(made.commits)}, but they are too big (${tooBigWords(made)}), so they were NOT sent. ${keptWords(kept)} Run it again with a smaller change.]`
   if (made.kind === 'failed') return `\n\n[The job may have made commits, but they could not be packed (${made.why}). ${keptWords(kept)}${gitWarning(made, kept)}]`
   if (sent && !sent.ok) return `\n\n[The job made ${commitsWords(made.commits)}, but the primary did not take them (${sent.error}). ${keptWords(kept)}]`
-  return `\n\n[${commitsWords(made.commits)} came back with this job: ${fetchCommand(jobId)}${made.unfinished ? `. ${UNFINISHED_WORDS[0]!.toUpperCase()}${UNFINISHED_WORDS.slice(1)}. Its subject starts "Unfinished:"` : ''}]`
+  return `\n\n[${commitsWords(made.commits)} came back with this job: ${fetchCommand(jobId)}${made.unfinished ? `. ${UNFINISHED_WORDS[0]!.toUpperCase()}${UNFINISHED_WORDS.slice(1)}. Its subject starts "Unfinished:"` : ''}${made.left ? `. ${made.left} of them did not travel, because the repo's remote had them already: job fetch gets those from there` : ''}]`
 }
 
 /** Said when what a job that ran out of time had not committed did not come back, or may not have (`unsure`): why, and where it is. */
@@ -632,11 +724,19 @@ export function repoKey(url: string): string {
 export interface FetchedBranch { branch: string; sha: string }
 
 /** `git fetch <remote>` in the person's own checkout: what they would type, with their own credentials; no https password prompt (ssh may still ask for a key passphrase at their own terminal). */
-export type RemoteFetch = (cwd: string, remote: string) => Promise<{ code: number; stdout: string; stderr: string }>
+export type RemoteFetch = (cwd: string, remote: string, /** The commits that are missing. */ shas?: readonly string[]) => Promise<{ code: number; stdout: string; stderr: string }>
 export const fetchFromRemote: RemoteFetch = (cwd, remote) => execCapture(['git', 'fetch', '--no-tags', '--no-recurse-submodules', '--quiet', remote], {
   cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }, timeoutMs: GIT_TIMEOUT_MS,
 })
+/** For a landing: exactly the missing commits, with the owner's sign-in and hooks off, as remoteDefaultTip. No ref of the checkout moves. */
+export const fetchMissing = (signal?: AbortSignal): RemoteFetch => (cwd, remote, shas) => shas?.length
+  ? execGroup(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--', remote, ...shas], {
+    cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }, timeoutMs: GIT_TIMEOUT_MS, ...(signal ? { signal } : {}),
+  })
+  : Promise.resolve({ code: 1, stdout: '', stderr: 'which commits are missing is not known' })
 const FETCH_FIRST = 'run git fetch in this checkout first, then try again'
+/** The most commits named in the command that gets them. */
+const NAMED_MAX = 10
 
 /** The remote to bring the checkout up to date from: the one that is the job's repo, else origin, else the only one. */
 async function ownRemote(git: BundleGit, cwd: string, expectRepo?: string): Promise<string | null> {
@@ -683,16 +783,26 @@ export async function fetchJobBundle(o: { bundleFile: string; jobId: string; rep
   // The commit the job started from is not here: usually this checkout is only behind its remote. Fetch once (with
   // `remoteFetch`, the person's own git, which the rest of this function never uses) and check again.
   const missingStart = (r: typeof v) => r.code !== 0 && /prerequisite/i.test(`${r.stderr}\n${r.stdout}`)
+  const needs = missingStart(v) ? await bundleNeeds(o.bundleFile) ?? [] : []
+  // Only the ids, out of the header: what git prints beside them are the commits' own words.
+  const lacking = (r: typeof v) => { const said = new Set(`${r.stderr}\n${r.stdout}`.match(/\b[0-9a-f]{40,64}\b/g)); return needs.filter(s => said.has(s)) }
+  const missing = (r: typeof v, tried?: string, remote = 'origin') => {
+    const why = tried ? ` (${tried})` : ''
+    if (needs.length < 2) return `this checkout does not have the commit the job started from${why}: ${FETCH_FIRST}`
+    const shas = lacking(r)
+    if (!shas.length) return `this checkout does not have the whole history of the commits this work builds on${why}: ${FETCH_FIRST}`
+    return `nothing was fetched: this checkout does not have ${shas.length} of the ${needs.length} commits this work builds on. They were left out as commits the remote has${why}. Run this in the checkout, then try again: git fetch ${remote} ${shas.slice(0, NAMED_MAX).join(' ')}${shas.length > NAMED_MAX ? ` (and ${shas.length - NAMED_MAX} more, named the next time)` : ''}. If the remote does not have them, part of the work is missing`
+  }
   if (missingStart(v) && o.remoteFetch) {
     const remote = await ownRemote(git, cwd, o.expectRepo)
-    const fetched = remote ? await o.remoteFetch(cwd, remote) : null
+    const fetched = remote ? await o.remoteFetch(cwd, remote, lacking(v)) : null
     if (fetched && fetched.code === 0) v = await git(['bundle', 'verify', o.bundleFile], { cwd })
     if (missingStart(v)) {
       const tried = !remote ? 'this checkout has no remote to fetch from' : fetched && fetched.code !== 0 ? `git fetch ${remote} failed: ${lastLine(fetched.stderr || fetched.stdout)}` : `it is still missing after git fetch ${remote}`
-      return { ok: false, error: `this checkout does not have the commit the job started from (${tried}): ${FETCH_FIRST}` }
+      return { ok: false, error: missing(v, tried, remote ?? undefined) }
     }
   }
-  if (missingStart(v)) return { ok: false, error: `this checkout does not have the commit the job started from: ${FETCH_FIRST}` }
+  if (missingStart(v)) return { ok: false, error: missing(v) }
   if (v.code !== 0) return { ok: false, error: `the bundle does not fit this checkout (does it have the commit the job started from?): ${lastLine(v.stderr || v.stdout)}` }
   const branches = head.refs.map(r => ({ branch: r.ref.replace(/^refs\/heads\//, ''), sha: r.sha, ref: r.ref }))
   if (o.look && branches.length !== 1) return { ok: false, error: 'the bundle holds more than the job\'s own branch' }

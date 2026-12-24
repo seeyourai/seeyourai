@@ -35,7 +35,7 @@ import { linuxCard } from './gpu-check.ts'
 import { checkSandboxRefusal } from './job-sandbox.ts'
 import { browserJobNote, findJobBrowser, startsInCheck } from './browser-check.ts'
 import { browserPreflight } from './browser-preflight.ts'
-import { applyStart, bundleLostWhy, bundleNote, headOf, KEEP_DAYS, leftOutWords, skippedWords, makeJobBundle, startedAt, makeUnfinishedBundle, sandboxedGit, untrustedConfig, untrustedGitDir, type KeptCheckout, type MadeBundle } from './job-bundle.ts'
+import { applyStart, bundleLostWhy, bundleNote, headOf, KEEP_DAYS, leftOutWords, skippedWords, makeJobBundle, tooBigWords, startedAt, makeUnfinishedBundle, sandboxedGit, untrustedConfig, untrustedGitDir, type KeptCheckout, type MadeBundle } from './job-bundle.ts'
 import type { DiffStat } from './diff-stat.ts'
 import { mainTaskNote } from './main-note.ts'
 import { HostUnreachable, prepareJobWorktree, pruneJobWorktree, type Upstream } from './repo.ts'
@@ -380,6 +380,8 @@ async function stepReadDeny(d: RunDeps, dir: string, jobId: string, pkgRoot: str
   return [...new Set([...privateDirs, ...closedRoots, ...holders, ...await closedCommandTmp(d.jobsRoot ?? workerJobsRoot(d.home), d.tmpBase), ...await (d.setupDenyExtras ?? setupDenyExtras)(await realpath(d.userHome).catch(() => d.userHome)), await mkdir(pkgRoot, { recursive: true, mode: 0o700 }).then(() => realpath(pkgRoot)).catch(() => pkgRoot)])]
 }
 
+/** How long a done call waits to hear whether the job's commits are too big: less than the job's tool waits for an answer (job-tools-server.ts). */
+const SIZE_LOOK_MS = 30_000
 /** What a running job is told when its commits could not be packed. */
 export const NOT_PACKED = 'your commits could not be packed: leave everything in .git as plain git made it (no links, no settings of your own), commit, and try again'
 
@@ -592,6 +594,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   let baseSha: string | null = null
   /** `--with-main`: the two commits of the merge commit that is the base, and the line said when there was none to be had. */
   let upstream: Upstream | undefined
+  let remoteTips: string[] = []
   let mainNote: string | undefined
   let conflicts: string[] | undefined
   /** What the job could not read (set once known): the sandbox the folder's git work is looked at in hides the same places. */
@@ -648,6 +651,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         const wt = await prepareJobWorktree({ home: d.home, jobDir: dir, repo: job.repo, ref: job.ref, ...(job.withMain ? { withMain: true } : {}), allowLocal: d.allowLocalRepo, exec: d.gitExec, onStep: setup.step, signal: setup.signal, now, ...(d.checkoutTimeoutMs ? { checkoutTimeoutMs: d.checkoutTimeoutMs } : {}) })
         cloneDir = wt.cloneDir
         upstream = wt.upstream
+        remoteTips = wt.remoteTips
         mainNote = wt.mainNote
         conflicts = wt.conflicts
         if (mainNote) {
@@ -814,21 +818,48 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     }
     /** What git may not read in the job's folder, while the job runs and after it: everything the job may not. Set before the job starts. */
     let packDeny: string[] = []
+    /** What every pack of its commits is told beside the commit they are counted from. */
+    const packFrom = () => ({ ...(upstream ? { upstream } : {}), remoteTips, readDeny: packDeny, ...(d.scanGit ? { git: d.scanGit } : {}), ...(d.maxBundleBytes ? { maxBytes: d.maxBundleBytes } : {}) })
     let packing: Promise<unknown> = Promise.resolve()
+    const tooBigToJob = (made: Extract<MadeBundle, { kind: 'toobig' }>) => mask(`your commits are too big to send (${tooBigWords(made)})`)
+    let toldTooBig = false
+    /** Its first done call, when its commits would not come back: why, so that it can still make them smaller. Told once; what cannot be found out in time stops nothing. */
+    const tooBigToEnd = async (): Promise<string | null> => {
+      if (toldTooBig || !job.repo || !baseSha) return null
+      const base = baseSha
+      const file = join(runDir(d.home), `${job.id}.size.bundle`)
+      const look = packing.then(async () => {
+        try {
+          const made = await makeJobBundle({ jobDir: dir, ...(commandTmp ? { tmpDir: commandTmp } : {}), jobId: job.id, baseSha: base, ...packFrom(), outFile: file })
+          return made.kind === 'toobig' ? tooBigToJob(made) : null
+        } catch { return null } finally { await rm(file, { force: true }).catch(() => {}) }
+      })
+      packing = look
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const why = await Promise.race([look, new Promise<null>(r => { timer = setTimeout(() => r(null), SIZE_LOOK_MS) })])
+      clearTimeout(timer)
+      if (!why) return null
+      toldTooBig = true
+      return `${why}. The job has not ended. As they are, they will NOT come back: take large files that do not belong in the repo out of your commits (amend or squash, so that no commit holds them), then call done again. If they must stay, call done again and say so`
+    }
     /** A call that is about the job's commits (NEEDS_COMMITS) takes them along: packed here, now, from its checkout, and sent first. */
     const callWithCommits = async (call: unknown): Promise<ToolResult> => {
       const name = call && typeof call === 'object' ? (call as { tool?: unknown }).tool : undefined
+      if (name === 'done') {
+        const why = await tooBigToEnd()
+        if (why) return { ok: false, error: why, status: 422 }
+      }
       if (!NEEDS_COMMITS.includes(name as string) || !job.repo || !baseSha || !link.sendPack) return link.tool!(call)
       const base = baseSha
       const file = join(runDir(d.home), `${job.id}.pack.bundle`)
       const pack = packing.then(async (): Promise<ToolResult | null> => {
         try {
-          const made = await makeJobBundle({ jobDir: dir, ...(commandTmp ? { tmpDir: commandTmp } : {}), jobId: job.id, baseSha: base, ...(upstream ? { upstream } : {}), outFile: file, readDeny: packDeny, ...(d.scanGit ? { git: d.scanGit } : {}) })
+          const made = await makeJobBundle({ jobDir: dir, ...(commandTmp ? { tmpDir: commandTmp } : {}), jobId: job.id, baseSha: base, ...packFrom(), outFile: file })
           if (made.kind === 'none') return { ok: false, error: 'there is no commit of yours yet: commit your work first', status: 409 }
           // The job still runs and could have swapped a folder for a link while its .git was read here, outside the sandbox: why it failed may name
           // what it cannot see itself, so it is told one fixed sentence and the detail stays in this computer's log.
           if (made.kind === 'failed') log(`job ${job.id}: its commits could not be packed while it ran: ${mask(made.why)}`)
-          if (made.kind !== 'ok') return { ok: false, error: made.kind === 'toobig' ? 'your commits are too big to send' : NOT_PACKED, status: 422 }
+          if (made.kind !== 'ok') return { ok: false, error: made.kind === 'toobig' ? tooBigToJob(made) : NOT_PACKED, status: 422 }
           // A reviewer reads the change from the merge it started on, which only travels under commits made on top of it.
           if (made.baseGone) return { ok: false, error: 'your commits no longer hold the merge you started from (an amend, a rebase or a squash took it out), so nobody could review them: put your changes in commits on top of it', status: 422 }
           const sent = await link.sendPack!({ file, commits: made.commits, base, ...(upstream ? { from: upstream.from } : {}) })
@@ -1517,7 +1548,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         let sent: { ok: true } | { ok: false; error: string; retry?: true } | null = null
         try {
           await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
-          made = await makeJobBundle({ jobDir: dir, ...(commandTmp ? { tmpDir: commandTmp } : {}), jobId: job.id, baseSha, ...(upstream ? { upstream } : {}), outFile: file, readDeny: packDeny, ...(d.scanGit ? { git: d.scanGit } : {}) })
+          made = await makeJobBundle({ jobDir: dir, ...(commandTmp ? { tmpDir: commandTmp } : {}), jobId: job.id, baseSha, ...packFrom(), outFile: file })
           if (made.kind === 'ok') {
             sent = link.sendBundle ? await link.sendBundle({ file, commits: made.commits }).catch(e => ({ ok: false as const, error: e instanceof Error ? e.message : String(e), retry: true as const })) : { ok: false, error: 'this link cannot carry them' }
             log(`job ${job.id}: ${made.commits} commit(s), bundle ${made.bytes} bytes: ${sent.ok ? 'sent' : `not sent (${mask(sent.error)})`}`)
@@ -1565,7 +1596,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           else if (!listed) why = 'this computer could not say whether something of the job still runs and may change it'
           else if (ms() <= 0) why = 'there was no time left for it'
           else {
-            const made = await makeUnfinishedBundle({ jobDir: dir, ...(commandTmp ? { tmpDir: commandTmp } : {}), jobId: job.id, baseSha: baseSha!, ...(upstream ? { upstream } : {}), outFile: file, readDeny: packDeny, ...(d.scanGit ? { git: d.scanGit } : {}), timeoutSec: job.timeoutSec, secrets: [secret, job.jobKey], ms: ms() })
+            const made = await makeUnfinishedBundle({ jobDir: dir, ...(commandTmp ? { tmpDir: commandTmp } : {}), jobId: job.id, baseSha: baseSha!, ...packFrom(), outFile: file, timeoutSec: job.timeoutSec, secrets: [secret, job.jobKey], ms: ms() })
             if (made.kind !== 'left') skipped = made.skipped ?? ''
             if (made.kind === 'left') why = made.why
             else if (made.kind === 'ok') {

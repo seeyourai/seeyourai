@@ -556,6 +556,35 @@ test('the dashboard restarted in between: the record is all it needs', async () 
   expect(await after.getStart(got.job.id, LOCAL_WORKER, got.jobKey)).toBeTruthy()
 })
 
+describe('a bundle that left out what the remote had', () => {
+  /** A job that merged a branch of the remote: its bundle builds on that branch and on where it began. */
+  async function merged(t: World, packed: boolean) {
+    await git(t.src, 'checkout', '-q', '-b', 'release', t.base)
+    await writeFile(join(t.src, 'r.txt'), 'release\n'); await git(t.src, 'add', '.'); await git(t.src, 'commit', '-q', '-m', 'release')
+    const release = await git(t.src, 'rev-parse', 'HEAD')
+    await git(t.src, 'checkout', '-q', '-')
+    const j = await t.start(mine)
+    await git(t.src, 'merge', '-q', '--no-ff', '--no-edit', 'release')
+    await t.commit(`by ${j.id}`)
+    if (packed) expect(await t.pack(j)).toMatchObject({ ok: true })
+    await end(t, j, { not: [t.base, release], commits: 3 })
+    expect((await bundleNeeds(jobBundlePath(t.home, j.id)))!.sort()).toEqual([t.base, release].sort())
+    return j
+  }
+  test('it goes on from where the first job began, never from the branch it merged', async () => {
+    const t = await copiesWorld()
+    const j = await merged(t, true)
+    expect(await picked(t, j.id)).toMatchObject({ ref: t.base, start: { parent: j.id, base: t.base, commits: 3 } })
+  })
+  test('where it began is not known: none are put in place, and it says how to get them', async () => {
+    const t = await copiesWorld()
+    const j = await merged(t, false)
+    const b = await picked(t, j.id)
+    expect(b.start).toBeUndefined()
+    expect(b.from).toContain(`not known which commit they are counted from. They are still kept: seeyourai job fetch ${j.id}`)
+  })
+})
+
 describe('on the worker', () => {
   test('one too old to count from the first base is given none: the job ends with the reason', async () => {
     const r = await rig()

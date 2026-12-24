@@ -132,12 +132,14 @@ export async function changeOf(o: JobRouteOpts, first: Job): Promise<Change | nu
 /**
  * Where the commits are counted from: the one commit the bundle builds on. A bundle that holds a merge made for the job
  * (`--with-main`) builds on two; that merge is known when the job was itself started on it, or was packed for a reviewer or a
- * landing (which asks for a trusted computer) at this very commit.
+ * landing (which asks for a trusted computer) at this very commit. So it is for one that left out what the remote had (slimBundle),
+ * which names the first commit among those it builds on.
  */
 function startOn(src: Job, tip: string, needs: string[]): { base: string; from?: string } | null {
   if (needs.length === 1) return { base: needs[0]! }
-  const known = src.start?.from ? { base: src.start.base, from: src.start.from } : src.pack?.from && src.pack.commit === tip ? { base: src.pack.base, from: src.pack.from } : null
-  return known && needs.includes(known.from) ? known : null
+  const { start, pack } = src
+  const known = start?.base ? { base: start.base, ...(start.from ? { from: start.from } : {}) } : pack?.commit === tip ? { base: pack.base, ...(pack.from ? { from: pack.from } : {}) } : null
+  return known && needs.includes(known.from ?? known.base) ? known : null
 }
 
 /** The first job as a request for the same again: agent, card, repo, tool, model, limits. Where: only when it named its computer. */

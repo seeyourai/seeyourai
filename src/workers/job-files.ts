@@ -13,7 +13,7 @@ import { createReadStream } from 'node:fs'
 import { appendFile, copyFile, cp, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
-import { BUNDLE_MAX_BYTES, bundleLostWhy, commitsWords, dropJobBranch, dropLooks, earlierBundlePath, fetchJobBundle, firstBundlePath, inspectBundle, isAncestor, type KeptCheckout, mainTouched, remoteDefaultTip, type RemoteTip, jobBundlePath, packBundlePath, startBundlePath } from './job-bundle.ts'
+import { BUNDLE_MAX_BYTES, bundleLostWhy, commitsWords, dropJobBranch, dropLooks, earlierBundlePath, fetchJobBundle, fetchMissing, firstBundlePath, inspectBundle, isAncestor, type KeptCheckout, mainTouched, remoteDefaultTip, type RemoteFetch, type RemoteTip, jobBundlePath, packBundlePath, startBundlePath } from './job-bundle.ts'
 import { goOnRefusal, queueAgain, RESTARTED } from './job-restart.ts'
 import { againMail, asFirstRun, firstTakes, lookForWorker, lostRefusal, maySendFirst, NOT_LOOKING_MS, queueLost, reachedEnd, stoppedWithWorker, tooSoonFor, withoutFirst } from './job-lost.ts'
 import { earlierCommand, limitMail, limitNote, limitRefusal, limitReport, queueLimited, roomAgain, setAside } from './job-limit.ts'
@@ -74,7 +74,7 @@ export interface JobServiceOpts {
   /** Nothing can be said of this job of this computer now (its own runner has not started yet, or is stopping), so time does not change it (local-jobs-service.ts pending). */
   localPending?: (id: string) => boolean
   /** Tests: how a landing reads the remote's default branch, and when a process started (workers/job-landing.ts). */
-  landing?: { remoteTip?: RemoteTip; startOf?: StartOf }
+  landing?: { remoteTip?: RemoteTip; remoteFetch?: RemoteFetch; startOf?: StartOf }
   /** Tests: how the pull requests on a card are asked about before a merged job's card is done (board/pr-checks.ts). */
   prChecks?: PrCheckOpts
   /** Mail with the agent a job belongs to (workers/job-mail.ts); absent = questions and proposals stay on the card only. */
@@ -1009,7 +1009,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     let compared = false
     if (tip.ok && !signal.aborted && await isAncestor(entry.into, pack.base, tip.sha)) {
       try {
-        const got = await fetchJobBundle({ bundleFile: packBundlePath(o.home, job.id), jobId: job.id, repoDir: entry.into, expectRepo: job.repo!, look: true })
+        const got = await fetchJobBundle({ bundleFile: packBundlePath(o.home, job.id), jobId: job.id, repoDir: entry.into, expectRepo: job.repo!, look: true, remoteFetch: o.landing?.remoteFetch ?? fetchMissing(signal) })
         // Not looked at is never "nothing new".
         if (!got.ok) return { ok: false, error: `your commits could not be compared with the default branch: ${got.error}. If a second call says the same, call done and report it` }
         // Only the commits since the last look, when it was this very change that was looked at: a new one may touch other files.
@@ -1094,7 +1094,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     await toCard(job)
     // Outside the chain: it may take many minutes. It goes on when the job ends, and stops when the job is cancelled.
     // On the very commit of the default branch that was looked at, so nothing comes in between unseen.
-    const run = runLanding({ home: o.home, job, commit: pack.commit, base: pack.base, into: entry.into, file: file.path, signal: ac.signal, before, remoteTip: async () => tip,
+    const run = runLanding({ home: o.home, job, commit: pack.commit, base: pack.base, into: entry.into, file: file.path, signal: ac.signal, before, remoteTip: async () => tip, ...(o.landing?.remoteFetch ? { remoteFetch: o.landing.remoteFetch } : {}),
       // On the record before the landing file runs: whoever finds this landing after a crash can end it.
       started: ({ pid, tip }) => {
         const start = startOf(pid)
