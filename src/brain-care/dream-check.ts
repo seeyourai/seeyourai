@@ -30,7 +30,7 @@ export function knownNotes(botDir: string): KnownNote[] {
 
 /** The check is one call a night, and what it lets through is never read again: at least this model, also when the reading itself uses the smallest. On real nights the smallest kept notes whose twin stood right under them. */
 const CHECK_MODEL = 'sonnet'
-const checkModel = (reading: string): string => (reading === 'haiku' ? CHECK_MODEL : reading)
+export const checkModel = (reading: string): string => (reading === 'haiku' ? CHECK_MODEL : reading)
 
 export type Checked =
   | { ok: true; costUsd: number; judged: { line: PendingLine; verdict: Verdict }[]; left: PendingLine[] }

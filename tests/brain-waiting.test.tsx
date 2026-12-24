@@ -2,7 +2,7 @@
 // and a made-up server, so what a press does is tested with its timing, and what becomes of typed words when the page is left (leave-guard.ts). All names and notes are invented.
 
 import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test'
-import type { NoteView, Picked, Proposal } from '../src/brain-api/owner/types.ts'
+import type { Applied, NoteView, Picked, Proposal } from '../src/brain-api/owner/types.ts'
 import { navigate } from '../src/ui/hooks.ts'
 import { answerLeave, holdWords, mayLeave, onPop, unsavedWords } from '../src/ui/leave-guard.ts'
 
@@ -44,6 +44,8 @@ let act: typeof import('react').act
 let mount: (what?: 'note' | 'page') => Promise<{ html: Node_; done: () => Promise<void> }>
 let now = 0
 let items: Proposal[] = []
+let applied: Applied[] | undefined
+let undone: unknown[] = []
 let note: NoteView = {
   agent: 'gardenbot', id: 'frost', title: 'Frost', line: 'When', type: 'project', topic: 'Garden', changed: '2026-12-01', age: '1 day', private: false, outdated: false, replaced_by: null, state: 'text', text: '', cut: false,
   hidden_characters: 0, can_edit: true, version: '1', outdated_since: null, written_by: { note: null, git: null }, made: null, links_out: [], links_in: [],
@@ -83,8 +85,10 @@ beforeAll(async () => {
       const to = String(url instanceof Request ? url.url : url)
       if (to.includes('/proposals')) {
         const pick = new URL(to, where.origin).searchParams.get('pick')
-        return Response.json(pick && !items.some(p => p.id === pick) ? { items, picked: became[pick] ?? { id: pick, state: 'unknown', at: null } } : { items })
+        const all = { items, ...(applied ? { applied } : {}) }
+        return Response.json(pick && !items.some(p => p.id === pick) ? { ...all, picked: became[pick] ?? { id: pick, state: 'unknown', at: null } } : all)
       }
+      if (to.includes('/undo')) { undone.push(JSON.parse(String(init?.body))); applied = []; return Response.json({ agent: 'gardenbot', id: 'taught', message: 'Taken back.', undo: null, committed: false, version: null }) }
       if (to.includes('/note?')) return Response.json(note)
       if (to.includes('/history?')) return Response.json({ agent: 'gardenbot', id: 'frost', kept: 'none', message: '', changes: [], next_cursor: null })
       if (to.includes('/edit')) {
@@ -161,6 +165,26 @@ test('two quick presses of A answer one card; held down, and too soon after it a
   settle()
   await key('r')
   expect(answers.at(-1)).toEqual({ id: 'two', yes: false })
+  await done()
+})
+
+test('why a card waits; and the rules in force with the owner\'s words, each with its Undo, also when nothing waits', async () => {
+  const rule = (n: number): Applied => ({ agent: 'gardenbot', id: `c-0000000${n}`, text: `Rule ${n}.`, said: `always rule ${n}`, chat: 'your web chat, 12-01', at: '2026-12-01T10:00:00Z' })
+  items = [card('one', { waits: 'It is about money.' })]; applied = [1, 2, 3, 4].map(rule); undone = []
+  const { html, done } = await mount()
+  expect(html.textContent).toContain('Waits becauseIt is about money.')
+  expect(html.textContent).toContain('You said: “always rule 1”')
+  expect(html.textContent).not.toContain('Rule 4.')
+  await tap(html, 'Show all 4')
+  expect(html.textContent).toContain('Rule 4.')
+  items = []
+  await again()
+  expect(html.textContent).toContain('Nothing waits for you.')
+  await tap(html, 'Undo')
+  expect(undone).toEqual([{ agent: 'gardenbot', undo: 'c-00000001' }])
+  expect(html.textContent).toContain('Taken back.')
+  expect(html.textContent).not.toContain('Rule 1.')
+  applied = undefined
   await done()
 })
 

@@ -112,7 +112,7 @@ history/attachments/<sha256>.<ext>  photos and files, each content once
 One JSON object per line. Each channel keeps its own shape: web lines are the Chat view's
 (`direction`, `text`, `ts`, `id`, reactions), mail lines are the mail record (`from`, `to`,
 `subject`, `body`, `conversation_id`, …), and Telegram lines are Telegram's own message
-(`message_id`, `chat`, `from`, `date`, `text` or `caption`, `reply_to_message`, `photo` /
+(`message_id`, `chat`, `from`, `date`, `text` or `caption`, `own_words` on a message in: `no` when it was forwarded or holds a quote or code, `reply_to_message`, `photo` /
 `document` / … metadata, and `edit_date` for an edit), written by the Telegram channel as
 messages arrive and as the agent sends or edits them.
 

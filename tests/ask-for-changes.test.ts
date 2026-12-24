@@ -267,6 +267,8 @@ describe('the agent sends a new version', () => {
     expect((await replace(id, 'Always knock twice, then wait\n')).status).toBe(200)
     expect((await card(id)).text).toBe('Always knock twice, then wait')
     expect((await yes(old)).status).toBe(409)
+    // It waits as a new version, not for the reason the first text did.
+    expect([(await now(id)).waits, (await card(id)).waits]).toEqual([undefined, 'It is a new version, and you have not said yes to it.'])
     expect((await readGrowth(home, 'helperbot')).map(g => g.event).sort()).toEqual(['new-version', 'proposed'])
     expect((await yes(await card(id))).status).toBe(200)
     const file = readFileSync(join(dirOf('helperbot'), 'CLAUDE.md'), 'utf8')

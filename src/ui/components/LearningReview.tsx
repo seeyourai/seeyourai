@@ -171,6 +171,7 @@ export function ReviewRowView({ row, now, canRead = true, busy: off, answer, onS
       {!over && !held && !whole && shown !== null && onReadAll && <Button variant="link" size="sm" className="h-auto min-h-0 self-start p-0" disabled={busy} onClick={onReadAll} data-testid="review-read-all">Read all of it</Button>}
       {row.why && <div className="text-xs text-muted-foreground" data-testid="review-why">Why: {held ? showHidden(row.why) : row.why}</div>}
       <div className="text-xs text-muted-foreground" data-testid="review-from">From: {fromLabel(row)}</div>
+      {row.waits && !over && <div className="text-xs text-muted-foreground" data-testid="review-waits">Waits because: {held ? showHidden(row.waits) : row.waits}</div>}
       {!over && held && !whole && shown !== null && <div className="text-xs text-muted-foreground" data-testid="review-keep-hint">{own ? 'Read all of it, then keep it in its memory or drop it.' : 'Outside text. Read all of it before you keep it: it came from outside.'}</div>}
       {!over && row.revised && <NewVersion revised={{ ...row.revised, at: new Date(row.revised.at).toISOString() }} text={row.revised.after} now={now} whole={false} />}
       {!over && row.asked && askTo && <AskedNote agent={askTo} asked={{ ...row.asked, at: new Date(row.asked.at).toISOString() }} now={now} />}
@@ -339,10 +340,11 @@ export function LearnedRowView({ r, busy, onFlag, onRestore, onGeneralize }: { r
       <div className="flex min-w-0 flex-1 flex-col">
         <span className={`min-w-0 text-sm break-words${back ? ' line-through text-dim' : ''}`} data-testid="learned-text">{r.how === 'promoted' ? showHidden(r.text) : r.text}</span>
         <span className="text-xs break-words text-dim" data-testid="learned-source">{back ? `You took this back${r.flaggedAt ? ` at ${timeOf(r.flaggedAt)}` : ''}` : learnedSource(r)}</span>
+        {r.said && !back && <span className="text-xs break-words text-dim" data-testid="learned-said">You said: “{showHidden(r.said.text)}”</span>}
         {r.generalizing && !back && <span className="text-xs text-muted-foreground" data-testid="learned-generalizing">{generalizingText(r.generalizing)}</span>}
         {r.generalizable && !r.generalizing && !back && <RewriteAsk busy={busy} onSend={ask => onGeneralize?.(r, ask)} testid="learned-generalize" />}
       </div>
-      {r.flaggable && !back && <Button variant="outline" size="sm" className="shrink-0" disabled={busy} onClick={() => onFlag?.(r)} data-testid="learned-flag">{r.byAgent ? 'Undo' : 'Flag'}</Button>}
+      {r.flaggable && !back && <Button variant="outline" size="sm" className="shrink-0" disabled={busy} onClick={() => onFlag?.(r)} data-testid="learned-flag">{r.byAgent || r.said ? 'Undo' : 'Flag'}</Button>}
       {back && r.restorable && <Button variant="outline" size="sm" className="shrink-0 font-semibold text-primary" disabled={busy} onClick={() => onRestore?.(r)} data-testid="learned-restore">Restore</Button>}
     </li>
   )

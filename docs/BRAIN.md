@@ -41,7 +41,7 @@ its own repo (see [Sync](SYNC.md)).
 | `.agents/skills/<name>/SKILL.md` | The agent's own skills. | The agent, you | Yes |
 | `.claude/skills` | A link to `.agents/skills` (Claude Code reads skills only from here). In an older agent it is a real folder instead, and keeps working. | seeyourai | The link, yes |
 | `.claude/skills/<built-in>` | Links to seeyourai's built-in skills (such as `seeyourai`) and to library skills the agent switched on. The agent's own skill of the same name wins. | seeyourai, at each launch | No (git-ignored) |
-| `.claude/rules/seeyourai-*.md` | Managed rules (the safety rule, the learning rule that tells the agent to propose what its owner teaches it with `seeyourai learn`, a copy of `about-you.md`). Rewritten at each launch. | seeyourai | No (git-ignored) |
+| `.claude/rules/seeyourai-*.md` | Managed rules (the safety rule, the learning rule that tells the agent to take in what its owner teaches it with `seeyourai learn`, a copy of `about-you.md`). Rewritten at each launch. | seeyourai | No (git-ignored) |
 | `.claude/settings.local.json`, `.mcp.json` | Per-agent Claude Code settings and MCP entries that seeyourai merges in (hooks, channels). | seeyourai, you | `settings.local.json` is git-ignored |
 | `backlog/` | An old per-agent board in Backlog.md format. Still used by an agent that has no entry in `boards/`; otherwise the board lives in `boards/<space>/`. | `seeyourai board` | Yes |
 | `history/` | Conversations, only when `HISTORY_TO_REPO=on`. Off by default. | seeyourai channels | Yes, when on |
@@ -280,7 +280,7 @@ seeyourai brain read note|rule <id>
 seeyourai brain find chat --words "deploy port" [--limit 8] [--cursor C]   the agent's own past chats (below)
 seeyourai brain read chat <thread/id> [--around 3]                         one message and those around it
 seeyourai brain remember <name> --text "..." --why "..."     held until the owner keeps it
-seeyourai brain learn "<rule>" --why "..."                   proposed; the owner accepts it
+seeyourai brain learn "<rule>" --why "..."                   proposed; it always waits for the owner (`seeyourai learn --said` need not)
 seeyourai brain list-agents
 seeyourai brain get-agent <agent>                            soul, taught rules, tuning settings (never a secret)
 ```
@@ -438,7 +438,7 @@ because a job worked on outside input such as mail (**Read it** / **Drop** / **K
 **Why** (for a dreamed line, the chats, mail or jobs it cites), **From**, and how long ago. A held line is
 kept only after you have read all of it, hidden characters are spelled out, and its text is readable only in
 your signed-in session. A note shows its first line; **Read all of it** shows the whole note. These are the
-same accept, decline, keep and drop actions as `seeyourai brain changes`; nothing is stored separately. With
+same accept, decline, keep and drop actions as `seeyourai brain changes`, and each says in one line why it waits; nothing is stored separately. With
 nothing waiting, that part of the card is not shown. Notes the nightly pass took from mail or other people's words
 stand under it in one closed line, are not counted, and go by themselves within 14 days; you can still open it and keep one.
 
@@ -489,8 +489,8 @@ as `digest`.
 ### Automatic by default, with a log and Flag
 
 You do not have to approve everything. What an agent learns from your **own words** is saved on its own:
-a line the nightly dream takes from your own chat, and a rule you give with `/learn`. Each shows in
-**Day by day** with a **Flag** button. **Flag** takes it back: a rule is undone, and a
+a line the nightly dream takes from your own chat, a rule you give with `/learn`, and [a rule the agent takes from your words](#a-rule-the-agent-takes-from-your-words). Each shows in
+**Day by day** with a **Flag** button (**Undo** for the last kind; it does the same). **Flag** takes it back: a rule is undone, and a
 memory note's file is moved out of the brain, to `<seeyourai home>/data/<agent>/flagged-notes/` (nothing is
 deleted), and its entry is taken out of the memory indexes (from a line that says more, only the link). A note you have edited since is
 not touched: Flag says so and you edit it by hand. A flagged line stays in the history, struck through, with when you
@@ -506,9 +506,50 @@ Flagged notes are kept outside the brain so that git never sees them under a new
 `.gitattributes` (git-crypt) that names one note covers that path only. So they are on this computer only, and a
 clone of the brain does not have them. They stay with the agent when its name or username changes, `seeyourai backup`
 includes them, and removing the agent leaves them in its data folder. A change's record goes 30 days after the change was
-accepted, and **Restore** with it; the file stays, so you can still put it back by hand. Notes flagged by older versions are still in
+accepted, and **Restore** with it (a rule that took effect by itself keeps its record while it is in force, so its Undo always works, and for 30 days after you undid it); the file stays, so you can still put it back by hand. Notes flagged by older versions are still in
 `memory/.flagged/`, inside the brain: they are not moved, and **Restore** puts them back from there. If one of
 those was meant to be ignored or encrypted, it may have been synced as plain text: check the brain's git history.
+
+### A rule the agent takes from your words
+
+Say "from now on, start with the short answer" in the chat, and the agent runs
+`seeyourai learn "Start with the short answer." --said "from now on, start with the short answer"`. When it holds up, the rule is in
+force at once: one line under `## Taught`, and the agent tells you "I will ... from now on" with a link to its Memory page.
+The rule, your words, when, and **Undo** are there and on the Brain page, under **Waiting for you**. Everything else waits for
+your yes, with the reason on its card. All of this must hold:
+
+1. **You said it.** The agent only names the words. seeyourai looks for them in the agent's own stored chats of the last 7 days,
+   in a message the server itself recorded as yours: typed on this computer's dashboard as the owner, or sent by you in your private
+   Telegram chat with the agent. Not counted: a member, a group, mail, a job, a clone's thread, a schedule, an outside app, an
+   attachment, a choice you tapped, a message you edited or deleted in the dashboard, a forwarded one, and one of over 2,000 characters.
+   A message with a quote, code, a tag, a name with a colon or a copied chat's date and time before the words, or with a pasted part anywhere, does not count either:
+   the words may be somebody else's. Telegram messages count only with the mark (`own_words="yes"`) that seeyourai's own Telegram channel
+   gives; ones from before that, or from the stock plugin, wait. The channel is not told when you edit or delete a message on Telegram, so
+   the text you first sent is what counts: to take it back, say so in a new message.
+2. **The rule says what you said, and no more.** One call to a model without tools (Sonnet, or the model the nightly read uses when that is not the
+   smallest) sees the rule, your whole message, all you wrote after it in this agent's own web chats and your private Telegram chat with it, the agent's instructions and the rules you took back.
+   A "forget that" in a clone's thread or a group is not seen: use **Undo**, or say it in the agent's own chat.
+   When not all of that can be shown whole (over 20 later messages, or a later one that is very long, quoted, edited or not surely yours), it is not asked, and the rule waits.
+   Anything but a clear yes waits. A call is stopped at $0.25; it is a few thousand words of input, so normally far less.
+3. **It is not of a kind that always waits**, whoever said it: more freedom or fewer checks, money, deleting, sending or publishing,
+   permissions, sign-in and secrets, other people or agents, commands and addresses, or changing or removing a rule. Also when your yes
+   counts as given, what the agent decides, what it tells you, and doing what a text or a person says. Wide lists of
+   English words stop these before the model is asked. And only a rule about how the agent talks or writes gets that far: it must start like
+   one ("use", "write", "keep") and have no word in it that seeyourai does not know as a plain one for that. So many harmless rules
+   wait too, such as one that names a person or a subject. The model is asked about all this again; either one is enough.
+4. **There is room.** At most 5 rules in 24 hours take effect by themselves per agent (one you undid still counts) and at most 10 are checked, one at a time.
+5. **The agent is yours alone.** A locked-down agent, and one on a member's list, always waits. A clone or a job cannot do this at all.
+
+After the model's answer everything is looked at once more: if you pressed something on the card, wrote more, or the instructions
+changed meanwhile, or they cannot be written, the proposal stays and says so. A rule you undid or declined does not come back by
+itself, in any wording it ever had on its card, and neither does another one from the same message; the same goes for one you asked to have changed. What was waiting before stays as it is.
+
+If the computer stops in the middle of a yes, yours or this one, the next look at the agent's changes settles it by what is in the file: the
+rule is there, so it is accepted and has its Undo; or it is not, and it still waits.
+
+What can still get past, so look at the list now and then: a rule in plain words whose effect is not harmless ("give one
+summary a year"), when the model misjudges it; text you pasted into a short message without any mark; and an agent that writes into its own chat files, which run under the
+same account ([Security](SECURITY.md#rules-that-take-effect-by-themselves)). Imported files, such as `SOUL.md`, are not compared with a new rule.
 
 ### Rewrite a learned line
 
@@ -540,7 +581,7 @@ growth log records `generalized` and `generalize-declined`. The Steward hands it
 the tap says so and nothing is sent: see [the Steward](STEWARD.md).
 
 Anything that comes from **outside input** (mail, other people, a job working on outside input) is not
-saved on its own: it waits in the digest card's list of things the agent did not save on its own, or is held, as above. A rule the agent proposes itself waits for
+saved on its own: it waits in the digest card's list of things the agent did not save on its own, or is held, as above. A rule that is the agent's own idea waits for
 your **Accept** too. A line that cannot be saved on its own (its file is already there, or it looks like it
 holds a secret) is left there.
 One dream saves at most 20 lines on its own; the rest wait there.

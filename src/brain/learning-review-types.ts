@@ -13,6 +13,8 @@ export interface ReviewRow {
   contentHash?: string
   /** The owner's or agent's reason; for dreaming the sources it cited. */
   why: string
+  /** Why it waits for the owner instead of taking effect by itself. */
+  waits?: string
   /** What made it: `owner:/learn`, `agent`, `dream`, `job`, or the source for anything else. */
   trigger: string
   source: string
@@ -52,6 +54,8 @@ export interface LearnedRow {
   undoes?: string
   /** Saved on its own from the owner's own words (BOT_LEARN_AUTO). */
   auto?: true
+  /** The owner's words a rule of the agent's took effect on, and when they were written. */
+  said?: { text: string; at: number }
   /** A note's file in the agent's folder (`memory/<name>.md`), so a /why answer that names it can offer Rewrite and Flag. */
   file?: string
   /** The owner took it back with Flag. */

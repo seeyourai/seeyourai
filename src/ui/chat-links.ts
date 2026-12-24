@@ -19,8 +19,10 @@ const LINK_RE = /(?<![A-Za-z0-9+.-])https?:\/\/[^\s<>"`]+/gi
 const REPORT_PATH_RE = /(?<![^\s(<\["'`])\/reports\/(?:[\w.-]|%[a-f0-9]{2}){1,200}\/\d{4}-\d{2}-\d{2}-[\w.-]{0,120}[\w-](?![\w./%-]{0,200}[\w/%-])/
 /** One proposed change (lib/core/proposal-link.ts): the link `seeyourai learn` prints. */
 const PROPOSAL_PATH_RE = new RegExp(`${/(?<![^\s(<\["'`])/.source}${PROPOSAL_PATH}${/(?=$|[\s)\]}>,"'`;:!?…*]|\.(?![\w./]))/.source}`)
+/** An agent's Memory page: the link it gives with a rule that is in force, where the Undo is (brain-care/learn-cli.ts). */
+const MEMORY_PATH_RE = /(?<![^\s(<\["'`])\/bot\/(?:[\w.@-]|%[a-f0-9]{2})+\/memory(?=$|[\s)\]}>,"'`;!?…]|\.(?![\w./]))/
 const WITH_CLONES_RE = new RegExp(
-  `${LINK_RE.source}|${/(?<![^\s(<\["'`])\/bot\/(?:[\w.@-]|%[a-f0-9]{2})+\/clone\/i-[a-f0-9]{8}(?=$|[\s)\]}>,"'`;!?…]|\.(?![\w./]))/.source}|${REPORT_PATH_RE.source}|${PROPOSAL_PATH_RE.source}`, 'gi',
+  `${LINK_RE.source}|${/(?<![^\s(<\["'`])\/bot\/(?:[\w.@-]|%[a-f0-9]{2})+\/clone\/i-[a-f0-9]{8}(?=$|[\s)\]}>,"'`;!?…]|\.(?![\w./]))/.source}|${REPORT_PATH_RE.source}|${PROPOSAL_PATH_RE.source}|${MEMORY_PATH_RE.source}`, 'gi',
 )
 
 /** A fixed list of public suffixes a bare host name may end in. Left out on purpose: those that are also file extensions or common words (md, sh, py, rs, ts, pl, in, is, it, to, me, so). */

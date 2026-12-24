@@ -38,7 +38,7 @@ import { markAnnounced, partOf, queueNotice, whoOf } from '../brain/brain-notice
 import { isNotePrivate } from '../brain/note-rules.ts'
 import { heldMarks } from '../brain/own-held.ts'
 import { dropChange, keepOwnHeld, promoteChange } from '../brain/quarantine.ts'
-import { acceptTaught, diffOf, logDeclined, logRefused, proposeRule, proposeUndo, readGrowth, sha256, withdrawTaught } from '../brain/teach.ts'
+import { acceptTaught, diffOf, logDeclined, logRefused, proposeRule, proposeUndo, readGrowth, settleTaught, sha256, withdrawTaught } from '../brain/teach.ts'
 import { acceptChange, ChangeError, targetOf, CHANGE_ID_RE, declineChange, inTurn, listChanges, readChange, type ChangeRecord, type Git } from '../brain/brain-changes.ts'
 import { mailAt } from '../mail/index.ts'
 import { declaredHosts, fromThisComputer, isOwnerSession, isOwnOrigin, ownerSessionRefusal, requireOwnerSession, type RouteCtx } from '../access/index.ts'
@@ -60,6 +60,8 @@ import { heldStats } from '../brain/held-text.ts'
 import { homeOf, knownBots } from '../commands/route-kit.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 import { autoAcceptRule, learnAutoFor } from './learn-auto.ts'
+import type { OwnerRuleDeps } from './learn-owner.ts'
+import { NOT_FINISHED, NOT_NAMED } from '../brain/owner-rule.ts'
 
 /** Why promote is refused to anyone but the owner's signed-in dashboard session. */
 export const PROMOTE_OWNER_ONLY = 'only the owner, signed in, can promote held memory into the brain, and only from the dashboard (Held for you): look at it with `brain changes show`. The agent may drop it.'
@@ -73,6 +75,8 @@ export interface BrainChangeOpts {
   log?: (line: string) => void
   /** Is this request made from inside an instance (workers/job-caller.ts)? Tests pass a fake. */
   fromInstance?: (req: Request) => Promise<boolean>
+  /** How an agent's rule is checked against its owner's words (learn-owner.ts). Tests pass fakes. */
+  ownerRule?: OwnerRuleDeps
 }
 
 /** Mail the proposing instance (its address comes from the record's source, `instance:<id>`) what the agent decided. */
@@ -123,7 +127,7 @@ export const NO_MAINTAINER = 'no Steward on this computer: set one up (docs/STEW
 
 const AGENT = /^[A-Za-z0-9._-]{1,64}$/
 
-const view = (r: ChangeRecord, withContent: boolean) => ({ ...r, ...heldMarks(r), ...(withContent ? {} : { content: undefined, bytes: Buffer.byteLength(r.content), ...(r.revised ? { revised: { ...r.revised, before: undefined } } : {}) }) })
+const view = (r: ChangeRecord, withContent: boolean) => ({ ...r, ...heldMarks(r), ...(withContent ? {} : { content: undefined, bytes: Buffer.byteLength(r.content), texts: undefined, ...(r.revised ? { revised: { ...r.revised, before: undefined } } : {}) }) })
 
 export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o: BrainChangeOpts): Promise<Response> {
   const m = /^\/api\/brain-changes(?:\/([^/]+)(?:\/(accept|decline|promote|keep|drop|undo|flag|restore|generalize|generalize-revise|generalize-result|withdraw|replace))?)?$/.exec(url.pathname)
@@ -162,6 +166,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   if (!owner && !fromThisComputer(ctx)) return no('only the agent on this computer or the owner signed in may do this', 403)
   const home = homeOf(o)
   const now = (o.now ?? Date.now)()
+  await settleTaught(home, ref.name, ref.dir)
   /** One decision at a time for this agent, apart from the jobs: nothing below reads or writes a job inside it. */
   const turn = <T>(fn: () => Promise<T>): Promise<T> => inTurn(home, ref.name, fn)
   const botRefs = () => knownBots({ botsDir: o.botsDir, seeyouraiHome: home })
@@ -191,16 +196,20 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   }
   if (id === 'growth') return Response.json({ agent: ref.name, growth: await readGrowth(home, ref.name) }, nostore)
   if (id === 'learn') {
-    // The agent proposes a rule (or the owner, from /learn in chat); nothing is written to its files. A copy (instance) does not.
+    // The agent proposes a rule (or the owner, from /learn in chat). A copy (instance) does not. `said`: the owner's words the agent names;
+    // found in the owner's own message, the rule may take effect at once (learn-owner.ts). Without them it waits.
     // `trigger` is never read from the body: owner, agent, or undo, decided here.
     if (!owner && await (o.fromInstance ?? (r => callerIsInstance(r, home, { log: o.log ?? (() => {}) })))(req)) return no('an instance cannot propose changes to the agent\'s instructions', 403, { reason: 'from-instance' })
     const undoing = typeof b.undo === 'string'
     const base = { home, agent: ref.name, agentDir: ref.dir, now, ...(typeof b.why === 'string' ? { why: b.why } : {}), trigger: undoing ? 'undo' : owner ? 'owner:/learn' : 'agent', source: owner ? 'owner' : `agent:${ref.name}` }
     try {
       // The cap check and the save are one turn, so two proposals cannot both pass the cap.
-      let rec = await turn(() => undoing ? proposeUndo({ ...base, id: String(b.undo) }) : proposeRule({ ...base, rule: String(b.rule ?? '') }))
+      const said = !owner && !undoing && typeof b.said === 'string' && b.said.trim() ? b.said : null
+      let rec = await turn(() => undoing ? proposeUndo({ ...base, id: String(b.undo) }) : proposeRule({ ...base, rule: String(b.rule ?? ''), ...(owner ? {} : { waits: said ? NOT_FINISHED : NOT_NAMED }) }))
+      // Loaded when it is needed: the machine tick loads this file every minute.
+      if (said) rec = await (await import('./learn-owner.ts')).learnFromOwner(rec, said, { home, botsDir: o.botsDir ?? botsDirOf(home), agent: ref.name, agentDir: ref.dir, now: o.now ?? Date.now, log: o.log ?? (() => {}), ...o.ownerRule })
       // The owner's own rule is saved at once when BOT_LEARN_AUTO is on; the diff then shows the file as it now is.
-      let auto = false
+      let auto = rec.state === 'accepted'
       // Saved on its own only from the owner's signed-in session on this dashboard (the checks accept and flag make).
       const site = req.headers.get('sec-fetch-site')
       const fromDashboard = req.headers.get('origin') !== null && isOwnOrigin(req, ctx.peerIp, declaredHosts()) && (site === null || site === 'same-origin')

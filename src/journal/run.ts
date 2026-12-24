@@ -155,7 +155,7 @@ export const saveState = (r: Run) => writeJournalState(r.ctx.seeyouraiHome, r.ct
 export type Failed = { ok: false; kind: 'infra' | 'output' | 'file' | 'auth'; error: string } | { ok: false; kind: 'wait'; error: string }
 
 /** One guarded call: enough free memory, the operator's guidance in the prompt (or no call at all), and a sign-in error told apart. */
-export async function askModel(r: Run, system: (guidance: string) => string, user: string, model: string): Promise<{ ok: true; text: string; cost: string; costUsd: number | null } | Failed> {
+export async function askModel(r: Pick<Run, 'ctx' | 'cfg' | 'deps'>, system: (guidance: string) => string, user: string, model: string): Promise<{ ok: true; text: string; cost: string; costUsd: number | null } | Failed> {
   const pct = await (r.deps.freeMemory ?? freeMemoryPct)().catch(() => null)
   if (lowMemory(pct, r.cfg)) return { ok: false, kind: 'wait', error: pct === null ? 'free memory unknown' : `only ${pct}% memory free` }
   const guidance = await readFile(guidancePath(r.ctx.seeyouraiHome, r.ctx.botName), 'utf8').catch((err: NodeJS.ErrnoException) => {

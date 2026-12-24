@@ -162,6 +162,12 @@ describe('LinkedText (shared with the Mail view)', () => {
       expect(renderNote(text)).toBe(text)
     }
   })
+
+  test('so does an agent\'s Memory page, the link it gives with a rule that is in force', () => {
+    const renderNote = (text: string) => renderToStaticMarkup(createElement(LinkedText as never, { text, links: true }))
+    expect(renderNote('Undo: /bot/helperbot/memory.')).toBe('Undo: <a class="chat-link" href="/bot/helperbot/memory">/bot/helperbot/memory</a>.')
+    for (const text of ['/tmp/bot/helperbot/memory', '/bot/helperbot/memory/extra', '/bot/helperbot/memory.md', '/bot/helperbot/memory-old']) expect(renderNote(text)).toBe(text)
+  })
 })
 
 describe('a link to one proposal', () => {

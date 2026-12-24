@@ -10,8 +10,8 @@ import { chmod, link, open, readFile, realpath, rename, rm, unlink } from 'node:
 import { dirname, join, sep } from 'node:path'
 import { agentDataDir, ensureAgentDataDir } from '../lib/core/data-dir.ts'
 import { execCapture } from '../lib/core/proc.ts'
-import { ChangeError, deleteChange, fileText, indexNote, lst, readChange, realDirs, saveChange, targetOf, unindexNote, type ChangeRecord } from './brain-changes.ts'
-import { acceptTaught, ALREADY_THERE, appendGrowth, proposeRule, proposeUndo, rootInstructions, sha256 } from './teach.ts'
+import { ChangeError, deleteChange, fileText, indexNote, listChanges, lst, readChange, realDirs, saveChange, targetOf, unindexNote, type ChangeRecord } from './brain-changes.ts'
+import { acceptTaught, ALREADY_THERE, appendGrowth, proposeRule, proposeUndo, rootInstructions, sha256, withdrawTaught } from './teach.ts'
 
 export type FlagResult = { ok: true; rec: ChangeRecord } | { ok: false; error: string; status: number }
 
@@ -90,7 +90,10 @@ export async function flagChange(o: { home: string; agent: string; agentDir: str
   if (prev.kind === 'skill') return { ok: false, error: 'only rules and memory notes can be flagged', status: 409 }
   const reason = o.reason ? oneLine(o.reason).slice(0, 500) : ''
   const flagged = { at: o.now, ...(reason ? { reason } : {}) }
+  // An undo the agent asked for earlier and that still waits must not stand in the way of the owner's own.
+  const asked = prev.kind === 'instructions' ? (await listChanges(o.home, o.agent)).filter(r => r.undoes === prev.id && r.state === 'queued') : []
   try {
+    for (const r of asked) await withdrawTaught(o.home, r, 'owner', o.now)
     if (prev.kind === 'instructions') {
       const undo = await proposeUndo({ home: o.home, agent: o.agent, agentDir: o.agentDir, now: o.now, id: o.id, source: 'owner' })
       const f = await rootInstructions(o.agentDir)
@@ -98,6 +101,7 @@ export async function flagChange(o: { home: string; agent: string; agentDir: str
       if (!r.ok) {
         // The undo must not stay behind as waiting: the next Flag would be refused because of it.
         await deleteChange(o.home, o.agent, undo.id).catch(() => {})
+        for (const w of asked) await saveChange(o.home, w)
         return { ok: false, error: r.error, status: r.status }
       }
     } else {
@@ -126,6 +130,7 @@ export async function flagChange(o: { home: string; agent: string; agentDir: str
       await unindexNote(o.home, root, prev)
     }
   } catch (e) {
+    for (const w of asked) await saveChange(o.home, w)
     if (e instanceof ChangeError) return { ok: false, error: e.message, status: e.status }
     throw e
   }

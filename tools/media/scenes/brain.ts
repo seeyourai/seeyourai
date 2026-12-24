@@ -102,10 +102,10 @@ const proposal: Proposal = {
   before: 'The lemon tree stands by the south wall.\nBring it inside by the last week of October.\nWater it once a week in winter.\n',
   text: 'The lemon tree stands by the south wall.\nBring it inside by the middle of October.\nWater it every ten days in winter.\n',
   saves: { summary: 'When the lemon tree comes inside, and how to water it in winter.', type: 'project', topic: null, computer: 'local', private: false, loses_private: false },
-  why: 'You said it came in too late this year.', from: 'gardenbot, from a chat', chat: 'your web chat, 12-01', links: [linked('last-frost')], made: '2026-12-02T12:50:00Z',
+  why: 'You said it came in too late this year.', waits: 'It is from your own words, but it was not saved by itself.', from: 'gardenbot, from a chat', chat: 'your web chat, 12-01', links: [linked('last-frost')], made: '2026-12-02T12:50:00Z',
 }
 const more: Proposal[] = [2, 3].map(n => ({ ...proposal, id: `c-0000000${n}`, action: 'add', before: null }))
-const proposals = { items: [proposal, ...more, { ...more[0]!, id: 'c-00000004', agent: 'tripbot' }] }
+const proposals = { items: [proposal, ...more, { ...more[0]!, id: 'c-00000004', agent: 'tripbot' }], applied: [{ agent: 'gardenbot', id: 'c-00000005', text: 'Give temperatures in Celsius only.', said: 'From now on give me the weather in Celsius only', chat: 'your web chat, 12-02', at: '2026-12-02T12:40:00Z' }] }
 
 const answer = {
   '**/api/brain-view/overview': overview, '**/api/brain-view/map?*': map, '**/api/brain-view/search?*': found,

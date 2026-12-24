@@ -33,6 +33,9 @@ describe('holdSeconds', () => {
     expect(holdSeconds('POST', u('/api/chat/helperbot@demo-host/threads/main/send'))).toBe(70)
     expect(holdSeconds('POST', u('/api/chat/helperbot%40demo-host/threads/main/attach'))).toBe(70)
     expect(holdSeconds('POST', u('/api/chat/helperbot/threads/main/send'))).toBeNull()
+    // One model call (90 s) with another before it for the same agent.
+    expect(holdSeconds('POST', u('/api/brain-changes/learn'))).toBeGreaterThanOrEqual(180)
+    expect(holdSeconds('GET', u('/api/brain-changes/learn'))).toBeNull()
   })
 
   test('live worker inventory holds the POST open and cached reads use the default', () => {

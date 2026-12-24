@@ -10,7 +10,7 @@
 // Run the last two inside `inTurn`. Who calls is the route's to check (brain-care/changes-routes.ts, brain-api/owner/routes.ts).
 
 import { secretKinds } from '../lib/core/mask-secrets.ts'
-import { CHANGE_LIMITS, ChangeError, headerName, headOf, saveChange, teachExpired, trustOf, type ChangeRecord } from './brain-changes.ts'
+import { CHANGE_LIMITS, ChangeError, headerName, headOf, saveChange, teachExpired, trustOf, whyUnsettled, type ChangeRecord } from './brain-changes.ts'
 import { READ_NAME } from './memory-index-links.ts'
 import { adding, appendGrowth, checkRule, commandLike, hasRule, rootInstructions, sha256, taughtOf } from './teach.ts'
 
@@ -37,11 +37,19 @@ export function whyNoNewVersion(r: ChangeRecord, now: number): string | null {
 export const proposalVersion = (r: ChangeRecord, text: string | null = r.content): string =>
   sha256(JSON.stringify([r.kind, r.op, r.name, r.source, r.worker, r.outside ?? '', r.fileHash ?? '', r.content, text, ...(r.revised ? [r.revised.n] : [])]))
 
-const refuse = (r: ChangeRecord, now: number): void => { const why = whyNoNewVersion(r, now); if (why) throw new ChangeError(`${r.id} ${why}`, 409) }
+async function refuse(home: string, r: ChangeRecord, now: number): Promise<void> {
+  const why = whyNoNewVersion(r, now)
+  if (why) throw new ChangeError(`${r.id} ${why}`, 409)
+  const unsettled = await whyUnsettled(home, r)
+  if (unsettled) throw new ChangeError(unsettled, 409)
+}
+
+/** A rule's record with the text it has now among its earlier ones: for whoever puts another in its place. */
+export const withPast = (r: ChangeRecord): ChangeRecord => (r.kind === 'instructions' && !r.texts?.includes(r.content) ? { ...r, texts: [...(r.texts ?? []), r.content] } : r)
 
 /** Keeps what the owner asked for on the card. */
 export async function askForChanges(home: string, r: ChangeRecord, words: string, now: number): Promise<ChangeRecord> {
-  refuse(r, now)
+  await refuse(home, r, now)
   const next: ChangeRecord = { ...r, asked: { words, at: now } }
   await saveChange(home, next)
   return next
@@ -71,12 +79,13 @@ function fileContent(r: ChangeRecord, text: string): string {
 
 /** The agent's new text in place of the waiting one. `before` stays what the owner last read: the text they asked about, else the first one. */
 export async function newVersion(r: ChangeRecord, o: { home: string; agentDir: string; text: string; now: number }): Promise<ChangeRecord> {
-  refuse(r, o.now)
+  await refuse(o.home, r, o.now)
   const text = o.text.replace(/\r\n/g, '\n')
   const rule = r.kind === 'instructions' ? await ruleFields(o.agentDir, text) : null
   const put: Partial<ChangeRecord> = rule?.rec ?? { content: fileContent(r, text) }
   if (put.content!.trim() === r.content.trim()) throw new ChangeError('that is the text that waits already: nothing was changed', 409)
-  const { asked, ...kept } = r
+  // Why the old text waited says nothing of the new one. `said` stays: turned down, the same message must not bring it back by itself.
+  const { asked, waits: _, ...kept } = withPast(r)
   const answers = asked?.words ?? r.revised?.asked
   const next: ChangeRecord = {
     ...kept, ...put,

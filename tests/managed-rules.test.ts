@@ -39,8 +39,9 @@ describe('the block', () => {
     await provisionLearningRule(ctx())
     expect(read(file)).toBe(LEARNING_RULE_TEXT)
     expect(read(file)).toContain('seeyourai learn "')
+    expect(read(file)).toContain('--said')
     expect(read(file)).toContain('--why')
-    expect(read(file)).toContain('with the link the command printed')
+    expect(read(file)).toContain('with the link it prints')
     expect(read('.claude/.gitignore')).toContain('/rules/seeyourai-learning.md')
     put(file, '<!-- Managed by seeyourai -->\nold text\n')
     await provisionLearningRule(ctx())
@@ -48,14 +49,14 @@ describe('the block', () => {
     put(file, 'the owner wrote this\n')
     await provisionLearningRule(ctx())
     expect(read(file)).toBe('the owner wrote this\n')
-    expect((await harnessRulesBlocks(ctx())).generated).toContain('Propose what your owner teaches you')
-    expect((await harnessRulesBlocks(ctx())).own).toContain('Propose what your owner teaches you')
+    expect((await harnessRulesBlocks(ctx())).generated).toContain('Learn what your owner teaches you')
+    expect((await harnessRulesBlocks(ctx())).own).toContain('Learn what your owner teaches you')
   })
   test('a local-model or locked-down agent gets no learning rule, and a stale file is taken out', async () => {
     await provisionLearningRule(ctx())
     await provisionLearningRule(ctx({ restricted: true }))
     expect(existsSync(join(dir, '.claude/rules/seeyourai-learning.md'))).toBe(false)
-    expect((await harnessRulesBlocks(ctx({ restricted: true }))).generated).not.toContain('Propose what your owner')
+    expect((await harnessRulesBlocks(ctx({ restricted: true }))).generated).not.toContain('Learn what your owner')
   })
   test('a locked-down agent with ABOUT_YOU off still gets safety only; a local-model agent gets nothing', async () => {
     const b = (await harnessRulesBlocks(ctx({ restricted: true }))).generated

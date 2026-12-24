@@ -104,7 +104,7 @@ export function rowWords(r: HomeFeedRow): RowWords {
     case 'dream-deferred': return { lead: 'Nightly dream', text: 'It was put off.', meta: '', chip: { mark: '☾', tone: 'dream' } }
     default: return {
       lead: '', text: r.text,
-      meta: r.taken ? 'You took this back' : [learnedFrom({ how, from: r.from ?? '', source: r.source, ...(r.byAgent ? { byAgent: true } : {}) }), r.why].filter(Boolean).join(' · '),
+      meta: r.taken ? 'You took this back' : [learnedFrom({ how, from: r.from ?? '', source: r.source, ...(r.byAgent ? { byAgent: true } : {}), ...(r.change === 'auto' ? { auto: true } : {}) }), r.why].filter(Boolean).join(' · '),
       chip: learnedChip,
     }
   }

@@ -99,7 +99,7 @@ function learningSentence(e: FeedEvent): Sentence {
   const base = { lead, tail: '', strong: saved, ...(saved ? { tone: 'done' as const } : {}) }
   if (change === 'held') return { ...base, linkText: 'Open Memory & learning' }
   const words = change === 'learned' || change === 'auto' || change === 'kept' || change === 'undone'
-    ? (e.from ? learnedFrom({ how: change === 'undone' ? 'undone' : change === 'kept' ? 'promoted' : e.to, from: e.from, source: e.text, ...(e.to === 'agent-kept' ? { byAgent: true } : {}) }) : '') : dropped && e.from ? `From ${fromLabel({ trigger: e.from, source: e.text ?? '' })}` : ''
+    ? (e.from ? learnedFrom({ how: change === 'undone' ? 'undone' : change === 'kept' ? 'promoted' : e.to, from: e.from, source: e.text, ...(e.to === 'agent-kept' ? { byAgent: true } : {}), ...(change === 'auto' ? { auto: true } : {}) }) : '') : dropped && e.from ? `From ${fromLabel({ trigger: e.from, source: e.text ?? '' })}` : ''
   const why = [words, e.why?.trim()].filter(Boolean).join(' · ')
   return { ...base, ...(why ? { why } : {}) }
 }
