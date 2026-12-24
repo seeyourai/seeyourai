@@ -153,7 +153,18 @@ export interface Proposal {
   /** Names what is shown here: a yes sends it back, and is refused when the proposal changed since. */
   version: string
 }
-export interface Proposals { items: Proposal[] }
+export interface Proposals {
+  items: Proposal[]
+  /** Only when one was asked for by id and is not among the items: what became of it. */
+  picked?: Picked
+}
+/** `unknown`: no record of that id (or none any more: decided ones are kept a while only). */
+export interface Picked {
+  id: string
+  state: 'accepted' | 'declined' | 'withdrawn' | 'out-of-date' | 'not-waiting' | 'unknown'
+  /** When it was accepted, declined or withdrawn; null when not known. */
+  at: string | null
+}
 
 /** What an answer did. `undo` is given to undo(): only a yes to a new note or rule has one. */
 export interface Answered { agent: string; id: string; answer: 'yes' | 'no'; message: string; undo: string | null }

@@ -1,6 +1,6 @@
 // Which runs of a chat message are a web address to show as a link. Pure, no DOM.
 //
-// Web addresses require http:// or https://. Where enabled, clone chat and report paths link inside the dashboard.
+// Web addresses require http:// or https://. Where enabled, clone chat, report and proposal paths link inside the dashboard.
 // A web address runs to the next space (or < > " `),
 // then loses the sentence around it:
 //   - trailing . , ! ? : ; ' * and …
@@ -9,14 +9,18 @@
 // What is left must parse as an http(s) URL with a host; the href is the parsed URL, so it can
 // never be javascript:, data: or file:. Code blocks are split off BEFORE this (chat-code.ts).
 
+import { PROPOSAL_PATH } from '../lib/core/proposal-link.ts'
+
 export type LinkPart = { kind: 'text'; text: string } | { kind: 'link'; text: string; href: string }
 
 /** Where an address may start (not inside a word: "xhttp://…" is not one). */
 const LINK_RE = /(?<![A-Za-z0-9+.-])https?:\/\/[^\s<>"`]+/gi
 /** One report's own page (reports/view.ts reportHref): the link an agent gives its owner. */
 const REPORT_PATH_RE = /(?<![^\s(<\["'`])\/reports\/(?:[\w.-]|%[a-f0-9]{2}){1,200}\/\d{4}-\d{2}-\d{2}-[\w.-]{0,120}[\w-](?![\w./%-]{0,200}[\w/%-])/
+/** One proposed change (lib/core/proposal-link.ts): the link `seeyourai learn` prints. */
+const PROPOSAL_PATH_RE = new RegExp(`${/(?<![^\s(<\["'`])/.source}${PROPOSAL_PATH}${/(?=$|[\s)\]}>,"'`;:!?…*]|\.(?![\w./]))/.source}`)
 const WITH_CLONES_RE = new RegExp(
-  `${LINK_RE.source}|${/(?<![^\s(<\["'`])\/bot\/(?:[\w.@-]|%[a-f0-9]{2})+\/clone\/i-[a-f0-9]{8}(?=$|[\s)\]}>,"'`;!?…]|\.(?![\w./]))/.source}|${REPORT_PATH_RE.source}`, 'gi',
+  `${LINK_RE.source}|${/(?<![^\s(<\["'`])\/bot\/(?:[\w.@-]|%[a-f0-9]{2})+\/clone\/i-[a-f0-9]{8}(?=$|[\s)\]}>,"'`;!?…]|\.(?![\w./]))/.source}|${REPORT_PATH_RE.source}|${PROPOSAL_PATH_RE.source}`, 'gi',
 )
 
 /** A fixed list of public suffixes a bare host name may end in. Left out on purpose: those that are also file extensions or common words (md, sh, py, rs, ts, pl, in, is, it, to, me, so). */

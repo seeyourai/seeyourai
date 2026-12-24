@@ -13,6 +13,7 @@ import { fitText, layout, REST, roomFor, textWidth, withRest, type Bubble, type 
 import { actOn, cardId, draftState, KEYS_TAKEN, Settle, SETTLE_MS, type Stage } from '../src/ui/brain/answering.ts'
 import { Editor, History, KeptWords, OneNote } from '../src/ui/brain/NotePage.tsx'
 import { BeforeAfter, Read } from '../src/ui/brain/parts.tsx'
+import { proposalHref } from '../src/lib/core/proposal-link.ts'
 import { answerKey, datesOf, HOME, keyParts, noteHref, noteKey, placeHref, placeOf, type BrainPlace } from '../src/ui/brain/place.ts'
 import { Results } from '../src/ui/brain/Search.tsx'
 import { cardAt, keyOf, ProposalCard } from '../src/ui/brain/Waiting.tsx'
@@ -90,7 +91,11 @@ describe('the address', () => {
     for (const p of places) expect(placeOf(placeHref(p).split('?')[1] ?? '')).toEqual({ ...HOME, ...p })
     expect(placeHref({})).toBe('/brain')
     // Another view's choices do not ride along.
-    expect(placeHref({ view: 'waiting', words: 'frost', pick: 'x' })).toBe('/brain?view=waiting')
+    expect(placeHref({ view: 'waiting', words: 'frost', all: true })).toBe('/brain?view=waiting')
+    // A link to one proposal, both ways, and what `learn` prints is the same address.
+    const one = placeHref({ view: 'waiting', agent: 'helper.bot@demo', pick: 'c-1a2b3c4d' })
+    expect(placeOf(one.split('?')[1]!)).toEqual({ ...HOME, view: 'waiting', agent: 'helper.bot@demo', pick: 'c-1a2b3c4d' })
+    expect(proposalHref('helper.bot@demo', 'c-1a2b3c4d')).toBe(one)
     expect(placeOf('view=nonsense&by=nonsense&when=nonsense')).toEqual(HOME)
   })
 

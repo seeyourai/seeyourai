@@ -371,6 +371,28 @@ describe('proposals', () => {
     expect((await listChanges(home, 'helperbot')).filter(c => c.state === 'queued')).toEqual([])
   })
 
+  test('one asked for by id that does not wait says what became of it, and only among the agents asked about', async () => {
+    await saveChange(home, rec('c-000000e1', {}))
+    const decidedAt = Date.UTC(2026, 11, 20, 12)
+    await saveChange(home, rec('c-000000e2', { state: 'accepted', decidedAt }))
+    await saveChange(home, rec('c-000000e3', { state: 'declined', decidedAt }))
+    await saveChange(home, rec('c-000000e4', { state: 'withdrawn', decidedAt }))
+    await saveChange(home, rec('c-000000e5', { state: 'stale' }))
+    await saveChange(home, rec('c-000000e6', { state: 'quarantined', trust: 'untrusted' as never, outside: 'dream', source: 'mail:mail7 2026-12-14', name: 'dream-fact-0123456789' }))
+    const ask = async (pick: string, agent = 'helperbot') => (await get(`proposals?agent=${agent}&pick=${pick}`))
+    expect((await ask('c-000000e1')).picked).toBeUndefined()
+    const at = new Date(decidedAt).toISOString()
+    for (const [id, state, when] of [['c-000000e2', 'accepted', at], ['c-000000e3', 'declined', at], ['c-000000e4', 'withdrawn', at], ['c-000000e5', 'out-of-date', null], ['c-000000e6', 'not-waiting', null], ['c-ffffffff', 'unknown', null], ['nonsense', 'unknown', null]] as const) {
+      const r = await ask(id)
+      expect(r.picked).toEqual({ id, state, at: when })
+      expect(r.items.map((i: any) => i.id)).toEqual(['c-000000e1'])
+    }
+    expect((await ask('c-000000e2', 'otherbot')).picked).toEqual({ id: 'c-000000e2', state: 'unknown', at: null })
+    // With every agent asked about, it is found in whichever has it.
+    expect((await get('proposals?pick=c-000000e2')).picked.state).toBe('accepted')
+    for (const ctx of [AGENT, { access: 'full', via: 'session', signIn: true, scope: 'member', person: 'p-demo' }]) expect((await call(ctx, 'GET', 'proposals?agent=helperbot&pick=c-000000e2')).status).toBe(403)
+  })
+
   test('a proposal says which chat it came from and which notes it links to', async () => {
     await saveChange(home, rec('c-000000b1', { source: 'web:main#a1 2026-12-01', content: `${fm(WORDS)}\nSee [the port](dashboard-port.md), [[tide-table]] and [[gone-note]].\n` }))
     await saveChange(home, rec('c-000000b2', { kind: 'skill', name: 'a-skill', content: 'See [[dashboard-port]].', createdAt: NOW - 5 }))

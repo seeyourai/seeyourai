@@ -10,7 +10,7 @@ export interface BrainPlace {
   /** Only this agent's notes; '' for every agent. */
   agent: string
   by: ExploreBy
-  /** What is picked in Explore: a topic, an agent, an age, or a note (noteKey). '' for the page's own choice. */
+  /** What is picked. Explore: a topic, an agent, an age, or a note (noteKey). Waiting: a proposal's id. '' for the page's own choice. */
   pick: string
   /** Every note of what is picked, not only the newest. */
   all: boolean
@@ -47,6 +47,7 @@ export function placeHref(place: Partial<BrainPlace>): string {
   put('view', x.view, 'explore')
   put('agent', x.agent)
   if (x.view === 'explore') { put('by', x.by, 'topic'); put('pick', x.pick); if (x.all) p.set('all', '1') }
+  if (x.view === 'waiting') put('pick', x.pick)
   if (x.view === 'search') { put('words', x.words); put('kind', x.kind); put('when', x.when) }
   const q = p.toString()
   return q ? `/brain?${q}` : '/brain'

@@ -5,7 +5,7 @@
 //   GET  /api/brain-view/search?words=&agent=&type=&since=&until=&limit=&cursor=
 //   GET  /api/brain-view/note?agent=&id=
 //   GET  /api/brain-view/history?agent=&id=&limit=&cursor=
-//   GET  /api/brain-view/proposals?agent=
+//   GET  /api/brain-view/proposals?agent=&pick=
 //   POST /api/brain-view/answer    { agent, id, yes, version?, reason?, text? }
 //   POST /api/brain-view/edit      { agent, id, text, version }
 //   POST /api/brain-view/outdated  { agent, id, outdated, version }
@@ -92,7 +92,7 @@ export function createBrainViewRoutes(o: BrainViewRouteOpts): (req: Request, url
         case 'search': return answerWith(await v.search({ words: p('words') ?? '', agent: p('agent'), type: p('type'), since: p('since'), until: p('until'), limit: n('limit'), cursor: p('cursor') }))
         case 'note': return answerWith(await v.note(note))
         case 'history': return answerWith(await v.history({ ...note, limit: n('limit'), cursor: p('cursor') }))
-        default: return answerWith(await v.proposals({ agent: p('agent') }))
+        default: return answerWith(await v.proposals({ agent: p('agent'), pick: p('pick') }))
       }
     }
 

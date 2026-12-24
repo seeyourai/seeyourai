@@ -1,7 +1,7 @@
 // What the Brain page says, in words. Pure.
 
 import { searchWords } from '../../brain/note-rank.ts'
-import type { BrainCounts, HistoryChange, NoteHistory, NoteView, Proposal, WhyMatched } from '../../brain-api/owner/types.ts'
+import type { BrainCounts, HistoryChange, NoteHistory, NoteView, Picked, Proposal, WhyMatched } from '../../brain-api/owner/types.ts'
 
 export const count = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
 
@@ -12,6 +12,19 @@ export const totalsLine = (c: BrainCounts & { agents?: number }): string =>
 /** `2026-12-20` (or an ISO time) as this device writes a date; the day is the text's own, whatever the time zone. */
 export const dateWords = (at: string): string =>
   new Date(`${at.slice(0, 10)}T00:00:00Z`).toLocaleDateString(undefined, { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' })
+
+/** What became of a proposal that was opened by its link and does not wait. The day is this device's own. */
+export function pickedWords({ state, at }: Pick<Picked, 'state' | 'at'>): string {
+  const on = at ? ` on ${new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}` : ''
+  switch (state) {
+    case 'accepted': return `This one was already accepted${on}.`
+    case 'declined': return `This one was declined${on}.`
+    case 'withdrawn': return `This one was withdrawn${on}, so there is nothing to answer.`
+    case 'out-of-date': return 'This one is out of date, so it is no longer waiting.'
+    case 'not-waiting': return 'This one is not waiting for your answer.'
+    default: return 'No proposal with this link here.'
+  }
+}
 
 /** A list in a sentence: "a, b and c". */
 export const listWords = (xs: readonly string[]): string => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`)

@@ -5,7 +5,9 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { proposalHref } from '../src/lib/core/proposal-link.ts'
 import { safeHref, splitLinks, trimTrailing, type LinkPart } from '../src/ui/chat-links.ts'
+const { Markdown } = await import(['..', 'src', 'ui', 'components', 'Markdown.tsx'].join('/'))
 import { hasCapability, PROFILES } from '../packages/talk-sdk/src/browser/profiles.ts'
 
 const links = (text: string) => splitLinks(text).filter((p): p is Extract<LinkPart, { kind: 'link' }> => p.kind === 'link')
@@ -159,6 +161,27 @@ describe('LinkedText (shared with the Mail view)', () => {
     for (const text of [`/tmp${path}`, `/${path}`, `${path}/extra`, `${path}.json`, '/bot/%FF/clone/i-00000001']) {
       expect(renderNote(text)).toBe(text)
     }
+  })
+})
+
+describe('a link to one proposal', () => {
+  const path = proposalHref('helperbot', 'c-1a2b3c4d')
+  const linked = (text: string) => splitLinks(text, true, true).filter((p): p is Extract<LinkPart, { kind: 'link' }> => p.kind === 'link').map(p => p.href)
+
+  test('is a tap inside the dashboard, in plain text and in an agent\'s Markdown', () => {
+    expect(path).toBe('/brain?view=waiting&agent=helperbot&pick=c-1a2b3c4d')
+    for (const text of [path, `Here: ${path}.`, `(${path})`, `${path}, when you have a minute`, `${path}\nThanks`]) expect(linked(text)).toEqual([path])
+    expect(linked(proposalHref('helper.bot@demo', 'c-1a2b3c4d'))).toEqual(['/brain?view=waiting&agent=helper.bot%40demo&pick=c-1a2b3c4d'])
+    const html = renderToStaticMarkup(createElement(Markdown as never, { text: `I proposed it: ${path}`, bot: undefined }))
+    expect(html).toContain(`<a class="chat-link" href="${path.replaceAll('&', '&amp;')}">`)
+  })
+
+  test('only that exact address: nothing longer, no other page, not from another host', () => {
+    for (const text of [`/tmp${path}`, `/${path}`, `x${path}`, `${path}0`, `${path}&x=1`, `${path}/more`, `${path}.json`, `${path}#top`, '/brain?view=waiting&agent=helperbot', '/brain?view=search&agent=helperbot&pick=c-1a2b3c4d',
+      '/brain?view=waiting&agent=%FF&pick=c-1a2b3c4d', '/brain?view=waiting&agent=a/b&pick=c-1a2b3c4d', '/brain?view=waiting&agent=helperbot&pick=c-nothexxx']) {
+      expect([text, linked(text)]).toEqual([text, []])
+    }
+    expect(linked(`https://example.com${path}`)).toEqual([`https://example.com${path}`])
   })
 })
 

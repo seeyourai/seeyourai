@@ -40,6 +40,7 @@ describe('the block', () => {
     expect(read(file)).toBe(LEARNING_RULE_TEXT)
     expect(read(file)).toContain('seeyourai learn "')
     expect(read(file)).toContain('--why')
+    expect(read(file)).toContain('with the link the command printed')
     expect(read('.claude/.gitignore')).toContain('/rules/seeyourai-learning.md')
     put(file, '<!-- Managed by seeyourai -->\nold text\n')
     await provisionLearningRule(ctx())

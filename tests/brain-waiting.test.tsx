@@ -2,7 +2,7 @@
 // and a made-up server, so what a press does is tested with its timing, and what becomes of typed words when the page is left (leave-guard.ts). All names and notes are invented.
 
 import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test'
-import type { NoteView, Proposal } from '../src/brain-api/owner/types.ts'
+import type { NoteView, Picked, Proposal } from '../src/brain-api/owner/types.ts'
 import { navigate } from '../src/ui/hooks.ts'
 import { answerLeave, holdWords, mayLeave, onPop, unsavedWords } from '../src/ui/leave-guard.ts'
 
@@ -35,13 +35,13 @@ class Node_ extends EventTarget {
 }
 const text = (v: string): Node_ => { const n = new Node_(3, '#text'); n.data = v; return n }
 
-const NAMES = ['document', 'window', 'Element', 'HTMLElement', 'HTMLIFrameElement', 'Node', 'matchMedia', 'addEventListener', 'removeEventListener', 'fetch', 'IS_REACT_ACT_ENVIRONMENT', 'location', 'history', 'PopStateEvent'] as const
+const NAMES = ['document', 'window', 'Element', 'HTMLElement', 'HTMLIFrameElement', 'Node', 'matchMedia', 'addEventListener', 'removeEventListener', 'dispatchEvent', 'fetch', 'IS_REACT_ACT_ENVIRONMENT', 'location', 'history', 'PopStateEvent'] as const
 const g = globalThis as unknown as Record<string, unknown>
 const before = new Map(NAMES.map(n => [n, Object.getOwnPropertyDescriptor(globalThis, n)]))
 let body: Node_
 let page: EventTarget
 let act: typeof import('react').act
-let mount: (what?: 'note') => Promise<{ html: Node_; done: () => Promise<void> }>
+let mount: (what?: 'note' | 'page') => Promise<{ html: Node_; done: () => Promise<void> }>
 let now = 0
 let items: Proposal[] = []
 let note: NoteView = {
@@ -49,6 +49,7 @@ let note: NoteView = {
   hidden_characters: 0, can_edit: true, version: '1', outdated_since: null, written_by: { note: null, git: null }, made: null, links_out: [], links_in: [],
 }
 let answers: { id: string; yes: boolean; text?: string }[] = []
+let became: Record<string, Picked> = {}
 /** The browser's address and its history: Back is heard a moment after it is asked for, as in a browser. */
 const where = { pathname: '/brain', search: '', origin: 'http://127.0.0.1' }
 let entries: { url: string; state: unknown }[] = []
@@ -74,10 +75,13 @@ beforeAll(async () => {
   const win = Object.assign(page, { document: doc, HTMLIFrameElement: class {}, location: where, history: past, matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }), getSelection: () => null, setTimeout, clearTimeout })
   const put: Record<(typeof NAMES)[number], unknown> = {
     document: Object.assign(doc, { body }), window: win, Element: Node_, HTMLElement: Node_, HTMLIFrameElement: win.HTMLIFrameElement, Node: Node_, matchMedia: win.matchMedia, location: win.location, history: win.history,
-    addEventListener: page.addEventListener.bind(page), removeEventListener: page.removeEventListener.bind(page), IS_REACT_ACT_ENVIRONMENT: true, PopStateEvent: class extends Event {},
+    addEventListener: page.addEventListener.bind(page), removeEventListener: page.removeEventListener.bind(page), dispatchEvent: page.dispatchEvent.bind(page), IS_REACT_ACT_ENVIRONMENT: true, PopStateEvent: class extends Event {},
     fetch: async (url: string | URL | Request, init?: RequestInit) => {
       const to = String(url instanceof Request ? url.url : url)
-      if (to.includes('/proposals')) return Response.json({ items })
+      if (to.includes('/proposals')) {
+        const pick = new URL(to, where.origin).searchParams.get('pick')
+        return Response.json(pick && !items.some(p => p.id === pick) ? { items, picked: became[pick] ?? { id: pick, state: 'unknown', at: null } } : { items })
+      }
       if (to.includes('/note?')) return Response.json(note)
       if (to.includes('/history?')) return Response.json({ agent: 'gardenbot', id: 'frost', kept: 'none', message: '', changes: [], next_cursor: null })
       if (to.includes('/edit')) {
@@ -100,11 +104,18 @@ beforeAll(async () => {
   const { Waiting } = await import('../src/ui/brain/Waiting.tsx')
   act = React.act
   const { NotePage } = await import('../src/ui/brain/NotePage.tsx')
+  const { usePathname } = await import('../src/ui/hooks.ts')
+  const { placeHref, placeOf } = await import('../src/ui/brain/place.ts')
+  // The Waiting screen as the Brain page holds it: what it is given comes from the address.
+  const Page = () => {
+    const place = placeOf(usePathname().split('?')[1] ?? '')
+    return React.createElement(Waiting, { agent: place.agent, pick: place.pick, onLeavePick: () => navigate(placeHref({ ...place, pick: '' }), { replace: true }), onChanged: () => {}, clock: () => now })
+  }
   mount = async what => {
     const html = new Node_(1, 'DIV')
     body.appendChild(html)
     const root = createRoot(html as never)
-    await act(async () => { root.render(what ? React.createElement(NotePage, { agent: 'gardenbot', id: 'frost', onChanged: () => {} }) : React.createElement(Waiting, { agent: '', onChanged: () => {}, clock: () => now })) })
+    await act(async () => { root.render(what === 'page' ? React.createElement(Page) : what ? React.createElement(NotePage, { agent: 'gardenbot', id: 'frost', onChanged: () => {} }) : React.createElement(Waiting, { agent: '', onChanged: () => {}, clock: () => now })) })
     await wait()
     return { html, done: async () => { await act(async () => root.unmount()); html.remove() } }
   }
@@ -123,7 +134,7 @@ const card = (id: string, o: Partial<Proposal> = {}): Proposal => ({
   id, agent: 'gardenbot', kind: 'note', action: 'add', title: `note-${id}`, text: `Text of ${id}.`, before: null, why: '', from: 'the agent', chat: null, links: [], can_change: true, held: false,
   made: '2026-12-02T12:53:00Z', hidden_characters: 0, expired: false, version: 'v', saves: { summary: `Summary of ${id}`, type: 'project', topic: null, computer: 'local', private: false, loses_private: false }, ...o,
 })
-beforeEach(() => { items = [card('one'), card('two'), card('three')]; answers = []; now += 10_000; startAt('/brain', '/brain/gardenbot/frost') })
+beforeEach(() => { items = [card('one'), card('two'), card('three')]; answers = []; became = {}; now += 10_000; startAt('/brain', '/brain/gardenbot/frost') })
 
 test('two quick presses of A answer one card; held down, and too soon after it appeared, none', async () => {
   const { html, done } = await mount()
@@ -275,4 +286,82 @@ test('the same address is no leaving, and each holder of words counts', () => {
   answerLeave(false)
   two()
   expect([unsavedWords(), closingAsks(), mayLeave('/brain', () => {})]).toEqual([false, false, true])
+})
+
+const linkTo = (id: string): string => `/brain?view=waiting&agent=gardenbot&pick=${id}`
+
+test('a link starts at its card, the others are a tap away, and moving on does not jump back', async () => {
+  startAt(linkTo('two'))
+  const { html, done } = await mount('page')
+  expect(html.textContent).toContain('2 of 3')
+  expect(html.textContent).toContain('Text of two.')
+  expect(here()).toBe(linkTo('two'))
+  await tap(html, 'Skip')
+  expect(html.textContent).toContain('Text of three.')
+  expect(here()).toBe('/brain?view=waiting&agent=gardenbot')
+  await again()
+  expect(html.textContent).toContain('Text of three.')
+  await tap(html, 'Previous')
+  expect(html.textContent).toContain('Text of two.')
+  await done()
+})
+
+test('answering the linked card goes to the next one, also with words of my own', async () => {
+  startAt(linkTo('two'))
+  const { html, done } = await mount('page')
+  settle(); await key('e')
+  await act(async () => props(html.all().find(n => n.nodeName === 'TEXTAREA')!).onChange!({ target: { value: 'My own words' } }))
+  settle(); await tap(html, 'Accept this')
+  expect(answers).toEqual([{ id: 'two', yes: true, text: 'My own words' }])
+  expect(html.textContent).toContain('Text of three.')
+  expect(html.textContent).not.toContain('already accepted')
+  expect(here()).toBe('/brain?view=waiting&agent=gardenbot')
+  // Its words were saved: leaving the address was not held up to ask about them.
+  expect(unsavedWords()).toBe(false)
+  await done()
+})
+
+test('a link opened while the page is up shows its card, also one that arrived after the list was read', async () => {
+  startAt('/brain?view=waiting&agent=gardenbot')
+  const { html, done } = await mount('page')
+  expect(html.textContent).toContain('Text of one.')
+  items = [card('late'), ...items]
+  await act(async () => navigate(linkTo('late'))); await wait()
+  expect(html.textContent).toContain('Text of late.')
+  await act(async () => navigate(linkTo('three'))); await wait()
+  expect(html.textContent).toContain('Text of three.')
+  await done()
+})
+
+test.each([
+  ['accepted', '2026-12-20T12:00:00Z', /already accepted on .*2026/],
+  ['declined', '2026-12-20T12:00:00Z', /was declined on .*2026/],
+  ['withdrawn', '2026-12-20T12:00:00Z', /was withdrawn on .*2026/],
+  ['accepted', null, /already accepted\./],
+  ['out-of-date', null, /out of date/],
+  ['not-waiting', null, /not waiting for your answer/],
+  ['unknown', null, /No proposal with this link here\./],
+] as const)('a linked card that is %s (%p) says so and shows no other card', async (state, at, words) => {
+  became = { gone: { id: 'gone', state, at } }
+  startAt(linkTo('gone'))
+  const { html, done } = await mount('page')
+  expect(html.textContent).toMatch(words)
+  expect(html.textContent).not.toContain('Text of')
+  settle(); await key('a'); await key('r')
+  expect(answers).toEqual([])
+  await tap(html, 'See what still waits (3)')
+  expect(html.textContent).toContain('Text of one.')
+  expect(here()).toBe('/brain?view=waiting&agent=gardenbot')
+  await done()
+})
+
+test('the linked card answered somewhere else while it is shown: said so, not swapped for the next', async () => {
+  startAt(linkTo('one'))
+  const { html, done } = await mount('page')
+  items = items.slice(1)
+  became = { one: { id: 'one', state: 'declined', at: null } }
+  await again()
+  expect(html.textContent).toContain('This one was declined.')
+  expect(html.textContent).not.toContain('Text of')
+  await done()
 })
