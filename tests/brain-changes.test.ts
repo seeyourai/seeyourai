@@ -17,6 +17,7 @@ import { createJobMail } from '../src/workers/job-mail.ts'
 import { readInbox } from '../src/mail/store.ts'
 import { jobRoutes } from '../src/workers/job-routes.ts'
 import { flagChange } from '../src/brain/flag.ts'
+import { frameworkWrites } from '../src/brain/own-edits.ts'
 import { learnedRows } from '../src/brain/learning-review.ts'
 import { runBrainCli } from '../src/brain-care/changes-cli.ts'
 
@@ -259,6 +260,50 @@ describe('what accept refuses', () => {
     await symlink(join(t.home, 'elsewhere'), join(t.botDir, '.agents', 'skills'))
     const r2 = await acceptChange(rec('sneaky', { kind: 'skill' }), { home: t.home, agentDir: t.botDir, force: true })
     expect(r2).toMatchObject({ ok: false, status: 409 })
+    expect(await readdir(join(t.home, 'elsewhere'))).toEqual([])
+  })
+
+  // An older agent keeps its skills in a real `.claude/skills`; `.agents/skills` is missing, or a link to it that seeyourai made.
+  for (const linked of [true, false]) test(`a skill of an older agent (${linked ? '.agents/skills links to .claude/skills' : 'only .claude/skills'}) goes where Claude Code reads it`, async () => {
+    const t = await setup()
+    const real = join(t.botDir, '.claude', 'skills')
+    await mkdir(real, { recursive: true })
+    if (linked) { await mkdir(join(t.botDir, '.agents')); await symlink(join('..', '.claude', 'skills'), join(t.botDir, '.agents', 'skills')) }
+    const o = { home: t.home, agentDir: t.botDir }
+    const add = await acceptChange(rec('tidy', { kind: 'skill' }), { ...o, force: true })
+    expect(add).toMatchObject({ ok: true, path: join(await realpath(t.botDir), '.claude', 'skills', 'tidy', 'SKILL.md') })
+    expect((await lstat(join(real, 'tidy', 'SKILL.md'))).isFile()).toBe(true)
+    // Nothing is made beside it that nobody reads.
+    expect((await lstat(join(t.botDir, '.agents', 'skills')).catch(() => null))?.isSymbolicLink() ?? null).toBe(linked ? true : null)
+    // It is the framework's own write, not an edit the agent made.
+    const was = { ...rec('tidy', { kind: 'skill' }), decidedAt: 5 }
+    expect(frameworkWrites([was]).map(w => w.path)).toEqual(expect.arrayContaining(['.agents/skills/tidy/SKILL.md', '.claude/skills/tidy/SKILL.md']))
+    // Git knows the file by its real path: a change since the base is seen there.
+    await git(t.botDir, 'add', '-A'); await git(t.botDir, 'commit', '-q', '-m', 'skill')
+    const base = (await git(t.botDir, 'rev-parse', 'HEAD')).out
+    const newer = rec('tidy', { kind: 'skill', op: 'replace', content: '# Newer\n', base })
+    await writeFile(join(real, 'tidy', 'SKILL.md'), 'by hand\n')
+    expect(await acceptChange(newer, o)).toMatchObject({ ok: false, status: 409, error: expect.stringContaining('stale') })
+    await git(t.botDir, 'checkout', '--', '.')
+    expect(await acceptChange(newer, o)).toMatchObject({ ok: true })
+    expect(await readFile(join(real, 'tidy', 'SKILL.md'), 'utf8')).toContain('# Newer')
+    expect(await acceptChange(rec('tidy', { kind: 'skill', op: 'archive' }), { ...o, force: true })).toMatchObject({ ok: true, path: join(await realpath(t.botDir), '.agents', 'skills-archived', 'tidy') })
+    expect(await readdir(real)).toEqual([])
+  })
+
+  test('two skills folders that link to each other, or one that leaves the agent, are still refused', async () => {
+    const t = await setup()
+    await mkdir(join(t.home, 'elsewhere')); await mkdir(join(t.botDir, '.agents')); await mkdir(join(t.botDir, '.claude', 'skills'), { recursive: true })
+    await symlink(join(t.home, 'elsewhere'), join(t.botDir, '.agents', 'skills'))
+    const o = { home: t.home, agentDir: t.botDir, force: true }
+    expect(await acceptChange(rec('tidy', { kind: 'skill' }), o)).toMatchObject({ ok: false, status: 409 })
+    await rm(join(t.botDir, '.agents', 'skills')); await rm(join(t.botDir, '.claude', 'skills'), { recursive: true })
+    await symlink(join('..', '.claude', 'skills'), join(t.botDir, '.agents', 'skills')); await symlink(join('..', '.agents', 'skills'), join(t.botDir, '.claude', 'skills'))
+    expect(await acceptChange(rec('tidy', { kind: 'skill' }), o)).toMatchObject({ ok: false, status: 409 })
+    // `.agents` itself is a link: not followed, although `.claude/skills` is real.
+    await rm(join(t.botDir, '.agents'), { recursive: true }); await rm(join(t.botDir, '.claude', 'skills')); await mkdir(join(t.botDir, '.claude', 'skills'))
+    await symlink(join(t.home, 'elsewhere'), join(t.botDir, '.agents'))
+    expect(await acceptChange(rec('tidy', { kind: 'skill' }), o)).toMatchObject({ ok: false, status: 409 })
     expect(await readdir(join(t.home, 'elsewhere'))).toEqual([])
   })
 

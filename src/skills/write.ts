@@ -1,12 +1,14 @@
 // An agent writes and patches its OWN skills (`seeyourai skills new|patch|history`). Only a real folder in
-// `<agent>/.agents/skills` is ever written. A new skill is stamped `origin: agent` with the day it was written;
+// the agent's own skills folder (`.agents/skills`; an older agent's `.claude/skills`) is ever written. A new skill is stamped `origin: agent` with the day it was written;
 // a patch first copies the old SKILL.md to `<agent>/.agents/skills-archived/.history/<name>/<stamp>/SKILL.md`,
 // so no version is ever lost, and nothing is deleted. The nightly pass itself is the agent's, from a schedule.
 
 import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
-import { join, sep } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { frontmatter } from '../lib/core/frontmatter.ts'
-import { archivedSkillsDir, ownSkillsDir, SkillMoveError } from './archive.ts'
+import { ChangeError, realDirs } from '../brain/brain-changes.ts'
+import { ownSkillsRel } from '../brain/skills-dir.ts'
+import { archivedSkillsDir, SkillMoveError } from './archive.ts'
 
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const MAX_BYTES = 64 * 1024
@@ -16,16 +18,17 @@ export const historyDir = (botDir: string, name: string): string => join(archive
 const day = (now: number): string => new Date(now).toISOString().slice(0, 10)
 const stampOf = (now: number): string => new Date(now).toISOString().replace(/[:.]/g, '-')
 
-/** The agent's `.agents/skills` folder, made if missing, and refused when it is a link or leaves the agent's folder. */
+/** The agent's own skills folder, made if missing, and refused when it is a link or leaves the agent's folder. */
 async function ownDir(botDir: string): Promise<string> {
   const botReal = await realpath(botDir).catch(() => null)
   if (!botReal) throw new SkillMoveError('no such agent folder')
   await mkdir(join(botDir, '.agents'), { recursive: true })
   const agents = await realpath(join(botDir, '.agents'))
   if (!agents.startsWith(botReal + sep)) throw new SkillMoveError(".agents leaves the agent's folder; left alone")
-  const dir = ownSkillsDir(botDir)
+  const rel = await ownSkillsRel(botDir)
+  const dir = join(botDir, rel)
   await mkdir(dir, { recursive: true })
-  if ((await lstat(dir)).isSymbolicLink() || (await realpath(dir)) !== join(agents, 'skills')) throw new SkillMoveError('.agents/skills is not a plain folder inside the agent; left alone')
+  if ((await lstat(dir)).isSymbolicLink() || (await realpath(dir)) !== join(botReal, rel)) throw new SkillMoveError(`${rel} is not a plain folder inside the agent; left alone`)
   return dir
 }
 
@@ -71,14 +74,17 @@ export async function patchSkill(botDir: string, name: string, body: string, now
   const dir = await ownDir(botDir)
   const src = join(dir, name)
   const st = await lstat(src).catch(() => null)
-  if (!st) throw new SkillMoveError(`no skill '${name}' in this agent's own .agents/skills`)
+  if (!st) throw new SkillMoveError(`no skill '${name}' in this agent's own skills`)
   if (st.isSymbolicLink()) throw new SkillMoveError(`'${name}' is a link (built-in or library skill), not one of this agent's own; left alone`)
   const file = join(src, 'SKILL.md')
   const fl = await lstat(file).catch(() => null)
   if (!fl || !fl.isFile()) throw new SkillMoveError(`'${name}' has no SKILL.md of its own`)
   const old = await readFile(file, 'utf8')
   const fm = frontmatter(old)
-  const keep = await mkdir(join(historyDir(botDir, name), stampOf(now)), { recursive: true }).then(() => join(historyDir(botDir, name), stampOf(now), 'SKILL.md'))
+  // Folder by folder, so the old text is never saved through a link that leads somewhere else.
+  const root = await realpath(botDir)
+  const kept = await realDirs(root, [...relative(botDir, historyDir(botDir, name)).split(sep), stampOf(now)], true).catch(e => { throw e instanceof ChangeError ? new SkillMoveError(e.message) : e })
+  const keep = join(kept!, 'SKILL.md')
   if (await lstat(keep).then(() => true, () => false)) throw new SkillMoveError('a patch was already saved this millisecond; try again')
   await copyFile(file, keep)
   const next = stamp(body, { ...(fm.origin ? { origin: fm.origin } : {}), ...(fm.written ? { written: fm.written } : {}), patched: day(now) }, fm.name || name, frontmatter(body).description || fm.description || undefined)

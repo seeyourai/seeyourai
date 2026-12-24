@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { runSkills } from '../src/skills/command.ts'
 import { skillUsageCheck } from '../src/skills/usage-check.ts'
 import { archiveSkill, restoreSkill } from '../src/skills/archive.ts'
+import { newSkill, patchSkill } from '../src/skills/write.ts'
 import { skillSourcesOf } from '../src/skills/sources.ts'
 import { usageText } from '../src/skills/view.ts'
 import { countSkillUsage, readUsage } from '../src/skills/usage.ts'
@@ -193,6 +194,40 @@ describe('counting, the reviewed edges', () => {
 })
 
 describe('archive and restore', () => {
+  for (const at of ['skills-archived', 'skills-archived/.history', 'skills-archived/.history/garden-log']) test(`patch never saves the old text through a link (.agents/${at})`, async () => {
+    await rig(async ({ bot }) => {
+      const outside = join(bot, '..', 'outside'); mkdirSync(outside)
+      mkdirSync(join(bot, '.agents')); await newSkill(bot, 'garden-log', 'Write the garden log.', '# Log\n', NOW)
+      const link = join(bot, '.agents', at); mkdirSync(join(link, '..'), { recursive: true }); symlinkSync(outside, link)
+      await expect(patchSkill(bot, 'garden-log', '# Other\n', NOW)).rejects.toThrow('link')
+      expect(readdirSync(outside)).toEqual([])
+      expect(readFileSync(join(bot, '.agents', 'skills', 'garden-log', 'SKILL.md'), 'utf8')).toContain('# Log')
+    })
+  })
+
+  test('two real skills folders: an empty .agents/skills does not take the skill away from where the others are', async () => {
+    await rig(async ({ bot }) => {
+      mkdirSync(join(bot, '.claude', 'skills'), { recursive: true }); mkdirSync(join(bot, '.agents', 'skills'), { recursive: true })
+      expect(await newSkill(bot, 'garden-log', 'Write the garden log.', '# Log\n', NOW)).toBe(join(bot, '.claude', 'skills', 'garden-log'))
+      mkSkill(join(bot, '.agents', 'skills'), 'tidy')
+      expect(await newSkill(bot, 'watering', 'Water the plants.', '# Water\n', NOW)).toBe(join(bot, '.agents', 'skills', 'watering'))
+    })
+  })
+
+  for (const linked of [true, false]) test(`an older agent's own skills (${linked ? 'with a link to them' : 'only .claude/skills'}): written, patched, archived and restored where Claude Code reads them`, async () => {
+    await rig(async ({ bot }) => {
+      const real = join(bot, '.claude', 'skills'); mkdirSync(real, { recursive: true })
+      if (linked) { mkdirSync(join(bot, '.agents')); symlinkSync(join('..', '.claude', 'skills'), join(bot, '.agents', 'skills')) }
+      await newSkill(bot, 'garden-log', 'Write the garden log.', '# Log\n', NOW)
+      expect(readFileSync(join(real, 'garden-log', 'SKILL.md'), 'utf8')).toContain('# Log')
+      await patchSkill(bot, 'garden-log', '# Better log\n', NOW)
+      await archiveSkill(bot, 'garden-log')
+      expect(readdirSync(real)).toEqual([])
+      await restoreSkill(bot, 'garden-log', NOW)
+      expect(readFileSync(join(real, 'garden-log', 'SKILL.md'), 'utf8')).toContain('# Better log')
+    })
+  })
+
   test('a move out and back, never a delete', async () => {
     await rig(async ({ bot }) => {
       mkSkill(join(bot, '.agents', 'skills'), 'garden-log')

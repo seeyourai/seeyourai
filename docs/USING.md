@@ -987,7 +987,7 @@ seeyourai skills tidy --bot <agent> --dry-run    # list its own skills unused fo
 seeyourai skills tidy --bot <agent>              # archive them
 ```
 
-Only a skill that is a real folder in the agent's own `.agents/skills` can be archived; linked skills (built-in and library ones), and anything shared, synced or from a plugin, are refused. Archive moves the folder to `.agents/skills-archived/<name>`; nothing is ever deleted, and the skill stops loading when the agent next starts. `tidy` skips a skill written or restored less than 30 days ago, says "not enough data yet" until the counts cover 30 days, and is a command you run: nothing runs it on a schedule.
+Only a skill that is a real folder in the agent's own `.agents/skills` (or `.claude/skills`, where an older agent keeps them) can be archived; linked skills (built-in and library ones), and anything shared, synced or from a plugin, are refused. Archive moves the folder to `.agents/skills-archived/<name>`; nothing is ever deleted, and the skill stops loading when the agent next starts. `tidy` skips a skill written or restored less than 30 days ago, says "not enough data yet" until the counts cover 30 days, and is a command you run: nothing runs it on a schedule.
 
 ### Agents write and patch their own skills
 
@@ -1006,10 +1006,10 @@ seeyourai skills patch --bot <agent> <skill> --file fixed.md   # keeps the old v
 seeyourai skills history --bot <agent> <skill>
 ```
 
-A new skill is written to the agent's own `.agents/skills/<skill>/SKILL.md` with `origin: agent` and
+A new skill is written to the agent's own `.agents/skills/<skill>/SKILL.md` (`.claude/skills` for an older agent that keeps its skills there) with `origin: agent` and
 `written: <day>` in its frontmatter (a patch adds `patched: <day>`). Before a patch, the old `SKILL.md` is copied to
 `.agents/skills-archived/.history/<skill>/<time>/`. Nothing is ever deleted, nothing outside the agent's own
-`.agents/skills` is written, and links (built-in, library) are refused. The skill loads when the agent next starts.
+skills folder is written, and links (built-in, library) are refused. The skill loads when the agent next starts.
 Such skills show an "agent-written" badge on **Settings** and a line in `seeyourai skills list --bot <agent>`.
 Remove the schedule to switch the pass off.
 
