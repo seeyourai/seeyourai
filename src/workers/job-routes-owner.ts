@@ -64,6 +64,7 @@ import { allowsApiKeyPlacement, createJob, jobAgentDecl, localJobsRefusedWords, 
 import { notOnOf, placeJob, placementCandidates, placementRequest } from './job-placement.ts'
 import { notWords, ruledOut } from './placement.ts'
 import { unreachableFrom } from './repo-access.ts'
+import { workerAway } from './worker-away.ts'
 import { terminalDoor, terminalState } from './terminal-door.ts'
 import { aboutOf } from '../harness/which.ts'
 
@@ -86,11 +87,22 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     const auto = await readAutoUpdateState(homeOf(o))
     const approvals = await loadApprovals(aDir)
     const cut = await unreachableFrom(homeOf(o), (o.now ?? Date.now)())
+    const now = (o.now ?? Date.now)()
+    const awakeSince = o.jobs.awakeSince()
+    // Could a job go anywhere else? This computer's own runner, or another worker that is heard from and takes unplaced jobs.
+    const local = await loadLocalJobs(homeOf(o))
+    const takers = new Set(local.enabled && local.autoRoute !== false ? [LOCAL_WORKER] : [])
+    for (const w of f.workers) if (w.autoRoute !== false && (await o.workerCommands?.cachedInfo(w.name, w.tokenHash))?.connected) takers.add(w.name)
     const workers = await Promise.all(f.workers.map(async w => {
       const a = auto[w.name]?.enrollment === w.tokenHash ? auto[w.name] : undefined
       const cached = o.workerCommands ? await o.workerCommands.cachedInfo(w.name, w.tokenHash) : { info: null, lastSeen: null, connected: false }
       const trusted = isOwnerSession(ctx) && await computerTrustedFor(homeOf(o), w.name, w.tokenHash)
+      // Owner only: a worker gone silent, and what is stuck on it (worker-away.ts). Not for a computer hidden here.
+      const away = isOwnerSession(ctx) && o.workerCommands && !o.hidden?.({ name: w.name })
+        ? workerAway({ worker: w.name, jobs: open, connected: cached.connected, lastSeen: cached.lastSeen, awakeSince, elsewhere: [...takers].some(t => t !== w.name), online: o.tailnetOnline?.(w.nodeId), info: cached.info, now })
+        : null
       return {
+        ...(away ? { away } : {}),
         name: w.name,
         // Owner only: the machine's stable tailnet id, how the Computers page knows a worker is a computer it already lists.
         ...(isOwnerSession(ctx) ? { nodeId: w.nodeId } : {}),

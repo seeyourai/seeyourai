@@ -10,6 +10,8 @@ import { useMayReadClones } from '../useClones.ts'
 import { computerHref, resolveComputer, clonesOn, dashboardOffer, runningJobWords } from '../computer-page.ts'
 import { cloneHref, cloneLine, cloneName } from '../clones.ts'
 import { newestKnown } from '../update-home.ts'
+import { awayDetail } from '../worker-away.ts'
+import { chatWhen } from '../home-list.ts'
 import { runsOf } from '../run-rows.ts'
 import { openWork } from '../../workers/view.ts'
 import { LOCAL_WORKER } from '../../lib/core/local-worker.ts'
@@ -108,6 +110,13 @@ export function ComputerPage({ name }: { name: string }) {
                 {COMPUTER_SECTIONS.map(c => <TabsTrigger key={c.id} value={c.id} className="px-2">{c.label}</TabsTrigger>)}
               </TabsList>
             </Tabs>
+          )}
+          {ref.worker?.away && (
+            <Item variant="muted" size="sm" data-testid="computer-away">
+              <ItemContent>
+                <ItemTitle className="[overflow-wrap:anywhere]">{awayDetail(ref.worker.away, iso => chatWhen(iso, new Date()))}</ItemTitle>
+              </ItemContent>
+            </Item>
           )}
           {section === 'computer' && (ref.self || ref.worker) && <ComputerTerminal worker={ref.self ? undefined : ref.worker} onChanged={workers.reload} />}
           {section === 'computer' && isOwner && (ref.self || ref.worker) && <ComputerBusy name={ref.self ? LOCAL_WORKER : ref.worker!.name} />}

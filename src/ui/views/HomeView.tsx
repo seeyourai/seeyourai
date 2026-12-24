@@ -58,6 +58,7 @@ import { BOT_STATUS, needsYouItems, type NeedsYouItem } from '../bot-status.ts'
 import { isLead, rowFacts, rowHref, rowLine, rowMark, rowWord, type RowFacts } from '../bot-list.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
 import { askingItems, chatWhen, groupWaiting, lastTs, isFirstRun, isNewBesideOthers, stewardHere, helloSteward, WELCOME_CLOSED_KEY, needsSetup, offlineItems, permissionItems, phoneLink, HTTPS_SETUP_PATH, workingText, welcomeSteps, type HomeGroup } from '../home-list.ts'
+import { computerHref } from '../computer-page.ts'
 import { useAllClones } from '../useClones.ts'
 import { clonesNeedingYou, cloneHref, cloneLine, cloneName } from '../clones.ts'
 import { useBoardWaiting, useBotList } from '../useBotList.ts'
@@ -334,7 +335,7 @@ export function HomeView() {
   const items = [
     ...askingItems(list.data.bots, b => rowHref({ bot: b }).href ?? '/'),
     ...needsYouItems([...stateOf.values()], b => botTabHref(b, 'settings')),
-    ...offlineItems(groups, iso => chatWhen(iso, now)),
+    ...offlineItems(groups, iso => chatWhen(iso, now), workers.data?.workers, peers.data?.peers, computerHref),
     ...permissionItems(list.data.bots, b => botTabHref(b, 'settings')),
   ]
   const seen = seedSeen(deviceKV, list.data.bots)

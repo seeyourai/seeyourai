@@ -5,7 +5,7 @@
 import { bhNetworkInfo } from '../lib/system/system-info.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { hostRoute, isHostCall, isLoopback, normalizeIp, peerUrlFor, type RouteCtx } from '../access/index.ts'
-import { discoverPeers, offlinePeer, type PeerRecord } from '../commands/discover.ts'
+import { discoverPeers, offlinePeer, type PeerRecord, onlineByNode } from '../commands/discover.ts'
 import {
   forgetComputer, hiddenIn, HiddenComputerError, notAnswering, readKnownComputers, rememberSeen, saveKnownComputers, setHidden, setWatch,
   type ComputerRef, type KnownComputer,
@@ -62,6 +62,8 @@ export interface ComputerList {
    * on the list. Throws when the list cannot be saved: then nothing changed.
    */
   setHidden(name: string, hidden: boolean): Promise<'done' | 'unknown'>
+  /** Did the last probe's `tailscale status` list this node online? Undefined: not known, or too old to say. No new call. */
+  onTailnet(nodeId: string): boolean | undefined
   /** The hidden computer `ref` names, or undefined (known-computers.ts hiddenIn over this list). */
   hiddenAs(ref: ComputerRef): KnownComputer | undefined
   /**
@@ -85,15 +87,21 @@ const PEERS_FRESH_MS = 8_000 // under this age, serve as-is (no refresh)
 const PEERS_STALE_MAX = 90_000 // over this, refuse to serve stale — await a probe
 
 /** The tailnet's seeyourai computers that answer (hidden ones are not probed), this one marked by its tailnet address. */
-async function findOnTailnet(port: number, home: string): Promise<PeerRecord[]> {
-  const [peers, net] = await Promise.all([discoverPeers({ port, seeyouraiHome: home }), bhNetworkInfo()])
+async function findOnTailnet(port: number, home: string, onStatus: (raw: unknown) => void): Promise<PeerRecord[]> {
+  const [peers, net] = await Promise.all([discoverPeers({ port, seeyouraiHome: home, onStatus }), bhNetworkInfo()])
   return peers.map(p => ({ ...p, self: p.ip === net.tailscaleIp }))
 }
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-export function createComputerList(o: { home: string; find: () => Promise<PeerRecord[]>; now?: () => number }): ComputerList {
+/** A tailnet answer older than this says nothing about now. */
+export const ONLINE_FRESH_MS = 3 * 60_000
+
+export function createComputerList(o: { home: string; find: (onStatus: (raw: unknown) => void) => Promise<PeerRecord[]>; now?: () => number }): ComputerList {
   const now = o.now ?? Date.now
+  // Kept from the status the probes read anyway: who the tailnet listed online, and when.
+  let tailnet: { at: number; online: Map<string, boolean> | null } | null = null
+  const onStatus = (raw: unknown) => { tailnet = { at: now(), online: onlineByNode(raw) } }
   let cache: { result: PeersResult; at: number } | null = null
   let inFlight: Promise<{ result: PeersResult; at: number }> | null = null
   // Read from the file once, then kept here: this daemon is its only writer.
@@ -119,7 +127,7 @@ export function createComputerList(o: { home: string; find: () => Promise<PeerRe
   }
 
   async function probe(): Promise<{ result: PeersResult; at: number }> {
-    const found = (await o.find()).filter(p => !hiddenAs(p))
+    const found = (await o.find(onStatus)).filter(p => !hiddenAs(p))
     const t = now()
     const { known: next, changed } = rememberSeen(known(), found, t)
     if (changed) {
@@ -182,6 +190,7 @@ export function createComputerList(o: { home: string; find: () => Promise<PeerRe
       return 'done'
     },
     hiddenAs,
+    onTailnet: nodeId => (tailnet && now() - tailnet.at < ONLINE_FRESH_MS ? tailnet.online?.get(nodeId) : undefined),
     async setWatch(name, watch) {
       const c = known().find(k => sameName(k.name, name))
       if (!c) return 'unknown'
@@ -221,7 +230,7 @@ export function createRemoteServices(opts: RemoteServicesOpts): RemoteServices {
   const home = opts.seeyouraiHome ?? defaultHarnessHome()
   const computers = createComputerList({
     home,
-    find: opts.findComputers ?? (sandboxed ? async () => [] : () => findOnTailnet(peerPort, home)),
+    find: opts.findComputers ?? (sandboxed ? async () => [] : onStatus => findOnTailnet(peerPort, home, onStatus)),
     now: opts.now,
   })
   // Every call to another computer below goes to one of these: never a hidden one.

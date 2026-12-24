@@ -91,6 +91,8 @@ export interface JobRouteOpts {
   workerEndpoint?: WorkerEndpoint
   /** Tailscale, for the names Add worker suggests; tests pass a fake. */
   tailnet?: Tailnet
+  /** Does the tailnet list this machine online, as computer discovery last read it (computers/services.ts)? Undefined = not known. */
+  tailnetOnline?: (nodeId: string) => boolean | undefined
   log?: (line: string) => void
   now?: () => number
   /** Is this request made from inside a job (workers/job-caller.ts)? Tests pass a fake. */

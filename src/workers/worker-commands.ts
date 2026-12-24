@@ -59,7 +59,7 @@ export interface WorkerInfo {
   cpuBusy?: number
 }
 
-type UsageFigures = Pick<WorkerInfo, 'memory' | 'cpuCores' | 'memoryAvailableBytes' | 'load1' | 'cpuBusy'>
+export type UsageFigures = Pick<WorkerInfo, 'memory' | 'cpuCores' | 'memoryAvailableBytes' | 'load1' | 'cpuBusy'>
 
 /** Memory and CPU in use, in percent (not rounded, never over 100), or null when the numbers were not given. */
 export function usageOf(i: UsageFigures | null | undefined): { memoryPct: number; cpuPct: number | null } | null {
