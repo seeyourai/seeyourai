@@ -124,7 +124,7 @@ export function jobView(j: Job): Omit<Job, 'jobKeyHash' | 'setupRun' | 'setupAll
   // A lost job's kept key hash and enrollment stay here too: readers see only when it was lost.
   // Nor the owner's words to a job they have taken over: readers see how it stands.
   const { jobKeyHash: _k, setupRun, setupAllowed: _s, lost, claimedBy: _c, tailKeyHash: _t, takeOver, interrupted, ...rest } = withRunRecord(j)
-  const { enrollment: _e, ...lostRun } = interrupted?.lost ?? {}
+  const { enrollment: _e, by: _b, ...lostRun } = interrupted?.lost ?? {}
   const { enrollment: _n, ...limitRun } = interrupted?.limit ?? {}
   return { ...rest, ...(interrupted ? { interrupted: { ...interrupted, ...(interrupted.lost ? { lost: lostRun as typeof interrupted.lost } : {}), ...(interrupted.limit ? { limit: limitRun as typeof interrupted.limit } : {}) } } : {}), ...(takeOver ? { takeOver: viewOf(takeOver) } : {}), ...(setupRun ? { setup: 'owner command' as const } : {}), ...(lost ? { lost: { at: lost.at } } : {}) }
 }

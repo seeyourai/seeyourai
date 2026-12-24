@@ -8,6 +8,7 @@ import { jobTrustedComputer } from './trusted-computers.ts'
 import { setupGrantFor } from './setup-phase.ts'
 import { JOB_ID_RE, startOfJob, startsOver } from './job-store.ts'
 import { startsOverBrief } from './job-limit.ts'
+import { getsBefore, secondStartBrief } from './job-lost.ts'
 import { moveOnRepoRefusal, moveOnSetupRefusal } from './job-setup-move.ts'
 import { moveOnUnreachable } from './job-reach-move.ts'
 import { verifiedBodies } from './worker-auth.ts'
@@ -107,6 +108,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
     const version = await versionNow()
     const got = await o.jobs.claimNext(worker, waitOf(url), slots, features, enrollment, async () => !req.signal.aborted && (!version || await versionNow() === version))
     if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store', ...told } })
+    const trustedNow = await jobTrustedComputer(homeOf(o), got.job, enrollment)
     return Response.json({
       job: {
         id: got.job.id, prompt: startsOver(got.job) ? `${startsOverBrief(got.job)}\n\n${got.job.prompt}` : got.job.prompt, timeoutSec: got.job.timeoutSec, jobKey: got.jobKey,
@@ -120,7 +122,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
         // A mark counts only for the enrollment it was made for (a name enrolled again is not trusted) and never for a job on outside input.
         ...(got.job.repo ? { setup: await setupGrantFor(homeOf(o), got.job, enrollment) } : {}),
         // The owner marked this computer trusted (decided here, never by the worker): its agent gets normal network.
-        ...(await jobTrustedComputer(homeOf(o), got.job, enrollment) ? { trustedComputer: true } : {}),
+        ...(trustedNow ? { trustedComputer: true } : {}),
         ...(got.job.harness ? { harness: got.job.harness } : {}),
         ...(got.job.model ? { model: got.job.model } : {}),
         ...(got.job.runner === 'agent-sdk' ? { runner: 'agent-sdk', ...(got.job.maxBudgetUsd ? { maxBudgetUsd: got.job.maxBudgetUsd } : {}), ...(got.job.maxTurns ? { maxTurns: got.job.maxTurns } : {}) } : {}),
@@ -129,6 +131,9 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
         ...(got.job.instance ? { instance: got.job.instance, lifetime: 'open' } : {}),
         ...(got.job.steerable ? { steerable: true } : {}),
         ...startOfJob(got.job),
+        // Lost by this same worker: the task's text for when it still has the folder of that run, and hands it over. An older worker ignores it.
+        // Not when the owner trusted it in the moment since it was taken: this run would reach further than the one that wrote the folder.
+        ...(getsBefore(got.job) && (!trustedNow || got.job.claimedBy?.trusted) ? { before: { prompt: `${secondStartBrief(got.job, true)}\n\n${got.job.prompt}` } } : {}),
         // Both sides deliver late: the worker keeps this job's end when it cannot send it, and sends it once it is back (an older worker ignores it).
         ...(got.job.lateOk ? { late: true } : {}),
         // This computer keeps what the job's terminal shows, and this worker sends it (workers/terminal-feed.ts).

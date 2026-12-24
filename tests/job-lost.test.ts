@@ -2,7 +2,7 @@
 // more, under a new key. The two failures to rule out: work done twice, and work lost without a word. Invented names, temp homes, an
 // injected clock, no ports. Run from the repo root: bun test tests/job-lost.test.ts
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { chmod, mkdir, readdir, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { A, B, feats, LOOP, MIN, rig } from './helpers/job-rig.ts'
@@ -13,16 +13,20 @@ import { generateSelfSignedCert } from '../src/lib/core/x509-self-signed.ts'
 import { awayLine, runState } from '../src/ui/run-rows.ts'
 import { jobWords } from '../src/ui/run-now.ts'
 import { packBundlePath } from '../src/workers/job-bundle.ts'
-import { BRIEFLY_AWAY_MS, lookForWorker, lostRefusal, OLD_WORKER_WAIT_MS, secondStartBrief, WORKER_LEFT, WORKER_STOPPED } from '../src/workers/job-lost.ts'
+import { BRIEFLY_AWAY_MS, DELIVERS_MAX_MS, getsBefore, lookForWorker, lostRefusal, OLD_WORKER_WAIT_MS, secondStartBrief, WORKER_LEFT, WORKER_STOPPED } from '../src/workers/job-lost.ts'
 import { placementCandidates } from '../src/workers/job-placement.ts'
 import { HEARTBEAT_LOST_MS, takeEvents, waitingMovable, type Job } from '../src/workers/job-store.ts'
 import { statusLine } from '../src/workers/job-words.ts'
 import { newComments } from '../src/workers/land-news.ts'
 import { deliverLate, dropLate, keepForLater, lateEnrollment, outboxBundle, outboxDir } from '../src/workers/late-delivery.ts'
 import { LOCAL_WORKER, saveLocalJobs } from '../src/workers/local-jobs.ts'
+import { BEFORE_DIR_NAME } from '../src/workers/job-restart.ts'
 import { createTerminalStore } from '../src/workers/terminal-store.ts'
 import { saveTrustedComputers } from '../src/workers/trusted-computers.ts'
 import { runWorker } from '../src/workers/worker-agent.ts'
+import { runJob, sweepLeftovers } from '../src/workers/worker-run-job.ts'
+import { removeJobDir } from '../src/workers/workspace.ts'
+import { git, gitHere } from './helpers/copies.ts'
 import { leavePrimary } from '../src/workers/worker-join.ts'
 import { loadPrimary, primaryPath } from '../src/workers/worker-primary.ts'
 import { revokeWorker } from '../src/workers/worker-tokens.ts'
@@ -160,6 +164,7 @@ describe('its worker is not back', () => {
     expect(r.mails).toHaveLength(1)
     expect(r.mails[0]).toMatchObject({ agent: 'helperbot', subject: `Job ${j.id} on card ${r.card} lost its worker and starts again` })
     expect(r.mails[0]!.body).toContain('demo-linux was last heard from at 20')
+    expect(r.mails[0]!.body).toContain('and nothing more was heard of that run for 11 minutes')
     expect(r.mails[0]!.body).toContain('It starts on the first computer that fits and has room.')
     expect((await r.notes()).join('\n')).toContain('Lost its worker demo-linux (last heard from at 20')
     expect((await r.notes()).join('\n')).not.toContain('failed')
@@ -190,7 +195,9 @@ describe('its worker is not back', () => {
     await r.pass(3 * MIN)
     const w = await r.job(j.id)
     expect(runState(w as never)).toEqual({ text: 'Worker away', tone: 'warn' })
-    for (const words of [statusLine(w), awayLine(w as never)!, jobWords(w as never, r.clock.t)]) expect(words).toMatch(/[Nn]o word from demo-linux since \d\d:\d\d: if it is not back in 10 minutes, the job starts again by itself/)
+    for (const words of [statusLine(w), awayLine(w as never)!, jobWords(w as never, r.clock.t)]) expect(words).toMatch(/[Nn]o word from demo-linux since \d\d:\d\d: if none comes, the job starts again by itself 11 to 16 minutes after that/)
+    // The words are written out there: they must say what the numbers here do.
+    expect([HEARTBEAT_LOST_MS + BRIEFLY_AWAY_MS, HEARTBEAT_LOST_MS + BRIEFLY_AWAY_MS + DELIVERS_MAX_MS]).toEqual([11 * MIN, 16 * MIN])
   })
   test('the first worker is back after that: refused in everything, and told to stop, before and after the second run begins and ends', async () => {
     const r = await rig()
@@ -598,6 +605,69 @@ describe('this computer\'s own absence', () => {
   })
 })
 
+describe('its earlier folder', () => {
+  const payload = async (r: Awaited<ReturnType<typeof rig>>, worker: string, features = feats) => (await r.call(r.as(worker), '/api/worker/next?wait=0', undefined, { 'x-worker-features': features })).body?.job as { id: string; jobKey: string; prompt: string; before?: { prompt: string } }
+  const trust = (r: Awaited<ReturnType<typeof rig>>, on: boolean) => saveTrustedComputers(r.home, on ? [A] : [], on ? { [A]: r.tokens[A]! } : {})
+
+  test('the same worker gets the words for it beside the plain ones, which an older worker goes on reading', async () => {
+    const r = await rig()
+    const j = await r.running({ on: A, repo: 'https://git.example.com/demo/site.git' })
+    await r.goes()
+    r.up[A] = true
+    const two = await payload(r, A)
+    expect(two.id).toBe(j.id)
+    expect(two.prompt).toContain('- Nothing of that earlier work is here, no file and no commit: begin from the start.')
+    expect(two.prompt).not.toContain(BEFORE_DIR_NAME)
+    const told = two.before!.prompt
+    expect(told).toStartWith('THIS IS A SECOND START: the computer that first worked on this task (demo-linux) went away')
+    expect(told).toContain(`Your earlier checkout, with your commits and the files you had not committed, is in ${BEFORE_DIR_NAME}/checkout`)
+    expect(told).toContain('Look there first.')
+    expect(told).not.toContain('Nothing of that earlier work is here')
+    for (const text of [told, two.prompt]) {
+      expect(text).toContain('- What it did outside its folder may be done already')
+      expect(text).toEndWith('\n\nFix the login page')
+    }
+    // Who ran it is for the primary alone.
+    const seen = (await r.call({ access: 'full', via: 'session', signIn: true, scope: 'owner' }, `/api/jobs/${j.id}`)).body!
+    expect(seen.job.interrupted.lost.worker).toBe(A)
+    expect(JSON.stringify(seen)).not.toContain(r.tokens[A]!)
+  })
+  test('a first start, and another computer: no word of it', async () => {
+    const r = await rig()
+    await r.pass(LOOP)
+    await r.start()
+    expect((await payload(r, A)).before).toBeUndefined()
+    await r.goes()
+    const two = await payload(r, B)
+    expect(two.prompt).toStartWith('THIS IS A SECOND START')
+    expect(two.before).toBeUndefined()
+  })
+  test('only while the owner trusts that computer as when it took the job first', async () => {
+    const given = async (first: boolean, meanwhile: boolean, second: boolean) => {
+      const r = await rig()
+      await trust(r, first)
+      await r.running({ on: A })
+      await trust(r, meanwhile)
+      await r.goes()
+      await trust(r, second)
+      r.up[A] = true
+      return !!(await payload(r, A)).before
+    }
+    expect(await Promise.all([given(false, false, false), given(true, true, true), given(false, false, true), given(false, true, true), given(true, true, false), given(true, false, false)])).toEqual([true, true, false, false, false, false])
+  })
+  test('not for a name enrolled again, a job with a run before the lost one, or a record from before this was written down', () => {
+    const by = { enrollment: 'e1' }
+    const job = { worker: A, claimedBy: by, interrupted: { at: 2, lost: { worker: A, at: 1, by } } } as unknown as Job
+    const lost = job.interrupted!.lost!
+    expect(getsBefore(job)).toBe(true)
+    expect(getsBefore({ ...job, claimedBy: { enrollment: 'e2' } })).toBe(false)
+    expect(getsBefore({ ...job, interrupted: { at: 2, lost, limit: { worker: A } } } as unknown as Job)).toBe(false)
+    expect(getsBefore({ ...job, interrupted: { at: 2, lost: { worker: A, at: 1 } } })).toBe(false)
+    expect(getsBefore({ ...job, worker: B })).toBe(false)
+    expect(getsBefore({ worker: A, claimedBy: by })).toBe(false)
+  })
+})
+
 describe('to this computer', () => {
   test('a lost job this computer\'s own runner takes is told the same', async () => {
     const r = await rig()
@@ -806,6 +876,163 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"The second
     }
     expect(await Promise.all([stop(false), stop(true)])).toEqual([['failed', WORKER_STOPPED], ['failed', WORKER_LEFT]])
   }, 20_000)
+
+  describe('a job it lost, given to it again', () => {
+    const id = 'j-aabbccdd'
+    const init = JSON.stringify({ type: 'system', subtype: 'init', mcp_servers: [{ name: 'job', status: 'connected' }], plugins: [], tools: ['Bash', 'mcp__job__ask'], skills: [], slash_commands: [], agents: [], sandbox_enabled: true, permissionMode: 'dontAsk', apiKeySource: 'none', claude_code_version: '2.1.341' })
+    /** A Claude Code that writes down its task and what it finds, and ends well or not. */
+    async function program(ok: boolean) {
+      const scratch = await mkdtemp(join(tmpdir(), 'syai-lost-s-'))
+      const claude = join(scratch, 'fake-claude')
+      await writeFile(claude, `#!/bin/bash
+# A task that comes as one message leaves its input open.
+IFS= read -r line; printf '%s\\n' "$line" > "${scratch}/prompt"
+case "$line" in {*) ;; *) cat >> "${scratch}/prompt" ;; esac
+cat ${BEFORE_DIR_NAME}/checkout/work.txt > "${scratch}/found" 2>/dev/null
+echo '${init}'
+echo '${JSON.stringify({ type: 'result', subtype: 'success', is_error: !ok, result: ok ? 'Done.' : 'I could not finish.' })}'
+exit ${ok ? 0 : 1}
+`)
+      await chmod(claude, 0o755)
+      const read = (name: string) => readFile(join(scratch, name), 'utf8').catch(() => '')
+      return { scratch, prompt: () => read('prompt'), found: () => read('found'), deps: { botDirs: [], env: { PATH: process.env.PATH, HOME: scratch }, userHome: scratch, claudeBin: claude, tmpBase: scratch, jobSandbox: async () => ({ ok: true }), authKind: async () => undefined, groupMembers: async () => [], tailnet: net, waitS: 0, maxJobs: 1, pause: async () => { await new Promise(f => setTimeout(f, 5)) } } }
+    }
+    const keep = async (home: string, name: string, text: string) => {
+      await mkdir(join(home, 'jobs', '.kept', name), { recursive: true })
+      await writeFile(join(home, 'jobs', '.kept', name, 'work.txt'), text)
+    }
+    const kept = (home: string, name = id) => readFile(join(home, 'jobs', '.kept', name, 'work.txt'), 'utf8').catch(() => 'none')
+    /** Give a worker one job, and wait for its end. */
+    async function give(home: string, more: object, ok = true) {
+      const p = await program(ok)
+      let given = false, end: any = null
+      const ac = new AbortController()
+      const run = runWorker({ ...p.deps, home, log: () => {}, signal: ac.signal, fetch: async (url: string, req?: RequestInit) => {
+        const path = new URL(url).pathname
+        if (path.endsWith('/finish')) end = JSON.parse(String(req!.body))
+        if (!path.endsWith('/worker/next')) return Response.json({ cancel: false })
+        if (!given) { given = true; return Response.json({ job: { id, prompt: 'plain words', timeoutSec: 600, jobKey: 'k', ...more } }) }
+        await new Promise(f => setTimeout(f, 5))
+        return new Response(null, { status: 204 })
+      } } as never)
+      try { await until(() => end) } finally { ac.abort(); await run }
+      return { end, prompt: await p.prompt(), found: await p.found() }
+    }
+    const before = { prompt: 'look there first' }
+
+    test('it finds the folder in its new one; that goes when it ends done, and back to .kept when it does not', async () => {
+      const [good, bad] = [await joined(), await joined()]
+      for (const h of [good, bad]) { await keep(h, id, 'mine'); await keep(h, 'j-eeff0011', 'of another job') }
+      const [one, two] = await Promise.all([give(good, { before }), give(bad, { before }, false)])
+      for (const r of [one, two]) {
+        expect(r.found).toBe('mine')
+        expect(r.prompt).toContain('look there first')
+        expect(r.prompt).not.toContain('plain words')
+      }
+      expect([one.end.status, await kept(good)]).toEqual(['done', 'none'])
+      expect([two.end.status, await kept(bad)]).toEqual(['failed', 'mine'])
+      for (const h of [good, bad]) {
+        expect(await kept(h, 'j-eeff0011')).toBe('of another job')
+        expect(await readdir(join(h, 'jobs'))).not.toContain(id)
+      }
+    }, 20_000)
+    test('with no folder of that job, only another\'s, or a link in its place, it is told that nothing is there', async () => {
+      const [none, linked] = [await joined(), await joined()]
+      await keep(none, 'j-eeff0011', 'of another job')
+      await keep(linked, 'j-eeff0011', 'of another job')
+      await symlink(join(linked, 'jobs', '.kept', 'j-eeff0011'), join(linked, 'jobs', '.kept', id))
+      for (const r of await Promise.all([give(none, { before }), give(linked, { before })])) {
+        expect(r.end.status).toBe('done')
+        expect(r.prompt).toContain('plain words')
+        expect([r.prompt.includes('look there first'), r.found]).toEqual([false, ''])
+      }
+      for (const h of [none, linked]) expect(await kept(h, 'j-eeff0011')).toBe('of another job')
+    }, 20_000)
+    test('a primary that does not say so (an older one, or one with a reason) hands nothing over: the folder stays kept', async () => {
+      for (const more of [{}, { before: true }, { before: { prompt: 7 } }]) {
+        const home = await joined()
+        await keep(home, id, 'mine')
+        const r = await give(home, more)
+        expect(r.prompt).toContain('plain words')
+        expect([r.found, await kept(home)]).toEqual(['', 'mine'])
+      }
+    }, 20_000)
+    test('a second run whose commits must wait: the first one\'s folder is kept beside its own, and is not deleted with it', async () => {
+      const src = await mkdtemp(join(tmpdir(), 'syai-lost-r-'))
+      await git(src, 'init', '-q', '-b', 'main')
+      await writeFile(join(src, 'a.txt'), 'a')
+      await git(src, 'add', '.'); await git(src, 'commit', '-qm', 'one')
+      const run = async (then: string) => {
+        const home = await joined()
+        await keep(home, id, 'mine')
+        const p = await program(false)
+        const text = await readFile(p.deps.claudeBin, 'utf8')
+        await writeFile(p.deps.claudeBin, text.replace(`echo '${init}'`, `echo new > new.txt; git add new.txt; git -c user.name=Demo -c user.email=demo@example.com -c commit.gpgsign=false commit -qm two\n${then}\necho '${init}'`))
+        const link = { report: async () => ({ cancel: false }), finish: async () => {}, tool: async () => ({ ok: true }), sendBundle: async () => ({ ok: false, error: 'the primary answered 503', retry: true }) }
+        await runJob({ id, prompt: 'plain words', timeoutSec: 60, jobKey: 'k', repo: src, late: true, before } as never, link as never, { ...p.deps, home, before: join(home, 'jobs'), lateEnrollment: 'e1', allowLocalRepo: true, scanGit: gitHere, toolServer: ['/opt/demo/seeyourai', 'internal', 'job-tools'], beat: () => () => {}, setupBeat: () => () => {} } as never, () => {})
+        expect(await p.found()).toBe('mine')
+        return home
+      }
+      const home = await run('')
+      const root = join(home, 'jobs', '.kept')
+      expect((await readdir(root)).sort()).toEqual([id, `${id}old1`])
+      expect(await readFile(join(root, id, 'new.txt'), 'utf8')).toBe('new\n')
+      // What the worker does once the commits are delivered (worker-agent.ts `delivered`).
+      expect(await removeJobDir(home, id, [], root)).toEqual({ removed: true })
+      expect(await kept(home, `${id}old1`)).toBe('mine')
+      // It cannot go back: then nothing moves, and nothing is deleted.
+      const stuck = await mkdtemp(join(tmpdir(), 'syai-lost-k-'))
+      const other = await run(`rmdir ../.kept; ln -s ${stuck} ../.kept`)
+      expect(await readdir(stuck)).toEqual([])
+      expect(await readFile(join(other, 'jobs', id, BEFORE_DIR_NAME, 'checkout', 'work.txt'), 'utf8')).toBe('mine')
+      expect(await readFile(join(other, 'jobs', id, 'new.txt'), 'utf8')).toBe('new\n')
+    }, 20_000)
+    test('killed again in the second run: the folder of the first one is not lost with it', async () => {
+      const home = await joined()
+      const at = join(home, 'jobs', id, BEFORE_DIR_NAME, 'checkout')
+      await mkdir(at, { recursive: true })
+      await writeFile(join(at, 'work.txt'), 'mine')
+      const p = await program(true)
+      await sweepLeftovers({ ...p.deps, home } as never, () => {})
+      expect(await kept(home)).toBe('mine')
+      expect(await readdir(join(home, 'jobs'))).toEqual(['.kept'])
+      // `.kept` leads elsewhere: nothing is moved through it, and nothing removed.
+      const other = await joined()
+      const from = join(other, 'jobs', id, BEFORE_DIR_NAME, 'checkout')
+      await mkdir(from, { recursive: true })
+      await mkdir(join(other, 'away'))
+      await symlink(join(other, 'away'), join(other, 'jobs', '.kept'))
+      await sweepLeftovers({ ...p.deps, home: other } as never, () => {})
+      expect(await readdir(join(other, 'away'))).toEqual([])
+      expect((await stat(from)).isDirectory()).toBe(true)
+    })
+
+    test('all of it: a worker killed while the job ran comes back with a commit and an edit, and the job goes on from them there', async () => {
+      const r = await rig()
+      const j = await r.running({ on: A })
+      const home = await joined()
+      const dir = join(home, 'jobs', j.id)
+      await mkdir(dir, { recursive: true })
+      const git = (...args: string[]) => { const g = Bun.spawnSync(['git', '-c', 'user.name=Demo', '-c', 'user.email=demo@example.com', ...args], { cwd: dir, env: { PATH: process.env.PATH!, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }); if (g.exitCode !== 0) throw new Error(g.stderr.toString()) }
+      git('init', '-q', '-b', 'main')
+      await writeFile(join(dir, 'work.txt'), 'committed')
+      git('add', '.'); git('commit', '-qm', 'one')
+      await writeFile(join(dir, 'work.txt'), 'edited')
+      await r.goes()
+      r.up[A] = true
+      const p = await program(true)
+      const ac = new AbortController()
+      const run = runWorker({ ...p.deps, home, log: (l: string) => r.logs.push(l), signal: ac.signal, fetch: async (url: string, req?: RequestInit) => {
+        const u = new URL(url)
+        const a = await r.call(r.as(A), u.pathname + u.search, req?.body ? JSON.parse(String(req.body)) : undefined, Object.fromEntries(new Headers(req?.headers).entries()))
+        return a.status === 204 ? new Response(null, { status: 204 }) : Response.json(a.body, { status: a.status })
+      } } as never)
+      try { await until(async () => (await r.job(j.id)).status === 'done') } finally { ac.abort(); await run }
+      expect(await p.found()).toBe('edited')
+      expect(await p.prompt()).toContain(`Your earlier folder, with the files you had made, is in ${BEFORE_DIR_NAME}/checkout. Copy over what is good. Look there first.`)
+      expect(await r.log(j.id)).toContain('The folder of its first run was still on this computer')
+    }, 20_000)
+  })
 
   test('a kept end is sent as soon as the primary answers again, not at the end of its pause; without that word it waits', async () => {
     const home = await mkdtemp(join(tmpdir(), 'syai-lost-o-'))

@@ -45,14 +45,18 @@ export function queueAgain(job: Job, now: number): Job {
   }
 }
 
+/** What a job is told of its earlier folder, when it was handed over (workspace.ts takeBefore). */
+export function beforeLine(job: Pick<Job, 'repo'>): string {
+  const at = `${BEFORE_DIR_NAME}/checkout`
+  return job.repo ? `- Your earlier checkout, with your commits and the files you had not committed, is in ${at} (git ignores it, and it does not come back with your result). This checkout is a new one. Bring over what is good: \`git fetch ./${at} HEAD\`, then \`git merge --ff-only FETCH_HEAD\` or \`git cherry-pick\`, and copy the changed files.`
+    : `- Your earlier folder, with the files you had made, is in ${at}. Copy over what is good.`
+}
+
 /** What stands before the task of a job that goes on. `kept`: its earlier folder is there. */
 export function interruptedBrief(job: Pick<Job, 'questions' | 'repo'>, kept: boolean): string {
-  const at = `${BEFORE_DIR_NAME}/checkout`
   return [
     `YOU WERE INTERRUPTED: ${RESTARTED.replace('it ran', 'you worked on this task')}. This is a second and last start of the same task. Look at what is there before you do anything.`,
-    !kept ? '- Nothing of your earlier folder is left: begin from the start.'
-      : job.repo ? `- Your earlier checkout, with your commits and the files you had not committed, is in ${at} (git ignores it, and it does not come back with your result). This checkout is a new one. Bring over what is good: \`git fetch ./${at} HEAD\`, then \`git merge --ff-only FETCH_HEAD\` or \`git cherry-pick\`, and copy the changed files.`
-      : `- Your earlier folder, with the files you had made, is in ${at}. Copy over what is good.`,
+    kept ? beforeLine(job) : '- Nothing of your earlier folder is left: begin from the start.',
     '- What you did outside your folder may be done already (a card note, a link, a proposal, a reviewer, a request to a server): do not do it twice.',
     ...(job.questions ?? []).map(q => `- You asked: ${JSON.stringify(q.text)} The answer: ${JSON.stringify(q.answer ?? '')}`),
   ].join('\n')

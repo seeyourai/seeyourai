@@ -604,7 +604,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     const look = here ? lookForWorker(job, now(), { aliveSince: alive, wokeAt, loop: !!o.loopMs, polled: Math.max(lastThere.get(job.worker) ?? 0, startedAt) }) : { do: 'nothing' as const }
     if (look.do === 'again') return queueLostJob(job)
     if (look.do === 'wait') {
-      if (look.job !== job) { await save(look.job); if (!job.away) { log(`job ${job.id}: ${job.worker} is not heard from; it has 10 minutes to come back`); wake() } }
+      if (look.job !== job) { await save(look.job); if (!job.away) { log(`job ${job.id}: ${job.worker} is not heard from; it has 10 minutes to come back, and 5 more to send the job's end if it is there`); wake() } }
       return toCard(look.job)
     }
     if (look.do === 'back') { job = await addEvent(look.job, { type: 'progress', text: `${job.worker} is back: the job goes on.` }); await save(job); wake() }

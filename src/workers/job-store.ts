@@ -167,7 +167,7 @@ export interface Job {
    * `lost` (workers/job-lost.ts): which one, when it was last heard from, and how many messages only the first run had read. Or its AI
    * plan hit a `limit` or its sign-in was refused (workers/job-limit.ts), which may happen twice in all.
    */
-  interrupted?: { at: number; limit?: JobLimited; lost?: { worker: string; at: number; gone?: number; /** Its worker said itself that it stopped. */ stopped?: true; /** The owner trusted that computer, as this enrollment, when it took the job and when it lost it; asked again when the job is taken anew. */ trusted?: true; enrollment?: string; /** When that worker, too old to end the first run itself, first asked for work again. */ back?: number } }
+  interrupted?: { at: number; limit?: JobLimited; lost?: { worker: string; at: number; gone?: number; /** Who ran it, as `claimedBy` was then: only that enrollment, trusted as it was, is told to hand over the folder it kept (job-lost.ts getsBefore). */ by?: { enrollment: string; trusted?: true }; /** Its worker said itself that it stopped. */ stopped?: true; /** The owner trusted that computer, as this enrollment, when it took the job and when it lost it; asked again when the job is taken anew. */ trusted?: true; enrollment?: string; /** When that worker, too old to end the first run itself, first asked for work again. */ back?: number } }
   /** The commits of its runs that ended on a plan limit or a refused sign-in, set aside: `seeyourai job fetch <id> --run <n>`. Kept as long as the job's own. */
   earlier?: EarlierCommits[]
   /** When its agent package was made good again (job-limit.ts); absent = when the job was made. */

@@ -164,7 +164,10 @@ export async function putBackBefore(home: string, id: string, botDirs: readonly 
   const from = join(jobDir, BEFORE_DIR_NAME, 'checkout')
   const l = await lstat(from).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null; throw e })
   if (!l?.isDirectory() || await realpath(from) !== join(await realpath(jobDir), BEFORE_DIR_NAME, 'checkout')) return
-  const dest = join(keptRoot(home, keptIn), id)
+  const kroot = keptRoot(home, keptIn)
+  if ((await lstat(kroot).catch(() => null))?.isSymbolicLink()) throw new Error(`${kroot} is a symlink`)
+  await mkdir(kroot, { recursive: true, mode: 0o700 })
+  const dest = join(kroot, id)
   await rename(from, dest)
   const t = new Date()
   await utimes(dest, t, t).catch(() => {})

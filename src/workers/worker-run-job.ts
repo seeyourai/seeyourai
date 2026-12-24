@@ -135,6 +135,12 @@ export function startOf(raw: unknown): WorkerJobPayload['start'] | undefined {
   return { parent: s.parent, commit: s.commit, ...(sha(s.base) ? { base: s.base, ...(sha(s.from) ? { from: s.from } : {}) } : {}) }
 }
 
+/** The task's text for a job that finds its earlier folder here, as the primary sent it, or undefined. */
+export function beforeOf(raw: unknown): WorkerJobPayload['before'] | undefined {
+  const prompt = (raw as { prompt?: unknown } | null | undefined)?.prompt
+  return typeof prompt === 'string' && prompt ? { prompt } : undefined
+}
+
 /** Where agent packages are unpacked: `.package/` in the jobs root (a name no job id can have). */
 export const packageRoot = (d: Pick<RunDeps, 'home' | 'jobsRoot'>): string => join(d.jobsRoot ?? workerJobsRoot(d.home), '.package')
 
@@ -163,6 +169,9 @@ async function sweepFolder(d: RunDeps, name: string, base: string, isPkg: boolea
   if (isPkg) await unlockForRemoval(join(base, name)).catch(() => {})
   // A folder a stopped worker left may hold an instance's git work that exists nowhere else: keep it (3 days, at most 5), never delete it.
   if (!isPkg && !await refuseRemoval(d.home, name, d.botDirs, base)) {
+    // The folder of a run before it goes back to `.kept` first (runJob giveBack), or all of it stays.
+    const stuck = await putBackBefore(d.home, name, d.botDirs, base, join(base, name)).then(() => null, e => (e instanceof Error ? e.message : String(e)))
+    if (stuck) { log(`left a folder from an earlier run in place, it holds earlier work that could not be moved aside: ${join(base, name)}: ${stuck}`); return }
     const w = await findUnsavedWork(join(base, name), d.scanGit ? { git: d.scanGit } : {})
     if (w.keep) {
       const k = await keepJobDir(d.home, name, d.botDirs, base)
@@ -868,7 +877,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // The folder for files the job brings back, when the primary keeps them (an older one does not say so, and the job is not told).
     const outputs = job.files === true && !persistent && !!link.sendFile
     if (outputs) await makeOutputDir(dir)
-    if (d.before) tookBefore = await takeBefore(d.home, job.id, d.botDirs, d.before, dir)
+    // Only in Claude Code's sandbox, as on the primary's own computer: the other tools' own ones were not looked at for a second checkout.
+    if (d.before && claudeSandbox) tookBefore = await takeBefore(d.home, job.id, d.botDirs, d.before, dir)
+    if (tookBefore && job.before) setup.step(`The folder of its first run was still on this computer: it is in ${BEFORE_DIR_NAME}/checkout`)
     // Only a trusted computer's browser job got anything widened, so only it is checked; elsewhere the job runs as before.
     // On a Mac no browser can start in Claude Code's own sandbox (Chromium must register a system service, and no setting allows that): the
     // check tool starts it, in the check's sandbox. So there is nothing to try here, and without the tool there is no browser to give.
@@ -940,7 +951,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // The job has the ask tool: its task ends with one line saying a question written in the reply is lost (an instance keeps its own header).
     // A web job with no agent package (whose instructions say it) is told in its task that what the web returns is data.
     // So is a clone that has web search from its computer's trust: its package was built without --web, so it does not say it.
-    const prompt = [web && (!pkgDir || job.web !== true) ? WEB_UNTRUSTED_LINE : undefined, !pkgDir ? browserNote : undefined, outputs ? outputsTaskLine() : undefined, mainNote ? mainTaskNote(mainNote, conflicts) : undefined, job.prompt]
+    const prompt = [web && (!pkgDir || job.web !== true) ? WEB_UNTRUSTED_LINE : undefined, !pkgDir ? browserNote : undefined, outputs ? outputsTaskLine() : undefined, mainNote ? mainTaskNote(mainNote, conflicts) : undefined, tookBefore && job.before ? job.before.prompt : job.prompt]
       .filter((part): part is string => part !== undefined).join('\n\n')
     const taskText = toolServer && !persistent ? withToolReminder(prompt) : prompt
     if (sdk && pluginDir) setup.step('The API-key runner reads skills as text (the Agent SDK is not given the skills plugin): they stay listed in the prompt')
@@ -1462,6 +1473,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       let commitsLost: string | undefined
       // The commits did not get away: keep the checkout (3 days, at most 5, oldest first) instead of deleting it, and say where.
       const keepCheckout = async (): Promise<KeptCheckout | null> => {
+        // The earlier folder first: this one is deleted once its commits are delivered late, and would take that work with it.
+        const stuck = await giveBack()
+        if (stuck) { log(`job ${job.id}: its checkout stays where it is: ${stuck}`); return null }
         const k = await keepJobDir(d.home, job.id, d.botDirs, d.jobsRoot)
         if (!k.kept) { log(`job ${job.id}: could not keep its checkout: ${k.why}`); return null }
         log(`job ${job.id}: its checkout is kept at ${k.dir} for ${KEEP_DAYS} days`)
@@ -1626,7 +1640,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       d.onState?.({ job: job.id, state: 'cleaned', detail: 'left for the next start' })
       return 'ok'
     }
-    // Again for a job that ended before its report. What cannot go back is not deleted: the next start tries once more (local-jobs-service.ts).
+    // Again for a job that ended before its report. What cannot go back is not deleted: the next start tries once more (local-jobs-service.ts, and sweepFolder on a worker).
     const stuck = await giveBack()
     // However the instance ended (revoked, a failure, the worker stopping), a folder with git work in it is kept, not deleted.
     await keepUnsavedWork().catch(e => log(`job ${job.id}: could not check its folder for git work: ${e instanceof Error ? e.message : String(e)}`))

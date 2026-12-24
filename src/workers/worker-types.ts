@@ -302,4 +302,6 @@ export interface WorkerJobPayload {
   late?: true
   /** The primary knows an unfinished commit (workers/job-unfinished.ts) and marks it. Absent (an older primary) = none is sent: it would look like any other. */
   unfinished?: true
+  /** This worker lost the job, and it starts here again: when the folder it kept of that run is there (workspace.ts takeBefore), the task is this text in place of `prompt`. Absent (an older primary, another computer, changed trust) = nothing is handed over. */
+  before?: { prompt: string }
 }
