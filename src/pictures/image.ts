@@ -11,9 +11,9 @@
 // A file already in the folder is trusted only as far as its first bytes. A hand-placed animation
 // whose marker sits past those bytes can still be served; the upload path reads the whole file.
 
-import { open, rm, stat } from 'node:fs/promises'
+import { lstat, open, readFile, readlink, rm, stat, symlink, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
-import { writeStreamAtomic } from '../lib/core/atomic-write.ts'
+import { writeFileAtomic, writeStreamAtomic } from '../lib/core/atomic-write.ts'
 import { MAX_PICTURE_IMAGE_BYTES } from './view.ts'
 
 export const PICTURE_IMAGE_FILES = { 'image/jpeg': 'agent-picture.jpg', 'image/png': 'agent-picture.png', 'image/webp': 'agent-picture.webp' } as const
@@ -151,6 +151,24 @@ export function uploadedPictureImage(botDir: string): Promise<PictureImage | nul
 /** The chosen image, including files saved by older versions. */
 export async function pictureImage(botDir: string): Promise<PictureImage | null> {
   return (await uploadedPictureImage(botDir)) ?? findPictureImage(botDir, LEGACY_PICTURE_IMAGE_FILES)
+}
+
+/** The upload files as they are now. The returned call puts them back, for a change that failed half way. */
+export async function holdPictureImages(botDir: string): Promise<() => Promise<void>> {
+  const held = await Promise.all(Object.values(PICTURE_IMAGE_FILES).map(async name => {
+    const path = join(botDir, name)
+    const st = await lstat(path).catch(() => null)
+    if (!st) return () => rm(path, { force: true })
+    if (st.isSymbolicLink()) {
+      const to = await readlink(path)
+      return async () => { await rm(path, { force: true }); await symlink(to, path) }
+    }
+    // Anything else that is not a file is not a picture, and is left alone.
+    if (!st.isFile()) return async () => {}
+    const bytes = await readFile(path)
+    return async () => { await writeFileAtomic(path, bytes, { mode: st.mode & 0o777 }); await utimes(path, st.atime, st.mtime) }
+  }))
+  return async () => { for (const restore of held) await restore() }
 }
 
 /**

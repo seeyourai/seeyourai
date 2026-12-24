@@ -2,13 +2,14 @@
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
-import { mkdir, rm, writeFile, readFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, stat, writeFile, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { pictureTarget, runPictureCli } from '../src/pictures/cli.ts'
-import { applyPicture, PictureError } from '../src/pictures/set.ts'
+import { applyPicture, applyPictureFile, PictureError } from '../src/pictures/set.ts'
+import { MAX_PICTURE_IMAGE_BYTES } from '../src/pictures/view.ts'
 import { chooseState, letItChooseMessage } from '../src/ui/bot-picture.ts'
 
 // By a computed path, so the server's typecheck does not read browser code (as picture-picker.test.ts does).
@@ -84,7 +85,7 @@ describe('picture set', () => {
     expect((await run(['set', '--emoji', '🦊', '--letters', 'ab', '--color', 'amber'], env)).code).toBe(2)
     expect((await run(['set', '--avatar', 'own'], env)).code).toBe(2) // no model of its own installed
     expect((await run(['set', '--avatar', 'eyebot', '--color', 'amber'], env)).code).toBe(2)
-    expect((await run(['set', '--image', 'x.png'], env)).code).toBe(2) // no file, path or URL form
+    expect((await run(['set', '--image', 'x.png'], env)).code).toBe(2) // no such form: a file is --file
     expect(await kept('helperbot')).toBe('text:HB:teal')
   })
   test('options lists the avatar ids, colours and limits; an agent with its own model is offered that one', async () => {
@@ -146,5 +147,110 @@ describe('Let it choose', () => {
     expect(stopped).toContain('disabled')
     const src = await Bun.file(new URL('../src/ui/components/PicturePicker.tsx', import.meta.url)).text()
     expect(src).toContain('api.chatSend(bot, THREAD, letItChooseMessage())')
+  })
+})
+
+describe('picture set --file', () => {
+  const env = { BOT_NAME: 'helperbot' }
+  const png = (fill = 5, size = 200) => {
+    const b = new Uint8Array(size).fill(fill)
+    b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 0)
+    return b
+  }
+  const jpeg = new Uint8Array(64).fill(4)
+  jpeg.set([0xff, 0xd8, 0xff], 0)
+  const webp = new Uint8Array(64).fill(3)
+  webp.set(new TextEncoder().encode('RIFF'), 0)
+  new DataView(webp.buffer).setUint32(4, 56, true)
+  webp.set(new TextEncoder().encode('WEBPVP8 '), 8)
+  const file = async (name: string, bytes: Uint8Array | string) => {
+    const p = join(home, name)
+    await writeFile(p, bytes)
+    return p
+  }
+  const stored = async (name: string) => new Uint8Array(await readFile(join(home, 'helperbot', name)))
+  const inFolder = async () => (await readdir(join(home, 'helperbot'))).sort()
+
+  test('a PNG, JPG or WebP is stored beside the agent and chosen; the type is its bytes', async () => {
+    for (const [bytes, name] of [[png(), 'agent-picture.png'], [jpeg, 'agent-picture.jpg'], [webp, 'agent-picture.webp']] as const) {
+      const r = await run(['set', '--file', await file('logo.bin', bytes)], env)
+      expect(r).toEqual({ code: 0, text: 'helperbot now wears image\n' })
+      expect(await stored(name)).toEqual(bytes)
+      expect(await inFolder()).toEqual([name])
+      expect(await kept('helperbot')).toBe('image')
+    }
+    expect((await run(['show'], env)).text).toBe('helperbot: image (a still picture kept beside the agent)\n')
+  })
+  test('a refused file leaves the old picture and setting as they were, and exits 1', async () => {
+    expect((await run(['set', '--file', await file('old.png', png())], env)).code).toBe(0)
+    const declaration = await readFile(join(botsDir, 'helperbot.env'))
+    await mkdir(join(home, 'folder'))
+    expect(Bun.spawnSync(['mkfifo', join(home, 'pipe')]).exitCode).toBe(0)
+    const cases: [string, string][] = [
+      [join(home, 'missing.png'), 'no file at'],
+      [join(home, 'folder'), 'is not a file'],
+      [join(home, 'pipe'), 'is not a file'],
+      [await file('empty.png', ''), 'is empty'],
+      [await file('logo.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>'), 'SVG is not allowed'],
+      [await file('moving.gif', 'GIF89a-and-more-bytes'), 'animated image'],
+      [await file('huge.png', png(1, MAX_PICTURE_IMAGE_BYTES + 1)), 'at most 4 MB'],
+      ['', 'no file at'],
+    ]
+    for (const [path, words] of cases) {
+      const r = await run(['set', '--file', path], env)
+      expect(r.code).toBe(1)
+      expect(r.text).toContain(words)
+    }
+    expect(await inFolder()).toEqual(['agent-picture.png'])
+    expect(await stored('agent-picture.png')).toEqual(png())
+    expect(await readFile(join(botsDir, 'helperbot.env'))).toEqual(declaration)
+  })
+  test('a setting that cannot be saved puts the old image back', async () => {
+    const old = join(home, 'helperbot', 'agent-picture.png')
+    await writeFile(old, png())
+    const before = (await stat(old)).mtimeMs
+    const broken = await file('not-a-folder', 'x')
+    for (const [bytes, label] of [[jpeg, 'another type'], [png(9), 'the same type']] as const) {
+      // The declarations folder is a file: the image is stored, then setting the kind fails.
+      await expect(applyPictureFile(broken, 'helperbot', join(home, 'helperbot'), await file('new.bin', bytes)), label).rejects.toThrow()
+      expect(await inFolder()).toEqual(['agent-picture.png'])
+      expect(await stored('agent-picture.png')).toEqual(png())
+      expect((await stat(old)).mtimeMs).toBeCloseTo(before, -1)
+    }
+  })
+  test('a file that cannot be stored changes nothing', async () => {
+    await rm(join(home, 'helperbot'), { recursive: true })
+    const r = await run(['set', '--file', await file('logo.png', png())], env)
+    expect(r.code).toBe(1)
+    expect(r.text).toContain('refused:')
+    expect(await kept('helperbot')).toBe('text:HB:teal')
+  })
+  test('--file goes with no other form', async () => {
+    const path = await file('logo.png', png())
+    for (const other of [['--emoji', '🦊'], ['--letters', 'ab'], ['--avatar', 'eyebot'], ['--color', 'amber']]) {
+      const r = await run(['set', '--file', path, ...other], env)
+      expect(r.code).toBe(2)
+      expect(r.text).toContain('--file takes no')
+    }
+    expect(await inFolder()).toEqual([])
+    expect(await kept('helperbot')).toBe('text:HB:teal')
+  })
+  test('the same people may as for the other forms', async () => {
+    const path = await file('logo.png', png())
+    for (const [args, who] of [
+      [['--bot', 'otherbot'], env],
+      [[], { ...env, SEEYOURAI_JOB: 'j-1' }],
+      [[], { BOT_NAME: 'kidbot' }],
+    ] as const) expect((await run(['set', '--file', path, ...args], who)).code).toBe(1)
+    expect(await inFolder()).toEqual([])
+    expect(await kept('otherbot')).toBe('')
+    expect((await run(['set', '--bot', 'otherbot', '--file', path])).code).toBe(0)
+    expect(await kept('otherbot')).toBe('image')
+  })
+  test('options says the types, the size and the shape; the chooser message names --file', async () => {
+    const o = (await run(['options'], env)).text
+    expect(o).toContain('still JPG, PNG or WebP of up to 4 MB')
+    expect(o).toContain('square')
+    expect(letItChooseMessage()).toContain('--file')
   })
 })
