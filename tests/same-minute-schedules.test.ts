@@ -11,7 +11,7 @@ import { mkdtempSync } from './tmp'
 let bin = ''
 const savedPath = process.env.PATH
 const RULE = `\x1b[38;5;244m${'─'.repeat(72)}\x1b[39m`
-const HOLDING = ['⏺ Done.', '', RULE, '❯ [Pasted text #1 +12 lines]', RULE, '  ⏵⏵ auto mode on (shift+tab to cycle)', ''].join('\n')
+const HOLDING = ['⏺ Done.', '', RULE, '❯ [Pasted text #1 +2 lines]', RULE, '  ⏵⏵ auto mode on (shift+tab to cycle)', ''].join('\n')
 
 beforeAll(() => {
   bin = mkdtempSync('/tmp/same-minute-bin-')

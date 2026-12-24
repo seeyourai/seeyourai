@@ -3,6 +3,7 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { endTurn, leaveTurn, looksRunningFile, ONE_AT_A_TIME } from './turn.ts'
+import { unsentRestarted } from './unsent-record.ts'
 import type { BotContext } from '../agents/index.ts'
 
 /** The harness's own notes about a provider bot's session. */
@@ -20,6 +21,7 @@ export function noteRunning(c: Session, o: { typed?: boolean } = {}): void {
   const dir = providerStateDir(c.seeyouraiHome, c.botName)
   for (const f of ['running', 'inject.json', 'typed', 'mail-noticed']) rmSync(join(dir, f), { force: true })
   rmSync(looksRunningFile(dir), { force: true })
+  unsentRestarted(dir)
   if (!c.provider) {
     endTurn(dir)
     if (!o.typed) return

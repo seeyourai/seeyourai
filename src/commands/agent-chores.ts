@@ -11,7 +11,7 @@ import { listChanges } from '../brain/brain-changes.ts'
 import { ownerHere } from '../owner/index.ts'
 import { newsSince, readPending, reconcileCheck, restartPendingStep, stillBusy, unstickSleeping } from '../session/app.ts'
 import { requestWake, sleepStateOf } from '../session/index.ts'
-import { advanceRuns, filteredNote, fireDreaming, idleCheck, provisionHeartbeat, provisionWeeklyInsight, runWaitingSchedules, type CheckHooks, type DreamDeps } from '../schedules/app.ts'
+import { advanceRuns, filteredNote, fireDreaming, idleCheck, provisionHeartbeat, provisionWeeklyInsight, runWaitingSchedules, sendUnsent, type CheckHooks, type DreamDeps } from '../schedules/app.ts'
 import { schedulesOf } from '../schedules/index.ts'
 import { providerStateDir } from '../screen/session-notes.ts'
 import { authHealthCheck } from '../ai-setup/app.ts'
@@ -74,6 +74,8 @@ export interface AgentTurn extends Turn {
   dreamed: boolean
   /** The idle check nudged it on this tick. */
   nudged: boolean
+  /** A prompt that was stuck in its input box was submitted on this tick: its turn may not show yet. */
+  resent: boolean
 }
 
 export function agentChores(deps: DreamDeps, hooks?: TickHooks): Chore<BotContext, AgentTurn>[] {
@@ -116,6 +118,14 @@ export function agentChores(deps: DreamDeps, hooks?: TickHooks): Chore<BotContex
         } finally {
           turn.awake = sleepStateOf(ctx.botDir) === 'awake'
         }
+      },
+    },
+    // First of what types: a prompt of ours that is still in the input box would hold back all the rest.
+    {
+      name: 'unsent prompt',
+      onError: 'why',
+      async run(ctx, turn) {
+        if (turn.awake) turn.resent = await sendUnsent(ctx, log)
       },
     },
     // If autosync (or a restart) flagged a conflict it couldn't auto-merge,

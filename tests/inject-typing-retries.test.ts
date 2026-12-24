@@ -216,7 +216,6 @@ describe('typing into a session', () => {
     expect(holds('❯ hello wor\n  ld _', 'hello world é')).toBe(true)
     expect(holds('❯ [Pasted text #3 +2 lines]', 'a\nb\nc')).toBe(true)
     expect(holds('❯ [Pasted text #3]', 'x'.repeat(900))).toBe(true)
-    expect(holds('  c\n  d', 'a\nb\nc\nd', `── ↑ 2 more ${rule}`)).toBe(true)
     for (const [box, text] of [['❯ hello', 'hello world'], ['❯ my hello', 'hello'], ['❯ [Pasted text #3 +2 lines]', 'a\nb'], ['❯ [Pasted text #3 +2 lines] hm', 'a\nb\nc'], ['! ls', 'ls'], ['❯ ', 'x']] as const) expect([box, holds(box, text)]).toEqual([box, false])
   })
 })

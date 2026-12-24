@@ -12,8 +12,13 @@
 
 import { sessionConfigDir } from '../harness/index.ts'
 import type { BotContext } from '../agents/index.ts'
-import { injectText, type InjectResult, pasteMayStillCome, turnRunning, withInputLock } from './inject.ts'
+import { capturePane, paneInMode, pasteBlock, sendEnter, sendKeysLiteral } from '../lib/system/tmux.ts'
+import { injectText, type InjectResult, inTranscript, pasteMayStillCome, turnRunning, withInputLock } from './inject.ts'
+import { lookAt } from './look.ts'
 import { providerStateDir } from './session-notes.ts'
+import type { Typed } from './type-and-submit.ts'
+import { type SendAgain, sendAgain, type TypedBy, typeRemembered } from './unsent.ts'
+import { hasUnsent } from './unsent-record.ts'
 
 /** Runs `fn` while nothing else types into that agent; null when the input was not free within `waitMs`. */
 export const holdInput = <T>(seeyouraiHome: string, agent: string, fn: () => Promise<T>, waitMs?: number): Promise<T | null> =>
@@ -23,6 +28,10 @@ export interface AgentInput {
   /** Pastes `text` at its input box and sends it. Not ok: nothing was sent, and why; `wait`: it is still on an earlier message. Never throws. */
   type(text: string): Promise<InjectResult>
   hold<T>(fn: () => Promise<T>, waitMs?: number): Promise<T | null>
+  /** For a caller that holds it: types one text and sees it leave the box. What stays there is remembered, for sendAgain. */
+  typeHeld(text: string, by: TypedBy): Promise<Typed>
+  /** Presses Enter again on a text of typeHeld that is still in the box, and on nothing else. Null: there is none, or the input was not free. */
+  sendAgain(): Promise<SendAgain | null>
   /** An earlier paste of ours has not shown up yet, and still can. */
   pasteMayStillCome(): boolean
   /** Is it on a turn, by the hooks and this screen? Ends one that nobody closed. */
@@ -31,9 +40,21 @@ export interface AgentInput {
 
 export function inputOf(ctx: Pick<BotContext, 'tmuxSession' | 'seeyouraiHome' | 'botName' | 'provider' | 'childEnv'>): AgentInput {
   const dir = providerStateDir(ctx.seeyouraiHome, ctx.botName)
+  const screen = () => capturePane(ctx.tmuxSession, { escapes: true })
   return {
     type: text => injectText(ctx.tmuxSession, text, dir, sessionConfigDir(ctx)),
     hold: (fn, waitMs) => withInputLock(dir, fn, waitMs),
+    typeHeld: (text, by) => typeRemembered(dir, text, by, {
+      // A screen that cannot be read counts as one without a box.
+      box: async () => lookAt((await screen()) ?? '').box,
+      paste: () => (text.includes('\n') ? pasteBlock(ctx.tmuxSession, text) : sendKeysLiteral(ctx.tmuxSession, text)),
+      enter: () => sendEnter(ctx.tmuxSession),
+    }),
+    sendAgain: async () => (hasUnsent(dir) ? withInputLock(dir, () => sendAgain(dir, {
+      screen: async () => ((await paneInMode(ctx.tmuxSession)) === '0' ? screen() : null),
+      enter: () => sendEnter(ctx.tmuxSession),
+      taken: (text, since) => inTranscript(sessionConfigDir(ctx), text, since),
+    })) : null),
     pasteMayStillCome: () => pasteMayStillCome(dir),
     turnRunning: pane => turnRunning(dir, pane),
   }
@@ -44,8 +65,7 @@ export { injectText, ownPane } from './inject.ts'
 export type { InjectResult } from './inject.ts'
 /** At a launch: tells the threads what the last session was on, and forgets it. */
 export { dropTurn } from './inject.ts'
-/** Types one text and sees it leave the box, for a caller that holds the input (`hold`). */
-export { typeAndSubmit, type Typist } from './type-and-submit.ts'
+export { type SendAgain, UNSENT_ALERT_MS } from './unsent.ts'
 export { interruptAgent, type InterruptResult } from './interrupt.ts'
 export { decideSend } from './send-command.ts'
 export { autoAcceptStartupPrompts, tmuxStartupPane } from './startup-prompts.ts'

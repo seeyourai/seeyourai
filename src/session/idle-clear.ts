@@ -244,38 +244,40 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
   const action = decision.action
   const step = saveStep({ enabled: saveOn, hasMemory: existsSync(ctx.memoryDir), claudeCode, pending, paneFree: true, now, savedMs })
   const saving = step === 'save'
-  // A provider bot runs with permission prompts on (as in schedules/run.ts): only
-  // its empty input box is safe to type at, and not every dialog is a known one.
-  const clear = async () => {
+  const input = inputOf(ctx)
+  /** False: it was not at its empty input box after all, and nothing was typed. */
+  const clear = async (): Promise<boolean> => {
     const idleMin = Math.round(idleMs / 60_000)
     const cmd = saving ? SAVE_PROMPT : `/${action}`
     const ran = pending && saveRanLong(savedMs, now) ? ', save turn ran over 10m' : ''
     await log(saving
       ? `idle ${idleMin}m ≥ ${minutes}m (${size}) — asking the agent to save notes before /${action}, tmux(${ctx.tmuxSession})`
       : `idle ${idleMin}m ≥ ${minutes}m (${size}${ran}) — sending ${cmd} to tmux(${ctx.tmuxSession})`)
+    if (saving) {
+      const typed = await input.typeHeld(SAVE_PROMPT, { what: 'the idle check\'s prompt to save notes' })
+      if (typed === 'stuck') await log('the prompt to save notes was typed into its input box but not submitted: Enter is pressed again at the next tick')
+      return typed === 'sent' || typed === 'stuck'
+    }
     await sendKeysLiteral(ctx.tmuxSession, cmd)
     await sendEnter(ctx.tmuxSession)
+    return true
   }
-  if (typeWithCare(ctx)) {
-    const input = inputOf(ctx)
-    const sent = await input.hold(async () => {
-      const screen = (await capturePane(ctx.tmuxSession, { escapes: true })) ?? ''
-      if (lookAt(screen).box.state !== 'ready' || input.pasteMayStillCome() || (await input.turnRunning(screen))) return false
-      await clear()
-      return true
-    })
-    if (!sent) {
-      if (!pending) await touchMarker(path)
-      return { clear: false, reason: 'blocked' }
+  // Look again right before typing: reading the transcript took a moment, and a question can open at any time.
+  const outcome = await input.hold(async () => {
+    const screen = await capturePane(ctx.tmuxSession, { escapes: true })
+    if (typeWithCare(ctx)) {
+      // A provider bot runs with permission prompts on (as in schedules/run.ts): only
+      // its empty input box is safe to type at, and not every dialog is a known one.
+      if (lookAt(screen).box.state !== 'ready' || input.pasteMayStillCome() || (await input.turnRunning(screen ?? ''))) return 'blocked' as const
+    } else {
+      const again = lookAt(screen).typable({ claudeCode, turnOpen: turnOpenNow(providerStateDir(ctx.seeyouraiHome, ctx.botName)) })
+      if (again !== 'free') return again
     }
-  } else {
-    // Look again right before typing: reading the transcript took a moment, and a question can open at any time.
-    const again = lookAt(await capturePane(ctx.tmuxSession, { escapes: true })).typable({ claudeCode, turnOpen: turnOpenNow(providerStateDir(ctx.seeyouraiHome, ctx.botName)) })
-    if (again !== 'free') {
-      if (!pending) await touchMarker(path)
-      return { clear: false, reason: again }
-    }
-    await clear()
+    return (await clear()) ? ('typed' as const) : ('blocked' as const)
+  })
+  if (outcome !== 'typed') {
+    if (!pending) await touchMarker(path)
+    return { clear: false, reason: outcome ?? 'busy' }
   }
   if (saving) {
     // The marker stays: the save is not activity, and the clear follows on a later free tick.
