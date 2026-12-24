@@ -358,7 +358,7 @@ describe('drawn: a note', () => {
 describe('drawn: waiting for you', () => {
   const p: Proposal = {
     id: 'c-00000001', agent: 'gardenbot', kind: 'note', action: 'add', title: 'lemon-tree', text: '---\nname: Lemon tree\n---\nInside by <b>October</b>.\n', before: null, why: 'You asked twice', saves: { summary: 'Where the lemon tree goes in winter', type: 'project', topic: null, computer: 'local', private: false, loses_private: false }, from: 'dreaming, from your own words',
-    chat: 'your web chat, 12-01', links: [{ id: 'last-frost', title: 'Last frost', line: '', missing: false }], can_change: true, held: false, made: '2026-12-02T12:53:00Z', hidden_characters: 0, expired: false, version: 'v',
+    chat: 'your web chat, 12-01', links: [{ id: 'last-frost', title: 'Last frost', line: '', missing: false }], can_change: true, held: false, made: '2026-12-02T12:53:00Z', hidden_characters: 0, expired: false, can_ask: true, asked: null, revised: null, version: 'v',
   }
   const card = (o: Partial<Proposal> = {}, more = {}) => draw(h(ProposalCard, { p: { ...p, ...o }, now: NOW, onPress: nothing, onSave: nothing, onCancel: nothing, ...more }))
   test('what it is, why, from which chat and what it would link to, with the three answers', () => {

@@ -127,7 +127,7 @@ describe('the row', () => {
   })
 
   test('done: the result and no buttons', () => {
-    const h = html({ phase: 'done', button: 'accept', text: "Added to Garden Bot's instructions" }, { generalizable: true })
+    const h = html({ phase: 'done', button: 'accept', text: "Added to Garden Bot's instructions" }, { askable: { version: 'v' } })
     expect(h).toContain('data-testid="review-done"')
     expect(h).not.toContain('<button')
   })

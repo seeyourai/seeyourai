@@ -152,7 +152,7 @@ export function withRule(text: string, rule: string): string {
 }
 
 /** Adding one rule to this text: the new text, and the section before and after it (what an undo needs). Throws ChangeError. */
-function adding(text: string, rule: string): { next: string; taughtBefore: string; taughtAfter: string; taughtSeam?: string } {
+export function adding(text: string, rule: string): { next: string; taughtBefore: string; taughtAfter: string; taughtSeam?: string } {
   const taughtSeam = section(text) === null ? text.slice(text.replace(/\s+$/, '').length) : undefined
   if (!seamOk(taughtSeam)) throw new ChangeError('the instructions file cannot be taught', 409)
   const next = withRule(text, rule)
@@ -198,7 +198,7 @@ export interface GrowthEntry {
   kind: string
   file: string
   change: string
-  event: 'proposed' | 'accepted' | 'declined' | 'refused' | 'stale' | 'flagged' | 'restored' | 'generalized' | 'generalize-declined' | 'withdrawn'
+  event: 'proposed' | 'accepted' | 'declined' | 'refused' | 'stale' | 'flagged' | 'restored' | 'generalized' | 'generalize-declined' | 'withdrawn' | 'new-version'
   /** The `## Taught` section before and after (what the card showed). */
   before: string
   after: string

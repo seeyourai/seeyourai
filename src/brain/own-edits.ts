@@ -14,7 +14,7 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { agentDataDir } from '../lib/core/data-dir.ts'
 import { RULE_MARKER, RULES_BEGIN, RULES_END } from '../lib/core/agent-files.ts'
 import { targetOf, type ChangeRecord } from './brain-changes.ts'
-import { localDay } from './learning-review.ts'
+import { localDateKey } from '../lib/core/dates.ts'
 import type { OwnEditRow } from './learning-review-types.ts'
 
 export type { OwnEditRow } from './learning-review-types.ts'
@@ -291,7 +291,7 @@ const OP_WORDS: Record<OwnEdit['op'], string> = { added: 'added', changed: 'chan
 
 /** The day's own edits as lines for the daily digest ("I changed SOUL.md: …"); undone ones are left out. */
 export function ownEditTexts(home: string, agent: string, day: string): string[] {
-  return readOwnEdits(home, agent).filter(e => !e.undone && localDay(e.at) === day).slice(-10).map(e => {
+  return readOwnEdits(home, agent).filter(e => !e.undone && localDateKey(new Date(e.at)) === day).slice(-10).map(e => {
     const what = e.kind === 'note' ? `the note ${e.name}` : e.kind === 'soul' ? 'SOUL.md' : e.kind === 'skill' ? `the skill ${e.name}` : e.kind === 'instructions' ? e.path : `the schedule ${e.path.replace(/^schedules\//, '')}`
     return `I ${OP_WORDS[e.op]} ${what} in my own brain directly: ${e.summary}`
   })

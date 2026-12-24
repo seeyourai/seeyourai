@@ -98,7 +98,7 @@ const found: SearchPage = {
   ],
 }
 const proposal: Proposal = {
-  id: 'c-00000001', agent: 'gardenbot', kind: 'note', action: 'change', title: 'lemon-tree', held: false, can_change: true, hidden_characters: 0, expired: false, version: 'example',
+  id: 'c-00000001', agent: 'gardenbot', kind: 'note', action: 'change', title: 'lemon-tree', held: false, can_change: true, hidden_characters: 0, expired: false, can_ask: true, asked: null, revised: null, version: 'example',
   before: 'The lemon tree stands by the south wall.\nBring it inside by the last week of October.\nWater it once a week in winter.\n',
   text: 'The lemon tree stands by the south wall.\nBring it inside by the middle of October.\nWater it every ten days in winter.\n',
   saves: { summary: 'When the lemon tree comes inside, and how to water it in winter.', type: 'project', topic: null, computer: 'local', private: false, loses_private: false },
@@ -136,7 +136,9 @@ export const scenes: Scene[] = [
     },
     then: has('leave-ask'),
   }),
-  ...pair('brain-waiting', 'Brain, waiting for you: one change to a note, before and after, why and from which chat, with Accept, Change and Reject', 'reports', {
+  ...pair('brain-waiting', 'Brain, waiting for you: one change to a note, before and after, why and from which chat, with Accept, Change, Ask for changes and Reject', 'reports', {
     ...base, path: '/brain?view=waiting', ready: `${has('proposal')} && ${text('1 of 4')}`,
+    // On a phone the answers are below the first screen.
+    act: async page => { await page.evaluate(`document.querySelector('[data-testid="copy-link"]').scrollIntoView({ block: 'end' })`) },
   }),
 ]

@@ -2,17 +2,18 @@
 //
 //   GET  /api/brain-changes?bot=<agent>[&state=queued]    the queue, without the content
 //   GET  /api/brain-changes/<c-id>?bot=<agent>            one change, with its content
-//   POST /api/brain-changes/<c-id>/accept {bot, force?}   write it (one path), never commit
+//   POST /api/brain-changes/<c-id>/accept {bot, force?, contentHash?}   write it (one path), never commit; contentHash: the sha256 of the text that was read, any other is refused
 //   POST /api/brain-changes/<c-id>/decline {bot, reason}  say no; the job is told
 //   POST /api/brain-changes/<c-id>/promote {bot}          OWNER'S signed-in session only: a QUARANTINED change (outside input) into the brain, stamped
 //   POST /api/brain-changes/<c-id>/flag {bot, reason?}    OWNER'S signed-in session only, from this dashboard: take back an accepted rule or note (a rule is undone; a note's file moves to data/<agent>/flagged-notes, outside the brain)
 //   POST /api/brain-changes/<c-id>/restore {bot}          OWNER'S signed-in session only, from this dashboard: put a flagged rule or note back (a note's file moves back unless the name is taken)
-//   POST /api/brain-changes/<c-id>/generalize {bot}       OWNER'S signed-in session only, from this dashboard: {bot, ask?}: ask the Steward to rewrite a learned line the way the owner says (a card on its board); the line shows "Rewriting…"
+//   POST /api/brain-changes/<c-id>/generalize {bot}       OWNER'S signed-in session only, from this dashboard: {bot, ask?}: ask the Steward to rewrite a line that is already learned the way the owner says (a card on its board); the line shows "Rewriting…"
 //   POST /api/brain-changes/<c-id>/generalize-revise {bot, ask}   OWNER'S signed-in session only, from this dashboard: <c-id> is a waiting rewrite; ask the Steward for a new revision of it (it gets the ORIGINAL, the proposed text and every request so far); the answer replaces the same card
 //   POST /api/brain-changes/<c-id>/generalize-result {bot, card, nonce, text}   the Steward's answer (the nonce is on its card only), from this computer: a before/after rewrite waiting on the owner (accept / decline as for any change); for a revision it replaces the waiting rewrite in place
 //   POST /api/brain-changes/<c-id>/drop {bot}             a quarantined change: delete its text
 //   POST /api/brain-changes/<c-id>/keep {bot}             the AGENT's own session only (never a job, a clone or a browser): a short new note its own job wrote (held as `agent`) or the nightly read took from its own day (`dream-own`), into its brain; 5 a day (brain/quarantine.ts keepOwnHeld)
 //   POST /api/brain-changes/<c-id>/withdraw {bot}         a QUEUED taught rule taken back by whoever proposed it: the agent named by `bot` (its own only) or the owner; kept as withdrawn
+//   POST /api/brain-changes/<c-id>/replace {bot, text}    the AGENT's main session only (never a job, a clone or a browser): a new text for a proposal of its own that still waits, on the same card (brain/new-version.ts)
 //   GET  /api/brain-changes/held?bot=<agent>             the owner's session: the held (quarantined) changes, metadata only (canRead says if sign-in is on)
 //   GET  /api/brain-changes/held?bot=<agent>&id=<c-id>   the signed-in OWNER's session only: that one held text
 //   GET  /api/brain-changes/review?bot=<agent>           everything waiting on the owner (queued + held) with why and from, and what was learned (brain/learning-review.ts)
@@ -37,11 +38,12 @@ import { markAnnounced, partOf, queueNotice, whoOf } from '../brain/brain-notice
 import { isNotePrivate } from '../brain/note-rules.ts'
 import { heldMarks } from '../brain/own-held.ts'
 import { dropChange, keepOwnHeld, promoteChange } from '../brain/quarantine.ts'
-import { acceptTaught, diffOf, logDeclined, logRefused, proposeRule, proposeUndo, readGrowth, withdrawTaught } from '../brain/teach.ts'
+import { acceptTaught, diffOf, logDeclined, logRefused, proposeRule, proposeUndo, readGrowth, sha256, withdrawTaught } from '../brain/teach.ts'
 import { acceptChange, ChangeError, targetOf, CHANGE_ID_RE, declineChange, inTurn, listChanges, readChange, type ChangeRecord, type Git } from '../brain/brain-changes.ts'
 import { mailAt } from '../mail/index.ts'
 import { declaredHosts, fromThisComputer, isOwnerSession, isOwnOrigin, ownerSessionRefusal, requireOwnerSession, type RouteCtx } from '../access/index.ts'
 import { callerIsInstance, type JobService } from '../workers/index.ts'
+import { newVersion } from '../brain/new-version.ts'
 import { flagChange, restoreChange } from '../brain/flag.ts'
 import {
   acceptGeneralized, DEFAULT_ASK, cardBody, cardTitle, currentText, declineGeneralized, livePending, makeProposal, newNonce, nonceOk, readPending, setPending,
@@ -121,10 +123,10 @@ export const NO_MAINTAINER = 'no Steward on this computer: set one up (docs/STEW
 
 const AGENT = /^[A-Za-z0-9._-]{1,64}$/
 
-const view = (r: ChangeRecord, withContent: boolean) => ({ ...r, ...heldMarks(r), ...(withContent ? {} : { content: undefined, bytes: Buffer.byteLength(r.content) }) })
+const view = (r: ChangeRecord, withContent: boolean) => ({ ...r, ...heldMarks(r), ...(withContent ? {} : { content: undefined, bytes: Buffer.byteLength(r.content), ...(r.revised ? { revised: { ...r.revised, before: undefined } } : {}) }) })
 
 export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o: BrainChangeOpts): Promise<Response> {
-  const m = /^\/api\/brain-changes(?:\/([^/]+)(?:\/(accept|decline|promote|keep|drop|undo|flag|restore|generalize|generalize-revise|generalize-result|withdraw))?)?$/.exec(url.pathname)
+  const m = /^\/api\/brain-changes(?:\/([^/]+)(?:\/(accept|decline|promote|keep|drop|undo|flag|restore|generalize|generalize-revise|generalize-result|withdraw|replace))?)?$/.exec(url.pathname)
   if (!m) return no('not found', 404)
   const [, id, verb] = m
   const post = req.method === 'POST'
@@ -185,7 +187,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     const all = await listChanges(home, ref.name, now)
     const pendingNow = await prunePending(ref.name)
     scanOwnEdits({ home, agent: ref.name, agentDir: ref.dir, now, framework: frameworkWrites(all) })
-    return Response.json({ agent: ref.name, canReadHeld: owner, ownEdits: ownEditRows(home, ref.name), auto: await learnAutoFor(o.botsDir ?? botsDirOf(home), ref.name), review: reviewRows(all, owner, pendingNow), learned: learnedRows(all, await readGrowth(home, ref.name), pendingNow), digest: readDigest(home, ref.name, localDay(now)), digests: [localDay(now), localDay(new Date(new Date(now).setDate(new Date(now).getDate() - 1)).getTime())].map(d => readDigest(home, ref.name, d)).filter((d): d is NonNullable<typeof d> => !!d) }, nostore)
+    return Response.json({ agent: ref.name, canReadHeld: owner, ownEdits: ownEditRows(home, ref.name), auto: await learnAutoFor(o.botsDir ?? botsDirOf(home), ref.name), review: reviewRows(all, owner, pendingNow, now), learned: learnedRows(all, await readGrowth(home, ref.name), pendingNow), digest: readDigest(home, ref.name, localDay(now)), digests: [localDay(now), localDay(new Date(new Date(now).setDate(new Date(now).getDate() - 1)).getTime())].map(d => readDigest(home, ref.name, d)).filter((d): d is NonNullable<typeof d> => !!d) }, nostore)
   }
   if (id === 'growth') return Response.json({ agent: ref.name, growth: await readGrowth(home, ref.name) }, nostore)
   if (id === 'learn') {
@@ -262,6 +264,19 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     log(`daemon: held note ${r.rec.id} kept by ${ref.name} (${r.rec.source}): ${r.path}`)
     return Response.json({ change: view(r.rec, false), path: r.path, ...(r.say ? { say: r.say } : {}) }, nostore)
   }
+  if (verb === 'replace') {
+    // The agent's own hand only, by keep's check: a job and a clone are refused above, and so is a caller that cannot be traced
+    // while one runs. The owner changes a text on the card itself.
+    if (owner || req.headers.get('origin') !== null) return no('a new version is the agent\'s own to send; on the dashboard, press Change, or Ask for changes', 403, { reason: 'agent-only' })
+    if (typeof b.text !== 'string') return no('send the new text', 400)
+    const text = b.text
+    try {
+      const rec = await turn(async () => { const live = await readChange(home, ref.name, id); return live ? newVersion(live, { home, agentDir: ref.dir, text, now }) : null })
+      if (!rec) return no(`no change ${id} for ${ref.name}`, 404)
+      log(`daemon: brain change ${id} of ${ref.name}: version ${rec.revised?.n ?? '?'}`)
+      return Response.json({ change: view(rec, false) }, nostore)
+    } catch (e) { if (e instanceof ChangeError) return no(e.message, e.status); throw e }
+  }
   if (verb === 'withdraw') {
     // Who asks is what this route already knows: the owner's session, else the agent named by `bot` at this computer.
     const by = owner ? 'owner' : `agent:${ref.name}`
@@ -288,6 +303,8 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
       const orig = await readChange(home, ref.name, id)
       if (!orig) return no(`no change ${id} for ${ref.name}`, 404)
       if (orig.kind === 'skill' || orig.undoes || orig.generalizes || orig.flagged || orig.replacedBy || orig.already || (orig.state !== 'accepted' && orig.state !== 'queued' && orig.state !== 'quarantined')) return no(`${id} cannot be made general`, 409)
+      // One that still waits is its agent's to change: Ask for changes, on its card. A rewrite asked for before that still comes back.
+      if (orig.state === 'queued') return no(`${id} still waits: ask the agent for changes on its card`, 409)
       // Held text is outside input: it is never sent to the Steward. The owner keeps it first.
       if (orig.state === 'quarantined') return no(`${id} is held outside text: keep it first, then rewrite it`, 409)
       const all = await listChanges(home, ref.name)
@@ -453,6 +470,9 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     // In this agent's turn, re-reading the record inside: a second accept sees the first.
     const r = await turn(async () => {
       const rec = await readChange(home, ref.name, id)
+      // A yes is to the text that was read. The owner's, from a page or the command line, says which text that was once there is a new version.
+      const unread = typeof b.contentHash === 'string' ? b.contentHash !== sha256(rec?.content ?? '') : !!rec?.revised && (owner || req.headers.get('origin') !== null)
+      if (rec && (rec.state === 'queued' || rec.state === 'stale') && unread) return { ok: false as const, error: 'this proposal changed since you read it: read it again, then answer', status: 409, rec }
       return rec ? acceptChange(rec, { home, agentDir: ref.dir, force: b.force === true, now: () => now, ...(o.brainGit ? { git: o.brainGit } : {}) }) : null
     })
     if (!r) return no(`no change ${id} for ${ref.name}`, 404)

@@ -19,7 +19,7 @@ import { ErrorBox, Loading } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { BotName } from './bot-badges.tsx'
 import { BotPicture } from './BotPicture.tsx'
-import { boldParts, reviewHandlers, ReviewRowView, useRowAnswers } from './LearningReview.tsx'
+import { boldParts, reviewHandlers, ReviewRowView, useRowAnswers, wholeKey } from './LearningReview.tsx'
 import { Button } from './ui/button.tsx'
 import { Fold } from './Fold.tsx'
 import { cn } from '@/lib/utils'
@@ -200,9 +200,9 @@ export function HomeFeedView({ feed, now, full = {}, answers, onFull, onUndo, bu
   const owners = feed.waiting.filter(w => w.state !== 'quarantined' && needsOwner(w))
   const sorting = feed.waiting.filter(agentsSort)
   const row = (w: WaitingRow) => (
-    <ReviewRowView key={keyOf(w)} row={w} now={now} canRead={feed.canReadHeld} answer={answers?.of(keyOf(w))} onSeen={() => answers?.dismiss(keyOf(w))} full={full[keyOf(w)]}
+    <ReviewRowView key={keyOf(w)} row={w} now={now} canRead={feed.canReadHeld} answer={answers?.of(keyOf(w))} onSeen={() => answers?.dismiss(keyOf(w))} full={full[wholeKey(keyOf(w), w.revised?.number)]}
       agent={<span className="inline-flex items-center gap-1 font-medium text-dim [&_.botname]:inline-flex [&_.botname]:items-center [&_.botname]:gap-1"><BotName bot={w.agent} picture /></span>}
-      {...(answers ? reviewHandlers(w.agent, w, (_id, run, words) => answers.act(keyOf(w), run, words), (_id, content) => onFull?.(keyOf(w), content)) : {})} />
+      {...(answers ? reviewHandlers(w.agent, w, (_id, run, words) => answers.act(keyOf(w), run, words), (_id, content, version) => onFull?.(wholeKey(keyOf(w), version), content)) : {})} />
   )
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="home-feed">

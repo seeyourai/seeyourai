@@ -16,6 +16,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { AskBox, AskedNote, CopyLink, NewVersion } from './AskChanges.tsx'
 import { actOn, cardId, draftState, KEYS_TAKEN, PAGE_COVERED, Settle, type Draft, type Stage } from './answering.ts'
 import { Editor, KeptWords, Links } from './NotePage.tsx'
 import { BeforeAfter, Done, Empty, Read, useAgentName, useDesk } from './parts.tsx'
@@ -76,7 +77,7 @@ function Cards({ list, pick, onLeavePick, reload, onChanged, clock = pageClock }
   const words = begun && draftState(begun, items)
   const draft = words ? begun : null
   const card = p && words !== 'gone' ? cardId(p) : ''
-  const stage: Stage = draft ? 'words' : asked && asked.card === card ? asked.stage : 'answers'
+  const stage: Stage = draft ? (draft.ask ? 'ask' : 'words') : asked && asked.card === card ? asked.stage : 'answers'
   const [settle] = useState(() => new Settle(clock))
   const screen = card && `${stage} ${card}`
   useLayoutEffect(() => { settle.show(screen) }, [settle, screen])
@@ -107,6 +108,12 @@ function Cards({ list, pick, onLeavePick, reload, onChanged, clock = pageClock }
     }
   }
 
+  const ask = (text: string): void => {
+    if (!p || busy) return
+    // The card stays, still to be answered: only the words are let go of.
+    void run(() => api.brain.ask(p, text), r => { setDraft(null); setLast({ agent: p.agent, message: r.message, undo: null }) })
+  }
+
   const desk = useDesk()
   const pressNow = useRef(press)
   pressNow.current = press
@@ -132,7 +139,7 @@ function Cards({ list, pick, onLeavePick, reload, onChanged, clock = pageClock }
       {last && <Done message={last.message} busy={busy} onUndo={last.undo ? () => void run(() => api.brain.undo(last.agent, last.undo!), r => setLast({ agent: last.agent, message: r.message, undo: r.undo })) : undefined} />}
       {failed && <div role="alert"><ErrorBox error={failed} /></div>}
       {draft && words === 'gone' ? (
-        <KeptWords line="This is no longer waiting: it was answered or taken back somewhere else while you were writing. Your words were not saved. Here they are." text={draft.text} onClose={() => setDraft(null)} />
+        <KeptWords line={`This is no longer waiting: it was answered or taken back somewhere else while you were writing. Your words were not ${draft.ask ? 'sent' : 'saved'}. Here they are.`} text={draft.text} onClose={() => setDraft(null)} />
       ) : want && !p ? (
         <div className="flex flex-col items-start gap-3" data-testid="proposal-gone">
           <p className="m-0 text-base" role="status">{pickedWords(list.picked?.id === want ? list.picked : { state: 'not-waiting', at: null })}</p>
@@ -144,8 +151,8 @@ function Cards({ list, pick, onLeavePick, reload, onChanged, clock = pageClock }
             <span className="text-sm text-dim tabular-nums" role="status">{index + 1} of {items.length}</span>
             {items.length > 1 && <span className="flex gap-1"><Button variant="ghost" size="sm" disabled={busy || !!draft || index === 0} onClick={() => move(index - 1)}>Previous</Button><Button variant="ghost" size="sm" disabled={busy || !!draft || index === items.length - 1} onClick={() => move(index + 1)}>Skip</Button></span>}
           </div>
-          {words === 'changed' && <p className="m-0 text-sm text-warn" role="status">The agent's text changed while you were writing. Your words are still here, and accepting saves yours. Cancel to read the new text first.</p>}
-          <ProposalCard key={key} p={p} busy={busy} keys={desk} changing={!!draft} sure={stage === 'sure'} onPress={press} onType={text => setDraft(d => d && { ...d, text })} onSave={text => answer(true, text)} onCancel={() => { setDraft(null); setAsked(null) }} />
+          {words === 'changed' && <p className="m-0 text-sm text-warn" role="status">The agent's text changed while you were writing. {draft?.ask ? 'The new text is on the card, and your words are still here.' : 'Your words are still here, and accepting saves yours. Cancel to read the new text first.'}</p>}
+          <ProposalCard key={key} p={p} busy={busy} keys={desk} changing={stage === 'words'} asking={stage === 'ask'} sure={stage === 'sure'} onPress={press} onType={text => setDraft(d => d && { ...d, text })} onSave={text => answer(true, text)} onAsk={() => { if (!busy && stage === 'answers') setDraft({ ask: true, key: keyOf(p), version: p.version, from: '', text: '' }) }} onSend={ask} onCancel={() => { setDraft(null); setAsked(null) }} />
         </>
       )}
       <Dialog open={stage === 'reject'} onOpenChange={on => { if (!on) setAsked(null) }}>
@@ -166,9 +173,9 @@ function Cards({ list, pick, onLeavePick, reload, onChanged, clock = pageClock }
 
 const Key = ({ children }: { children: string }) => <kbd aria-hidden className="rounded-sm border border-current/40 px-1 font-mono text-xs font-normal">{children}</kbd>
 
-export function ProposalCard({ p, busy, keys = false, changing = false, sure = false, now, onPress, onType, onSave, onCancel }: {
-  p: Proposal; busy?: boolean; /** Show the keys on the buttons. */ keys?: boolean; changing?: boolean; /** Accept was pressed on outside text: ask once more. */ sure?: boolean; now?: number
-  onPress: (what: AnswerKey) => void; onType?: (text: string) => void; onSave: (text: string) => void; /** Back to the three answers. */ onCancel: () => void
+export function ProposalCard({ p, busy, keys = false, changing = false, asking = false, sure = false, now, onPress, onType, onSave, onAsk, onSend, onCancel }: {
+  p: Proposal; busy?: boolean; /** Show the keys on the buttons. */ keys?: boolean; changing?: boolean; /** The box for what the agent should change is open. */ asking?: boolean; /** Accept was pressed on outside text: ask once more. */ sure?: boolean; now?: number
+  onPress: (what: AnswerKey) => void; onType?: (text: string) => void; onSave: (text: string) => void; onAsk?: () => void; onSend?: (words: string) => void; /** Back to the three answers. */ onCancel: () => void
 }) {
   const nameOf = useAgentName()
   // Outside text is shown whole, its own header too: nothing it says may go in unread.
@@ -188,6 +195,7 @@ export function ProposalCard({ p, busy, keys = false, changing = false, sure = f
       {p.held && <p className="m-0 rounded-md border border-warn/45 bg-warn/8 p-2 text-sm text-warn" data-testid="proposal-outside">This came from outside your own chats. Read all of it before you accept.</p>}
       {p.hidden_characters > 0 && <p className="m-0 text-sm text-warn" role="alert">This text has {p.hidden_characters} characters you cannot see. They are spelled out as ⟨U+…⟩.</p>}
       {heading && <h2 className="m-0 text-lg font-semibold wrap-anywhere">{showHidden(heading)}</h2>}
+      {p.revised && <NewVersion revised={p.revised} text={p.text} now={now} />}
       {changing ? <Editor text={p.text} label="Your own words" save="Accept this" busy={busy} onType={onType} onSave={onSave} onCancel={onCancel} />
         : compare ? <BeforeAfter {...compare} />
         : (body.trim() || !heading) && <div className="max-h-[50vh] min-w-0 overflow-y-auto text-base leading-relaxed whitespace-pre-wrap wrap-anywhere" tabIndex={0} aria-label="What it says" role="group" data-testid="proposal-text">{showHidden(body)}</div>}
@@ -198,7 +206,8 @@ export function ProposalCard({ p, busy, keys = false, changing = false, sure = f
       </dl>
       {p.links.length > 0 && <Links title="It would link to" none="" agent={p.agent} links={p.links} />}
       {p.expired && <p className="m-0 text-sm text-warn">This is too old to accept. Reject it, and the agent can ask again.</p>}
-      {sure ? (
+      {p.asked && !changing && <AskedNote agent={p.agent} asked={p.asked} now={now} />}
+      {asking ? <AskBox agent={p.agent} busy={busy} onType={onType} onSend={text => onSend?.(text)} onCancel={onCancel} /> : sure ? (
         <div className="flex flex-col gap-2 border-t border-line-soft pt-3" data-testid="accept-ask">
           <p className="m-0 text-sm font-semibold" role="status">Have you read all of it? {nameOf(p.agent)} will take it as true from now on.</p>
           <div className="flex flex-wrap gap-2">
@@ -208,11 +217,14 @@ export function ProposalCard({ p, busy, keys = false, changing = false, sure = f
         </div>
       ) : !changing && (
         <div className="flex flex-wrap gap-2 border-t border-line-soft pt-3">
-          <Button className="flex-1" disabled={busy || p.expired} onClick={() => onPress('accept')}>Accept{keys && <Key>A</Key>}</Button>
+          {/* On a phone Accept has a line of its own, and the rest share the next one. */}
+          <Button className="flex-1 max-desk:basis-full" disabled={busy || p.expired} onClick={() => onPress('accept')}>Accept{keys && <Key>A</Key>}</Button>
           {p.can_change && <Button variant="outline" className="flex-1" disabled={busy || p.expired} onClick={() => onPress('change')}>Change{keys && <Key>E</Key>}</Button>}
+          {p.can_ask && <Button variant="outline" className="flex-auto" disabled={busy} onClick={onAsk}>{p.asked ? 'Ask again' : 'Ask for changes'}</Button>}
           <Button variant="outline" className="flex-1" disabled={busy} onClick={() => onPress('reject')}>Reject{keys && <Key>R</Key>}</Button>
         </div>
       )}
+      <CopyLink agent={p.agent} id={p.id} />
     </Card>
   )
 }

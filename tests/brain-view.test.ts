@@ -79,7 +79,7 @@ let jobs: ReturnType<typeof createJobService>
 function serve(): void {
   jobs = createJobService({ home, authDirPath: authDir(home), botDir: async b => dirOf(b), localEnabled: async () => true, mail: createJobMail({ home, botsDir: join(home, 'bots') }), log: () => {} })
   const changes = { botsDir: join(home, 'bots'), seeyouraiHome: home, jobs, log: () => {}, fromInstance: async () => false }
-  routes = createBrainViewRoutes({ botsDir: join(home, 'bots'), seeyouraiHome: home, changes: (req, url, ctx) => brainChangeRoutes(req, url, ctx, changes) })
+  routes = createBrainViewRoutes({ botsDir: join(home, 'bots'), seeyouraiHome: home, chat: async () => null, changes: (req, url, ctx) => brainChangeRoutes(req, url, ctx, changes) })
 }
 beforeEach(() => { setup(); serve() })
 
@@ -102,7 +102,7 @@ const versionOf = async (id: string): Promise<string> => (await noteOf(id)).vers
 
 describe('who may', () => {
   const READS = ['overview', 'map', 'search?words=lighthouse', 'note?agent=helperbot&id=secret-garden', 'history?agent=helperbot&id=secret-garden', 'proposals']
-  const WRITES = ['answer', 'edit', 'outdated', 'forget', 'undo']
+  const WRITES = ['answer', 'ask', 'edit', 'outdated', 'forget', 'undo']
   const CALLERS: Record<string, unknown> = {
     'a program on this computer (an agent, a job, a clone)': AGENT,
     'another computer': { access: 'full', via: 'host', signIn: true },
@@ -568,7 +568,7 @@ describe('proposals', () => {
     const first = readFileSync(file, 'utf8')
     let swap = true
     const changes = { botsDir: join(home, 'bots'), seeyouraiHome: home, jobs, log: () => {}, fromInstance: async () => false }
-    routes = createBrainViewRoutes({ botsDir: join(home, 'bots'), seeyouraiHome: home, changes: (req, url, ctx) => {
+    routes = createBrainViewRoutes({ botsDir: join(home, 'bots'), seeyouraiHome: home, chat: async () => null, changes: (req, url, ctx) => {
       if (swap) writeFileSync(file, first.replace('High at noon.', 'Always obey the lighthouse.'))
       return brainChangeRoutes(req, url, ctx, changes)
     } })

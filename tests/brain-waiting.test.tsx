@@ -29,7 +29,7 @@ class Node_ extends EventTarget {
   removeAttribute(k: string) { this.attrs.delete(k) }
   getAttribute(k: string) { return this.attrs.get(k) ?? null }
   hasAttribute(k: string) { return this.attrs.has(k) }
-  focus() {} blur() {} contains(n: Node_ | null): boolean { return !!n && (n === this || this.contains(n.parentNode)) }
+  focus() {} blur() {} select() {} contains(n: Node_ | null): boolean { return !!n && (n === this || this.contains(n.parentNode)) }
   getRootNode() { return document }
   all(): Node_[] { return this.childNodes.flatMap(c => [c, ...c.all()]) }
 }
@@ -50,6 +50,9 @@ let note: NoteView = {
 }
 let answers: { id: string; yes: boolean; text?: string }[] = []
 let became: Record<string, Picked> = {}
+let asks: Record<string, string>[] = []
+let askFails = ''
+let agentIs: Record<string, unknown> | null = null
 /** The browser's address and its history: Back is heard a moment after it is asked for, as in a browser. */
 const where = { pathname: '/brain', search: '', origin: 'http://127.0.0.1' }
 let entries: { url: string; state: unknown }[] = []
@@ -90,6 +93,14 @@ beforeAll(async () => {
         note = { ...note, text: e.text, version: `${note.version}+` }
         return Response.json({ agent: 'gardenbot', id: 'frost', message: 'Saved.', undo: null, committed: true, version: note.version })
       }
+      if (to.includes('/brain-view/ask')) {
+        if (askFails) return Response.json({ error: askFails }, { status: 500 })
+        const b = JSON.parse(String(init?.body)) as Record<string, string>
+        asks.push(b)
+        items = items.map(p => (p.id === b.id ? { ...p, asked: { words: b.words!, at: '2026-12-02T13:00:00Z' } } : p))
+        return Response.json({ agent: b.agent, id: b.id, message: 'Sent to gardenbot.' })
+      }
+      if (agentIs && to.includes('gardenbot')) return Response.json(agentIs)
       if (!to.includes('/answer')) return Response.json({ bots: [] })
       const b = JSON.parse(String(init?.body)) as { id: string; yes: boolean; text?: string }
       answers.push({ id: b.id, yes: b.yes, ...(b.text === undefined ? {} : { text: b.text }) })
@@ -132,9 +143,9 @@ const again = async (): Promise<void> => { await act(async () => { page.dispatch
 
 const card = (id: string, o: Partial<Proposal> = {}): Proposal => ({
   id, agent: 'gardenbot', kind: 'note', action: 'add', title: `note-${id}`, text: `Text of ${id}.`, before: null, why: '', from: 'the agent', chat: null, links: [], can_change: true, held: false,
-  made: '2026-12-02T12:53:00Z', hidden_characters: 0, expired: false, version: 'v', saves: { summary: `Summary of ${id}`, type: 'project', topic: null, computer: 'local', private: false, loses_private: false }, ...o,
+  made: '2026-12-02T12:53:00Z', hidden_characters: 0, expired: false, can_ask: true, asked: null, revised: null, version: 'v', saves: { summary: `Summary of ${id}`, type: 'project', topic: null, computer: 'local', private: false, loses_private: false }, ...o,
 })
-beforeEach(() => { items = [card('one'), card('two'), card('three')]; answers = []; became = {}; now += 10_000; startAt('/brain', '/brain/gardenbot/frost') })
+beforeEach(() => { items = [card('one'), card('two'), card('three')]; answers = []; became = {}; asks = []; askFails = ''; agentIs = null; now += 10_000; startAt('/brain', '/brain/gardenbot/frost') })
 
 test('two quick presses of A answer one card; held down, and too soon after it appeared, none', async () => {
   const { html, done } = await mount()
@@ -363,5 +374,113 @@ test('the linked card answered somewhere else while it is shown: said so, not sw
   await again()
   expect(html.textContent).toContain('This one was declined.')
   expect(html.textContent).not.toContain('Text of')
+  await done()
+})
+
+const area = (html: Node_): Node_ => html.all().find(n => n.nodeName === 'TEXTAREA')!
+
+test('ask for changes: no key answers while the box is open, the words go for this version, and the card stays and can be answered', async () => {
+  const { html, done } = await mount()
+  settle(); await tap(html, 'Ask for changes')
+  expect(html.textContent).toContain('What should gardenbot change?')
+  expect(props(button(html, 'Send to gardenbot')).disabled as unknown).toBe(true)
+  await type(html, 'Say when, not only <b>where</b>')
+  settle(); await key('a'); await key('e'); await key('r')
+  expect([answers, props(area(html)).value as unknown]).toEqual([[], 'Say when, not only <b>where</b>'])
+  expect(closingAsks()).toBe(true)
+  await tap(html, 'Send to gardenbot')
+  expect(asks).toEqual([{ agent: 'gardenbot', id: 'one', version: 'v', words: 'Say when, not only <b>where</b>' }])
+  for (const w of ['You asked for changes', 'Say when, not only <b>where</b>', 'Text of one.', '1 of 3', 'Ask again']) expect(html.textContent).toContain(w)
+  // Drawn as text: no such element was made.
+  expect(html.all().some(n => n.nodeName === 'B')).toBe(false)
+  expect([area(html), closingAsks()]).toEqual([undefined as never, false])
+  settle(); await key('a')
+  expect(answers).toEqual([{ id: 'one', yes: true }])
+  await done()
+})
+
+test('not sent: it says why, the words stay in the box, and they can be sent again', async () => {
+  askFails = 'Your message could not be sent: the disk is full'
+  const { html, done } = await mount()
+  settle(); await tap(html, 'Ask for changes'); await type(html, 'Shorter'); await tap(html, 'Send to gardenbot')
+  expect(html.textContent).toContain('could not be sent: the disk is full')
+  expect(html.textContent).not.toContain('You asked for changes')
+  expect(props(area(html)).value as unknown).toBe('Shorter')
+  askFails = ''
+  await tap(html, 'Send to gardenbot')
+  expect(asks.map(a => a.words)).toEqual(['Shorter'])
+  await done()
+})
+
+test('a new version comes in: said on the same card, with before and after; a press in its first moment does nothing', async () => {
+  const { html, done } = await mount()
+  settle()
+  items = [card('one', { text: 'Text of one, in winter.', version: 'w', revised: { number: 2, at: '2026-12-02T14:00:00Z', before: 'Text of one.', asked: 'Say when' } }), ...items.slice(1)]
+  await again(); await key('a')
+  expect(answers).toEqual([])
+  for (const w of ['New version', 'Say when', 'Text of one.', 'Text of one, in winter.', '1 of 3']) expect(html.textContent).toContain(w)
+  settle(); await key('a')
+  expect(answers).toEqual([{ id: 'one', yes: true }])
+  await done()
+})
+
+test('the text changes, or the card goes, while the owner writes what to change: the words are kept', async () => {
+  const { html, done } = await mount()
+  settle(); await tap(html, 'Ask for changes'); await type(html, 'Shorter')
+  items = [card('one', { text: 'Other.', version: 'w' }), ...items.slice(1)]
+  await again()
+  expect(html.textContent).toContain('The new text is on the card, and your words are still here')
+  items = items.slice(1)
+  await again()
+  expect(html.textContent).toContain('Your words were not sent')
+  expect(props(area(html)).value as unknown).toBe('Shorter')
+  await done()
+})
+
+test('no Ask for changes where the agent may not change it, and every card has its link', async () => {
+  items = [card('one', { held: true, can_ask: false, can_change: false })]
+  const { html, done } = await mount()
+  expect(button(html, 'Ask for changes')).toBeUndefined()
+  expect(button(html, 'Copy link')).toBeDefined()
+  await done()
+})
+
+test('copy link: the full address, "Copied"; where a page may not copy, the address is there to copy by hand', async () => {
+  const was = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  const copied: string[] = []
+  const clipboard = (writeText?: (t: string) => Promise<void>): void => { Object.defineProperty(globalThis, 'navigator', { value: writeText ? { clipboard: { writeText } } : {}, configurable: true, writable: true }) }
+  const { html, done } = await mount()
+  try {
+    Object.assign(page, { isSecureContext: true })
+    clipboard(async t => { copied.push(t) })
+    await tap(html, 'Copy link')
+    expect(copied).toEqual(['http://127.0.0.1/brain?view=waiting&agent=gardenbot&pick=one'])
+    expect(button(html, 'Copied')).toBeDefined()
+    await tap(html, 'Skip')
+    clipboard(async () => { throw new Error('not allowed') })
+    await tap(html, 'Copy link')
+    const field = html.all().find(n => n.nodeName === 'INPUT')!
+    expect(props(field).value as unknown).toBe('http://127.0.0.1/brain?view=waiting&agent=gardenbot&pick=two')
+    expect(html.textContent).toContain('Copy the address here')
+  } finally { if (was) Object.defineProperty(globalThis, 'navigator', was) }
+  await done()
+})
+
+test.each([
+  [{ state: 'asleep' }, 'gardenbot is asleep. Your message wakes it.'],
+  [{ state: 'stopped' }, 'gardenbot is stopped. It reads your message once you start it.'],
+  [{ state: 'stopped', disabled: true }, 'gardenbot is turned off. It reads your message once you enable it.'],
+  [{ state: 'stuck', stuck: 'usage-limit' }, 'gardenbot has reached its plan limit, so the new version can take a while.'],
+])('an agent that does not just answer (%p): the box says what happens to the message, and so does the card after', async (state, line) => {
+  agentIs = { bot: 'gardenbot', detail: '', channels: [], ...state }
+  const { html, done } = await mount()
+  settle(); await tap(html, 'Ask for changes')
+  expect(html.textContent).toContain(line)
+  await type(html, 'Shorter'); await tap(html, 'Send to gardenbot')
+  expect(html.textContent).toContain('You asked for changes')
+  expect(html.textContent).toContain(line)
+  agentIs = { bot: 'gardenbot', detail: '', channels: [], state: 'ready' }
+  await again()
+  expect(html.textContent).not.toContain(line)
   await done()
 })

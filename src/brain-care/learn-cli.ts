@@ -5,6 +5,7 @@
 //   learn undo <c-id> [--agent X]            propose the reverse of an accepted change, as a new card
 //   learn show <c-id> [--agent X]            one change in the agent's queue: state, text, why, who proposed it, when
 //   learn withdraw <c-id> [--agent X]        take back a proposal of the agent's own while it is still queued (kept as withdrawn)
+//   learn replace <c-id> --file <path>|-     a new text for a proposal of the agent's own that still waits, on the same card (- or no --file: stdin)
 //   learn generalize-result <agent> <c-id> --card <card> --nonce <n> --file <path>   the Steward's rewrite of a line the owner asked to make general; it waits on the owner as a before/after; for a revision the owner asked for (Change it…) it replaces the waiting rewrite on the same card
 //   learn history [--agent X] [--since DATE] every proposal and decision, from the agent's own growth log
 
@@ -15,7 +16,11 @@ import { proposalHref } from '../lib/core/proposal-link.ts'
 import { commandLike, growthLine, visible, type GrowthEntry } from '../brain/teach.ts'
 import type { ChangeRecord } from '../brain/brain-changes.ts'
 
-export async function runLearnCli(args: string[], d: JobCliDeps): Promise<number> {
+export interface LearnCliDeps extends JobCliDeps { /** What is piped in; null at a terminal. Absent: this program's own. */ stdin?: () => Promise<string | null> }
+
+const piped = async (): Promise<string | null> => (process.stdin.isTTY ? null : Bun.stdin.text())
+
+export async function runLearnCli(args: string[], d: LearnCliDeps): Promise<number> {
   try {
     return await dispatch(args, d)
   } catch (e) {
@@ -36,6 +41,7 @@ export const LEARN_USAGE = [
   'usage: seeyourai learn <rule> [--why "..."]     propose a rule',
   '       seeyourai learn show <c-id>             one change: state, text, why, who proposed it, when',
   '       seeyourai learn withdraw <c-id>         take back your own proposal while it is still queued',
+  '       seeyourai learn replace <c-id> --file <path>   a new text for your own proposal while it waits (or pipe the text in)',
   '       seeyourai learn undo <c-id>             propose the reverse of an accepted change',
   '       seeyourai learn history [--since DATE]  every proposal and decision',
   '       (each takes --agent NAME)',
@@ -51,6 +57,7 @@ export function changeLines(c: ChangeRecord): string {
     ['what', c.kind === 'instructions' ? `${c.op === 'add' ? 'add' : 'remove'} one rule ${c.op === 'add' ? 'under' : 'from'} ## Taught in ${c.file ?? 'the instructions'}` : `${c.op} ${c.kind} '${c.name}'`],
     ['text', c.state === 'quarantined' ? '(held outside input: the owner reads it in the dashboard)' : c.content],
     ['why', c.why], ['proposed by', who(c.source)], ['proposed', when(c.createdAt)],
+    ['version', c.revised ? String(c.revised.n) : undefined], ['owner asks', c.asked?.words],
     ['undoes', c.undoes],
     [c.state === 'withdrawn' ? 'withdrawn' : 'decided', when(c.decidedAt)],
     ['withdrawn by', c.withdrawnBy ? who(c.withdrawnBy) : undefined],
@@ -64,7 +71,7 @@ const changeId = (verb: string, id: string | undefined): string => {
   return id
 }
 
-async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
+async function dispatch(args: string[], d: LearnCliDeps): Promise<number> {
   const f = flags(args, ['agent', 'why', 'since', 'card', 'file', 'nonce'], [])
   const [first, ...rest] = f.pos
   // The Steward names the agent whose line it is, so it needs no BOT_NAME of that agent.
@@ -96,6 +103,17 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
     const id = changeId('withdraw', rest[0])
     const r = await api('POST', `/api/brain-changes/${encodeURIComponent(id)}/withdraw`, { bot: agent }) as { change: ChangeRecord }
     d.write(`withdrew ${r.change.id}. It stays in ${agent}'s history as withdrawn; the owner no longer sees it as waiting.\n`)
+    return 0
+  }
+  if (first === 'replace') {
+    const id = changeId('replace', rest[0])
+    if (rest.length > 1) throw new Stop('put the new text in a file, or pipe it in: seeyourai learn replace <c-id> --file <path>')
+    // Said here, not only by the server: `--agent` is for looking and proposing, never for another agent's words.
+    if (d.env.BOT_NAME && d.env.BOT_NAME !== agent) throw new Stop(`${id} is ${agent}'s: only ${agent} itself can send a new version of it`)
+    const text = f.v.file && f.v.file !== '-' ? await readFile(f.v.file, 'utf8').catch(() => { throw new Stop(`cannot read ${f.v.file}`) }) : await (d.stdin ?? piped)()
+    if (!text?.trim()) throw new Stop('there is no new text: seeyourai learn replace <c-id> --file <path>, or pipe the text in')
+    const r = await api('POST', `/api/brain-changes/${encodeURIComponent(id)}/replace`, { bot: agent, text }) as { change: ChangeRecord }
+    d.write(`${r.change.id} now holds version ${r.change.revised?.n ?? '?'} on the same card. Nothing is saved until your owner accepts it.\nGive your owner this link to it, as it is and not as code: ${proposalHref(r.change.agent, r.change.id)}\n`)
     return 0
   }
   if (first === 'undo') {

@@ -150,6 +150,12 @@ export interface Proposal {
   hidden_characters: number
   /** Too old to accept: it has to be proposed again. */
   expired: boolean
+  /** The owner may ask the agent for a new version: not for outside text, a removal, a rewrite, or what somebody else proposed. */
+  can_ask: boolean
+  /** What the owner asked to have changed, until the new version is there. */
+  asked: { words: string; at: string } | null
+  /** The agent sent its text again: which version this is, the text the owner last read, and what they had asked for. */
+  revised: { number: number; at: string; before: string; asked: string | null } | null
   /** Names what is shown here: a yes sends it back, and is refused when the proposal changed since. */
   version: string
 }
@@ -168,6 +174,9 @@ export interface Picked {
 
 /** What an answer did. `undo` is given to undo(): only a yes to a new note or rule has one. */
 export interface Answered { agent: string; id: string; answer: 'yes' | 'no'; message: string; undo: string | null }
+
+/** The owner's words are in the agent's chat. */
+export interface Asked { agent: string; id: string; message: string }
 
 /** What an owner's change did. `undo` is given to undo(). */
 export interface Changed {

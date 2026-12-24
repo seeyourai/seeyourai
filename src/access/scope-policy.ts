@@ -196,6 +196,8 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'owner', methods: ['GET', 'POST'], match: /^\/api\/brain-view\/[a-z]+$/, label: 'the owner\'s view of the brain' },
   // An agent takes back its own queued rule from this computer; from a signed-in device only the owner may (the route checks who proposed it).
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/brain-changes\/c-[0-9a-f]{8}\/withdraw$/, label: 'withdraw a proposed rule' },
+  // The agent's main session sends a new text for its waiting proposal from this computer. No device may (the route refuses a browser); the rule keeps lower ones from reaching it.
+  { minScope: 'owner', methods: ['POST'], match: /^\/api\/brain-changes\/c-[0-9a-f]{8}\/replace$/, label: 'a new version of a proposal' },
   // A schedule's when: check runs as a shell command here once approved: approving or declining it is the owner's (the route also wants a signed-in Owner session).
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/schedules\/check-approval$/, label: 'approve a schedule\'s check' },
   { minScope: 'owner', methods: ['POST'], match: /^\/auth\/register\/(?:begin|finish)$/, label: 'passkey enrolment' },

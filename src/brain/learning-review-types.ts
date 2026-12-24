@@ -9,6 +9,8 @@ export interface ReviewRow {
   removes?: true
   /** The line itself; null for a held change whose text this session may not read. */
   text: string | null
+  /** sha256 of a waiting note's or skill's whole text: a yes sends it back, and is refused when the text changed since. */
+  contentHash?: string
   /** The owner's or agent's reason; for dreaming the sources it cited. */
   why: string
   /** What made it: `owner:/learn`, `agent`, `dream`, `job`, or the source for anything else. */
@@ -22,10 +24,14 @@ export interface ReviewRow {
   createdAt: number
   /** A rewrite of an earlier line ("Rewritten as you asked"): the line it replaces and that line's text (null when held text may not be read). `text` is the After. */
   generalizes?: { of: string; before: string | null; rev?: number; asks?: string[]; earlier?: string[] }
-  /** The owner may ask for it to be rewritten (Rewrite…). */
-  generalizable?: boolean
   /** A request is out: the Steward's card for it. */
   generalizing?: { card: string }
+  /** The owner may ask the agent for a new version (brain/new-version.ts). `version` names the text on the row, and goes with the ask. */
+  askable?: { version: string }
+  /** What the owner asked to have changed, until the new version is there. */
+  asked?: { words: string; at: number }
+  /** The agent sent its text again: the text the owner last read, the whole new one, and what they had asked for. */
+  revised?: { number: number; at: number; before: string; after: string; asked: string | null }
 }
 
 export interface LearnedRow {

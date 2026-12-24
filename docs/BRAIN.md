@@ -453,7 +453,24 @@ when the file changed since it was proposed. A rule that an older version turned
 Each proposal has an address that opens its card on the Brain page's **Waiting for you**:
 `/brain?view=waiting&agent=helperbot&pick=c-1a2b3c4d`. `seeyourai learn` prints it, the agent gives it to you, and the
 dashboard's chat opens it with a tap. Once that proposal no longer waits, the page says what became of it. The address
-grants nothing: it shows something only to the signed-in owner, who can see the list anyway.
+grants nothing: it shows something only to the signed-in owner, who can see the list anyway. **Copy link** on the card
+copies it.
+
+### Ask for changes
+
+A proposal is almost right? Tap **Ask for changes** on its card, on the Brain page or on Home, and say what should be
+different. Your words go to that agent's chat as your message, with the card's link and the command it needs. The card
+then says **You asked for changes**, and you can still accept or reject it as it is. If the agent is asleep or stopped,
+the card says so: the message waits in its chat.
+
+The agent sends the text again with `seeyourai learn replace <c-id> --file <path>` (or the text on stdin). The same card
+then shows the new version, with what changed and what you asked; there is never a second card. A yes to the text you read
+before does not count for the new one: the page tells you to read it again.
+
+- Only the agent's own main session can send one, never a job or a clone, and only for a proposal it, its nightly read, or
+  its own job or clone made, while that still waits.
+- Kind, name, where it came from and whether it is trusted stay as they were. The new text passes the checks of a new proposal.
+- What came from outside, a linked tool's proposal, your own `/learn` and a Steward's rewrite have no Ask for changes.
 
 The message is written once a night, at the end of the dream that read your day and saved or queued at least
 one line: one more model call with the agent's usual model, given only the text of those lines (never the chats
@@ -496,9 +513,8 @@ those was meant to be ignored or encrypted, it may have been synced as plain tex
 ### Rewrite a learned line
 
 A learned line is sometimes too specific (one incident, one pull request, the exact commands), or just not
-quite right. Tap **Rewrite…** on it, on a card waiting for you or under a Day-by-day row, and a small box asks
-what should change. It starts as "Make it more general and keep one short example."; type anything else you
-want. **Send to Steward** hands it to the agent's Steward, so the agent itself is not interrupted. The
+quite right. Tap **Rewrite…** under its Day-by-day row, and a small box asks what should change (a proposal that
+still waits has [Ask for changes](#ask-for-changes) instead). **Send to Steward** hands it to the agent's Steward, so the agent itself is not interrupted. The
 request is a card on the Steward's own board ("Rewrite: ...") holding the line and your words, with a short
 message naming it, and the line reads "Rewriting… (card HELP-4)" until the answer comes.
 

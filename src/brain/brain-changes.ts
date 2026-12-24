@@ -120,6 +120,10 @@ export interface ChangeRecord {
   cluster?: { term: string; slugs: string[]; label?: string[] }
   /** The rule was in the file already when the owner accepted it: the line is not ours, so there is no Flag or undo that takes it out. */
   already?: true
+  /** What the owner asked to have changed (brain/new-version.ts); gone once the agent sent a new version. */
+  asked?: { words: string; at: number }
+  /** The agent sent its text again: which version this is, the text the owner last read, and what they had asked for. */
+  revised?: { n: number; at: number; before: string; asked?: string }
   /** After accept: did the rule load at the start of a session. */
   check?: { loads: boolean; file: string; bytes: number; warn: boolean; text: string }
 }
@@ -319,6 +323,9 @@ function readFront(content: string): { name?: string; description?: string; type
   for (let i = 0; i < 5; i++) { const n = /^\s*---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(body); if (!n) break; body = body.slice(n[0].length) }
   return { ...(name ? { name } : {}), ...(description ? { description } : {}), ...(type ? { type } : {}), body }
 }
+
+/** The name a text gives itself in its header, or undefined. */
+export const headerName = (content: string): string | undefined => readFront(content).name
 
 /** What an accepted note or skill takes from its own header, as it is written: shown to the owner before a yes, too. */
 export function headOf(rec: Pick<ChangeRecord, 'kind' | 'name' | 'content' | 'outside'>): { description: string; type: string; topic: string | null; private: boolean } {
