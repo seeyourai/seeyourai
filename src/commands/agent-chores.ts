@@ -11,7 +11,7 @@ import { listChanges } from '../brain/brain-changes.ts'
 import { ownerHere } from '../owner/index.ts'
 import { newsSince, readPending, reconcileCheck, restartPendingStep, stillBusy, unstickSleeping } from '../session/app.ts'
 import { requestWake, sleepStateOf } from '../session/index.ts'
-import { advanceRuns, fireDreaming, idleCheck, provisionHeartbeat, provisionWeeklyInsight, runWaitingSchedules, type CheckHooks, type DreamDeps } from '../schedules/app.ts'
+import { advanceRuns, filteredNote, fireDreaming, idleCheck, provisionHeartbeat, provisionWeeklyInsight, runWaitingSchedules, type CheckHooks, type DreamDeps } from '../schedules/app.ts'
 import { schedulesOf } from '../schedules/index.ts'
 import { providerStateDir } from '../screen/session-notes.ts'
 import { authHealthCheck } from '../ai-setup/app.ts'
@@ -252,6 +252,15 @@ export function agentChores(deps: DreamDeps, hooks?: TickHooks): Chore<BotContex
             log,
           })
         }
+      },
+    },
+    // Its last answer was stopped by the safety filter: once it is idle, one note to go on with other work.
+    {
+      name: 'filtered answer note',
+      onError: 'why',
+      async run(ctx, turn) {
+        if (await readPending(ctx.stateDir)) return
+        await filteredNote(ctx, turn.now.getTime(), log, { busy: () => (hooks?.notFree ?? notFree)(ctx), run: deps.run })
       },
     },
     // Cards it could start, no job, and idle: one line to get it going (schedules/idle-check.ts). Not while an update waits to restart it.

@@ -118,6 +118,17 @@ function recorder() {
   return { sent, send: async (c: BotContext, msg: string) => (sent.push({ bot: c.botName, msg }), true) }
 }
 
+const stopped = (ts: string, o: { uuid?: string; marker?: boolean } = {}) => {
+  const r = JSON.parse(errTurn(ts, o.uuid ?? `f-${ts}`, 'invalid_request', 'API Error: stopped'))
+  if (o.marker !== false) Object.assign(r.message, { stop_reason: 'refusal', stop_details: { type: 'refusal', category: 'cyber', explanation: 'x' } })
+  return JSON.stringify(r)
+}
+const finished = (ts: string, stop = 'end_turn', text = 'All good.') => {
+  const r = JSON.parse(okTurn(ts, text))
+  r.message.stop_reason = stop
+  return JSON.stringify(r)
+}
+
 // ---- detection -------------------------------------------------------------
 
 describe('detection (structural)', () => {
@@ -561,5 +572,76 @@ describe('deliverAuthAlert fallback', () => {
     expect(r.sent).toHaveLength(0)
     expect(logLines.some(l => l.includes('ALERT UNDELIVERABLE') && l.includes('deltabot'))).toBe(true)
     expect(errs.join('')).toContain('ALERT UNDELIVERABLE')
+  })
+})
+
+describe('an answer the safety filter stopped', () => {
+  const run = async (lines: string[], now: Date, r: ReturnType<typeof recorder>) => {
+    await writeFile(join(projDir, 'one.jsonl'), lines.join('\n') + '\n')
+    return authHealthCheck(makeCtx(), log, { now, projectsRoot: root, send: r.send })
+  }
+
+  test('the marker alone decides', () => {
+    const turn = (line: string) => statusFromTurn(newestAssistantTurn(line, false))
+    expect(turn(stopped(mtIso(11, 10))).kind).toBe('filtered')
+    expect(turn(stopped(mtIso(11, 10), { marker: false }))).toMatchObject({ kind: 'broken', errorKind: 'invalid_request' })
+    expect(turn(finished(mtIso(11, 10), 'end_turn', 'stop_reason refusal, API Error')).kind).toBe('ok')
+  })
+
+  test('the run counts stopped answers since the last finished one', () => {
+    const count = (...lines: string[]) => newestAssistantTurn(lines.join('\n'), false)!.inARow
+    const a = stopped(mtIso(11, 10, 1)), b = stopped(mtIso(11, 10, 3)), c = stopped(mtIso(11, 10, 5))
+    expect(count(a)).toBe(1)
+    expect(count(a, finished(mtIso(11, 10, 2), 'tool_use'), b)).toBe(2)
+    expect(count(a, b, c)).toBe(3)
+    expect(count(a, finished(mtIso(11, 10, 2)), b)).toBe(1)
+  })
+
+  test('said once, without a recovery message; a third in a row says to start fresh', async () => {
+    const r = recorder()
+    const lines = [finished(mtIso(11, 10))]
+    await run(lines, mt(11, 10, 0), r)
+    lines.push(stopped(mtIso(11, 10, 1)))
+    await run(lines, mt(11, 10, 1), r)
+    await run(lines, mt(11, 10, 2), r)
+    expect(r.sent.map(x => x.msg)).toEqual(["ℹ️ testbot: the AI's safety filter stopped one answer at Sun 1/11 10:01am MT. Nothing is needed from you; the agent carries on."])
+    lines.push(finished(mtIso(11, 10, 3)))
+    await run(lines, mt(11, 10, 3), r)
+    expect(r.sent).toHaveLength(1)
+    expect(JSON.parse(await readFile(statePath(makeCtx()), 'utf8')).outage).toBeNull()
+    for (const m of [4, 5, 6]) {
+      lines.push(stopped(mtIso(11, 10, m)))
+      await run(lines, mt(11, 10, m), r)
+    }
+    expect(r.sent).toHaveLength(4)
+    expect(r.sent[2]!.msg).toContain('stopped one answer')
+    expect(r.sent[3]!.msg).toBe("⚠️ testbot: the AI's safety filter keeps stopping it (3 answers in a row, the last at Sun 1/11 10:06am MT).\nStarting a fresh session helps: seeyourai agent restart testbot")
+  })
+
+  test('held in quiet hours, even when the agent has answered since', async () => {
+    const r = recorder()
+    const lines = [finished(mtIso(11, 22))]
+    await run(lines, mt(11, 22, 0), r)
+    lines.push(stopped(mtIso(11, 23)))
+    await run(lines, mt(11, 23, 0), r)
+    lines.push(finished(mtIso(11, 23, 5)), stopped(mtIso(11, 23, 30)))
+    await run(lines, mt(11, 23, 30), r)
+    lines.push(finished(mtIso(11, 23, 40)))
+    await run(lines, mt(11, 23, 40), r)
+    expect(r.sent).toHaveLength(0)
+    await run(lines, mt(12, 7, 0), r)
+    await run(lines, mt(12, 7, 1), r)
+    expect(r.sent.map(x => x.msg)).toEqual(["ℹ️ testbot: the AI's safety filter stopped 2 answers, the last at Sun 1/11 11:30pm MT. Nothing is needed from you; the agent carries on."])
+  })
+
+  test('one already there at the first look is not announced; an unsent one is retried', async () => {
+    const r = recorder()
+    await run([stopped(mtIso(11, 10))], mt(11, 10, 1), r)
+    await run([stopped(mtIso(11, 10))], mt(11, 10, 2), r)
+    expect(r.sent).toHaveLength(0)
+    const down = { sent: r.sent, send: async () => false }
+    await run([stopped(mtIso(11, 10, 3))], mt(11, 10, 3), down)
+    await run([stopped(mtIso(11, 10, 3))], mt(11, 10, 4), r)
+    expect(r.sent).toHaveLength(1)
   })
 })

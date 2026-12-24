@@ -6,6 +6,8 @@
 
 import { planLeft } from '../plan/index.ts'
 import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { BotContext } from '../agents/index.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { providerProjectsRoot } from '../harness/index.ts'
@@ -14,7 +16,7 @@ import { projectsRoot } from '../lib/core/transcript.ts'
 import { readAuthState, statePath } from './auth-state.ts'
 
 export { authOutageTold, readAuthState, statePath } from './auth-state.ts'
-import { authWatchEnabled, decide, statusFromTurn, type AuthState, type AuthStatus, type Decision } from './answering.ts'
+import { authWatchEnabled, decide, decideFiltered, statusFromTurn, type AuthState, type AuthStatus, type Decision, type Filtered, type Who } from './answering.ts'
 import { alertClock, isQuietHours } from '../lib/core/alert-clock.ts'
 import { ownerHere, ownerOf } from '../owner/index.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
@@ -59,6 +61,20 @@ export interface AuthHealthDeps extends DeliverDeps {
   now?: Date
   projectsRoot?: string
   limits?: typeof planLeft.claude
+}
+
+/** Its own file: the outage state is rewritten by paths that know nothing of this. */
+async function tellFiltered(ctx: BotContext, log: Logger, deps: AuthHealthDeps, status: AuthStatus, now: Date, who: Who, seed: boolean): Promise<void> {
+  const path = join(ctx.stateDir, 'filtered-answers.json')
+  const prev: Filtered | null = await readFile(path, 'utf8').then(JSON.parse).catch(() => null)
+  const d = decideFiltered(prev, status, now, who, seed, alertClock(ctx.raw ?? {}))
+  let next = d.next
+  if (d.message) {
+    const sent = await deliverAuthAlert(ctx, d.message, log, deps).catch(() => false)
+    if (!sent) next = d.ifUnsent
+    await log(`auth-health: filtered answer ${sent ? 'sent' : 'NOT delivered (will retry next tick)'}: ${d.message.split('\n')[0]}`)
+  }
+  if (next && JSON.stringify(next) !== JSON.stringify(prev)) await writeFileAtomic(path, JSON.stringify(next))
 }
 
 async function checkUsageLimit(
@@ -125,10 +141,12 @@ async function checkAuthHealth(ctx: BotContext, log: Logger, deps: AuthHealthDep
   const turn = findNewestAssistantTurn(ctx.botDir, deps.projectsRoot ?? providerProjectsRoot(ctx.provider) ?? projectsRoot())
   const status = statusFromTurn(turn)
   const prev = await readAuthState(ctx)
+  const who: Who = { botName: ctx.botName, tmuxSession: ctx.tmuxSession, ...(ctx.provider ? { endpoint: ctx.provider.url } : {}) }
+  await tellFiltered(ctx, log, deps, status, now, who, prev === null)
   if (status.kind === 'broken' && status.errorKind === 'rate_limit' && !ctx.provider && harnessOf(ctx.raw ?? {}).harness.account === 'claude-plan') {
     return checkUsageLimit(ctx, log, deps, prev, status, now)
   }
-  const d = decide(prev, status, now, { botName: ctx.botName, tmuxSession: ctx.tmuxSession, ...(ctx.provider ? { endpoint: ctx.provider.url } : {}) }, alertClock(ctx.raw ?? {}))
+  const d = decide(prev, status, now, who, alertClock(ctx.raw ?? {}))
 
   let toWrite = d.next
   if (d.message) {
@@ -136,7 +154,7 @@ async function checkAuthHealth(ctx: BotContext, log: Logger, deps: AuthHealthDep
     if (!sent) toWrite = d.ifUnsent
     await log(`auth-health: ${d.reason} ${sent ? 'sent' : 'NOT delivered (will retry next tick)'}: ${d.message.split('\n')[0]}`)
   }
-  if (prev?.usageLimit && (prev.usageLimit.resetsAt || status.kind === 'unknown')) {
+  if (prev?.usageLimit && (prev.usageLimit.resetsAt || status.kind === 'unknown' || status.kind === 'filtered')) {
     toWrite = { ...toWrite, usageLimit: prev.usageLimit }
   }
   // Only state transitions are logged (a held alert overnight must not write a

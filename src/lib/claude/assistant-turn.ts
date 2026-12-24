@@ -11,7 +11,13 @@ export interface AssistantTurn {
   text: string
   /** Size of the context this turn was answered with: input + cache read + cache write tokens. Absent or 0 = unknown. */
   contextTokens?: number
+  /** The provider's safety filter stopped this answer (`stop_reason: 'refusal'`, never the words): one answer, not a failing agent. */
+  filtered?: true
+  /** Set by newestAssistantTurn on a filtered turn: the answers stopped since the last finished one, this one included. */
+  inARow?: number
 }
+
+const stopOf = (rec: unknown) => (rec as { message?: { stop_reason?: unknown } }).message?.stop_reason
 
 /** One parsed transcript record -> an assistant turn, or null if it isn't one. */
 export function assistantTurnFromRecord(rec: unknown): AssistantTurn | null {
@@ -36,7 +42,8 @@ export function assistantTurnFromRecord(rec: unknown): AssistantTurn | null {
   const u = (r.message as { usage?: Record<string, unknown> } | undefined)?.usage
   const num = (k: string) => (u && typeof u[k] === 'number' && Number.isFinite(u[k] as number) ? (u[k] as number) : 0)
   const contextTokens = num('input_tokens') + num('cache_read_input_tokens') + num('cache_creation_input_tokens')
-  return { ts: r.timestamp, uuid: typeof r.uuid === 'string' ? r.uuid : undefined, error, text, ...(contextTokens > 0 && !error ? { contextTokens } : {}) }
+  const filtered = stopOf(rec) === 'refusal'
+  return { ts: r.timestamp, uuid: typeof r.uuid === 'string' ? r.uuid : undefined, error, text, ...(contextTokens > 0 && !error ? { contextTokens } : {}), ...(filtered ? { filtered } : {}) }
 }
 
 /**
@@ -47,6 +54,7 @@ export function assistantTurnFromRecord(rec: unknown): AssistantTurn | null {
 export function newestAssistantTurn(chunk: string, truncated: boolean): AssistantTurn | null {
   const lines = chunk.split('\n')
   if (truncated) lines.shift()
+  let newest: AssistantTurn | null = null
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!
     // Cheap gate on the record-type VALUE only, never on error text. A line that
@@ -59,7 +67,13 @@ export function newestAssistantTurn(chunk: string, truncated: boolean): Assistan
       continue // partial line (file being appended to live)
     }
     const turn = assistantTurnFromRecord(rec)
-    if (turn) return turn
+    if (!turn) continue
+    if (!newest) {
+      if (!turn.filtered) return turn
+      newest = { ...turn, inARow: 1 }
+    } else if (turn.filtered) newest.inARow!++
+    // Tool calls on the way to an answer do not break a run of stopped answers; a finished answer does.
+    else if (stopOf(rec) === 'end_turn') break
   }
-  return null
+  return newest
 }
