@@ -7,14 +7,14 @@ import { authorsOf, ownDayFor, ownerOnlyFor } from '../brain/dream-extract.ts'
 import { authDir, loadAuth } from '../access/index.ts'
 import { boardOf } from '../board/index.ts'
 import { isRestrictedBot } from '../lib/core/restricted.ts'
-import { BOARD_OWN_CURSOR, dreamCaps, gapOf, planDreamRead, readBoardSince, readJobsSince, readMailSince, readTelegramSince, readWebThreads, type DreamReadPlan, type ReaderOut } from './dream-read.ts'
+import { BOARD_OWN_CURSOR, dreamCaps, gapOf, planDreamRead, readBoardSince, skippedGap, readJobsSince, readMailSince, readTelegramSince, readWebThreads, type DreamReadPlan, type ReaderOut } from './dream-read.ts'
 import { DREAM_SOURCES } from '../brain/dream-items.ts'
 import { readTranscriptsSince, SESSION_CURSOR, TRANSCRIPT_TELEGRAM_CURSOR } from './dream-session.ts'
 import { chatOf } from '../chat/index.ts'
 import { mailAt } from '../mail/index.ts'
 
 /** Reads every source forwards from its cursor and plans the night's reading. */
-export async function gatherDreamPlan(ctx: Pick<BotContext, 'seeyouraiHome' | 'botName' | 'botDir' | 'raw' | 'telegramChatId'> & { botMailDir?: string; botCmd?: string }, now: number, o: { backfill?: boolean; soloOwner?: boolean; projectsRoot?: string } = {}): Promise<DreamReadPlan> {
+export async function gatherDreamPlan(ctx: Pick<BotContext, 'seeyouraiHome' | 'botName' | 'botDir' | 'raw' | 'telegramChatId'> & { botMailDir?: string; botCmd?: string }, now: number, o: { backfill?: boolean; soloOwner?: boolean; projectsRoot?: string; until?: number } = {}): Promise<DreamReadPlan> {
   const home = ctx.seeyouraiHome
   const state = readDreamState(home, ctx.botName)
   const cursors = state?.cursors ?? {}
@@ -40,8 +40,8 @@ export async function gatherDreamPlan(ctx: Pick<BotContext, 'seeyouraiHome' | 'b
   note(BOARD_OWN_CURSOR, await readBoardSince(board, cursors[BOARD_OWN_CURSOR], true))
   const caps = dreamCaps(ctx.raw)
   const authors = authorsOf(ctx.raw, ctx.telegramChatId, o.soloOwner ?? await soloOwnerOf(home))
-  // The backfill reads all the history there is: no day limit, and the same chunk cap per run.
-  return planDreamRead({ now, state, outs, gapNames, notes, maxChunks: caps.maxChunks, maxDays: o.backfill ? Infinity : caps.maxDays, ownerOnly: ownerOnlyFor(authors),
+  // The backfill reads all the history there is, oldest first: no day limit, and the same chunk cap per run.
+  return planDreamRead({ now, state, outs, gapNames, notes, maxChunks: caps.maxChunks, maxDays: o.backfill ? Infinity : caps.maxDays, backfill: o.backfill, until: o.until, ownerOnly: ownerOnlyFor(authors),
     // A locked-down agent sorts nothing by itself: none of its day counts as its own.
     ...(isRestrictedBot(ctx.raw, ctx.botCmd ?? ctx.raw.BOT_CMD ?? '') ? {} : { ownDay: ownDayFor(authors) }) })
 }
@@ -52,9 +52,9 @@ export function formatDreamPlan(agent: string, p: DreamReadPlan, o: { backfill?:
   const lines = [`Dream read for ${agent} (dry run: nothing is sent to a model)`, `  since: ${p.since ?? start}`]
   for (const s of DREAM_SOURCES) lines.push(`  ${s.padEnd(9)} ${p.counts[s]}`)
   for (const n of p.notes) lines.push(`  note: ${n}`)
-  if (p.gaps.length) for (const g of p.gaps) lines.push(`  gap: ${g}`)
+  for (const g of [...p.gaps, ...skippedGap(p.skipped)]) lines.push(`  gap: ${g}`)
   if (p.skip) { lines.push('  nothing new: tonight\'s read is skipped'); return `${lines.join('\n')}\n` }
-  lines.push(`  chunks tonight: ${p.chunks.length}${p.behind ? ` (${p.behind} items stay behind for the next night)` : ''}`)
+  lines.push(`  chunks tonight: ${p.chunks.length}${p.behind ? ` (${p.behind} items stay behind for the next run)` : ''}`)
   p.chunks.forEach((c, i) => lines.push(`    ${i + 1}. ${c.items} items, ${c.chars} characters, ${c.from} .. ${c.to}`))
   return `${lines.join('\n')}\n`
 }

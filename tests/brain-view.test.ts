@@ -455,25 +455,26 @@ describe('proposals', () => {
     expect((await listed('c-000000f3')).saves.summary).toBe('High water')
     const r = await accept('c-000000f3')
     expect(r.body.message).toBe('Helper Bot knows this now. The memory index shows no description for it, because git keeps this note private.')
-    expect(readFileSync(mem('helperbot', 'MEMORY.md'), 'utf8')).toContain('- [tide-table](tide-table.md) — private note\n')
+    expect(readFileSync(mem('helperbot', 'index-learned.md'), 'utf8')).toContain('- [tide-table](tide-table.md) — private note\n')
     expect(readFileSync(mem('helperbot', 'tide-table.md'), 'utf8')).toContain('High water')
   })
 
   test('a note taken back is kept aside, its line leaves the index, and it can be put back', async () => {
-    const index = readFileSync(mem('helperbot', 'MEMORY.md'), 'utf8')
+    // It names no topic, and this agent keeps topic indexes: it is listed with the others that fit none.
+    const index = '# Learned along the way: notes that fit no other topic\n\n'
     // A summary that links to another note is still this note's own line.
     await saveChange(home, rec('c-000000f1', { content: '---\ndescription: High water, see [the port](dashboard-port.md)\n---\nHigh at noon.\n' }))
     expect((await accept('c-000000f1')).status).toBe(200)
     const saved = readFileSync(mem('helperbot', 'tide-table.md'), 'utf8')
-    const withLine = readFileSync(mem('helperbot', 'MEMORY.md'), 'utf8')
+    const withLine = readFileSync(mem('helperbot', 'index-learned.md'), 'utf8')
     expect(withLine).toContain('High water')
     const r = await post('undo', { agent: 'helperbot', undo: 'c-000000f1' })
     expect(r.body.message).toBe('Taken back: Helper Bot no longer has it.')
     expect(r.body.undo).toMatch(/^o-/)
-    expect([existsSync(mem('helperbot', 'tide-table.md')), existsSync(mem('helperbot', '.flagged')), readFileSync(mem('helperbot', 'MEMORY.md'), 'utf8')]).toEqual([false, false, index])
+    expect([existsSync(mem('helperbot', 'tide-table.md')), existsSync(mem('helperbot', '.flagged')), readFileSync(mem('helperbot', 'index-learned.md'), 'utf8')]).toEqual([false, false, index])
     expect(readFileSync(kept('helperbot', `${r.body.undo}.note`), 'utf8')).toBe(saved)
     expect((await post('undo', { agent: 'helperbot', undo: r.body.undo })).body.message).toBe('The note is back.')
-    expect([readFileSync(mem('helperbot', 'tide-table.md'), 'utf8'), readFileSync(mem('helperbot', 'MEMORY.md'), 'utf8')]).toEqual([saved, withLine])
+    expect([readFileSync(mem('helperbot', 'tide-table.md'), 'utf8'), readFileSync(mem('helperbot', 'index-learned.md'), 'utf8')]).toEqual([saved, withLine])
     // Changed since: the owner's yes is not what is there any more.
     appendFileSync(mem('helperbot', 'tide-table.md'), 'More.\n')
     expect((await post('undo', { agent: 'helperbot', undo: 'c-000000f1' })).status).toBe(409)
@@ -726,7 +727,8 @@ describe('a note\'s text never lands where git treats it with less care than the
     await saveChange(home, r)
     expect((await post('answer', { agent: 'helperbot', id: r.id, yes: true, version: (await get('proposals')).items[0].version })).status).toBe(200)
     const back = await post('undo', { agent: 'helperbot', undo: r.id })
-    expect([back.status, onDisk(), readFileSync(mem('helperbot', 'MEMORY.md'), 'utf8')]).toEqual([200, other, '# Memory\n'])
+    expect([back.status, onDisk(), readFileSync(mem('helperbot', 'MEMORY.md'), 'utf8')]).toEqual([200, other, '# Memory\n- [Learned along the way](index-learned.md): notes that fit no other topic\n'])
+    expect(readFileSync(mem('helperbot', 'index-learned.md'), 'utf8')).not.toContain(id)
     git('add', '-A')
     expect(inGit()).not.toContain('marmot')
     expect((await post('undo', { agent: 'helperbot', undo: back.body.undo })).status).toBe(200)

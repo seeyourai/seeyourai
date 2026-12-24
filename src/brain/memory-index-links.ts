@@ -41,6 +41,38 @@ export function indexLinks(index: string): IndexLink[] {
   return [...found].map(([slug, retired]) => ({ slug, retired, ...(retired && !saidItself.has(slug) ? { byHeading: true as const } : {}), line: lines.get(slug) ?? '' }))
 }
 
+/** The names the nightly read gives its notes (dream-extract.ts `noteName`): a hash, so nothing a person can read. */
+export const READ_NAME = /^dream-(?:decision|fact|preference|open)-[0-9a-f]{10}$/
+
+/** `s` in at most `max` characters, never cut inside a word (one longer than that is); `…` where something is left out. */
+export function cutAtWord(s: string, max: number): string {
+  if (s.length <= max) return s
+  const cut = s.slice(0, max)
+  const at = cut.lastIndexOf(' ')
+  return `${(at > 0 ? cut.slice(0, at) : cut.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '')).replace(/[\s,;:–—-]+$/, '')}…`
+}
+
+/** Longest title of a line that has only its sentence to show. */
+const TITLE_CHARS = 70
+/** Longest index line, a little under what brain-check calls an essay (memory-checks.ts). */
+const LINE_CHARS = 199
+
+/**
+ * The index line of a note. A name that says something is the link's words; for a note of the nightly read they are the start of
+ * its sentence, and the rest follows the link. `hidden`: git keeps the note private, so the line says nothing of it.
+ */
+export function indexLineOf(name: string, description: string, hidden = false): string {
+  const words = description.replace(/[[\]<>`|\\]+/g, ' ').replace(/\s+/g, ' ').trim()
+  if (hidden || !READ_NAME.test(name) || !words) {
+    const head = `- [${name}](${name}.md) — `
+    return head + cutAtWord(hidden ? 'private note' : description, Math.max(1, LINE_CHARS - head.length))
+  }
+  const title = cutAtWord(words, TITLE_CHARS).replace(/…$/, '')
+  const rest = words.slice(title.length).replace(/^[\s,;:–—-]+/, '')
+  const head = `- [${title}](${name}.md)`
+  return rest ? `${head} … ${cutAtWord(rest, LINE_CHARS - head.length - 3)}` : head
+}
+
 /** By its name, a list of notes and not a note. */
 export const INDEX_NAME = /^(?:memory\.md|index-.*\.md|.*-index\.md)$/i
 

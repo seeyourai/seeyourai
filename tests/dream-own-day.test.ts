@@ -97,9 +97,9 @@ describe('chunks of one kind only', () => {
       item({ source: 'board', cursor: 'board-own', own: true, id: 'b', ts: iso(5) }), item({ source: 'board', id: 'c', ts: iso(4.5) }), item({ source: 'web', cursor: 'web:b', who: 'agent', writers: [OWNER], id: 'r', ts: iso(4) }),
     ]
     const p = planDreamRead({ now: NOW, state: null, outs: [out(rows)], ownerOnly: () => it => it.id === 'o', ownDay: ownDayFor(authors) })
-    expect(p.groups.map(g => g.map(i => i.id))).toEqual([['o'], ['m', 'c'], ['b', 'r']])
+    expect(p.groups.map(g => g.map(i => i.id))).toEqual([['o'], ['b', 'r'], ['m', 'c']])
     expect(p.ownerChunks).toEqual([true, false, false])
-    expect(p.ownChunks).toEqual([true, false, true])
+    expect(p.ownChunks).toEqual([true, true, false])
   })
 })
 
@@ -187,7 +187,7 @@ describe('the label of a held note', () => {
   })
 })
 
-test('a stop in the middle loses no item and reads none twice', async () => {
+test('a backfill over several runs loses no item and reads none twice', async () => {
   const t = setup()
   t.mail('a letter')
   t.board([{ own: true, text: 'the plan is a release soon' }, { text: 'somebody else wrote this' }, { own: true, kind: 'status', to: 'Done' }, { by: 'person', text: 'the owner wrote this' }])
@@ -195,13 +195,13 @@ test('a stop in the middle loses no item and reads none twice', async () => {
   const itemsOf = (req: OneshotRequest) => req.user.split('\n').filter((l: string) => /^\[\d+\] /.test(l)).map((l: string) => l.replace(/^\[\d+\] /, ''))
   const { ask } = say(req => { seen.push(...itemsOf(req)); return 'NOTHING_TO_REMEMBER' })
   const one = { ...(t.ctx as Record<string, unknown>), raw: { TELEGRAM_CHAT_ID: '1', BOT_DREAM_MAX_CHUNKS: '1' } } as never
-  const first = await dreamRead(one, log, deps(ask))
+  const first = await dreamRead(one, log, deps(ask), { backfill: true })
   expect(first.behind).toBeGreaterThan(0)
   expect(readDreamState(t.home, 'helperbot')!.readUpTo).toBe(iso(24))
-  expect((await dreamRead(one, log, deps(ask))).behind).toBe(0)
+  expect((await dreamRead(one, log, deps(ask), { backfill: true })).behind).toBe(0)
   expect(seen).toHaveLength(6)
   expect(new Set(seen).size).toBe(6)
-  expect((await dreamRead(one, log, deps(ask))).outcome).toBe('skipped')
+  expect((await dreamRead(one, log, deps(ask), { backfill: true })).outcome).toBe('skipped')
 })
 
 // ------------------------------------------------------------------ who keeps it
@@ -322,19 +322,20 @@ describe('notes nobody has to decide never stop the read', () => {
     expect(givesWay(q({ ...nightly, kind: 'instructions' }, DREAM_LIMITS.quarantined), false)).toBeNull()
   })
 
-  test('with no place in the queue for the owner\'s own words, their chunk waits: they are never read and dropped', async () => {
+  test('in a backfill, with no place in the queue for what waits for the owner, their chunk waits: it is never read and dropped', async () => {
     const t = setup()
     for (let i = 0; i < DREAM_LIMITS.queued; i++) await saveChange(t.home, { ...rec({ state: 'queued', trust: 'trusted' }), outside: undefined })
     for (let i = 0; i < DREAM_LIMITS.quarantined; i++) await quarantineChange(rec({ outside: 'dream', source: 'mail:m1 2026-12-14' }), { home: t.home })
     t.add([{ kind: 'message', id: 'o-1', ts: iso(2), direction: 'in', role: 'owner', text: 'owner words' }], 'side')
     const seen: string[] = []
     const { ask } = say(req => { seen.push(req.user); return 'NOTHING_TO_REMEMBER' })
-    expect(await dreamRead(t.ctx, log, deps(ask))).toMatchObject({ outcome: 'deferred', behind: 1, dropped: 0 })
+    Object.assign((t.ctx as { raw: Record<string, string> }).raw, { BOT_LEARN_AUTO: 'off' })
+    expect(await dreamRead(t.ctx, log, deps(ask), { backfill: true })).toMatchObject({ outcome: 'deferred', behind: 1, dropped: 0 })
     expect(seen.some(s => s.includes('owner words'))).toBe(false)
     expect(readDreamState(t.home, 'helperbot')!.cursors['web:side']).toBeUndefined()
   })
 
-  test('a chunk with no place waits, the others are read, and nothing is read twice when there is place again', async () => {
+  test('in a backfill, a chunk with no place waits, the others are read, and nothing is read twice when there is place again', async () => {
     const t = setup()
     const jobs = Array.from({ length: 15 }, (_, i) => rec({ outside: 'mail', source: 'job:j-00000001', name: `from-a-job-${i}` }))
     for (const r of jobs) expect((await quarantineChange(r, { home: t.home })).ok).toBe(true)
@@ -343,12 +344,12 @@ describe('notes nobody has to decide never stop the read', () => {
     t.add([{ kind: 'message', id: 'o-1', ts: iso(2), direction: 'in', role: 'owner', text: 'owner words' }], 'side')
     const seen: string[] = []
     const { ask } = say(req => { seen.push(req.user); return 'NOTHING_TO_REMEMBER' })
-    expect(await dreamRead(t.ctx, log, deps(ask))).toMatchObject({ outcome: 'deferred', chunks: 1, behind: 3 })
+    expect(await dreamRead(t.ctx, log, deps(ask), { backfill: true })).toMatchObject({ outcome: 'deferred', chunks: 1, behind: 3 })
     expect(seen.length).toBe(1)
     expect(seen[0]).toContain('owner words')
     expect(readDreamState(t.home, 'helperbot')!.readUpTo).toBe(iso(24))
     for (const r of jobs.slice(0, 3)) await dropChange((await readChange(t.home, 'helperbot', r.id))!, { home: t.home, now: NOW, by: 'owner' })
-    expect(await dreamRead(t.ctx, log, deps(ask))).toMatchObject({ outcome: 'ok', behind: 0 })
+    expect(await dreamRead(t.ctx, log, deps(ask), { backfill: true })).toMatchObject({ outcome: 'ok', behind: 0 })
     for (const w of ['a letter', 'own work', 'owner words', 'the plan is a release']) expect([w, seen.filter(s => s.includes(w)).length]).toEqual([w, 1])
     expect((await heldNow(t.home)).length).toBe(12)
   })

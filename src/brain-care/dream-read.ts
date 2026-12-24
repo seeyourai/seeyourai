@@ -12,7 +12,7 @@ import { listSegmentsSync, readSegmentMeta } from '../lib/core/segments.ts'
 import { fileEpoch, letterBefore as mailBefore, type Mailbox } from '../mail/index.ts'
 import { webLineItem } from '../history/index.ts'
 import type { FeedEvent, TaskBoard } from '../board/index.ts'
-import type { DreamCursor, DreamState } from '../brain/dream-log.ts'
+import type { DreamCursor, DreamState, SeenItem } from '../brain/dream-log.ts'
 import { RELAYED_UNLISTED } from '../access/index.ts'
 import { THIS_COMPUTER } from '../access/view.ts'
 import type { DreamItem, DreamSource, OwnerOnly, WebWriter } from '../brain/dream-items.ts'
@@ -304,6 +304,19 @@ export async function readBoardSince(board: TaskBoard, c: DreamCursor | undefine
 
 export interface DreamChunk { items: number; chars: number; from: string; to: string }
 
+/** Three kinds that never share a chunk, in the order a night reads them: the owner's, the agent's own day, and everything else. */
+const ITEM_KINDS = ['owner', 'own', 'rest'] as const
+export type ItemKind = (typeof ITEM_KINDS)[number]
+export type KindCounts = Record<ItemKind, number>
+const KIND_WORDS: Record<ItemKind, string> = { owner: 'from the owner', own: 'of the agent\'s own day', rest: 'from everything else' }
+
+/** `12 from the owner, 340 from everything else`; '' for none. */
+const kindsIn = (n: KindCounts): string => ITEM_KINDS.flatMap(k => (n[k] ? [`${n[k]} ${KIND_WORDS[k]}`] : [])).join(', ')
+/** The gap line for what is older than the newest a night reads, or none. */
+export const skippedGap = (n: KindCounts): string[] => (kindsIn(n) ? [`more than one night reads, so the oldest were skipped for good: ${kindsIn(n)}`] : [])
+/** The gap line for what was not read because its notes would have had no place, or none. */
+export const noPlaceGap = (n: KindCounts): string[] => (kindsIn(n) ? [`no place to hold more notes, so these were skipped for good: ${kindsIn(n)}`] : [])
+
 export interface DreamReadPlan {
   /** Where the reading starts: the marker, or null for "no record" (then the last 14 days). */
   since: string | null
@@ -314,21 +327,30 @@ export interface DreamReadPlan {
   gaps: string[]
   /** What is read in a way worth saying (for example Telegram from the session transcripts). */
   notes: string[]
-  /** What this night would read: at most DREAM_READ_MAX_CHUNKS chunks, oldest first. */
+  /** What this run would read, at most DREAM_READ_MAX_CHUNKS chunks: a night by kind, the newest of each; a backfill oldest first. */
   chunks: DreamChunk[]
-  /** Items left behind the cursor for a later night (the cap). */
+  /** Items left behind the cursor for a later run: a backfill's only. */
   behind: number
+  /** Items a night leaves out for good, being more than it can read, per kind. */
+  skipped: KindCounts
+  /**
+   * Per source, the last thing it holds: where the cursors stand once a night ends. While a backfill is unfinished, not of a
+   * source that holds only what is too old for a night: that is the backfill's to read.
+   */
+  ends: Record<string, DreamCursor>
   /** Nothing new: no model call, the night is skipped. */
   skip: boolean
   /** The items of the chunks above, in order. */
   items: DreamItem[]
   /** The same items, one array per chunk (what the extract step fences and sends). */
   groups: DreamItem[][]
+  /** Per chunk: what is in it. */
+  kinds: ItemKind[]
   /** Per chunk: every item in it is the owner's (or the agent's own reply in an owner thread). Such chunks never hold anything else. */
   ownerChunks: boolean[]
   /** Per chunk: every item in it is the agent's own day (brain/dream-extract.ts `ownDayFor`), so what it makes and cannot be trusted is the agent's to sort. */
   ownChunks: boolean[]
-  /** Every item inside the window, oldest first, read or behind: a cursor may only move over a run of items that are all done. */
+  /** Every item inside the window that no earlier run read, oldest first, whether this run reads it or not: a cursor may only move over a run of items that are all done. */
   fresh: DreamItem[]
 }
 
@@ -348,36 +370,70 @@ export function cutChunks(items: readonly DreamItem[], size = DREAM_CHUNK_CHARS)
   return chunks
 }
 
-/** Puts the readers' output together into the plan. Pure; `now` is passed in. */
-export function planDreamRead(o: { now: number; state: DreamState | null; outs: ReaderOut[]; gapNames?: string[]; notes?: string[]; maxChunks?: number; maxDays?: number; chunkChars?: number; ownerOnly?: OwnerOnly; ownDay?: OwnerOnly }): DreamReadPlan {
+/** Where the cursor stands on an item. */
+export const cursorOn = (it: DreamItem): DreamCursor => (it.source === 'mail' ? { ts: it.ts, id: it.id, file: it.id } : { ts: it.ts, ...(it.id ? { id: it.id } : {}) })
+
+/** How a stopped run remembers an item it had read (brain/dream-log.ts SeenItem). */
+export const seenOf = (it: DreamItem): SeenItem => [it.cursor, it.ts, it.id]
+
+/** The newest `n` chunks of `items` (oldest first), in time order: cut from the end, so the newest chunk is a full one. */
+const newestChunks = (items: readonly DreamItem[], n: number, size?: number): DreamItem[][] =>
+  cutChunks([...items].reverse(), size).slice(0, n).map(c => c.reverse()).reverse()
+
+/**
+ * Puts the readers' output together into the plan. Pure; `now` is passed in. A night (the default) reads by kind and only the
+ * newest that fits; a `backfill` reads oldest first and leaves the rest for its next run. `until`: nothing later than this is
+ * read (a night played again).
+ */
+export function planDreamRead(o: { now: number; state: DreamState | null; outs: ReaderOut[]; gapNames?: string[]; notes?: string[]; maxChunks?: number; maxDays?: number; chunkChars?: number; ownerOnly?: OwnerOnly; ownDay?: OwnerOnly; backfill?: boolean; until?: number }): DreamReadPlan {
   const maxDays = o.maxDays ?? DREAM_READ_MAX_DAYS
+  const maxChunks = o.maxChunks ?? DREAM_READ_MAX_CHUNKS
   const floor = Number.isFinite(maxDays) ? new Date(o.now - maxDays * 86_400_000).toISOString() : ''
+  const until = o.until === undefined ? null : new Date(o.until).toISOString()
   const counts: Record<DreamSource, number> = { web: 0, telegram: 0, mail: 0, jobs: 0, board: 0, session: 0 }
   const gaps = [...(o.gapNames ?? [])]
   // With no cursor for a source, the marker (the start of the last dream) says where reading begins.
   const marker = o.state?.readUpTo ?? null
+  const seen = new Set((o.state?.seen ?? []).map(s => JSON.stringify(s)))
+  const wasRead = (it: DreamItem): boolean => seen.size > 0 && seen.has(JSON.stringify(seenOf(it)))
+  const ends = new Map<string, DreamItem>()
+  // Who else wrote in a thread is judged with all that lies after the cursor: what a stopped run read and what is too old, too.
+  const all: DreamItem[] = []
   const fresh: DreamItem[] = []
   let tooOld = 0
   for (const r of o.outs) {
     for (const it of r.items) {
       if (!o.state?.cursors[it.cursor] && marker && it.ts <= marker) continue
-      if (it.ts < floor) { tooOld++; continue }
+      if (until && it.ts > until) continue
+      all.push(it)
+      const old = it.ts < floor
+      const last = ends.get(it.cursor)
+      if ((!last || byTime(last, it) < 0) && !(old && o.state?.backfill?.unfinished)) ends.set(it.cursor, it)
+      if (wasRead(it)) continue
+      if (old) { tooOld++; continue }
       fresh.push(it)
-      counts[it.source]++
     }
   }
   if (tooOld) gaps.push(`${tooOld} items older than ${maxDays} days skipped`)
   fresh.sort(byTime)
-  // Three kinds that never share a chunk: the owner's, the agent's own day, and everything else. So what the model is shown beside
-  // an owner line is only owner context, and a stranger's words are in no chunk whose notes the agent may sort.
-  const isOwner = o.ownerOnly ? o.ownerOnly(fresh) : () => false
-  const isOwnDay = o.ownDay ? o.ownDay(fresh) : () => false
-  const kind = (it: DreamItem): 'owner' | 'own' | 'rest' => (isOwner(it) ? 'owner' : isOwnDay(it) ? 'own' : 'rest')
-  const all = (['owner', 'own', 'rest'] as const).flatMap(k => cutChunks(fresh.filter(it => kind(it) === k), o.chunkChars).map(c => ({ c, owner: k === 'owner', own: c.every(isOwnDay) })))
-    .sort((a, b) => byTime(a.c[0]!, b.c[0]!))
-  const picked = all.slice(0, o.maxChunks ?? DREAM_READ_MAX_CHUNKS)
+  // What the model is shown beside an owner line is only owner context, and a stranger's words are in no chunk whose notes the agent may sort.
+  const isOwner = o.ownerOnly ? o.ownerOnly(all) : () => false
+  const isOwnDay = o.ownDay ? o.ownDay(all) : () => false
+  const kind = (it: DreamItem): ItemKind => (isOwner(it) ? 'owner' : isOwnDay(it) ? 'own' : 'rest')
+  for (const it of fresh) counts[it.source]++
+  let picked: { c: DreamItem[]; kind: ItemKind }[] = []
+  for (const k of ITEM_KINDS) {
+    const mine = fresh.filter(it => kind(it) === k)
+    picked.push(...(o.backfill ? cutChunks(mine, o.chunkChars) : newestChunks(mine, maxChunks - picked.length, o.chunkChars)).map(c => ({ c, kind: k })))
+  }
+  if (o.backfill) picked = picked.sort((a, b) => byTime(a.c[0]!, b.c[0]!)).slice(0, maxChunks)
   const kept = picked.map(p => p.c)
   const items = kept.flat()
+  const skipped: KindCounts = { owner: 0, own: 0, rest: 0 }
+  if (!o.backfill && items.length < fresh.length) {
+    for (const it of fresh) skipped[kind(it)]++
+    for (const p of picked) skipped[p.kind] -= p.c.length
+  }
   return {
     since: marker,
     counts,
@@ -385,12 +441,15 @@ export function planDreamRead(o: { now: number; state: DreamState | null; outs: 
     gaps,
     notes: o.notes ?? [],
     chunks: kept.map(c => ({ items: c.length, chars: c.reduce((n, i) => n + i.text.length, 0), from: c[0]!.ts, to: c[c.length - 1]!.ts })),
-    behind: fresh.length - items.length,
+    behind: o.backfill ? fresh.length - items.length : 0,
+    skipped,
+    ends: Object.fromEntries([...ends].map(([k, it]) => [k, cursorOn(it)])),
     skip: fresh.length === 0,
     items,
     groups: kept,
-    ownerChunks: picked.map(p => p.owner),
-    ownChunks: picked.map(p => p.own),
+    kinds: picked.map(p => p.kind),
+    ownerChunks: picked.map(p => p.kind === 'owner'),
+    ownChunks: kept.map(c => c.every(isOwnDay)),
     fresh,
   }
 }

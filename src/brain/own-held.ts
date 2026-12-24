@@ -4,6 +4,7 @@
 
 import { CHANGE_LIMITS, type ChangeRecord } from './brain-changes.ts'
 import { hiddenCount } from './held-text.ts'
+import { READ_NAME } from './memory-index-links.ts'
 import { isNotePrivate } from './note-rules.ts'
 
 /** Names of the memory index and its topics: a note under one would be read as the index. */
@@ -13,9 +14,6 @@ type Held = Pick<ChangeRecord, 'kind' | 'op' | 'name' | 'agent'> & Partial<Pick<
 
 /** The label of a note the nightly read took from a stretch that was wholly the agent's own day (dream-extract.ts `ownDayFor`). Anything else it holds is `dream`, the owner's. */
 export const OWN_DAY_OUTSIDE = 'dream-own'
-
-/** The names the nightly read gives its notes (dream-extract.ts `noteName`). */
-const READ_NAME = /^dream-(?:decision|fact|preference|open)-[0-9a-f]{10}$/
 
 /** Labels only the nightly read gives. A job started with one is refused (workers/job-start.ts): it would pass for the read's own note. */
 export const READ_LABELS: readonly string[] = ['dream', OWN_DAY_OUTSIDE]

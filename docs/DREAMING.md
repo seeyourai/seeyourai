@@ -104,9 +104,9 @@ The order is: the agent's own setting, then the computer's default, then the bui
 - **Reading the day.** `BOT_DREAM_READ` (`on` or `off`, default `on` whenever the nightly pass is on) decides
   whether the read runs first. `seeyourai dream <agent> --read --dry-run` shows what a read would keep and saves
   nothing. Each night at the agent's dreaming minute, the read (`seeyourai dream <agent> --read`)
-  runs on its own, even when no memory file changed; its lines wait in the Memory tab's review list. A line may name
-  one of the agent's `memory/index-<topic>.md` topics: accepting it then lists the note there, and in
-  `memory/MEMORY.md` when it names none (the read tells the model what each topic holds, from the line of
+  runs on its own, even when no memory file changed. A line may name
+  one of the agent's `memory/index-<topic>.md` topics, and its note is then listed there; with none it goes in
+  `memory/index-learned.md`, or in `memory/MEMORY.md` for an agent with no topic index (the read tells the model what each topic holds, from the line of
   `memory/MEMORY.md` that mentions its index file, else from that file's first heading). With `off`, only the memory pass runs and it writes the dream marker itself.
 
   ```sh
@@ -222,7 +222,13 @@ warns. See [Your brain](BRAIN.md) for what lives in `memory/`.
 Dreaming is also not the [talk journal](talk-journal.md), which the harness writes from conversations
 and which never reads or changes an agent's own notes.
 
-Lines the dream takes from your own chat are saved on their own and shown in **Day by day** with a **Flag** button to take one back; the other lines are held apart from the memory, and ask nothing of you:
+## What a night reads, and what it saves
+
+**It ends caught up.** It reads what you wrote first, then the agent's own day, then the rest. When there is more than one night reads (`BOT_DREAM_MAX_CHUNKS`), it takes the newest of each, and what is older is skipped for good: the log says how many of which kind. A read that stops half way loses nothing: the next one reads what was not read, and nothing twice. A full review list never keeps your own words out. (`--backfill` reads all history instead, oldest first, over as many runs as it takes; run them one after the other, because a night in between skips older messages in a chat that has new ones.)
+
+**A note is checked before it saves itself.** At the end, all the lines from your own words go once more through a model with no tools, each beside the messages it cites and the agent's closest notes. A line is dropped when a note already says it, when the messages do not say it (a question is not a wish), when something newer replaced it, or when it mattered only that day. At most 5 a night are saved. If the check fails, none is, the run says so, and the lines wait for the next run. Open work is not saved: that is what the board is for. `seeyourai dream <agent> --read` and the dream log say how many lines were dropped and why.
+
+Lines from your own chat that pass are saved on their own and shown in **Day by day** with a **Flag** button to take one back; the other lines are held apart from the memory, and ask nothing of you:
 
 - **From the agent's own day** (its replies where only you write, and what its own session wrote on its board): the agent keeps or drops these itself, with `seeyourai brain changes sort`. The built-in nightly prompt asks it to; an agent with a nightly schedule of its own does it only if that schedule says so. The read runs beside the prompt, so a night's notes may be sorted at a later one; a night when nothing in the memory changed has no prompt, except the weekly pass on Sunday. At most 5 wait to be sorted: a newer one takes the place of the oldest. It may keep at most 5 a day, together with the notes from its own jobs, and only short new notes.
 - **From anything else** (mail, other people, other agents, jobs, its session record): the agent cannot keep these. They stand in one closed line on the Memory tab and are deleted after 14 days, or sooner when newer ones need the place. You can open the line and keep one.
