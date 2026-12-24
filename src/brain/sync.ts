@@ -39,12 +39,13 @@ import { isDir } from '../lib/core/paths.ts'
 import { execCapture } from '../lib/core/proc.ts'
 import { stat } from 'node:fs/promises'
 import { isHeldDeletion, readHeld, saveHeld, type Held } from './brain-guard.ts'
+import { forOwner, namesOf, tellHeld, type HeldNotice } from './held-told.ts'
 import { commitGate, heldOnDisk, type Found, type Saving, type SecretEdit } from './commit-gate.ts'
 import { relative } from 'node:path'
 import { realpath } from 'node:fs/promises'
 
-/** How sync tells the owner something. The harness passes its own (commands/sync-context.ts syncNotice). */
-export interface SyncNotice {
+/** How sync tells the owner something, and (HeldNotice) the agent and the Steward. The harness passes its own (commands/sync-context.ts syncNotice). */
+export interface SyncNotice extends HeldNotice {
   /** Sends one message to the owner; true when it went. */
   notify: (message: string) => Promise<boolean>
   /** This computer's short name. */
@@ -93,7 +94,7 @@ export async function computeGuard(ctx: SyncContext, extraPaths: string[], now: 
   })
 }
 
-// Held files outside the agent's folder are seen by every agent's sync. Which of them the owner has been told
+// Held files outside the agent's folder are seen by every agent's sync. Which of them somebody has been told
 // about is kept in the repository's git folder, which all of them share and nothing commits.
 const SHARED_WARNED = 'seeyourai-held-warned'
 
@@ -122,27 +123,26 @@ async function warnSecretEdits(ctx: SyncRun, log: Logger, edits: SecretEdit[]): 
   await n.notify(`🚨 ${n.identity(ctx.botName, host)}: a secret is going into the brain's git repository: ${shown}${more}.\nThe file is already tracked, so the change is not held back. Replace the secret where it was issued, and remove it from the file.`).catch(() => false)
 }
 
-async function reportHeld(ctx: SyncRun, log: Logger, pre: string, held: Held[]): Promise<void> {
+async function reportHeld(ctx: SyncRun, log: Logger, pre: string, held: Held[], now: number): Promise<void> {
   const fresh = await saveHeld(ctx.stateDir, held)
   for (const h of fresh) await log(`held back from the brain: ${h.path} (${h.reason}); left on disk. Move it to the agent's data folder (see docs/SYNC.md)`)
   const isShared = (h: Held) => !!pre && !h.path.startsWith(pre)
   const warned = await sharedWarned(ctx)
   const stillWarned = warned.paths.filter(p => held.some(h => h.path === p))
   const news = fresh.filter(h => !isShared(h) || !stillWarned.includes(h.path))
-  if (news.length) {
-    // One warning per tick, however many files: the count and the first few paths.
-    // Secrets first, each with its kind.
-    const shown = [...news].sort((a, b) => Number(!!b.secret) - Number(!!a.secret)).slice(0, 3).map(h => (h.secret ? `${h.path} (${h.secret})` : h.path)).join(', ')
-    const more = news.length > 3 ? ` and ${news.length - 3} more` : ''
-    const moved = news.some(isHeldDeletion)
-      ? '\nSome deleted files were kept on the remote because a similar new file is held back (likely a move).'
-      : ''
-    const n = ctx.notice
-    const host = await n.hostName().catch(() => ctx.botName)
-    const told = await n.notify(`⚠️ ${n.identity(ctx.botName, host)}: not committing ${news.length} file${news.length === 1 ? '' : 's'} to the brain (${shown}${more}).\nMove them to the agent's data folder, or list them in .brain-allow.${moved}`).catch(() => false)
-    if (told) stillWarned.push(...news.filter(isShared).map(h => h.path))
-    await log(`warned the owner once: ${news.length} new file${news.length === 1 ? '' : 's'} held back`)
-  }
+  // One warning per tick, however many files. A secret is the owner's to know; the rest is the agent's to move.
+  const n = ctx.notice
+  const tellOwner = async (message: string): Promise<boolean> =>
+    n.notify(`⚠️ ${n.identity(ctx.botName, await n.hostName().catch(() => ctx.botName))}: ${message}`).catch(() => false)
+  const secret = forOwner(news)
+  const kept = secret.some(isHeldDeletion) ? '\nSome deleted files were kept on the remote because a similar new file is held back (likely a move).' : ''
+  const toldOwner = secret.length > 0 && (await tellOwner(`not committing ${secret.length} file${secret.length === 1 ? '' : 's'} to the brain (${namesOf(secret)}).\nMove them to the agent's data folder, or list them in .brain-allow.${kept}`))
+  // Its own avatar is held for its size and stays where it is.
+  const movable = (h: Held) => !h.secret && h.own !== 'avatar' && !secret.includes(h)
+  const rest = news.filter(movable)
+  const toldRest = await tellHeld({ ...n, tellOwner, stateDir: ctx.stateDir, agent: ctx.botName, now }, rest, held.filter(h => movable(h) && !isShared(h)))
+  stillWarned.push(...news.filter(h => isShared(h) && (secret.includes(h) ? toldOwner : toldRest)).map(h => h.path))
+  if (news.length) await log(`warned once: ${news.length} new file${news.length === 1 ? '' : 's'} held back`)
   await warned.save(stillWarned)
 }
 
@@ -260,7 +260,7 @@ async function saveLocal(ctx: SyncRun, log: Logger, extraPaths: string[], now: (
   else await clearSaveFailure(ctx)
   try {
     for (const p of found.released) await log(`released the pin on deleted ${p}: held 24 h; the deletion is committed now`)
-    await reportHeld(ctx, log, saving.pre, found.held)
+    await reportHeld(ctx, log, saving.pre, found.held, now())
     if (committed) await warnSecretEdits(ctx, log, found.edits)
   } catch (err) { await log(`could not report what was held back: ${why(err)}`) }
   return committed

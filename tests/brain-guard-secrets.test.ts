@@ -380,6 +380,76 @@ describe('a moved file whose new copy is held keeps its old one, for a day', () 
   })
 })
 
+describe('who hears about a held file', () => {
+  const HOUR = 3600_000
+  async function rig(o: { agent?: boolean; steward?: boolean } = {}) {
+    const t = await setup('helperbot')
+    const mail: string[] = [], steward: string[] = []
+    let now = 1_800_000_000_000
+    Object.assign(t.ctx.notice, {
+      tellAgent: async (s: string, m: string) => { if (o.agent === false) return false; mail.push(`${s}\n${m}`); return true },
+      tellSteward: async (s: string, m: string) => { if (o.steward === false) return false; steward.push(`${s}\n${m}`); return true },
+    })
+    const log = makeLogger(join(t.brain, '..', 'log.txt'))
+    return { ...t, mail, steward, later: async (hours: number) => { now += hours * HOUR; await autosync(t.ctx, log, () => now) } }
+  }
+
+  test('a picture: the agent at once, the Steward once when it is still there a day later, never the owner', async () => {
+    const t = await rig()
+    for (let i = 0; i < 5; i++) await put(t.botDir, `work/${i}.png`, 'x')
+    await t.later(0)
+    expect(t.mail).toHaveLength(1)
+    expect(t.mail[0]).toContain('5 files'); expect(t.mail[0]).toContain('and 2 more')
+    await t.later(23)
+    expect([t.mail.length, t.steward.length]).toEqual([1, 0])
+    await put(t.botDir, 'work/new.png', 'x')
+    await t.later(2)
+    // The new one is news for the agent; the Steward hears of the five old ones.
+    expect(t.mail).toHaveLength(2); expect(t.mail[1]).toContain('1 file left out')
+    expect(t.steward).toHaveLength(1); expect(t.steward[0]).toContain('5 files of helperbot')
+    await t.later(2)
+    expect([t.mail.length, t.steward.length, t.told]).toEqual([2, 1, []])
+  })
+
+  test('moved within the day: nobody else hears of it, and a file that comes back starts over', async () => {
+    const t = await rig()
+    await put(t.botDir, 'pic.png', 'x'); await t.later(0)
+    await rm(join(t.botDir, 'pic.png')); await put(t.botDir, 'n.md', 'x\n'); await t.later(30)
+    await put(t.botDir, 'pic.png', 'x'); await t.later(1); await t.later(20)
+    expect([t.mail.length, t.steward, t.told]).toEqual([2, [], []])
+  })
+
+  test('a secret goes to the owner, with the picture beside it to the agent', async () => {
+    const t = await rig()
+    await put(t.botDir, 'note.md', GITHUB); await put(t.botDir, 'pic.png', 'x')
+    await t.later(0); await t.later(25)
+    expect(t.told).toHaveLength(1); expect(t.told[0]).toContain('note.md (GitHub token)'); expect(t.told[0]).not.toContain('pic.png')
+    expect(t.mail).toHaveLength(1); expect(t.mail[0]).not.toContain('note.md')
+    expect(t.steward).toHaveLength(1); expect(t.steward[0]).not.toContain('note.md')
+  })
+
+  test('an agent that cannot be asked: the Steward at once; no Steward either: the owner, once', async () => {
+    const t = await rig({ agent: false })
+    await put(t.botDir, 'pic.png', 'x'); await t.later(0); await t.later(25)
+    expect([t.steward.length, t.told]).toEqual([1, []])
+    const alone = await rig({ agent: false, steward: false })
+    await put(alone.botDir, 'pic.png', 'x'); await alone.later(0); await alone.later(25)
+    expect(alone.told).toHaveLength(1)
+    const noSteward = await rig({ steward: false })
+    await put(noSteward.botDir, 'pic.png', 'x'); await noSteward.later(0)
+    expect(noSteward.told).toEqual([])
+    await noSteward.later(25); await noSteward.later(25)
+    expect(noSteward.told).toHaveLength(1); expect(noSteward.told[0]).toContain('for over a day')
+  })
+
+  test('its own avatar is nobody\'s work', async () => {
+    const t = await rig()
+    await put(t.botDir, 'avatar.vrm', 'x'.repeat(6 * 1024 * 1024)); await t.later(0); await t.later(25)
+    expect((await currentHeld(t.ctx)).map(h => h.own)).toEqual(['avatar'])
+    expect([t.mail, t.steward, t.told]).toEqual([[], [], []])
+  })
+})
+
 describe('deletions beside a held file', () => {
   const card = (n: number) => `# Card\nstatus: open\nowner: helperbot\npriority: low\nitem ${n}\n`
 
