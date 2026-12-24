@@ -18,7 +18,7 @@ import { placementCandidates } from '../src/workers/job-placement.ts'
 import { HEARTBEAT_LOST_MS, takeEvents, waitingMovable, type Job } from '../src/workers/job-store.ts'
 import { statusLine } from '../src/workers/job-words.ts'
 import { newComments } from '../src/workers/land-news.ts'
-import { deliverLate, dropLate, keepForLater, lateEnrollment, outboxBundle, outboxDir } from '../src/workers/late-delivery.ts'
+import { asideLate, deliverLate, keepForLater, lateEnrollment, outboxDir } from '../src/workers/late-delivery.ts'
 import { LOCAL_WORKER, saveLocalJobs } from '../src/workers/local-jobs.ts'
 import { BEFORE_DIR_NAME } from '../src/workers/job-restart.ts'
 import { createTerminalStore } from '../src/workers/terminal-store.ts'
@@ -35,6 +35,9 @@ import { newWorkerKeys, spkiPin } from '../src/workers/worker-trust.ts'
 
 // Another test file in this process may have left one boards folder for every home: each rig here has its own.
 beforeEach(() => { setBoardsRoot(null); forgetBots() })
+
+/** What a worker says that has no kept end to send: it gets a job it lost back at once. */
+const NONE = `${feats},nothing-late`
 
 describe('its worker is back within ten minutes', () => {
   test('it goes on where it was, and delivers; nobody was told that it failed', async () => {
@@ -230,7 +233,7 @@ describe('its worker is not back', () => {
     const j = await r.running({ on: A })
     await r.goes()
     r.up[A] = true
-    const two = (await r.take(A))!
+    const two = (await r.take(A, NONE))!
     expect(two.id).toBe(j.id)
     expect((await r.beat(A, j.id, j.key, 2)).status).toBe(403)
     expect((await r.send(A, j.id, 'finish', j.key, { status: 'done', result: 'The first run.', exitCode: 0 })).status).toBe(403)
@@ -264,7 +267,7 @@ describe('its worker is not back', () => {
     expect((await r.log(j.id)).match(/Lost its worker/g)).toHaveLength(1)
     expect(r.mails).toHaveLength(1)
     // And one worker gets it, however many ask.
-    const got = await Promise.all([r.take(A), r.take(A), r.take(A)])
+    const got = await Promise.all([r.take(A, NONE), r.take(A, NONE), r.take(A, NONE)])
     expect(got.filter(Boolean)).toHaveLength(1)
   })
   test('its commits for a review and what it was told before landing do not count for the second run; messages only the first read are named', async () => {
@@ -414,7 +417,7 @@ describe('where it starts again', () => {
     await r.goes()
     expect(await r.job(j.id)).toMatchObject({ status: 'queued', worker: A })
     r.up[A] = true
-    expect((await r.take(A))?.id).toBe(j.id)
+    expect((await r.take(A, NONE))?.id).toBe(j.id)
   })
   test('a worker too old to end its first run gets it back five minutes after it is there again, and other work at once', async () => {
     const r = await rig()
@@ -614,7 +617,7 @@ describe('its earlier folder', () => {
     const j = await r.running({ on: A, repo: 'https://git.example.com/demo/site.git' })
     await r.goes()
     r.up[A] = true
-    const two = await payload(r, A)
+    const two = await payload(r, A, NONE)
     expect(two.id).toBe(j.id)
     expect(two.prompt).toContain('- Nothing of that earlier work is here, no file and no commit: begin from the start.')
     expect(two.prompt).not.toContain(BEFORE_DIR_NAME)
@@ -651,7 +654,7 @@ describe('its earlier folder', () => {
       await r.goes()
       await trust(r, second)
       r.up[A] = true
-      return !!(await payload(r, A)).before
+      return !!(await payload(r, A, NONE)).before
     }
     expect(await Promise.all([given(false, false, false), given(true, true, true), given(false, false, true), given(false, true, true), given(true, true, false), given(true, false, false)])).toEqual([true, true, false, false, false, false])
   })
@@ -1049,19 +1052,27 @@ exit ${ok ? 0 : 1}
     expect(sent).toBe(2)
   })
 
-  test('what an earlier run of a job kept is dropped by its id, and nothing else', async () => {
+  test('started here again: commits an earlier run could not send are put aside, still to be sent; its end alone is dropped; nothing else is touched', async () => {
     const home = await mkdtemp(join(tmpdir(), 'syai-lost-o-'))
     for (const id of ['j-aabbccdd', 'j-eeff0011']) {
       const file = join(home, id)
       await writeFile(file, 'commits')
       await keepForLater(home, { id, jobKey: 'k', enrollment: 'e', at: 1000, body: {}, bundle: { commits: 1 } }, file)
     }
-    await dropLate(home, 'j-aabbccdd')
-    await dropLate(home, '../j-eeff0011')
-    expect((await readdir(outboxDir(home))).sort()).toEqual(['j-eeff0011.bundle', 'j-eeff0011.json'])
-    expect(await stat(outboxBundle(home, 'j-aabbccdd')).catch(() => null)).toBeNull()
+    await keepForLater(home, { id: 'j-22334455', jobKey: 'k', enrollment: 'e', at: 1000, body: {} })
+    expect(await asideLate(home, 'j-aabbccdd')).toBe(true)
+    expect(await asideLate(home, 'j-22334455')).toBe(false)
+    expect(await asideLate(home, '../j-eeff0011')).toBe(false)
+    expect((await readdir(outboxDir(home))).sort()).toEqual(['j-aabbccdd.first.bundle', 'j-aabbccdd.first.json', 'j-eeff0011.bundle', 'j-eeff0011.json'])
+    // The new run's own end has its place, and each is sent with its own key; the newer run's kept checkout is not the earlier one's to remove.
+    await keepForLater(home, { id: 'j-aabbccdd', jobKey: 'k2', enrollment: 'e', at: 1001, body: {} })
+    const sent: string[] = [], gone: string[] = []
+    await deliverLate({ home, enrollment: 'e', now: () => 2000, all: true, log: () => {}, delivered: async id => { gone.push(id) },
+      send: { bundle: async e => { sent.push(`${e.id} ${e.jobKey} commits`); return 'ok' }, finish: async e => { sent.push(`${e.id} ${e.jobKey} end`); return 'ok' } } })
+    expect(sent.sort()).toEqual(['j-aabbccdd k commits', 'j-aabbccdd k end', 'j-aabbccdd k2 end', 'j-eeff0011 k commits', 'j-eeff0011 k end'])
+    expect(gone.sort()).toEqual(['j-aabbccdd', 'j-eeff0011'])
+    expect(await readdir(outboxDir(home))).toEqual([])
   })
-
   test('cut off, it asks without waiting until one gets through: only then does it wait again', async () => {
     const home = await joined()
     const asked: { next: string[]; commands: string[] } = { next: [], commands: [] }

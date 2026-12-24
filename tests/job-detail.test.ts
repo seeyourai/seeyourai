@@ -27,6 +27,9 @@ describe('the page', () => {
     expect(html).toMatch(/Its plan hit its limit at [^<]*, goes on at /)
     expect(html).toContain('2 commits from run 1, before its plan hit its limit, are kept apart.')
   })
+  test('the commits of a run whose worker was lost are named as such', () => {
+    expect(draw({ ...base, earlier: [{ run: 1, worker: 'demo-linux', at: NOW, commits: 1, lost: true }] })).toContain('1 commit from run 1, before its worker was lost, is kept apart.')
+  })
   test('taken over: not "read only"', () => {
     expect(draw({ ...base, terminal: true, takeOver: { by: 'owner', state: 'waiting', turn: 0, at: NOW, quietAt: NOW } as never })).not.toContain('read only')
   })

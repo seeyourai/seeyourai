@@ -151,7 +151,7 @@ export function limitMail(job: Job, commitsLost?: string): string[] {
 }
 
 /** How the run of commits that were set aside ended. */
-export const endWords = (e: { signIn?: true }): string => e.signIn ? 'its sign-in had expired' : 'its plan hit its limit'
+export const endWords = (e: { signIn?: true; lost?: true }): string => e.lost ? 'its worker was lost' : e.signIn ? 'its sign-in had expired' : 'its plan hit its limit'
 export const earlierCommand = (id: string, run: number): string => `seeyourai job fetch ${id} --run ${run}`
 /** One line for each run whose commits were set aside. */
 export const earlierLines = (job: Pick<Job, 'id' | 'earlier'>): string[] =>

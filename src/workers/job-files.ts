@@ -10,19 +10,19 @@
 
 import { boardOf, checkCardPrs, type PrCheckOpts } from '../board/index.ts'
 import { createReadStream } from 'node:fs'
-import { appendFile, copyFile, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { appendFile, copyFile, cp, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
-import { BUNDLE_MAX_BYTES, bundleLostWhy, dropJobBranch, dropLooks, earlierBundlePath, fetchJobBundle, inspectBundle, isAncestor, type KeptCheckout, mainTouched, remoteDefaultTip, type RemoteTip, jobBundlePath, packBundlePath, startBundlePath } from './job-bundle.ts'
+import { BUNDLE_MAX_BYTES, bundleLostWhy, commitsWords, dropJobBranch, dropLooks, earlierBundlePath, fetchJobBundle, firstBundlePath, inspectBundle, isAncestor, type KeptCheckout, mainTouched, remoteDefaultTip, type RemoteTip, jobBundlePath, packBundlePath, startBundlePath } from './job-bundle.ts'
 import { goOnRefusal, queueAgain, RESTARTED } from './job-restart.ts'
-import { againMail, lookForWorker, lostRefusal, queueLost, stoppedWithWorker, tooSoonFor } from './job-lost.ts'
-import { limitMail, limitNote, limitRefusal, limitReport, queueLimited, roomAgain, setAside } from './job-limit.ts'
+import { againMail, asFirstRun, firstTakes, lookForWorker, lostRefusal, maySendFirst, NOT_LOOKING_MS, queueLost, reachedEnd, stoppedWithWorker, tooSoonFor, withoutFirst } from './job-lost.ts'
+import { earlierCommand, limitMail, limitNote, limitRefusal, limitReport, queueLimited, roomAgain, setAside } from './job-limit.ts'
 import type { PlanLimit } from './plan-limit.ts'
 import { renewPackage } from '../link/agent-package.ts'
 import { localTime } from '../lib/core/dates.ts'
 import { notTakenWords, waitingWords, type WaitState } from './job-wait-words.ts'
 import { ANOTHER_AGENT, copyRefusal, HELPER_LIMITS, helperRefusal, helperResultText, helpersOf, helperTime, helperVerdict, jobEnding, ofThisRun, parentLeft, reviewsOf, VERDICT_WORDS, type CopyHooks } from './job-helper.ts'
-import { jobOutputPath, jobOutputsDir, OUTPUT_LIMITS, outputType, sameName, sizeWords } from './job-outputs.ts'
+import { firstOutputsDir, jobOutputPath, jobOutputsDir, OUTPUT_LIMITS, outputType, sameName, sizeWords } from './job-outputs.ts'
 import { loadWorkers } from './worker-tokens.ts'
 import { computerLabel } from '../lib/core/local-worker.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
@@ -168,7 +168,7 @@ export interface JobService {
   /** Stop it. A job that waits for its end after a lost connection (`job.lost`) declines that end instead. `by`: who, for its log. */
   cancel(id: string, reason?: string, by?: string): Promise<Job | null>
   /** The worker asks for work, waiting up to `waitMs`. `instance`: it runs live copies of an agent (an older worker does not say so, and is never given one). */
-  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean; pickUp?: boolean; terminal?: boolean; takeOver?: boolean; withMain?: boolean; /** Its CPU share is used up: it takes nothing but the reviewer of a job that waits for it there. */ reviewerOnly?: boolean; /** It ends a first run of a job that still goes on there before it starts the second (job-lost.ts). */ secondStart?: boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string, /** Asked right before a job is given: is whoever asked still there? A job given to a process that is gone would only be lost. */ there?: () => Promise<boolean>): Promise<{ job: Job; jobKey: string } | null>
+  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean; pickUp?: boolean; terminal?: boolean; takeOver?: boolean; withMain?: boolean; /** Its CPU share is used up: it takes nothing but the reviewer of a job that waits for it there. */ reviewerOnly?: boolean; /** It has no kept end to send: a job it lost may be given to it at once. */ nothingLate?: boolean; /** It ends a first run of a job that still goes on there before it starts the second (job-lost.ts). */ secondStart?: boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string, /** Asked right before a job is given: is whoever asked still there? A job given to a process that is gone would only be lost. */ there?: () => Promise<boolean>): Promise<{ job: Job; jobKey: string } | null>
   /** The worker asked for something to do on its other poll (its commands): it is there, also while it has no slot free to ask for a job. */
   polled(worker: string): void
   /**
@@ -309,6 +309,14 @@ export function createJobService(o: JobServiceOpts): JobService {
   const lastPoll = new Map<string, number>()
   /** The same, its polls for commands counted in: a lost job is not given away while its worker is there (job-lost.ts). */
   const lastThere = new Map<string, number>()
+  /** Since when each worker has been asking without a gap: one that was away may first have the end of a lost job to send. */
+  const thereSince = new Map<string, number>()
+  const isThere = (worker: string): void => {
+    const t = now()
+    const last = lastThere.get(worker)
+    if (last === undefined || Math.abs(t - last) > NOT_LOOKING_MS || (thereSince.get(worker) ?? t) > t) thereSince.set(worker, t)
+    lastThere.set(worker, t)
+  }
   /** The inbox: `base` is the highest number already read and trimmed away (numbers never go back), `msgs` what is left. */
   const readInboxState = async (id: string): Promise<{ base: number; msgs: { n: number; text: string; files?: InboxFile[] }[] }> => {
     const msgs: { n: number; text: string; files?: InboxFile[] }[] = []
@@ -687,16 +695,108 @@ export function createJobService(o: JobServiceOpts): JobService {
    * Why a late report for a job ended by a lost connection is refused, or null when it may be taken: the same worker and
    * enrollment, the same attempt's key, within the window, still enrolled, and not untrusted since. Inside serial.
    */
-  const lateRefusal = async (job: Job, worker: string, jobKey: string | null, enrollment: string | undefined): Promise<string | null> => {
+  const lateRefusal = async (job: Job, worker: string, jobKey: string | null, enrollment: string | undefined): Promise<string | null> =>
+    job.lost && !(await keyOk({ ...job, jobKeyHash: job.lost.keyHash }, jobKey)) ? await lateStanding(job, worker, enrollment) ?? 'wrong job key' : lateStanding(job, worker, enrollment)
+  /** The same without the key. */
+  const lateStanding = async (job: Job, worker: string, enrollment: string | undefined): Promise<string | null> => {
     const lost = job.lost
     if (!lost || !lateOpen(job, worker, now())) return `the job is over (${job.status}): this report was refused`
     if (!enrollment || !lost.enrollment || !timingSafeEqual(enrollment, lost.enrollment)) return 'the job is over: it was lost by another enrollment of this worker'
     if (!(await loadWorkers(o.authDirPath)).workers.some(w => w.name === worker && w.tokenHash === enrollment)) return 'the job is over: this worker is no longer enrolled as it was'
     if (lost.trusted && !(await computerTrustedFor(o.home, worker, enrollment).catch(() => false))) return 'the job is over: the owner no longer trusts this computer'
-    if (!(await keyOk({ ...job, jobKeyHash: lost.keyHash }, jobKey))) return 'wrong job key'
     // Its card was run again since: the newer attempt wins, never two results on one card.
     if (job.card && (await all()).some(j => j.id !== job.id && j.createdAt > job.createdAt && j.card?.bot === job.card!.bot && j.card.id.toLowerCase() === job.card!.id.toLowerCase())) return 'the job is over: its card was run again since'
     return null
+  }
+  /** Is this the key of the job's first run, which lost its worker (job-lost.ts)? Then that run as a job ended only for it, and why it may deliver nothing. Inside serial. */
+  const firstRunOf = async (job: Job, worker: string, jobKey: string | null, enrollment: string | undefined): Promise<{ run: Job; why: string | null } | null> => {
+    const lost = job.interrupted?.lost
+    if (!lost?.first || lost.worker !== worker || !(await keyOk({ ...job, jobKeyHash: lost.first.keyHash }, jobKey))) return null
+    const run = asFirstRun(job)
+    return { run, why: firstTakes(job) ? await lateRefusal(run, worker, jobKey, enrollment) : 'the job was cancelled' }
+  }
+  /** The first run's key opens nothing any more. `keep`: the commits it sent stay, as those of an earlier run, and the job, its card and its agent get one line. Inside serial. */
+  const closeFirst = async (job: Job, keep: boolean, how: string): Promise<Job> => {
+    const { job: closed, aside } = withoutFirst(job, keep)
+    // The copy, then the record that names it, then what it was copied from.
+    if (aside) await copyFile(firstBundlePath(o.home, job.id), earlierBundlePath(o.home, job.id, aside.run))
+    await save(closed)
+    await dropFirstFiles(job.id)
+    if (!aside) return closed
+    const text = `The first run, on ${aside.worker}, ${how}. ${commitsWords(aside.commits)} of it ${aside.commits === 1 ? 'is' : 'are'} kept apart: ${earlierCommand(job.id, aside.run)}. The job itself is as it was.`
+    log(`job ${job.id}: ${text}`)
+    let noted = await addEvent(closed, { type: 'note', text })
+    // The job's closing note is on its card already: this line alone goes after it.
+    if (noted.card?.closed) {
+      const botDir = await o.botDir(noted.card.bot)
+      if (botDir) await boardOf({ dir: botDir, name: noted.card.bot }).change({ action: 'note', id: noted.card.id, text }, { now: new Date(now()), who: jobAuthor(noted), by: 'bot' }).catch(e => log(`job ${job.id}: could not write on card ${noted.card!.id}: ${e instanceof Error ? e.message : String(e)}`))
+      noted = { ...noted, card: { ...noted.card, written: noted.events } }
+    }
+    await save(noted)
+    wake()
+    await mailAgent(noted, 'has commits of its first run', [text])
+    return toCard(urgent(noted))
+  }
+  const dropFirstFiles = async (id: string): Promise<void> => {
+    await rm(firstBundlePath(o.home, id), { force: true }).catch(() => {})
+    await rm(firstOutputsDir(o.home, id), { recursive: true, force: true }).catch(() => {})
+  }
+  /**
+   * A run that asks or reports with the first run's key still goes on there, and is told to stop, as ever: what it sends as it stops is no
+   * finished work, and its worker keeps its folder when that is refused. One whose commits are here is over. Inside serial.
+   */
+  const firstGoesOn = async (job: Job, worker: string, jobKey: string | null): Promise<Job> => {
+    const lost = job.interrupted?.lost
+    if (!lost?.first || lost.worker !== worker || lost.first.bundle || lost.first.files || !(await keyOk({ ...job, jobKeyHash: lost.first.keyHash }, jobKey))) return job
+    return closeFirst(job, false, '')
+  }
+  /** The end of the first run, with that run's own key: the job's end, or commits kept, or refused; whichever, once. Inside serial. */
+  const firstEnd = async (job: Job, first: { run: Job; why: string | null }, worker: string, body: Parameters<JobService['finish']>[3]): Promise<Step> => {
+    const over = (why: string): Step => { log(`job ${job.id}: a late end report of its first run REFUSED: ${why}`); return { ok: false, error: `the job was started again: this report was refused (${why})`, status: 403 } }
+    if (first.why) return over(first.why)
+    const takes = firstTakes(job)
+    if (takes === 'end' && reachedEnd(body)) {
+      const step = finishLate(first.run, worker, body, now())
+      if (!step.ok) return over(step.error)
+      if (step.job.bundle) await copyFile(firstBundlePath(o.home, job.id), jobBundlePath(o.home, job.id))
+      if (step.job.files?.length) await cp(firstOutputsDir(o.home, job.id), jobOutputsDir(o.home, job.id), { recursive: true })
+      // Its length counts to when its worker was last heard from; the 24 hours count from when it was queued again.
+      const taken = await tookLate({ ...step.job, endedAt: job.interrupted!.lost!.at }, job.status === 'queued' ? 'its second start, which nobody had taken yet, is dropped' : 'the earlier "no worker took it" is replaced')
+      await dropFirstFiles(job.id)
+      return { ok: true, job: taken }
+    }
+    const { bundle: had, files } = job.interrupted!.lost!.first!
+    const said = reachedEnd(body) ? 'had finished' : body.status === 'cancelled' ? 'was stopped' : 'had failed'
+    if (files?.length) log(`job ${job.id}: files its first run had sent are not kept, the job is another run's now: ${files.map(x => x.name).join(', ')}. They are in the checkout its worker keeps, when it still has one`)
+    const next = await closeFirst(job, true, takes === 'end' ? `${said} there` : `${said} there, after the job had started again`)
+    // Taken only when nothing is left to keep there: the worker then removes its checkout.
+    return had && !files?.length && reachedEnd(body) ? { ok: true, job: next } : over(takes === 'end' ? 'that run did not finish the job' : 'the job has started again')
+  }
+  /** A late end is the job's end now: the log, the card, whoever was told otherwise. `instead`: what it takes the place of. Inside serial. */
+  const tookLate = async (ended: Job, instead: string): Promise<Job> => {
+    log(`job ${ended.id}: its end was ${LATE_LINE} (${ended.status})`)
+    let late = await addEvent(ended, { type: 'progress', text: `Job ${ended.id} on ${ended.worker}: ${LATE_LINE}. It ended ${ended.status}; ${instead}.` })
+    // Its card gets a new closing note, and whoever was told it failed is told once more (a queue run's summary is not sent again).
+    late = { ...late, ...(late.card ? { card: { ...late.card, closed: false } } : {}), ...(late.notice && late.notice.state !== 'skipped' ? { notice: { state: 'due' as const } } : {}) }
+    await save(late)
+    wake()
+    return planNotice(await toCard(late))
+  }
+  /** Commits a worker sent, checked and put at `path`. */
+  const storeBundle = async (id: string, path: string, data: Buffer | { file: string }, commits: number): Promise<{ ok: true; bundle: NonNullable<Job['bundle']> } | { ok: false; error: string; status: number }> => {
+    const size = Buffer.isBuffer(data) ? data.length : (await stat(data.file).catch(() => null))?.size ?? 0
+    if (size === 0 || size > BUNDLE_MAX_BYTES) return { ok: false, error: `a bundle is 1 byte to ${BUNDLE_MAX_BYTES / 1024 / 1024} MB`, status: 413 }
+    await mkdir(dir, { recursive: true, mode: 0o700 })
+    const tmp = `${path}.part`
+    // A file on this computer (the local runner) is copied, never read into the daemon's memory.
+    if (Buffer.isBuffer(data)) await writeFile(tmp, data, { mode: 0o600 })
+    else await copyFile(data.file, tmp)
+    const seen = await inspectBundle(tmp, id)
+    if (!seen.ok) { await rm(tmp, { force: true }).catch(() => {}); return { ok: false, error: seen.error, status: 422 } }
+    const sha256 = await sha256OfFile(tmp)
+    await rename(tmp, path)
+    const n = Number.isInteger(commits) && commits > 0 && commits <= 100_000 ? commits : 1
+    return { ok: true, bundle: { bytes: size, commits: n, sha256, branches: seen.refs.map(r => r.ref.replace(/^refs\/heads\//, '')), at: now() } }
   }
   /** May this end report add the final words to a job ended done before it came (`tailKeyHash`)? Inside serial. */
   const tailOk = async (job: Job, jobKey: string | null, enrollment: string | undefined): Promise<boolean> => {
@@ -1402,9 +1502,18 @@ export function createJobService(o: JobServiceOpts): JobService {
       return { job, events, next: Math.max(from, base) + events.length }
     },
     cancel: (id, reason, by) => serial(async () => {
-      const job = await read(id)
+      let job = await read(id)
       if (!job) return null
       landings.get(id)?.abort()
+      // The end of a first run that lost its worker is declined too. For a job that ended in the queue that is all there is to cancel.
+      if (firstTakes(job) && (!isFinal(job.status) || firstTakes(job) === 'end')) {
+        job = await closeFirst(job, false, '')
+        if (isFinal(job.status)) {
+          job = await addEvent(job, { type: 'note', text: `${by ? `Cancelled by ${by}` : 'Cancelled'}: an end its first run may still send is refused.` })
+          await save(job)
+          return toCard(job.card ? { ...job, card: { ...job.card, closed: false } } : job)
+        }
+      }
       if (job.lost) {
         // Waiting for its end after a lost connection: cancelling declines that end, for good.
         const { lost: _l, ...rest } = job
@@ -1426,7 +1535,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (!enrolled.has(worker)) return null
       lastFeatures.set(worker, { instance: features.instance === true })
       lastPoll.set(worker, now())
-      lastThere.set(worker, now())
+      isThere(worker)
       // A clone on this computer is never handed to a runner and takes none of its slots: it runs in its own tmux session.
       const open = (await all()).filter(j => j.worker === worker && !isFinal(j.status) && !j.clone)
       // One job at a time per worker (this computer's own runner may be allowed more); live instances are counted apart.
@@ -1443,6 +1552,7 @@ export function createJobService(o: JobServiceOpts): JobService {
         if (r.job !== j) await save(r.job)
         if (r.wait) tooSoon.add(j.id)
       }
+      else if (features.nothingLate !== true) for (const j of still) if (maySendFirst(j, worker, enrollment, thereSince.get(worker) ?? now(), now())) tooSoon.add(j.id)
       // The commits a reviewer reads go only to a computer the owner trusts now, however long ago it was chosen.
       const noReviewer = still.some(j => j.status === 'queued' && j.helper) && !(await computerTrustedFor(o.home, worker, enrollment).catch(() => false))
       const mayTake = (j: Job) => j.helper ? !noReviewer && (!features.reviewerOnly || still.some(p => p.id === j.parent && takesSlot(p))) : !features.reviewerOnly
@@ -1551,7 +1661,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       wake()
       return { job: await toCard(given), jobKey }
     })).then(got => got === 'gone' ? null : got),
-    polled: worker => { lastThere.set(worker, now()) },
+    polled: isThere,
     message: (id, text, files, how) => serial(async () => {
       if (!how?.cleared && answerHoldsSecret(text)) throw new SecretTextError()
       const job = await read(id)
@@ -1571,7 +1681,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       const from = Math.max(0, Math.floor(after) || 0)
       // Checked on every look, as the other worker routes are: this job's worker, with this job's key, and nothing else.
       const gate = async (): Promise<Step<{ job: Job }>> => {
-        const job = await read(id)
+        const found = await read(id)
+        const job = found && await firstGoesOn(found, worker, jobKey)
         if (!job || job.worker !== worker || !(job.instance || job.steerable)) return { ok: false, error: 'no such job', status: 404 }
         if (!isFinal(job.status) && !(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
         return { ok: true, job: { job } }
@@ -1652,6 +1763,19 @@ export function createJobService(o: JobServiceOpts): JobService {
     }),
     putBundle: (id, worker, jobKey, data, commits, enrollment, unfinished) => serial(async () => {
       const job = await read(id)
+      const first = job && await firstRunOf(job, worker, jobKey, enrollment)
+      if (first) {
+        // They wait beside the job: what they are is decided by the end that follows, in one step (firstEnd).
+        if (first.why) return { ok: false, error: `the job was started again, so these commits were refused (${first.why})`, status: 403 }
+        if (!job.repo) return { ok: false, error: 'this job has no repo', status: 409 }
+        const { lost } = job.interrupted!
+        if (lost!.first!.bundle || unfinished) return { ok: false, error: 'this job already sent its commits', status: 409 }
+        const got = await storeBundle(id, firstBundlePath(o.home, id), data, commits)
+        if (!got.ok) return got
+        const next: Job = { ...job, interrupted: { ...job.interrupted!, lost: { ...lost!, first: { ...lost!.first!, bundle: got.bundle } } } }
+        await save(next)
+        return { ok: true, job: next }
+      }
       if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
       if (isFinal(job.status)) {
         // Ended only by a lost connection: its own worker may still send this attempt's commits, once, before its late end.
@@ -1665,39 +1789,31 @@ export function createJobService(o: JobServiceOpts): JobService {
       // Once, while the job is still open: the same commits with the unfinished one on top take the place of the job's own.
       const adds = !!unfinished && !isFinal(job.status) && !!job.bundle && !job.bundle.unfinished && commits === job.bundle.commits + 1
       if (job.bundle && !adds) return { ok: false, error: 'this job already sent its commits', status: 409 }
-      const size = Buffer.isBuffer(data) ? data.length : (await stat(data.file).catch(() => null))?.size ?? 0
-      if (size === 0 || size > BUNDLE_MAX_BYTES) return { ok: false, error: `a bundle is 1 byte to ${BUNDLE_MAX_BYTES / 1024 / 1024} MB`, status: 413 }
-      await mkdir(dir, { recursive: true, mode: 0o700 })
-      const tmp = `${jobBundlePath(o.home, id)}.part`
-      // A file on this computer (the local runner) is copied, never read into the daemon's memory.
-      if (Buffer.isBuffer(data)) await writeFile(tmp, data, { mode: 0o600 })
-      else await copyFile(data.file, tmp)
-      const seen = await inspectBundle(tmp, id)
-      if (!seen.ok) { await rm(tmp, { force: true }).catch(() => {}); return { ok: false, error: seen.error, status: 422 } }
-      const sha256 = await sha256OfFile(tmp)
-      await rename(tmp, jobBundlePath(o.home, id))
-      const n = Number.isInteger(commits) && commits > 0 && commits <= 100_000 ? commits : 1
+      const got = await storeBundle(id, jobBundlePath(o.home, id), data, commits)
+      if (!got.ok) return got
       // Commits arriving are the worker heard from, also when it was not away.
-      const next: Job = { ...job, ...(isFinal(job.status) ? {} : { beatAt: now() }), bundle: { bytes: size, commits: n, sha256, branches: seen.refs.map(r => r.ref.replace(/^refs\/heads\//, '')), at: now(), ...(unfinished ? { unfinished: true as const } : {}) } }
+      const next: Job = { ...job, ...(isFinal(job.status) ? {} : { beatAt: now() }), bundle: { ...got.bundle, ...(unfinished ? { unfinished: true as const } : {}) } }
       await save(next)
       return { ok: true, job: next }
     }),
     getBundle: id => serial(async () => (JOB_ID_RE.test(id) ? readFile(jobBundlePath(o.home, id)).catch(() => null) : null)),
     putFile: (id, worker, jobKey, name, data, enrollment) => serial(async () => {
       const job = await read(id)
-      if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
-      if (isFinal(job.status)) {
+      const first = job && await firstRunOf(job, worker, jobKey, enrollment)
+      if (first) {
+        if (first.why || firstTakes(job) !== 'end') return { ok: false, error: `the job was started again, so the files of its first run were refused${first.why ? ` (${first.why})` : ''}`, status: 403 }
+      } else if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
+      else if (isFinal(job.status)) {
         if (!job.lost || await lateRefusal(job, worker, jobKey, enrollment)) return { ok: false, error: `the job already ended (${job.status}), so its files were refused`, status: 403 }
       } else if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
-      const path = jobOutputPath(o.home, id, name)
-      if (!path) return { ok: false, error: 'that file name is not allowed (letters, digits, . _ - only, at most 100)', status: 400 }
-      const have = job.files ?? []
+      if (!jobOutputPath(o.home, id, name)) return { ok: false, error: 'that file name is not allowed (letters, digits, . _ - only, at most 100)', status: 400 }
+      const have = (first ? first.run.files : job.files) ?? []
       if (have.some(f => sameName(f.name, name))) return { ok: false, error: `${name} was already sent`, status: 409 }
       if (have.length >= OUTPUT_LIMITS.files) return { ok: false, error: `over the limit of ${OUTPUT_LIMITS.files} files`, status: 413 }
       const size = Buffer.isBuffer(data) ? data.length : (await stat(data.file).catch(() => null))?.size ?? 0
       if (size === 0 || size > OUTPUT_LIMITS.fileBytes) return { ok: false, error: `a file is 1 byte to ${sizeWords(OUTPUT_LIMITS.fileBytes)}`, status: 413 }
       if (have.reduce((n, f) => n + f.bytes, 0) + size > OUTPUT_LIMITS.jobBytes) return { ok: false, error: `over the limit of ${sizeWords(OUTPUT_LIMITS.jobBytes)} for one job`, status: 413 }
-      const fdir = jobOutputsDir(o.home, id)
+      const fdir = first ? firstOutputsDir(o.home, id) : jobOutputsDir(o.home, id)
       // The folder is ours (made here, mode 700); a link at its name (never made by us) is refused rather than followed.
       const at = await lstat(fdir).catch(() => null)
       if (at && (at.isSymbolicLink() || !at.isDirectory())) return { ok: false, error: 'the files folder is not a plain folder', status: 500 }
@@ -1706,14 +1822,18 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (Buffer.isBuffer(data)) await writeFile(tmp, data, { mode: 0o600 })
       else await copyFile(data.file, tmp)
       const sha256 = await sha256OfFile(tmp)
-      await rename(tmp, path)
+      await rename(tmp, join(fdir, name))
+      const files = [...have, { name, type: outputType(name), bytes: size, sha256, at: now() }]
+      const lost = job.interrupted?.lost
       // A file arriving is the worker heard from: a slow upload of several files never reads as a lost worker.
-      const next: Job = { ...job, ...(isFinal(job.status) ? {} : { beatAt: now() }), files: [...have, { name, type: outputType(name), bytes: size, sha256, at: now() }] }
+      const next: Job = first ? { ...job, interrupted: { ...job.interrupted!, lost: { ...lost!, first: { ...lost!.first!, files } } } }
+        : { ...job, ...(isFinal(job.status) ? {} : { beatAt: now() }), files }
       await save(next)
       return { ok: true, job: next }
     }),
     report: (id, worker, jobKey, seq, events, takeOver) => serial(async () => {
-      const job = await read(id)
+      const found = await read(id)
+      const job = found && await firstGoesOn(found, worker, jobKey)
       if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
       if (!isFinal(job.status) && !(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
       const step = takeEvents(job, worker, seq, Array.isArray(events) ? events : [], now())
@@ -1784,6 +1904,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (was?.worker === worker && was.land?.state === 'landed' && body.status === 'done' && (was.lost ? await lateRefusal(was, worker, jobKey, enrollment) === null : await keyOk(was, jobKey))) await askPrs(id, was.land.url)
       return serial(async () => {
         const job = await read(id)
+        const first = job && await firstRunOf(job, worker, jobKey, enrollment)
+        if (first) return firstEnd(job, first, worker, body)
         if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
         if (job.lost) {
           // Ended only by a lost connection: the same enrollment, with this attempt's key, in time, once. Anything else is refused.
@@ -1794,13 +1916,7 @@ export function createJobService(o: JobServiceOpts): JobService {
           }
           const step = finishLate(job, worker, body, now())
           if (!step.ok) { log(`job ${id}: a late end report REFUSED: ${step.error}`); return step }
-          log(`job ${id}: its end was ${LATE_LINE} (${step.job.status})`)
-          let late = await addEvent(step.job, { type: 'progress', text: `Job ${id} on ${worker}: ${LATE_LINE}. It ended ${step.job.status}; the earlier "the worker disconnected" is replaced.` })
-          // Its card gets a new closing note, and whoever was told it failed is told once more (a queue run's summary is not sent again).
-          late = { ...late, ...(late.card ? { card: { ...late.card, closed: false } } : {}), ...(late.notice && late.notice.state !== 'skipped' ? { notice: { state: 'due' as const } } : {}) }
-          await save(late)
-          wake()
-          return { ok: true, job: await planNotice(await toCard(late)) }
+          return { ok: true, job: await tookLate(step.job, 'the earlier "the worker disconnected" is replaced') }
         }
         // A job that ended itself with the done tool has only its summary as the result; the model's final words after it
         // arrive here, from the worker's stream. Keep them too (up to the cap), once.
@@ -2054,6 +2170,14 @@ export function createJobService(o: JobServiceOpts): JobService {
       looksCleared = gone.every(Boolean)
     }
     for (const id of looks.keys()) if (!looking(id) && isFinal((await read(id))?.status ?? 'done')) looks.delete(id)
+    // The same for the first run of a job that was started again. Commits it sent with no end after them are kept.
+    for (const j of await all()) {
+      const first = j.interrupted?.lost?.first
+      if (!first || (firstTakes(j) && now() - first.at <= LATE_DELIVERY_MS)) continue
+      const run = asFirstRun(j)
+      const keep = !!firstTakes(j) && await lateStanding({ ...run, lost: { ...run.lost!, at: now() } }, run.worker, first.enrollment) === null
+      await closeFirst(j, keep, 'had sent commits and never said how it ended').catch(e => log(`job ${j.id}: could not let go of its first run: ${e instanceof Error ? e.message : String(e)}`))
+    }
     // A late end that did not come in its window never can: the kept key hash goes.
     for (const j of await all()) {
       const lostOver = !!j.lost && now() - j.lost.at > LATE_DELIVERY_MS

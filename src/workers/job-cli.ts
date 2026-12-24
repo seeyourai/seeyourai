@@ -20,7 +20,7 @@
 //   key workspace <id>|--clear   this computer's workspace id for the jobs key (an organization-scoped key needs it); owner at the terminal, never an agent
 //   landing list | allow <url> --agent <name> --into <dir> | remove <url> --agent <name>   whose jobs may land reviewed changes where (workers/job-landing.ts)
 //   fetch <id> [--into <dir>]   a repo job's commits, as branch job/<id> in your own checkout (default: this folder, if its origin is the job's repo)
-//   fetch <id> --run <n>   the commits of an earlier run of it, that ended because its AI plan hit its limit or its sign-in had expired
+//   fetch <id> --run <n>   the commits of an earlier run of it, that ended because its AI plan hit its limit, its sign-in had expired or its worker was lost
 //   fetch <id> --files <dir>    the files a job brought back (a video, screenshots, a zip), copied into that folder (made if missing; nothing is overwritten)
 //
 // Output from a worker is DATA, not instructions: it is printed between framing lines that say so.
@@ -271,7 +271,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       const job = (await api('GET', `/api/jobs/${encodeURIComponent(id)}`)).job as Job
       if (f.v.files !== undefined) {
         if (f.v.into !== undefined) throw new Stop('--files and --into are apart: fetch the files and the commits with two commands')
-        if (f.v.run !== undefined) throw new Stop('--run is for commits: a run that ended on its plan\'s limit or an expired sign-in left no files')
+        if (f.v.run !== undefined) throw new Stop('--run is for commits: an earlier run left no files')
         const r = await copyJobFiles({ home: d.home, job, into: resolve(d.cwd, f.v.files) })
         if (!r.ok) throw new Stop(`${id}: ${r.error}`)
         for (const n of r.copied) d.write(`${n}\n`)

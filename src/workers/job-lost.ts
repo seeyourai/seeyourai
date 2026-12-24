@@ -5,13 +5,17 @@
 // Held, not ended: an ended job has told its agent it failed, and has lost its agent package. Its first key opens nothing once it is
 // queued again (every worker route asks for the job's key), and a worker refused so stops the job: two attempts never both deliver.
 //
+// But that worker may have lost only its connection, and have finished the run. So the key keeps one use (`first`, job-store.ts FirstRun):
+// the run's own end, once. While nobody has taken the second start, a finished run is the job's end, and the second start is dropped. After
+// that it is only commits, kept as those of an earlier run. A run that is heard to be still going there loses this use: it is told to stop.
+//
 // What may go on is job-restart.ts goOnRefusal, the same rule as for a job this computer's own restart interrupted. This computer's
 // own jobs and live copies are not decided here: job-store.ts sweep ends them as before.
 
 import { localTime } from '../lib/core/dates.ts'
 import { beforeLine, goOnRefusal, queueAgain } from './job-restart.ts'
 import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
-import { dialsOf, isFinal, KEPT_DAYS, MAX_QUEUE_TTL_MS, namedComputer, queueWaitMs, spanWords, workerSilent, type Job } from './job-store.ts'
+import { dialsOf, isFinal, KEPT_DAYS, MAX_QUEUE_TTL_MS, namedComputer, queueWaitMs, spanWords, workerSilent, type EarlierCommits, type FirstRun, type Job } from './job-store.ts'
 
 /** How long a worker that went quiet may come back before its job is given away. Counted while this computer was awake to hear it. */
 export const BRIEFLY_AWAY_MS = 10 * 60_000
@@ -25,6 +29,8 @@ const POLLED_LATELY_MS = 60_000
 export const DELIVERS_MAX_MS = 5 * 60_000
 /** A worker too old to end the first run before it starts the second gets the job back only this long after it is there again. */
 export const OLD_WORKER_WAIT_MS = 5 * 60_000
+/** A worker that is back is not given its lost job again for this long: it sends what it kept as soon as it is answered, and may have finished that job. */
+export const FIRST_END_MS = 2 * 60_000
 /** This computer sleeping again and again puts the decision off for at most this long. */
 const PUT_OFF_MAX_MS = 24 * 3600_000
 
@@ -100,10 +106,56 @@ export function queueLost(job: Job, now: number, o: { at: number; unread: number
   const { job: rest, gone } = freshRun(job, now, o.unread)
   // A plan that refused it before (job-limit.ts) is still not to be asked too soon.
   const limit = job.interrupted?.limit
+  // One that said itself that it stopped has sent its end. One that delivers nothing late has none to send.
+  const first = !o.stopped && job.lateOk && job.jobKeyHash && job.claimedBy ? firstRun(job, now) : null
   return {
     ...rest,
-    interrupted: { at: now, ...(limit ? { limit: { ...limit, most: now + MAX_QUEUE_TTL_MS } } : {}), lost: { worker: job.worker, at: o.at, ...(job.claimedBy ? { by: job.claimedBy } : {}), ...(gone ? { gone } : {}), ...(o.stopped ? { stopped: true as const } : {}), ...(o.trusted ? { trusted: true as const, enrollment: o.trusted } : {}) } },
+    interrupted: { at: now, ...(limit ? { limit: { ...limit, most: now + MAX_QUEUE_TTL_MS } } : {}), lost: { worker: job.worker, at: o.at, ...(job.claimedBy ? { by: job.claimedBy } : {}), ...(gone ? { gone } : {}), ...(o.stopped ? { stopped: true as const } : {}), ...(first ? { first } : {}), ...(o.trusted ? { trusted: true as const, enrollment: o.trusted } : {}) } },
   }
+}
+
+function firstRun(job: Job, now: number): FirstRun {
+  const { claimedAt, startedAt, placed, mainNote, moved, unreached, requeued, interrupted } = job
+  const { enrollment, trusted } = job.claimedBy!
+  return { at: now, keyHash: job.jobKeyHash!, enrollment, ...(trusted ? { trusted } : {}), was: JSON.parse(JSON.stringify({ claimedAt, startedAt, placed, mainNote, moved, unreached, requeued, interrupted })) as FirstRun['was'] }
+}
+
+/**
+ * What an end of the lost run is worth now. `end`: nobody has taken the second start (it waits, or ended only for that), so a finished run
+ * is the job's end. `commits`: the second run is the job's run, or the job ended another way. Null: the job was cancelled, or takes nothing.
+ */
+export function firstTakes(job: Job): 'end' | 'commits' | null {
+  const first = job.interrupted?.lost?.first
+  if (!first || job.status === 'cancelled' || (job.cancelRequested && !job.timedOut)) return null
+  return job.status === 'queued' || (job.status === 'failed' && first.untaken) ? 'end' : 'commits'
+}
+
+/** Did the job itself reach this end (done, or blocked with its own report)? "failed" and "cancelled" are no finished work: a second start may do better. */
+export const reachedEnd = (body: { status?: unknown }): boolean => body.status === 'done'
+
+/** The job as if its first run's worker had only now been lost for good: what job-store.ts finishLate takes a late end for, with what that run has sent. */
+export function asFirstRun(job: Job): Job {
+  const { first, worker } = job.interrupted!.lost!
+  const { placed: _p, moved: _m, unreached: _u, requeued: _r, interrupted: _i, outcome: _o, reason: _w, bundle: _b, files: _f, ...rest } = job
+  const by = { enrollment: first!.enrollment, ...(first!.trusted ? { trusted: true as const } : {}) }
+  return {
+    ...rest, ...first!.was, worker, status: 'failed', endedAt: first!.at, lateOk: true, claimedBy: by, lost: { at: first!.at, keyHash: first!.keyHash, ...by },
+    ...(first!.bundle ? { bundle: first!.bundle } : {}), ...(first!.files ? { files: first!.files } : {}),
+  }
+}
+
+/** The first run delivers nothing (more). `keep`: the commits it sent become those of an earlier run. */
+export function withoutFirst(job: Job, keep: boolean): { job: Job; aside: EarlierCommits | null } {
+  const { first, ...lost } = job.interrupted!.lost!
+  const b = keep ? first?.bundle : undefined
+  const aside = b ? { run: (job.earlier?.at(-1)?.run ?? 0) + 1, worker: lost.worker, at: b.at, commits: b.commits, bytes: b.bytes, sha256: b.sha256, lost: true as const } : null
+  return { job: { ...job, interrupted: { ...job.interrupted!, lost }, ...(aside ? { earlier: [...(job.earlier ?? []), aside] } : {}) }, aside }
+}
+
+/** May `worker`, there since `since`, still be about to send the end of this job's first run? Then it is not given the second start yet. */
+export function maySendFirst(job: Job, worker: string, enrollment: string | undefined, since: number, now: number): boolean {
+  const lost = job.interrupted?.lost
+  return job.status === 'queued' && lost?.worker === worker && !!lost.first && lost.first.enrollment === enrollment && now - since < FIRST_END_MS
 }
 
 /** The job, queued for a run that starts from the beginning: nothing that counted for the run before it. `gone`: how many messages only that run had read. */
@@ -144,7 +196,7 @@ export function againMail(job: Job): string[] {
     `${lost.stopped ? `The worker on ${lost.worker} was stopped at ${localTime(lost.at)}, while it ran this job` : `${lost.worker} was last heard from at ${localTime(lost.at)}, while it ran this job, and nothing more was heard of that run for ${minutes(job.interrupted!.at - lost.at)}`}. The job has not failed: it is queued again by itself, this one time, and starts from the beginning.`,
     '',
     namedComputer(job) ? `It was started for ${job.worker} by name, so it waits for that computer, for up to ${spanWords(queueWaitMs(job))}.` : 'It starts on the first computer that fits and has room.',
-    `What ${lost.worker} still sends of that run is refused. If its checkout is still there, it is in the jobs/.kept/${job.id} folder of that computer for ${KEPT_DAYS} days. Only when the job starts on that same computer again can it be given that folder.`,
+    `${lost.first ? `If ${lost.worker} finished that run all the same and is back before the second start begins, its end is taken and nothing runs twice. After that only the commits of a finished run are kept, apart from the job's own. A run that still goes on there is told to stop.` : `What ${lost.worker} still sends of that run is refused.`} If its checkout is still there, it is in the jobs/.kept/${job.id} folder of that computer for ${KEPT_DAYS} days. Only when the job starts on that same computer again can it be given that folder.`,
     ...(lost.gone ? [`${messages(lost.gone)} you sent it while it ran went to the first run only: say again what still counts (seeyourai job say ${job.id} "...").`] : []),
     '',
     `You get the usual mail when it ends. Where it is now: seeyourai job status ${job.id}`,

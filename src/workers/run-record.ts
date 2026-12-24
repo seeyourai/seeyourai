@@ -100,7 +100,7 @@ export interface RunRecordJob {
   away?: { at: number }
   interrupted?: { at: number; lost?: { worker: string; at: number }; limit?: { worker: string; at: number; times: number; most: number; signIn?: true; holds: readonly { worker: string; until?: number; signIn?: true }[] } }
   /** The commits of its runs that ended on a plan limit or a refused sign-in, set aside. */
-  earlier?: { run: number; worker: string; at: number; commits: number; signIn?: true }[]
+  earlier?: { run: number; worker: string; at: number; commits: number; signIn?: true; lost?: true }[]
   /** A job queued on this computer: why it has not started yet (no room on the machine). */
   waiting?: string
   /** Its worker's update is on its way: what the job waits for and what ends the wait, one line (derived when listed). */

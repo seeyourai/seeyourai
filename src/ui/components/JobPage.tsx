@@ -233,7 +233,7 @@ export function JobPageView({ job: raw, events, actions, title, view, onView, no
             {job.card && <Link to={taskHref(job.card.bot, job.card.id)} data-testid="job-card">card {job.card.id}</Link>}
           </p>
           {away && <p className="m-0 mt-1 text-xs text-warn">{away}</p>}
-          {job.earlier?.map(e => <p key={e.run} className="m-0 mt-1 text-xs text-muted-foreground" data-testid="job-earlier">{count(e.commits, 'commit')} from run {e.run}, before {e.signIn ? 'its sign-in had expired' : 'its plan hit its limit'}, {e.commits === 1 ? 'is' : 'are'} kept apart.</p>)}
+          {job.earlier?.map(e => <p key={e.run} className="m-0 mt-1 text-xs text-muted-foreground" data-testid="job-earlier">{count(e.commits, 'commit')} from run {e.run}, before {e.lost ? 'its worker was lost' : e.signIn ? 'its sign-in had expired' : 'its plan hit its limit'}, {e.commits === 1 ? 'is' : 'are'} kept apart.</p>)}
           {job.continues && <p className="m-0 mt-1 text-xs text-muted-foreground" data-testid="job-continues">Goes on from <Link to={jobHref(job.continues)}>{job.continues}</Link></p>}
           {!!job.continuedBy?.length && <p className="m-0 mt-1 flex flex-wrap gap-x-1.5 text-xs text-muted-foreground" data-testid="job-continued-by">Picked up by {job.continuedBy.map(id => <Link key={id} to={jobHref(id)}>{id}</Link>)}</p>}
           {copied && <p className="m-0 mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]" role="status" data-testid="job-copied">{copied}</p>}

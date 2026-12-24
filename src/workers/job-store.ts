@@ -167,8 +167,8 @@ export interface Job {
    * `lost` (workers/job-lost.ts): which one, when it was last heard from, and how many messages only the first run had read. Or its AI
    * plan hit a `limit` or its sign-in was refused (workers/job-limit.ts), which may happen twice in all.
    */
-  interrupted?: { at: number; limit?: JobLimited; lost?: { worker: string; at: number; gone?: number; /** Who ran it, as `claimedBy` was then: only that enrollment, trusted as it was, is told to hand over the folder it kept (job-lost.ts getsBefore). */ by?: { enrollment: string; trusted?: true }; /** Its worker said itself that it stopped. */ stopped?: true; /** The owner trusted that computer, as this enrollment, when it took the job and when it lost it; asked again when the job is taken anew. */ trusted?: true; enrollment?: string; /** When that worker, too old to end the first run itself, first asked for work again. */ back?: number } }
-  /** The commits of its runs that ended on a plan limit or a refused sign-in, set aside: `seeyourai job fetch <id> --run <n>`. Kept as long as the job's own. */
+  interrupted?: { at: number; limit?: JobLimited; lost?: { worker: string; at: number; gone?: number; /** Who ran it, as `claimedBy` was then: only that enrollment, trusted as it was, is told to hand over the folder it kept (job-lost.ts getsBefore). */ by?: { enrollment: string; trusted?: true }; /** Its worker said itself that it stopped. */ stopped?: true; /** The owner trusted that computer, as this enrollment, when it took the job and when it lost it; asked again when the job is taken anew. */ trusted?: true; enrollment?: string; /** When that worker, too old to end the first run itself, first asked for work again. */ back?: number; /** What that run may still deliver, once (job-lost.ts). */ first?: FirstRun } }
+  /** The commits of its runs that ended on a plan limit or a refused sign-in, or lost their worker, set aside: `seeyourai job fetch <id> --run <n>`. Kept as long as the job's own. */
   earlier?: EarlierCommits[]
   /** When its agent package was made good again (job-limit.ts); absent = when the job was made. */
   packageAt?: number
@@ -372,7 +372,26 @@ export interface JobLimited {
   commitsLost?: true
 }
 
-export interface EarlierCommits { run: number; worker: string; at: number; commits: number; bytes: number; sha256: string; /** That run ended on a refused sign-in, not on a plan's limit. */ signIn?: true }
+export interface EarlierCommits { run: number; worker: string; at: number; commits: number; bytes: number; sha256: string; /** That run ended on a refused sign-in, not on a plan's limit. */ signIn?: true; /** That run lost its worker, which sent them after the job had started again. */ lost?: true }
+
+/**
+ * The run of a job that lost its worker, once the job is queued again: its worker may have finished it all the same, and may send that
+ * end once, with this run's key, from the same enrollment, until LATE_DELIVERY_MS after `at` (job-lost.ts firstTakes says what it is
+ * worth). Gone once it came, was declined, or that run was heard to be still going. The key opens nothing else.
+ */
+export interface FirstRun {
+  at: number
+  keyHash: string
+  enrollment: string
+  trusted?: true
+  /** The parts of the record that said how that run went, for when its end is the job's after all. */
+  was: Pick<Job, 'claimedAt' | 'startedAt' | 'placed' | 'mainNote' | 'moved' | 'unreached' | 'requeued' | 'interrupted'>
+  /** What it sent before its end, not the job's yet: `<id>.first.bundle` and `<id>.first.files/`. */
+  bundle?: Job['bundle']
+  files?: JobOutput[]
+  /** The job ended only because no worker took its second start in time. */
+  untaken?: true
+}
 
 /** Does its next run begin from the start, on whatever computer? (Interrupted by this computer's own restart, it goes on where its folder is.) */
 export const startsOver = (job: Pick<Job, 'interrupted'>): boolean => !!(job.interrupted?.lost || job.interrupted?.limit)
@@ -829,6 +848,12 @@ export function workerSilent(job: Job, now: number, aliveSince = 0): boolean {
   return heldOut || now - Math.max(job.beatAt ?? job.claimedAt ?? now, aliveSince) > HEARTBEAT_LOST_MS
 }
 
+/** A queued job that ends because nobody took it. Marked for the run before it: its end may still be the job's. */
+function untaken(job: Job): Job {
+  const lost = job.interrupted?.lost
+  return lost?.first ? { ...job, interrupted: { ...job.interrupted!, lost: { ...lost, first: { ...lost.first, untaken: true } } } } : job
+}
+
 function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?: number | null, aliveSince = 0, updating?: string | null): Job {
   if (isFinal(job.status)) return job
   // A clone on this computer has no worker heartbeat and no timeout: its tmux session is its life, and the instance
@@ -845,10 +870,10 @@ function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?:
     const limit = job.interrupted?.limit
     const packageGone = !!job.package && !limit && !job.unreached && now - (job.packageAt ?? job.createdAt) > Math.max(PACKAGE_TTL_MS, wait)
     const over = now > queuedUntil(job)
-    if (limit && over && planHolds(job, job.worker, now)) return end(job, 'failed', now, limit.signIn ? `the sign-in on ${job.worker} had expired while it ran, and that computer did not say that it is signed in again within ${spanWords(limit.most - limit.at)}`
+    if (limit && over && planHolds(job, job.worker, now)) return end(untaken(job), 'failed', now, limit.signIn ? `the sign-in on ${job.worker} had expired while it ran, and that computer did not say that it is signed in again within ${spanWords(limit.most - limit.at)}`
       : `the AI plan of ${job.worker} hit its limit while it ran, and had no room again within ${spanWords(limit.most - limit.at)}`)
     const twice = job.interrupted?.lost ? `it lost its worker ${job.interrupted.lost.worker} and was queued again; ` : limit ? `the ${limit.signIn ? `sign-in on ${limit.worker} had expired` : `AI plan of ${limit.worker} hit its limit`} and it was queued again; ` : job.unreached ? `${job.unreached.worker} could not reach ${job.unreached.host} and it was queued again; ` : ''
-    return packageGone || over ? end(job, 'failed', now, `${twice}no worker took it in ${spanWords(wait)}: ${updating ? `${job.worker} ${updating}` : seenLine(job.worker, workerSeen, now)}`) : job
+    return packageGone || over ? end(untaken(job), 'failed', now, `${twice}no worker took it in ${spanWords(wait)}: ${updating ? `${job.worker} ${updating}` : seenLine(job.worker, workerSeen, now)}`) : job
   }
   // `aliveSince`: when this computer was last back from a stall of its own (it slept, or its loop ran late). Its silence is not the worker's.
   const started = job.claimedAt ?? job.createdAt
