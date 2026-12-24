@@ -7,7 +7,8 @@
 //
 // An expand button makes it full screen (phones mainly): see enterFull.
 //
-// Where it goes is a TerminalSource: an agent's session (the default), or a shell on a worker (views/WorkerTerminalPage.tsx).
+// Where it goes is a TerminalSource: an agent's session (the default), a shell on a worker (views/WorkerTerminalPage.tsx),
+// or the session of a worker's Steward (components/StewardTerminal.tsx).
 //
 // TerminalModes is what the page shows: "Watch & type" (the line view it always had, passed in
 // as children) or "Full terminal". Whether this browser may use it is the server's call
@@ -127,7 +128,7 @@ export interface TerminalSource {
   /** The card over it while only watching. */
   lockTitle: string
   lockText: string
-  /** A shell of its own, that ends with this page (absent: closing only detaches). */
+  /** On a worker: a connection that is this page's alone and ends with it (absent: an agent's session here). */
   own?: {
     /** What this page shows for itself in the first frame of every connection (workers/terminal-relay.ts). */
     key: string
@@ -135,12 +136,14 @@ export interface TerminalSource {
     leaveCode: number
     /** A lost connection is tried again for this long before it is given up. */
     resumeMs: number
+    /** It is a shell, that ends with the page too: typed into from the start, with an End button, and filling a phone's screen. Absent: a session that goes on, looked at first, like an agent's. */
+    shell?: true
     /** It ended, with the words for it. */
     onEnded: (why: string) => void
   }
 }
 
-const agentSource = (name: string): TerminalSource => ({
+export const agentSource = (name: string): TerminalSource => ({
   url: (cols, rows) => terminalSocketUrl(name, cols, rows),
   typingLine: 'typing into the session · closing this only detaches',
   watchingLine: 'view only · closing this only detaches, the agent keeps running',
@@ -235,7 +238,7 @@ export function FullTerminal({ name, source = agentSource(name) }: { name: strin
           ws.send(JSON.stringify({ t: 'key', key: own.key }))
           ws.send(JSON.stringify({ t: 'size', cols: t.cols, rows: t.rows }))
           // Opening a shell is asking to type in it; a connection that came back goes on as it was.
-          if (first) setMode(true)
+          if (first && own.shell) setMode(true)
           else if (typingRef.current) frame({ t: 'interactive', on: true })
         }
         ws.onmessage = e => {
@@ -311,7 +314,7 @@ export function FullTerminal({ name, source = agentSource(name) }: { name: strin
   }
   // A shell of its own fills a phone's screen from the start.
   useEffect(() => {
-    if (!src.current.own || !touch()) return
+    if (!src.current.own?.shell || !touch()) return
     enterFull()
     return () => { if (history.state?.termFull) history.back() }
   }, [])
@@ -363,7 +366,7 @@ export function FullTerminal({ name, source = agentSource(name) }: { name: strin
             </span>
           )}
           {typing && status.state === 'open' && <Button size="sm" variant="outline" className="term-lock" onClick={() => setMode(false)}>Stop typing</Button>}
-          {source.own && <Button size="sm" variant="outline" className="term-end" onClick={() => { if (sock.current?.readyState === WebSocket.OPEN) sock.current.close(source.own!.leaveCode); source.own!.onEnded('You ended the terminal.') }}>End</Button>}
+          {source.own?.shell && <Button size="sm" variant="outline" className="term-end" onClick={() => { if (sock.current?.readyState === WebSocket.OPEN) sock.current.close(source.own!.leaveCode); source.own!.onEnded('You ended the terminal.') }}>End</Button>}
           {status.state === 'closed' && <Button size="sm" variant="outline" onClick={() => setAttempt(a => a + 1)}>Reconnect</Button>}
           {full
             ? <Button size="sm" variant="outline" className="term-close" aria-label="Close full screen" onClick={leaveFull}><X /></Button>

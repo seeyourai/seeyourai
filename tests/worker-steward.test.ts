@@ -96,8 +96,11 @@ async function rig(o: { trusted?: boolean; steward?: boolean; join?: boolean; po
   const status = { running: true, asking: 0 }
   /** Claude's sign-in on the worker. */
   const login = { state: 'missing' }
+  /** The sessions there, and what was looked up. */
+  const sessions = { of: { steward: { running: true, terminal: true }, helperbot: { running: true, terminal: true } } as Record<string, { running: boolean; terminal: boolean }>, asked: [] as string[] }
   const real = stewardForPrimary({
     home: there, status: async () => status,
+    session: async bot => { sessions.asked.push(bot); const s = sessions.of[bot]; return s ? { ...s, session: `${bot}-session`, asleep: () => false } : null },
     ensure: () => ({
       harnessDir: there,
       newBotDeps: { signedIn: async () => ({ id: 'login', state: login.state }) as never },
@@ -127,7 +130,7 @@ async function rig(o: { trusted?: boolean; steward?: boolean; join?: boolean; po
   }
   const base = '/api/chat/steward%40demo-linux/threads/voice'
   return {
-    home, there, dir, clock, timers, world, status, login, made, calls, real, enrollment, start, route,
+    home, there, dir, clock, timers, world, sessions, status, login, made, calls, real, enrollment, start, route,
     get hub() { return hub },
     restartPrimary() { hub.close(); hub = makeHub() },
     fire: (ms: number) => { for (const t of [...timers]) if (t.ms <= ms) { timers.delete(t); t.fn() } },
@@ -433,6 +436,43 @@ describe('offline, older, and without a Steward', () => {
     expect(res!.status).toBe(200)
     expect(existsSync(file)).toBe(false)
     expect(await r.row()).toBeNull()
+  })
+})
+
+describe('its terminal, on the worker', () => {
+  test('only its own Steward is ever looked up, by the role in its own files; the primary names nothing', async () => {
+    const r = await rig()
+    mkdirSync(join(r.there, 'bots-dir', 'helperbot'), { recursive: true })
+    writeFileSync(join(r.there, 'bots', 'helperbot.env'), `BOT_DIR=${join(r.there, 'bots-dir', 'helperbot')}\nBOT_CMD=claude\nBOT_ID=id-helper\n`)
+    expect(await r.real.terminal()).toMatchObject({ session: 'steward-session' })
+    expect(r.sessions.asked).toEqual(['steward'])
+    expect(r.real.terminal.length).toBe(0) // it takes no argument at all
+  })
+  test('none yet, stopped, or on the Agent SDK: it says which, and starts or makes nothing', async () => {
+    const none = await rig({ steward: false })
+    // Another agent called steward, without the role, is not the Steward.
+    mkdirSync(join(none.there, 'bots-dir', 'steward'), { recursive: true })
+    mkdirSync(join(none.there, 'bots'), { recursive: true })
+    writeFileSync(join(none.there, 'bots', 'steward.env'), `BOT_DIR=${join(none.there, 'bots-dir', 'steward')}\nBOT_CMD=claude\nBOT_ID=id-x\n`)
+    expect(await none.real.terminal()).toBe('steward_none')
+    expect([none.sessions.asked, none.made]).toEqual([[], []])
+    const r = await rig()
+    r.sessions.of.steward = { running: false, terminal: true }
+    expect(await r.real.terminal()).toBe('steward_stopped')
+    r.sessions.of.steward = { running: true, terminal: false }
+    expect(await r.real.terminal()).toBe('steward_no_terminal')
+    expect(r.made).toEqual([])
+  })
+  test('the same mark and switch as its chat, read again each time; settings that cannot be read are off', async () => {
+    const r = await rig()
+    expect([r.real.terminalAllowed(true), r.real.terminalAllowed(false)]).toEqual([true, 'steward_untrusted'])
+    await setFromPrimary(r.there, false)
+    expect([r.real.terminalAllowed(true), r.real.terminalAllowed(false)]).toEqual(['steward_off', 'steward_untrusted'])
+    await setFromPrimary(r.there, true)
+    expect(r.real.terminalAllowed(true)).toBe(true)
+    await rm(join(r.there, 'config'), { force: true })
+    mkdirSync(join(r.there, 'config'))
+    expect(r.real.terminalAllowed(true)).toBe('steward_off')
   })
 })
 

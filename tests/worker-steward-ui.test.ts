@@ -10,6 +10,7 @@ import { homeGroups, offlineItems, withRemembered } from '../src/ui/home-list.ts
 const ui = (f: string) => import(`../src/ui/${f}`)
 type Any = ComponentType<any>
 const { WorkerStewardScreen, NO_FILES } = (await ui('components/WorkerStewardChat.tsx')) as { WorkerStewardScreen: Any; NO_FILES: string }
+const { StewardTerminalScreen } = (await ui('components/StewardTerminal.tsx')) as { StewardTerminalScreen: Any }
 const { ComputerGroup } = (await ui('components/BotSidebar.tsx')) as { ComputerGroup: Any }
 const { SidebarProvider } = (await ui('components/ui/sidebar.tsx')) as { SidebarProvider: Any }
 const { FromPrimaryCard } = (await ui('components/HostSwitchRow.tsx')) as { FromPrimaryCard: Any }
@@ -122,6 +123,28 @@ describe('the chat', () => {
     // With no reactions or replies the menu is Edit and Delete alone: no menu at all is the proof.
     const menu = (ownEdits: boolean) => renderToStaticMarkup(createElement(ChatThread, { bot: 'helperbot', thread: 'voice', lines: [lines[0]], composer: true, ownEdits, caps: { botStatus: false } })).includes('chat-react-btn')
     expect([menu(true), menu(false)]).toEqual([true, false])
+  })
+})
+
+describe('Chat | Terminal', () => {
+  const draw = (s: State, view?: 'chat' | 'terminal') => renderToStaticMarkup(createElement(WorkerStewardScreen, { entry: steward('demo-linux', s), lines: [], ...(view ? { terminal: { view, onView() {} } } : {}) }))
+  test("the agent page's own switch, where this device may use the terminal; none without that, or where there is nothing to talk to", () => {
+    expect(draw('ready', 'chat')).toContain('data-testid="agent-tab-terminal"')
+    expect(draw('ready', 'chat')).not.toContain('data-testid="steward-terminal"')
+    expect(draw('ready')).not.toContain('agent-tab-terminal')
+    for (const s of ['off', 'update'] as const) expect(draw(s, 'terminal')).not.toMatch(/agent-tab-terminal|steward-terminal"/)
+  })
+  test('in Terminal the chat stays, hidden behind it; offline it says so, once', () => {
+    expect(draw('ready', 'terminal')).toMatch(/data-testid="steward-terminal".*class="hidden".*<textarea/s)
+    const off = draw('offline', 'terminal')
+    expect(off).toContain('opens when it is back')
+    expect(off).not.toContain('data-testid="steward-offline"')
+  })
+  test('a refusal and its button, and an ended look that says the Steward goes on', () => {
+    const see = (o: object) => renderToStaticMarkup(createElement(StewardTerminalScreen, { worker: 'demo-linux', phase: { at: 'before' }, known: null, source: {}, again() {}, endOther() {}, ...o }))
+    expect(see({ phase: { at: 'refused', text: 'A shell is already open on demo-linux.', reason: 'terminal-busy' } })).toMatch(/A shell is already open.*End that one/s)
+    expect(see({ phase: { at: 'before', ended: 'It was detached.' } })).toMatch(/It was detached\..*session is not touched.*Open again/s)
+    expect(see({})).toContain('Opening the terminal')
   })
 })
 

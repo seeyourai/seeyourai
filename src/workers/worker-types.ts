@@ -31,6 +31,7 @@ import type { MachineSample } from './local-jobs.ts'
 import type { AiSetup } from '../ai-setup/view.ts'
 import type { DialTerminal, WorkerTerminal } from './worker-terminal.ts'
 import type { OpenShell } from './terminal-shell.ts'
+import type { StewardSession } from '../host/view.ts'
 import { type JobSandboxChoice } from './job-sandbox-apparmor.ts'
 
 export interface PrimaryFile {
@@ -185,7 +186,7 @@ export interface RunDeps {
   /** Told of that terminal when the loop starts, and null when it is over: the service shows and ends it (worker-service.ts). */
   onTerminal?: (t: WorkerTerminal | null) => void
   /** Tests: another shell and connection for it, and its clock. */
-  terminalParts?: { shell?: OpenShell; dial?: DialTerminal; every?: (fn: () => void) => () => void }
+  terminalParts?: { shell?: OpenShell; attach?: (s: StewardSession) => OpenShell; dial?: DialTerminal; every?: (fn: () => void) => () => void }
   /** Management command handlers (executed outside the job sandbox). */
   manage?: WorkerManageDeps
   /** Call `fn` every so often to serve the job's tool calls (default every 200 ms); returns how to stop. A test calls it by hand. */

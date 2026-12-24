@@ -16,7 +16,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { timingSafeEqual } from '../lib/core/secrets.ts'
 import {
-  END_WORDS, type EndReason, isTerminalReply, lastedWords, logName, logSession, outlet, type Outlet, parseTerminalFrame, tail, TERMINAL_ENDED, TERMINAL_LEFT, TERMINAL_LIMITS, TERMINAL_SESSION_RE, type TerminalLimits, terminalSize, tokenBucket,
+  type EndReason, endWords, isTerminalReply, kindOf, lastedWords, logName, logSession, outlet, type Outlet, parseTerminalFrame, tail, TERMINAL_ENDED, TERMINAL_LEFT, TERMINAL_LIMITS, TERMINAL_SESSION_RE, type TerminalKind, type TerminalLimits, type TerminalOpen, terminalSize, tokenBucket,
 } from './terminal-rules.ts'
 
 /** One end of a connection, as the relay uses it. */
@@ -27,9 +27,9 @@ export interface RelayPeer {
   close(code: number, reason: string): void
 }
 
-export interface TerminalOrder { session: string; secret: string; cols: number; rows: number; trusted: boolean; by: string }
+export interface TerminalOrder extends TerminalOpen { session: string; secret: string; cols: number; rows: number; trusted: boolean; by: string }
 
-export interface TerminalAsk {
+export interface TerminalAsk extends TerminalOpen {
   worker: string
   enrollment: string
   /** The signed-in session that asked (its key): only that one may ever look at or type into this terminal. */
@@ -66,7 +66,7 @@ export interface TerminalRelay {
   endOn(worker: string, why: EndReason): boolean
   closeHandle(handle: string): number
   /** The one open on this worker, for its page. */
-  on(worker: string): { since: number } | null
+  on(worker: string): { since: number; kind: TerminalKind } | null
   close(): void
 }
 
@@ -128,10 +128,10 @@ export function createTerminalRelay(d: RelayDeps): TerminalRelay {
     sessions.delete(s.id)
     try { s.worked?.send(JSON.stringify({ t: 'end', why })) } catch { /* gone */ }
     try { s.worked?.close(1000, 'ended') } catch { /* gone */ }
-    try { s.page?.close(code, `The terminal ended: ${END_WORDS[why]}.`) } catch { /* gone */ }
+    try { s.page?.close(code, `The terminal ended: ${endWords(why, kindOf(s))}.`) } catch { /* gone */ }
     for (const p of s.unknown.keys()) try { p.close(TERMINAL_ENDED, 'The terminal has ended.') } catch { /* gone */ }
     s.unknown.clear()
-    if (s.since !== null) void d.audit(`terminal worker=${s.worker} session=${logSession(s.id)} status=ended by="${s.by}" after=${lastedWords(now() - s.since).replaceAll(' ', '')} why=${why}`)
+    if (s.since !== null) void d.audit(`terminal kind=${kindOf(s)} worker=${s.worker} session=${logSession(s.id)} status=ended by="${s.by}" after=${lastedWords(now() - s.since).replaceAll(' ', '')} why=${why}`)
   }
 
   const recheck = async (s: Session): Promise<boolean> => {
@@ -171,18 +171,19 @@ export function createTerminalRelay(d: RelayDeps): TerminalRelay {
   return {
     order: a => {
       const there = of(a.worker)
-      if (there) return { ok: false, error: `a terminal is already open on ${a.worker}${there.since === null ? '' : `, from ${there.by}`}: end it first` }
+      if (there) return { ok: false, error: `${kindOf(there) === 'steward' ? "The Steward's terminal" : 'A shell'} is already open on ${a.worker}${there.since === null ? '' : `, from ${there.by}`}. There is one terminal at a time there: end it first.` }
       const secret = random(32).toString('base64url')
       const pageKey = random(32).toString('base64url')
       const id = `t-${random(8).toString('hex')}`
       const t = now()
       const by = logName(a.by)
+      const what: TerminalOpen = a.open ? { open: a.open } : {}
       sessions.set(id, {
-        id, worker: a.worker, enrollment: a.enrollment, owner: a.owner, handle: a.handle, by, trusted: a.trusted, secretHash: hash(secret), pageHash: hash(pageKey), unknown: new Map(), orderedAt: t,
+        ...what, id, worker: a.worker, enrollment: a.enrollment, owner: a.owner, handle: a.handle, by, trusted: a.trusted, secretHash: hash(secret), pageHash: hash(pageKey), unknown: new Map(), orderedAt: t,
         since: null, worked: null, workerHeard: t, beatAt: t, page: null, toPage: null, still: null, typing: false, awaySince: t,
         waiting: tail(limits.awayBytes), keyAt: t, room: tokenBucket(limits.inBurst, limits.inPerSec, now), noteAt: 0, ended: false,
       })
-      return { ok: true, order: { session: id, secret, ...terminalSize(a.cols, a.rows), trusted: a.trusted, by }, pageKey }
+      return { ok: true, order: { session: id, secret, ...terminalSize(a.cols, a.rows), trusted: a.trusted, by, ...what }, pageKey }
     },
     failed: async (session, why) => {
       const s = sessions.get(session)
@@ -190,7 +191,7 @@ export function createTerminalRelay(d: RelayDeps): TerminalRelay {
       if (s.since !== null) { end(s, 'failed'); return }
       s.ended = true
       sessions.delete(session)
-      await d.audit(`terminal worker=${s.worker} session=${logSession(s.id)} status=refused by="${s.by}" why=${logName(why).replaceAll(' ', '_')}`)
+      await d.audit(`terminal kind=${kindOf(s)} worker=${s.worker} session=${logSession(s.id)} status=refused by="${s.by}" why=${logName(why).replaceAll(' ', '_')}`)
     },
     workerMay: async (session, worker, enrollment, secret) => {
       const s = TERMINAL_SESSION_RE.test(session) ? sessions.get(session) : undefined
@@ -201,7 +202,7 @@ export function createTerminalRelay(d: RelayDeps): TerminalRelay {
       if (want === null || !timingSafeEqual(want, hash(secret)) || now() - s.orderedAt >= limits.orderMs) return false
       s.since = now()
       s.keyAt = s.awaySince = s.workerHeard = s.since
-      if (await d.audit(`terminal worker=${s.worker} session=${logSession(s.id)} status=started by="${s.by}"`)) return !s.ended
+      if (await d.audit(`terminal kind=${kindOf(s)} worker=${s.worker} session=${logSession(s.id)} status=started by="${s.by}"`)) return !s.ended
       end(s, 'failed')
       return false
     },
@@ -310,8 +311,8 @@ export function createTerminalRelay(d: RelayDeps): TerminalRelay {
       return mine.length
     },
     on: worker => {
-      const since = of(worker)?.since
-      return typeof since === 'number' ? { since } : null
+      const s = of(worker)
+      return s && s.since !== null ? { since: s.since, kind: kindOf(s) } : null
     },
     close: () => { for (const s of [...sessions.values()]) end(s, 'primary-stopped') },
   }

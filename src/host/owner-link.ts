@@ -17,22 +17,24 @@ import { join } from 'node:path'
 import { OWNER_ON_PRIMARY, type Sender } from '../access/view.ts'
 import { type ChatMessage, chatOf } from '../chat/index.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
-import { globalConfigPath, loadGlobalConfig } from '../lib/core/global-config.ts'
+import { parseEnvFile } from '../lib/core/env-file.ts'
+import { globalConfigPath } from '../lib/core/global-config.ts'
 import { ensureMaintainer, ensureSays, type EnsureDeps, hostSwitchState, setConfigLine } from './make.ts'
 import { proposalCard, settleProposal } from './proposals.ts'
 import { maintainerOf } from './store.ts'
-import type { StewardAnswer, StewardAsk, StewardLink, StewardPort } from './view.ts'
+import type { StewardAnswer, StewardAsk, StewardLink, StewardPort, StewardSession } from './view.ts'
 
 /** In ~/.seeyourai/config: `off` = the primary's owner may not talk to the Steward here. Absent = on, once the primary marks this computer trusted. */
 export const FROM_PRIMARY_SETTING = 'STEWARD_FROM_PRIMARY'
 /** The newest messages the primary is given; older ones it asks for a page at a time. */
 export const LOOK_MESSAGES = 100
 
-const off = (home: string): boolean => ['off', 'no', 'false', '0'].includes((loadGlobalConfig(home)[FROM_PRIMARY_SETTING] ?? '').trim().toLowerCase())
-
-/** The switch, as the owner of this computer set it. An unreadable config is off: it cannot be said that it is on. */
+/** The switch, as the owner of this computer set it. No config is on; one that cannot be read is off (loadGlobalConfig would call it empty, so on). */
 export function fromPrimaryOn(home: string): boolean {
-  try { return !off(home) } catch { return false }
+  try {
+    const v = parseEnvFile(readFileSync(globalConfigPath(home), 'utf8'))[FROM_PRIMARY_SETTING] ?? ''
+    return !['off', 'no', 'false', '0'].includes(v.trim().toLowerCase())
+  } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' }
 }
 export const setFromPrimary = (home: string, on: boolean): Promise<void> => setConfigLine(home, FROM_PRIMARY_SETTING, on ? null : 'off')
 
@@ -55,6 +57,8 @@ export interface StewardForPrimaryDeps {
   ensure: () => Omit<EnsureDeps, 'seeyouraiHome'>
   /** Is this agent's session up, and how many tool prompts wait for a tap here? */
   status: (bot: string) => Promise<{ running: boolean; asking?: number }>
+  /** This agent's session as its own Terminal page opens it. `terminal` false: its program has none (it runs on the Claude Agent SDK). Null: no such agent. */
+  session: (bot: string) => Promise<(StewardSession & { running: boolean; terminal: boolean }) | null>
 }
 
 const refuse = (error: string, status: number): StewardAnswer => ({ ok: false, error, status })
@@ -139,6 +143,15 @@ export function stewardForPrimary(d: StewardForPrimaryDeps): StewardPort {
         const status = (e as { status?: unknown } | null)?.status
         return refuse(e instanceof Error ? e.message : String(e), typeof status === 'number' && status >= 400 && status < 600 ? status : 500)
       }
+    },
+    // The same two that let its chat through: the mark there, and the switch here.
+    terminalAllowed: trusted => !trusted ? 'steward_untrusted' : !fromPrimaryOn(home) ? 'steward_off' : true,
+    terminal: async () => {
+      const bot = maintainerOf(home)?.name
+      const s = bot ? await d.session(bot) : null
+      if (!s) return 'steward_none'
+      if (!s.running) return 'steward_stopped'
+      return s.terminal ? { session: s.session, asleep: s.asleep } : 'steward_no_terminal'
     },
   }
 }

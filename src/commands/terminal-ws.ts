@@ -16,6 +16,7 @@
 // Server → browser: binary frames, the PTY's bytes as they come.
 
 import type { ServerWebSocket, Subprocess } from 'bun'
+import { attachArgs } from '../lib/system/tmux-attach.ts'
 
 export interface TerminalSocketData {
   kind: 'terminal'
@@ -59,9 +60,6 @@ export function clientEnv(): Record<string, string> {
   if (!/utf-?8/i.test(`${env.LC_ALL ?? ''}${env.LC_CTYPE ?? ''}${env.LANG ?? ''}`)) env.LANG = 'en_US.UTF-8'
   return env
 }
-
-/** `-u`: tmux treats the client as UTF-8 whatever the locale says. */
-export const attachArgs = (session: string): string[] => ['tmux', '-u', 'attach-session', '-t', `=${session}`]
 
 export type TerminalHub = ReturnType<typeof createTerminalHub>
 

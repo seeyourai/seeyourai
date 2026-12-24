@@ -10,6 +10,7 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { userInfo } from 'node:os'
+import { attachArgs } from '../lib/system/tmux-attach.ts'
 
 export interface Shell {
   write(d: string): void
@@ -103,11 +104,24 @@ export async function endSession(sid: number, o: { graceMs?: number; tries?: num
   return left.length
 }
 
-export const openShell: OpenShell = async o => {
-  const shell = loginShell()
-  const p = Bun.spawn([shell, '-l'], {
+export const openShell: OpenShell = o => inTerminal([loginShell(), '-l'], {}, o)
+
+/**
+ * The live session of an agent here, in the same kind of terminal: a tmux client on it, as the agent's own Terminal page has
+ * (commands/terminal-ws.ts), so its window follows the person's in the same way. The end above ends that client and what it may have
+ * become (tmux's `detach -E`); the session is the tmux server's, not this terminal's, and goes on. No shell is under the client:
+ * detached, there is nothing left to type into. Keys are dropped while the agent sleeps: its pane is the watchdog's then.
+ */
+export const attachTo = (s: { session: string; asleep: () => boolean }): OpenShell => async o => {
+  const { TMUX_TMPDIR } = process.env
+  const client = await inTerminal(attachArgs(s.session), TMUX_TMPDIR ? { TMUX_TMPDIR } : {}, o)
+  return { ...client, write: d => { if (!s.asleep()) client.write(d) } }
+}
+
+async function inTerminal(argv: string[], more: Record<string, string>, o: Parameters<OpenShell>[0]): Promise<Shell> {
+  const p = Bun.spawn(argv, {
     cwd: o.home,
-    env: shellEnv(process.env, { user: userInfo().username, home: o.home, shell }),
+    env: { ...shellEnv(process.env, { user: userInfo().username, home: o.home, shell: loginShell() }), ...more },
     terminal: { cols: o.cols, rows: o.rows, name: 'xterm-256color', data: (_t, bytes) => o.onOutput(bytes) },
   })
   const kill = () => { try { p.terminal?.close() } catch { /* closed */ } try { p.kill('SIGKILL') } catch { /* gone */ } }

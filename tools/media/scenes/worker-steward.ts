@@ -40,6 +40,36 @@ const init = `(() => {
   } })
 })()`
 const common = { motion: 'reduce' as const, clock: 'paused' as const, maxChanged: 1000, answer, init }
+
+// Its Terminal: the worker's answer to "open", and the relay's socket, which draws a session as tmux would once the page has shown its key.
+const E = '\x1b'
+const SESSION = [
+  `${E}[2J${E}[H${E}[38;5;245m> And did the backup run last night?${E}[0m`, '',
+  `${E}[38;5;214m⏺${E}[0m Yes, at 02:10. It took four minutes and`, '  nothing was skipped.', '',
+  `${E}[38;5;245m> Clear the old builds, please${E}[0m`, '',
+  `${E}[38;5;214m⏺${E}[0m 14 old builds hold 210 GB. Shall I move`, '  them to the trash?', '',
+  `${E}[38;5;39m❯ 1. Yes${E}[0m`, '  2. Yes, and keep the newest two', '  3. No', '',
+  `${E}[38;5;245m  ↑↓ choose · Enter confirm · Esc cancel${E}[0m`,
+].join('\r\n')
+const relay = `(() => {
+  const Real = window.WebSocket
+  window.WebSocket = new Proxy(Real, { construct(T, a) {
+    if (!/worker-terminal/.test(String(a[0]))) return new T(...a)
+    const s = { readyState: 1, close() {}, addEventListener() {}, removeEventListener() {},
+      send(m) { if (JSON.parse(m).t === 'key') s.onmessage?.({ data: new TextEncoder().encode(${JSON.stringify(SESSION)}).buffer }) } }
+    setTimeout(() => s.onopen?.(), 0)
+    return s
+  } })
+})()`
+const worker = (steward: string) => ({ workers: [{ name: 'demo-linux', createdAt: 0, job: null, busy: 0, connected: true, lastSeen: NOW, info: null, terminal: { since: null, state: 'ok', steward, user: 'demo' } }], invites: [], isOwner: true })
+const terminal = (opened: object, steward = 'ok') => ({
+  ...common, path: '/bot/steward%40demo-linux?view=terminal', init: `${init};${relay}`,
+  answer: { ...answer, '**/api/terminal-access': { allowed: true }, '**/api/workers': worker(steward), '**/api/workers/demo-linux/terminal': opened },
+})
+const OPENED = { session: 't-0123456789abcdef', key: 'demo' }
+const shown = `!!document.querySelector('.xterm-rows') && document.querySelector('.xterm-rows').textContent.includes('Shall I move') && !!document.querySelector('.term-viewonly')`
+const WIDE: [number, number] = [1554, 987]
+const PHONE: [number, number] = [390, 844]
 const says = (words: string) => `document.body.innerText.includes(${JSON.stringify(words)})`
 const groups = `document.querySelectorAll('[data-testid="sidebar-computer"]').length === 2`
 
@@ -68,5 +98,21 @@ export const scenes: Scene[] = [
     ...common, answer: { '**/api/maintainer/primary': { joined: true, primary: 'demo-mac', trusted: true, on: true, isOwner: true } }, path: '/agent-settings', size: [390, 844],
     ready: `!!document.querySelector('[data-testid="from-primary-switch"]')`,
     act: `document.querySelector('[data-testid="from-primary-switch"]').scrollIntoView({ block: 'center' })`,
+  }),
+  shot('worker-steward-terminal-desktop', "The Terminal view of demo-linux's Steward on the primary's dashboard (desktop): its live session there, view only until Start typing", 'maintainer', {
+    ...terminal(OPENED), size: WIDE, ready: shown,
+  }),
+  shot('worker-steward-terminal-phone', 'The same on a phone, with the key row', 'maintainer', { ...terminal(OPENED), size: PHONE, ready: `${shown} && !!document.querySelector('.term-keys')` }),
+  shot('worker-steward-terminal-typing-phone', 'The same on a phone after Start typing: the question, Stop typing, and the key row ready', 'maintainer', {
+    ...terminal(OPENED), size: PHONE, ready: shown, act: async page => { await page.getByRole('button', { name: 'Start typing' }).click() }, then: `!!document.querySelector('.term-lock') && !document.querySelector('.term-viewonly')`,
+  }),
+  shot('worker-steward-terminal-update-phone', '"Update this worker": demo-linux is on a release that cannot open its Steward\'s terminal (phone)', 'maintainer', {
+    ...terminal(OPENED, 'old'), size: PHONE, ready: says('Update this worker to open'),
+  }),
+  shot('worker-steward-terminal-stopped-desktop', "demo-linux's Steward is stopped: one line, and the way to the page it is started on (desktop)", 'maintainer', {
+    ...terminal({ __status: 502, body: { reason: 'steward-stopped', error: "The Steward on demo-linux is stopped. Start it on that computer's page, then open this again." } }), size: WIDE, ready: says('is stopped. Start it'),
+  }),
+  shot('worker-steward-terminal-stopped-phone', 'The same on a phone', 'maintainer', {
+    ...terminal({ __status: 502, body: { reason: 'steward-stopped', error: "The Steward on demo-linux is stopped. Start it on that computer's page, then open this again." } }), size: PHONE, ready: says('is stopped. Start it'),
   }),
 ]

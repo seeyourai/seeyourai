@@ -1,12 +1,14 @@
-// The WORKER's end of the owner's terminal (docs/WORKERS.md#a-terminal-on-a-worker): one shell, one connection out to the
+// The WORKER's end of the owner's terminal (docs/WORKERS.md#a-terminal-on-a-worker): one shell (or the
+// live session of this computer's Steward), one connection out to the
 // enrolled primary, and this computer's own say and limits. The order came over the signed command channel
 // (worker-manage.ts authorizeWorkerCommand checked it); here it is checked that it may be followed, and followed once.
 //
 // The shell and the connection are handed in, so a test uses its own. Nothing typed or shown is logged or written down.
 
+import type { StewardRefused } from '../host/view.ts'
 import type { Shell, OpenShell } from './terminal-shell.ts'
 import {
-  type EndReason, isTerminalReply, lastedWords, logSession, outlet, parseTerminalFrame, TERMINAL_LIMITS, TERMINAL_SECRET_HEADER, type TerminalLimits, terminalLinkPath, tokenBucket,
+  type EndReason, isTerminalReply, kindOf, lastedWords, logSession, outlet, parseTerminalFrame, TERMINAL_LIMITS, TERMINAL_SECRET_HEADER, type TerminalKind, type TerminalLimits, terminalLinkPath, tokenBucket,
 } from './terminal-rules.ts'
 import type { TerminalOrder } from './terminal-relay.ts'
 import type { PrimaryFile } from './worker-types.ts'
@@ -21,23 +23,25 @@ export interface TerminalLink {
 }
 export type DialTerminal = (o: { session: string; secret: string; signal: AbortSignal; onMessage: (text: string) => void; onClose: () => void }) => Promise<TerminalLink>
 
-export type TerminalRefused = 'terminal_off' | 'terminal_untrusted' | 'terminal_busy' | 'terminal_failed' | 'authorization_failed'
+export type TerminalRefused = 'terminal_off' | 'terminal_untrusted' | 'terminal_busy' | 'terminal_failed' | 'authorization_failed' | StewardRefused
 
 export interface WorkerTerminal {
   open(order: TerminalOrder): Promise<{ ok: true } | { ok: false; error: TerminalRefused }>
   /** The one open now. */
-  now(): { since: number } | null
+  now(): { since: number; kind: TerminalKind } | null
   /** End it, and wait until its processes are gone. False when none was open. */
   end(why: EndReason): Promise<boolean>
 }
 
 export interface WorkerTerminalDeps {
   shell: OpenShell
+  /** How to open this computer's own Steward, found now; or why not. Absent = there is none to open. */
+  steward?: () => Promise<OpenShell | StewardRefused>
   dial: DialTerminal
   /** The user's home folder: where the shell starts. */
   userHome: string
   /** May it be open now? Asked before it opens, again just before the shell starts, and every tick: the switch here, and the enrolment. */
-  allowed(order: Pick<TerminalOrder, 'trusted'>): Promise<true | TerminalRefused | 'worker-stopped'>
+  allowed(order: Pick<TerminalOrder, 'trusted' | 'open'>): Promise<true | TerminalRefused | 'worker-stopped'>
   /** One line in this computer's own log. False = it could not be written. */
   audit(line: string): Promise<boolean>
   now?: () => number
@@ -63,7 +67,7 @@ export function createWorkerTerminal(d: WorkerTerminalDeps): WorkerTerminal {
   const limits: TerminalLimits = { ...TERMINAL_LIMITS, ...d.limits }
   /** Every session this run has seen: an order is followed once, whatever the primary says of it. */
   const seen = new Set<string>()
-  let current: { since: number; end: (why: EndReason) => Promise<void>; ending: () => Promise<void> | null } | null = null
+  let current: { since: number; kind: TerminalKind; end: (why: EndReason) => Promise<void>; ending: () => Promise<void> | null } | null = null
 
   const open: WorkerTerminal['open'] = async order => {
     if (seen.has(order.session)) return { ok: false, error: 'authorization_failed' }
@@ -81,7 +85,8 @@ export function createWorkerTerminal(d: WorkerTerminalDeps): WorkerTerminal {
     let ending: Promise<void> | null = null
     /** Set when it could not be started. Only what this computer says before there is a shell, so nothing typed or shown. */
     let reason = ''
-    const name = logSession(order.session)
+    const kind = kindOf(order)
+    const line = `terminal kind=${kind} session=${logSession(order.session)}`
     // `ending` is set before any of it runs: closing the connection may call back into `end` at once.
     const end = (why: EndReason): Promise<void> => ending ??= Promise.resolve().then(async () => {
       ac.abort()
@@ -89,13 +94,13 @@ export function createWorkerTerminal(d: WorkerTerminalDeps): WorkerTerminal {
       try { link?.send(JSON.stringify({ t: 'bye', why })) } catch { /* gone */ }
       try { link?.close() } catch { /* gone */ }
       const left = await shell?.end().catch(() => -1) ?? 0
-      if (started) await d.audit(`terminal session=${name} status=ended by="${order.by}" after=${lastedWords(now() - since).replaceAll(' ', '')} why=${why}${left ? ` still_running=${left < 0 ? 'unknown' : left}` : ''}${why === 'failed' ? reason : ''}`)
+      if (started) await d.audit(`${line} status=ended by="${order.by}" after=${lastedWords(now() - since).replaceAll(' ', '')} why=${why}${left ? ` still_running=${left < 0 ? 'unknown' : left}` : ''}${why === 'failed' ? reason : ''}`)
       current = null
     })
-    current = { since, end, ending: () => ending }
+    current = { since, kind, end, ending: () => ending }
     const refuse = async (error: TerminalRefused): Promise<{ ok: false; error: TerminalRefused }> => {
       await end('failed')
-      if (!started) await d.audit(`terminal session=${name} status=refused by="${order.by}" error=${error}${reason}`)
+      if (!started) await d.audit(`${line} status=refused by="${order.by}" error=${error}${reason}`)
       return { ok: false, error }
     }
     const may = async (): Promise<true | TerminalRefused> => {
@@ -106,8 +111,11 @@ export function createWorkerTerminal(d: WorkerTerminalDeps): WorkerTerminal {
 
     const first = await may()
     if (first !== true) return refuse(first)
+    // Asked for a Steward, only a Steward is ever opened: with none to open it is refused, never a shell instead.
+    const opener = kind === 'shell' ? d.shell : await (d.steward?.() ?? Promise.resolve('steward_none' as const)).catch(e => { reason = whyFailed(e, order); return 'terminal_failed' as const })
+    if (typeof opener === 'string') return refuse(opener)
     // No line, no shell: a terminal nobody could later see was open is not opened.
-    if (!await d.audit(`terminal session=${name} status=started by="${order.by}"`)) return refuse('terminal_failed')
+    if (!await d.audit(`${line} status=started by="${order.by}"`)) return refuse('terminal_failed')
     started = true
 
     let heardAt = now(), keyAt = now(), beatAt = now()
@@ -135,7 +143,7 @@ export function createWorkerTerminal(d: WorkerTerminalDeps): WorkerTerminal {
       if (ending) return refuse('terminal_failed')
       const l = link
       const out = outlet({ send: b => l.send(b), queued: () => l.queued(), limits, now })
-      const s = await d.shell({ cols: order.cols, rows: order.rows, home: d.userHome, onOutput: b => { if (!ending) out.push(b) } })
+      const s = await opener({ cols: order.cols, rows: order.rows, home: d.userHome, onOutput: b => { if (!ending) out.push(b) } })
       shell = s
       // Ended while the shell was starting: `end` has run without it.
       if (ending) { await s.end(); return { ok: false, error: 'terminal_failed' } }
@@ -158,7 +166,7 @@ export function createWorkerTerminal(d: WorkerTerminalDeps): WorkerTerminal {
 
   return {
     open,
-    now: () => current && { since: current.since },
+    now: () => current && { since: current.since, kind: current.kind },
     end: async why => {
       if (!current) return false
       await current.end(why)

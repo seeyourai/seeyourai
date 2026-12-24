@@ -189,6 +189,27 @@ on another person's Tailscale account.
 
 Not carried yet: files, reactions, editing, deleting and search.
 
+### Its terminal
+
+**Chat | Terminal** on that page works as on every agent's page. Terminal shows the Steward's live session on that worker. It
+opens view only; press **Start typing** to type into it.
+
+- **Who:** exactly who may open [a terminal on that worker](WORKERS.md#a-terminal-on-a-worker): only you, signed in as the Owner,
+  with a sign-in less than 5 minutes old. It travels the same way, with the same limits.
+- **Two switches on the worker stop it,** also while it is open: `seeyourai worker terminal off` (this and the shell), and **Let
+  <primary> talk to this computer's Steward** (this and the chat). The worker must also be marked **trusted**, as for the chat.
+- **Leaving it** (Chat, another page, or closing it) only detaches. The Steward keeps running, and so does what it was doing.
+- **It is a tmux client,** as on an agent's own page. tmux's own keys work in it, so treat it as you would a shell on that
+  computer: they can open a window with a shell, or show another agent's session.
+  Close any window you opened before you leave: it stays in the Steward's session, and what seeyourai types there next would
+  land in it. Leave with the page, not with tmux's `detach -P`: that also stops that computer's dashboard, which then has to start again.
+- **The window follows yours:** the session takes the size of your page while it is open.
+- **Asleep:** opening it wakes the Steward, and keys are dropped until it is awake.
+- **It says why when it cannot open:** the Steward is stopped or not made yet, the worker is offline, another terminal is open there,
+  or the worker is on an older release ("Update this worker"). It never opens a shell instead.
+
+![The Steward of a worker, its Terminal open](media/worker-steward-terminal-desktop.webp)
+
 ## Cleanup and agent config
 
 Two more kinds of change go through the same cards, and the dashboard (the daemon) makes them, never the

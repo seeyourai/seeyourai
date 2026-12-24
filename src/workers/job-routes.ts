@@ -39,7 +39,7 @@
 //   POST /api/workers/<name>/cancel-invite                 POST /api/workers/<name>/revoke
 //   POST /api/workers/<name>/approve {nodeId}              a computer on another person's Tailscale account may join as <name> (workers/worker-approvals.ts)
 //   POST /api/workers/<name>/decline {nodeId}              ...or may not: its request and the invite go
-//   POST /api/workers/<name>/terminal {cols, rows} → {session}   the owner's shell there, asked for a fresh sign-in each time (workers/terminal-door.ts); its bytes: /ws/worker-terminal/<name>
+//   POST /api/workers/<name>/terminal {cols, rows, open?} → {session}   the owner's shell there, or its Steward's session (open: 'steward'), asked for a fresh sign-in each time (workers/terminal-door.ts); its bytes: /ws/worker-terminal/<name>
 //   POST /api/workers/<name>/terminal/end                  end the one that is open
 //   GET|POST /api/workers/auto-update {enabled}           do enrolled workers follow this computer's release (workers/worker-auto-update.ts)
 // On a computer that is (or becomes) a worker, the owner's session only:

@@ -43,7 +43,7 @@ import { ownerAlertSender, ownerHere, ownerNoticeSender } from '../owner/index.t
 import { alertClock } from '../lib/core/alert-clock.ts'
 import { checkLowDisk } from '../insights/app.ts'
 import { machineWatchdogDir } from '../lib/core/clock-stamp.ts'
-import { cloneTerminalTarget, terminalTarget } from './terminal-routes.ts'
+import { cloneTerminalTarget, sdkAgents, terminalTarget } from './terminal-routes.ts'
 import { extendHold } from '../lib/core/hold-timeout.ts'
 import { shortHostName } from '../lib/system/system-info.ts'
 import { mailTrustedComputers, mailTrustedComputersWith, runMailTrustMigration } from '../migrations/004-mail-trusted-computers.ts'
@@ -428,6 +428,13 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
                 const running = !!ref && await opts.hasSession(ref.session)
                 const asking = running ? permissionsAt(chatOf(opts.seeyouraiHome!, bot).paths.dir).settle(ref.dir, {}).filter(r => r.state === 'pending').length : 0
                 return { running, ...(asking ? { asking } : {}) }
+              },
+              // Its session as its own Terminal page here opens it: woken when it sleeps, and only ever a declared agent's (a folder of its own).
+              session: async bot => {
+                const t = await terminalTarget(bot, opts)
+                if (!t?.dir) return null
+                const { dir, session, running } = t
+                return { session, running, asleep: () => sleepStateOf(dir) !== 'awake', terminal: !(await sdkAgents(opts.seeyouraiHome!)).has(bot) }
               },
             }) },
             ...(opts.workerService ?? {}),

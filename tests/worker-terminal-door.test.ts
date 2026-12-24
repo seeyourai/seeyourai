@@ -14,6 +14,7 @@ import type { RouteCtx } from '../src/access/index.ts'
 import { classifyRoute, FRESH_PROOF_MS, isFreshAlwaysRoute } from '../src/access/scope-policy.ts'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
 import { createRemoteServices } from '../src/computers/app.ts'
+import { setFromPrimary, stewardForPrimary } from '../src/host/owner-link.ts'
 import { terminalDoor, terminalState } from '../src/workers/terminal-door.ts'
 import { TERMINAL_SECRET_HEADER, terminalLinkPath } from '../src/workers/terminal-rules.ts'
 import { setTerminalSwitch } from '../src/workers/terminal-switch.ts'
@@ -60,7 +61,7 @@ function rig(o: Parameters<typeof makeRig>[0] = {}): ReturnType<typeof makeRig> 
   return next
 }
 
-async function makeRig(o: { trusted?: boolean; info?: Partial<WorkerInfo>; worker?: boolean } = {}) {
+async function makeRig(o: { trusted?: boolean; info?: Partial<WorkerInfo>; worker?: boolean; /** The Steward's session there: running (default), stopped, on the Agent SDK, or no Steward at all. */ steward?: 'stopped' | 'sdk' | 'none' } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'syai-term-p-')), away = await mkdtemp(join(tmpdir(), 'syai-term-w-'))
   await mkdir(join(home, 'bots'), { recursive: true })
   await authPin('482913', { seeyouraiHome: home })
@@ -115,14 +116,29 @@ async function makeRig(o: { trusted?: boolean; info?: Partial<WorkerInfo>; worke
     if (c.refused) throw new Error(`refused ${c.refused.status}`)
     return { send: c.send, queued: () => 0, close: () => c.close() }
   }
-  const shell = { typed: [] as string[], ended: 0 }
+  const shell = { typed: [] as string[], ended: 0, started: 0 }
+  /** The looks at the Steward's session: which one was attached to, and what came of it. */
+  const steward = { attached: [] as string[], typed: [] as string[], ended: 0 }
+  if (o.steward !== 'none') {
+    await mkdir(join(away, 'agents', 'steward'), { recursive: true })
+    await mkdir(join(away, 'bots'), { recursive: true })
+    await writeFile(join(away, 'bots', 'steward.env'), `BOT_DIR=${join(away, 'agents', 'steward')}\nBOT_CMD=claude\nBOT_ID=id-steward\nBOT_ROLE=maintainer\n`)
+  }
   const service = createWorkerService({
     home: away, userHome: away, tailnet: tailnet(WORKER, [PRIMARY]), env: {}, waitS: 1, log: () => {}, botDirs: async () => [], costBuckets: async () => ({}), version: '2026.12.1',
     fetch: async (url, init) => (await port.fetch(new Request(url, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), ...(typeof init?.body === 'string' ? { 'content-length': String(Buffer.byteLength(init.body)) } : {}) } }), { requestIP: () => ({ address: '100.64.0.2' }), timeout() {}, upgrade: () => false }))!,
     manage: { collectInfo: async () => info(o.info) },
+    steward: { tick: () => new Promise<void>(res => setTimeout(res, 20)), port: stewardForPrimary({
+      home: away, ensure: () => ({}) as never, status: async () => ({ running: true }),
+      session: async bot => ({ session: `${bot}-session`, running: o.steward !== 'stopped', terminal: o.steward !== 'sdk', asleep: () => false }),
+    }) },
     terminalParts: {
       dial: dialWith(),
-      shell: async s => ({ write: x => { shell.typed.push(x); s.onOutput(new TextEncoder().encode(`you typed ${x}`)) }, resize: () => {}, exited: new Promise(() => {}), end: async () => { shell.ended++; return 0 } }),
+      attach: found => async s => {
+        steward.attached.push(found.session)
+        return { write: x => { steward.typed.push(x); s.onOutput(new TextEncoder().encode(`the Steward saw ${x}`)) }, resize: () => {}, exited: new Promise(() => {}), end: async () => { steward.ended++; return 0 } }
+      },
+      shell: async s => (shell.started++, { write: x => { shell.typed.push(x); s.onOutput(new TextEncoder().encode(`you typed ${x}`)) }, resize: () => {}, exited: new Promise(() => {}), end: async () => { shell.ended++; return 0 } }),
     },
   })
   if (o.worker !== false) { await service.start(); ends.unshift(() => service.stop()) }
@@ -134,7 +150,7 @@ async function makeRig(o: { trusted?: boolean; info?: Partial<WorkerInfo>; worke
     return { status: r.status, body: await r.json().catch(() => null) as Record<string, unknown> & { error?: string; reason?: string; session?: string; key?: string; workers?: { terminal: unknown }[] } }
   }
   const session = async (meta: object = {}, now = Date.now()) => `sya_session=${await createSession(dir, 'Demo phone', { now, meta: { method: 'PIN', ...meta } as never })}`
-  const post = (cookie?: string) => call('/api/workers/demo-linux/terminal', cookie, { cols: 80, rows: 24 })
+  const post = (cookie?: string, open?: unknown) => call('/api/workers/demo-linux/terminal', cookie, { cols: 80, rows: 24, ...(open === undefined ? {} : { open }) })
   /** A page's socket; with `key`, as the page itself makes it. */
   const look = async (id: string, cookie?: string, origin = true, worker = 'demo-linux', key?: string) => {
     const p = { shown: '', closed: null as null | { code: number; reason: string } }
@@ -145,16 +161,16 @@ async function makeRig(o: { trusted?: boolean; info?: Partial<WorkerInfo>; worke
   }
   const listed = () => until(async () => ((await call('/api/workers', await session())).body.workers?.[0] as { info?: unknown } | undefined)?.info, 'the worker reports')
   if (o.worker !== false) await listed()
-  const open = async () => {
+  const open = async (what?: 'steward') => {
     const cookie = await session()
-    const r = await post(cookie)
+    const r = await post(cookie, what)
     if (r.status !== 200) throw new Error(JSON.stringify(r))
     const page = await look(r.body.session!, cookie, true, 'demo-linux', r.body.key)
     page.send('{"t":"interactive","on":true}')
     return { cookie, id: r.body.session!, key: r.body.key!, page }
   }
   return {
-    home, away, dir, trust, enrollment, service, shell, secrets, dialWith, call, post, look, session, open, main,
+    home, away, dir, trust, enrollment, service, shell, steward, secrets, dialWith, call, post, look, session, open, main,
     sweep: () => { sweepFn() },
     over: async (page: { closed: unknown }) => { sweepFn(); await until(() => page.closed, 'the page is closed'); await until(() => shell.ended === 1, 'the shell is ended') },
     logs: async () => ({ primary: await readFile(join(home, 'worker-commands', 'audit.log'), 'utf8').catch(() => ''), worker: await readFile(join(away, 'worker', 'manage.log'), 'utf8').catch(() => '') }),
@@ -170,7 +186,7 @@ test('opened, typed in and ended, through the real order, authorisation and conn
   x.page.send('{"t":"in","d":"echo hidden-words"}')
   await until(() => x.page.shown.includes('you typed echo hidden-words'), 'the answer')
   const row = (await r.call('/api/workers', x.cookie)).body.workers![0]!
-  expect(row.terminal).toEqual({ since: expect.any(Number), state: 'ok', user: 'demo' })
+  expect(row.terminal).toEqual({ since: expect.any(Number), state: 'ok', steward: 'ok', user: 'demo' })
   expect((await r.service.status()).terminal).toEqual({ setting: 'default', since: expect.any(Number) })
   // The second one, from anybody.
   expect(await r.post(await r.session())).toMatchObject({ status: 409, body: { reason: 'terminal-busy' } })
@@ -179,11 +195,98 @@ test('opened, typed in and ended, through the real order, authorisation and conn
   const logs = await until(async () => { const l = await r.logs(); return terminalLines(l.worker).length === 2 && terminalLines(l.primary).length === 2 ? l : null }, 'both logs')
   for (const l of [logs.primary, logs.worker]) {
     const [a, b] = terminalLines(l)
-    expect(a).toMatch(/^\S+ terminal .*session=t-[a-f0-9]{6} status=started by="Demo phone \[[\w-]+\]"$/)
+    expect(a).toMatch(/^\S+ terminal kind=shell .*session=t-[a-f0-9]{6} status=started by="Demo phone \[[\w-]+\]"$/)
     expect(b).toMatch(/^\S+ terminal .*session=t-[a-f0-9]{6} status=ended by="Demo phone \[[\w-]+\]" after=\d+s why=owner$/)
     expect(l).not.toContain('hidden-words')
     for (const secret of [r.secrets[0]!, x.key, x.id]) expect(l).not.toContain(secret)
   }
+})
+
+describe('the Steward\'s session, by the same door', () => {
+  test('opened, typed in and left: only its session is attached to, no shell is started, and both logs say which kind it was', async () => {
+    const r = await rig()
+    const x = await r.open('steward')
+    x.page.send('{"t":"in","d":"hidden-words"}')
+    await until(() => x.page.shown.includes('the Steward saw hidden-words'), 'the answer')
+    expect([r.steward.attached, r.shell.started, r.shell.typed]).toEqual([['steward-session'], 0, []])
+    expect((await r.call('/api/workers', x.cookie)).body.workers![0]!.terminal).toMatchObject({ since: expect.any(Number), open: 'steward' })
+    expect((await r.service.status()).terminal).toMatchObject({ open: 'steward' })
+    // One at a time: a shell asked for now is told what is there.
+    expect(await r.post(await r.session())).toMatchObject({ status: 409, body: { reason: 'terminal-busy', error: expect.stringContaining("The Steward's terminal is already open on demo-linux") } })
+    x.page.close(4000)
+    await until(() => r.steward.ended === 1, 'it is detached')
+    const logs = await until(async () => { const l = await r.logs(); return terminalLines(l.worker).length === 2 && terminalLines(l.primary).length >= 2 ? l : null }, 'both logs')
+    for (const l of [logs.primary, logs.worker]) {
+      expect(terminalLines(l).every(y => y.includes(' terminal kind=steward '))).toBe(true)
+      for (const secret of ['hidden-words', r.secrets[0]!, x.key, x.id, 'steward-session']) expect(l).not.toContain(secret)
+    }
+    // And a shell opens again after it.
+    await r.open()
+    expect([r.shell.started, r.steward.attached.length]).toEqual([1, 1])
+  })
+  test('everyone who may not open a shell may not open this: programs here, lesser devices, an old sign-in, a switched-off Terminal, sign-in off', async () => {
+    const r = await rig()
+    expect((await r.post(undefined, 'steward')).status).toBe(403)
+    for (const scope of ['full', 'no-terminal', 'chat']) expect([scope, (await r.post(await r.session({ scope }), 'steward')).status]).toEqual([scope, 403])
+    expect(await r.post(await r.session({}, Date.now() - FRESH_PROOF_MS - 1000), 'steward')).toMatchObject({ status: 403, body: { reason: 'confirm-it-is-you' } })
+    expect(await r.post(await r.session({ terminal: false }), 'steward')).toMatchObject({ status: 403, body: { reason: 'device-off' } })
+    await updateAuth(r.dir, s => ({ ...s, terminal: false }))
+    expect((await r.post(await r.session(), 'steward')).status).toBe(403)
+    await updateAuth(r.dir, s => ({ ...s, terminal: true }))
+    await authRequire('off', { seeyouraiHome: r.home })
+    expect((await r.post(undefined, 'steward')).status).toBe(403)
+    expect([r.secrets, r.steward.attached]).toEqual([[], []])
+  })
+  test('the word is fixed: a session\'s name, a path or a command in its place is refused, and nothing is sent', async () => {
+    const r = await rig()
+    const cookie = await r.session()
+    for (const bad of ['helperbot', 'steward-session', '../steward', 'steward; sh', '', 'shell', null, true, ['steward'], { session: 'x' }]) expect([bad, (await r.post(cookie, bad)).status]).toEqual([bad, 400])
+    // More beside it is not read at all.
+    expect((await r.call('/api/workers/demo-linux/terminal', cookie, { open: 'steward', session: 'helperbot', command: 'sh', cwd: '/' })).status).toBe(200)
+    expect(r.steward.attached).toEqual(['steward-session'])
+  })
+  test('an older worker is told to update, gets no order, and opens no shell', async () => {
+    const r = await rig({ info: { commands: ['inspect', 'claude-account', 'terminal'] } })
+    expect(await r.post(await r.session(), 'steward')).toMatchObject({ status: 409, body: { reason: 'terminal-old', error: expect.stringContaining('Update this worker') } })
+    expect([r.secrets, r.shell.started, r.steward.attached]).toEqual([[], 0, []])
+    expect((await r.call('/api/workers', await r.session())).body.workers![0]!.terminal).toMatchObject({ state: 'ok', steward: 'old' })
+    expect((await r.post(await r.session())).status).toBe(200) // its shell is as before
+  })
+  test('the two switches at the worker, each on its own, and the mark here', async () => {
+    const r = await rig()
+    await setFromPrimary(r.away, false)
+    expect(await r.post(await r.session(), 'steward')).toMatchObject({ status: 502, body: { reason: 'steward-off', error: expect.stringContaining('turned off on demo-linux') } })
+    await setFromPrimary(r.away, true)
+    await setTerminalSwitch(r.away, 'off')
+    expect(await r.post(await r.session(), 'steward')).toMatchObject({ status: 502, body: { reason: 'terminal-off' } })
+    // Allowed there without the mark is for a shell; the Steward is only ever a trusted computer's.
+    await setTerminalSwitch(r.away, 'on')
+    await r.trust(false)
+    expect(terminalState(info({ commands: ['terminal', 'terminal-steward'], terminal: { user: 'demo', setting: 'on' } }), true, false, 'steward')).toBe('untrusted')
+    expect(terminalState(info({ commands: ['terminal', 'terminal-steward'], terminal: { user: 'demo', setting: 'on' } }), true, false)).toBe('ok')
+    expect(await r.post(await r.session(), 'steward')).toMatchObject({ status: 409, body: { reason: 'terminal-untrusted', error: expect.stringContaining('not marked trusted') } })
+    expect([r.secrets, r.steward.attached, r.shell.started]).toEqual([[], [], 0])
+  })
+  test('no Steward there, one that is stopped, and one with no terminal: a plain line, and nothing is opened', async () => {
+    for (const [steward, reason, says] of [['none', 'steward-none', 'has no Steward yet'], ['stopped', 'steward-stopped', 'is stopped. Start it'], ['sdk', 'steward-no-terminal', 'Use the chat']] as const) {
+      const r = await rig({ steward })
+      expect(await r.post(await r.session(), 'steward')).toMatchObject({ status: 502, body: { reason, error: expect.stringContaining(says) } })
+      expect([r.secrets, r.steward.attached, r.shell.started]).toEqual([[], [], 0])
+    }
+  })
+  test('while it is open: talking from the primary turned off there, the worker\'s terminal off, unmarked, or signed out ends the look at it', async () => {
+    const ways: ((r: Awaited<ReturnType<typeof rig>>, cookie: string) => unknown)[] = [
+      r => setFromPrimary(r.away, false), r => setTerminalSwitch(r.away, 'off'), r => r.trust(false), (r, c) => revokeSession(r.dir, c.split('=')[1]!),
+    ]
+    await Promise.all(ways.map(async way => {
+      const r = await rig()
+      const x = await r.open('steward')
+      await way(r, x.cookie)
+      r.sweep()
+      await until(() => x.page.closed, 'the page is closed')
+      await until(() => r.steward.ended === 1, 'it is detached')
+    }))
+  })
 })
 
 describe('who may not open one', () => {
@@ -347,6 +450,26 @@ describe('the worker\'s side of the door', () => {
 })
 
 describe('the order', () => {
+  test('the Steward\'s: the word is part of the proof, and what an older worker reads of it is refused, so it can never become a shell', async () => {
+    const steward = { ...good, open: 'steward' } as const
+    expect(parseCommandSpec(steward)).toEqual(steward)
+    for (const open of ['shell', 'helperbot', '', null, 1]) expect(parseCommandSpec({ ...good, open })).toBeNull()
+    const r = await rig({ worker: false })
+    const c = createWorkerCommandService({ home: r.home, authDirPath: r.dir, log: () => {} })
+    // Not to one that does not list it, whoever asks.
+    await c.reportInfo('demo-linux', info({ commands: ['terminal'] }), r.enrollment)
+    expect(await c.enqueue({ worker: 'demo-linux', ...steward })).toMatchObject({ ok: false, status: 409, error: expect.stringContaining('Update this worker') })
+    // One that said it could and was put back to an older release since: it drops the word it does not know, and asks to be let run a shell's.
+    await c.reportInfo('demo-linux', info({ commands: ['terminal', 'terminal-steward'] }), r.enrollment)
+    if (!(await c.enqueue({ worker: 'demo-linux', ...steward })).ok) throw new Error('not taken')
+    const got = (await c.claimNext('demo-linux', r.enrollment))!
+    const now = parseCommandClaim({ id: got.id, kind: got.kind, ...got.order })!
+    const { open: _, ...older } = now as typeof now & { open?: string }
+    expect(await c.authorize('demo-linux', r.enrollment, older as typeof now, got.deliveryNonce!)).toBe(false)
+    expect(commandProof('e1', 'n', older as typeof now, 'd')).not.toBe(commandProof('e1', 'n', now, 'd'))
+    expect(await c.authorize('demo-linux', r.enrollment, now, got.deliveryNonce!)).toBe(true)
+    c.close()
+  })
   const good = { kind: 'terminal', session: 't-0123456789abcdef', secret: 'S'.repeat(43), cols: 80, rows: 24, trusted: true, by: 'Demo phone [h1]' } as const
   test('every part of it is checked, and is part of the proof', () => {
     expect(parseCommandSpec(good)).toEqual(good)

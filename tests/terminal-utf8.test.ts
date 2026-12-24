@@ -3,7 +3,8 @@
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { needs } from './helpers/capabilities.ts'
-import { attachArgs, clientEnv } from '../src/commands/terminal-ws.ts'
+import { clientEnv } from '../src/commands/terminal-ws.ts'
+import { attachArgs } from '../src/lib/system/tmux-attach.ts'
 import { capturePane, newSession, sendKeysLiteral } from '../src/lib/system/tmux.ts'
 import { killTestServer } from './tmux-sandbox.ts'
 import { mkdtempSync } from './tmp'

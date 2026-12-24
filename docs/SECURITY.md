@@ -94,7 +94,7 @@ A browser that signs in with the PIN, password, a passkey or the recovery code i
   | Let another computer in or take one off the list, add a person, change what a person can reach | `POST /api/access/hosts`, `DELETE /api/access/hosts/<name>`, `POST /api/people`, `POST /api/people/<id>` |
   | Change what a device can do, or short sign-ins | `POST /api/devices/scope`, `/api/devices/capability`, `/api/devices/short-signin/(add\|remove\|init)` |
   | Invite a new worker computer | `POST /api/workers/invite` |
-  | Open a [terminal on a worker](WORKERS.md#a-terminal-on-a-worker), each time | `POST /api/workers/<name>/terminal` |
+  | Open a [terminal on a worker](WORKERS.md#a-terminal-on-a-worker), a shell or its Steward's session, each time | `POST /api/workers/<name>/terminal` |
   | Switch the Terminal on or off, change HTTPS-only | `POST /api/access/terminal`, `/api/access/https-only` |
   | Sign out everywhere | `/api/access/logout-all`, `/api/devices/revoke-owners` |
   | Switch an agent (or every agent) to skip all permission checks | the permission mode, install defaults and inheritance routes, and the agent config (the launch command with the skip flag, or the permissions key), when they turn bypass on |

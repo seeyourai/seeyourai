@@ -985,6 +985,15 @@ To install a package or fix something on a worker you are not sitting at, open i
 user the worker runs as, and it can do anything that user can do there, `sudo` with their password
 included. On this computer's own page the button opens the Terminal page.
 
+On the page of a worker's Steward, **Terminal** opens the Steward's own session there instead of a new shell
+([Its terminal](STEWARD.md#its-terminal)). It goes the same way, so everything below holds for both, with these differences:
+
+| | A shell | The Steward's session |
+|---|---|---|
+| Which workers | marked trusted, or `worker terminal on` there | marked trusted only |
+| Switched off there by | `seeyourai worker terminal off` | the same, or its "Let <primary> talk to this computer's Steward" |
+| When it ends | the shell and what is in its session end | only the view ends; the Steward keeps running |
+
 **Who.** Only the owner, in a dashboard session with full access, with a sign-in less than 5 minutes
 old, each time one is opened. Agents, clones, jobs, other people, devices without the Terminal, other
 computers and the command line cannot. The primary looks again every 3 seconds while it is open: sign
@@ -1020,13 +1029,14 @@ passes the bytes on.
 **When it ends.** You close the page or press **End** (a lost connection has 30 seconds to come back);
 15 minutes without a key; 4 hours in all; the worker stops, updates, leaves or is revoked; the primary's
 dashboard stops; or a person at the worker ends it on that computer's own dashboard. There is one at a
-time per worker. The shell and everything still in its session is ended with it. Three things can outlive
+time per worker, a shell or the Steward's session. A shell and everything still in its session is ended with it. Three things can outlive
 it: what made a session of its own (`tmux`, a service you started); a program of another user
 (`sudo`) that ignores the hang-up (the worker's log then says `still_running=`); and, when the worker
 itself crashes or is killed, what ignores the hang-up, such as a program started with `nohup`: nothing is
 left to end it, so look for it yourself.
 
-**What is kept.** One line at the start and one at the end on both computers: who (the device's name),
+**What is kept.** One line at the start and one at the end on both computers: which (`kind=shell` or
+`kind=steward`), who (the device's name),
 when, how long and why it ended or could not start, with only the first characters of the session's id
 (`<home>/worker-commands/audit.log` on the primary, `<home>/worker/manage.log` on the worker). Never what was typed or shown. Very fast output is skipped, and
 says so, rather than held in memory. While one is open, the worker's page shows "Terminal open since 14:05"
