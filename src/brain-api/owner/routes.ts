@@ -7,6 +7,7 @@
 //   GET  /api/brain-view/history?agent=&id=&limit=&cursor=
 //   GET  /api/brain-view/proposals?agent=&pick=
 //   POST /api/brain-view/answer    { agent, id, yes, version?, reason?, text? }
+//   POST /api/brain-view/ask       { agent, id, version, words }   ask the agent for a new version, in its web chat
 //   POST /api/brain-view/edit      { agent, id, text, version }
 //   POST /api/brain-view/outdated  { agent, id, outdated, version }
 //   POST /api/brain-view/forget    { agent, id, version }
@@ -24,19 +25,21 @@ import { maintainerWriteGate } from '../../host/index.ts'
 import { botsDirOf, readDeclared } from '../../lib/core/declared.ts'
 import { readBodyUpTo } from '../../lib/core/read-body.ts'
 import { no, nostore } from '../../lib/core/refusal.ts'
-import { brainView, type Decide, type ViewAgent, ViewCache, type ViewError, type ViewOutcome } from './index.ts'
+import { brainView, type Decide, type Tell, type ViewAgent, ViewCache, type ViewError, type ViewOutcome } from './index.ts'
 
 export interface BrainViewRouteOpts {
   botsDir?: string
   seeyouraiHome?: string
   /** The change queue's route (brain-care brainChangeRoutes), for a yes or a no. */
   changes: (req: Request, url: URL, ctx: RouteCtx) => Promise<Response | null>
+  /** The chat's own route (chat/app.ts chatRoutes), for the owner's words to an agent. */
+  chat: (req: Request, url: URL, ctx: RouteCtx) => Promise<Response | null>
   now?: () => number
 }
 
 const PREFIX = '/api/brain-view/'
 const READS = ['overview', 'map', 'search', 'note', 'history', 'proposals']
-const WRITES = ['answer', 'edit', 'outdated', 'forget', 'undo']
+const WRITES = ['answer', 'ask', 'edit', 'outdated', 'forget', 'undo']
 const STATUS: Record<ViewError['code'], number> = { bad_args: 400, no_agent: 404, not_found: 404, conflict: 409, rejected: 422, failed: 500 }
 const MAX_BODY = 1024 * 1024
 
@@ -79,7 +82,15 @@ export function createBrainViewRoutes(o: BrainViewRouteOpts): (req: Request, url
       const said = (await res?.json().catch(() => null)) as { error?: string; say?: string } | null
       return { ok: res?.ok ?? false, status: res?.status ?? 500, ...(said?.say ? { say: said.say } : {}), ...(said?.error ? { error: said.error } : {}) }
     }
-    const view = async () => brainView({ home: homeOf(o), agents: await agentsSeenBy(ctx, o), cache, decide, ...(o.now ? { now: o.now() } : {}) })
+    const tell: Tell = async (agent, text) => {
+      const to = new URL(`/api/chat/${encodeURIComponent(agent)}/threads/main/send`, url)
+      const headers = new Headers(req.headers)
+      headers.delete('content-length')
+      const res = await o.chat(new Request(to.href, { method: 'POST', headers, body: JSON.stringify({ text }) }), to, ctx).catch(() => null)
+      const said = (await res?.json().catch(() => null)) as { error?: string } | null
+      return { ok: res?.ok ?? false, ...(said?.error ? { error: said.error } : {}) }
+    }
+    const view = async () => brainView({ home: homeOf(o), agents: await agentsSeenBy(ctx, o), cache, decide, tell, ...(o.now ? { now: o.now() } : {}) })
 
     if (reads) {
       const p = (k: string): string | undefined => url.searchParams.get(k) || undefined
@@ -111,6 +122,7 @@ export function createBrainViewRoutes(o: BrainViewRouteOpts): (req: Request, url
     const v = await view()
     switch (what) {
       case 'answer': return answerWith(await v.answer({ ...note, yes: b.yes === true, reason: s('reason'), ...(typeof b.text === 'string' ? { text: b.text } : {}) }))
+      case 'ask': return answerWith(await v.ask({ ...note, words: s('words') }))
       case 'edit': return answerWith(await v.edit({ ...note, text: s('text') }))
       case 'outdated': return answerWith(await v.markOutdated({ ...note, outdated: b.outdated === true }))
       case 'forget': return answerWith(await v.forget(note))

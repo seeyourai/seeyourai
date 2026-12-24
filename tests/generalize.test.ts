@@ -56,9 +56,17 @@ async function setup(o: { maintainer?: boolean } = { maintainer: true }) {
     return r.rec
   }
   const ask = (id: string, extra: object = {}) => call(OWNER, 'POST', `/api/brain-changes/${id}/generalize`, { bot: 'helperbot', ...extra })
-  /** Ask, then answer as the Steward does; returns the proposal. */
-  const answer = async (id: string, text: string) => {
+  /** A request that went out while the line still waited, as an older version let the owner ask: it must still finish. */
+  const askWaiting = async (id: string) => {
+    const r = (await readChange(home, 'helperbot', id))!
+    await saveChange(home, { ...r, state: 'accepted' })
     const a = await ask(id)
+    await saveChange(home, r)
+    return a
+  }
+  /** Ask, then answer as the Steward does; returns the proposal. */
+  const answer = async (id: string, text: string, how = ask) => {
+    const a = await how(id)
     expect(a.status).toBe(200)
     const r = await call(AGENT, 'POST', `/api/brain-changes/${id}/generalize-result`, { bot: 'helperbot', card: a.body.card, nonce: await nonceOf(a.body.card), text })
     return { card: a.body.card as string, ...r }
@@ -66,7 +74,7 @@ async function setup(o: { maintainer?: boolean } = { maintainer: true }) {
   /** The nonce is written only on the Steward's card, in the command it gives. */
   const nonceOf = async (card: string): Promise<string> => /--nonce (\w+)/.exec((await loadBoard(mDir, 'maintainer')).tasks.find(c => c.id === card)!.description ?? '')![1]!
   const memory = (n: string) => readFile(join(botDir, 'memory', `${n}.md`), 'utf8')
-  return { home, botDir, mDir, call, base, note, ask, answer, memory, nonceOf }
+  return { home, botDir, mDir, call, base, note, ask, askWaiting, answer, memory, nonceOf }
 }
 
 describe('POST /api/brain-changes/<id>/generalize', () => {
@@ -157,10 +165,20 @@ describe('POST /api/brain-changes/<id>/generalize', () => {
     expect(r.body.error).toContain('keep it first, then rewrite it')
     expect(await readPending(t.home, 'helperbot')).toEqual({})
     expect((await loadBoard(t.mDir, 'maintainer')).tasks).toEqual([])
-    // The page does not offer it either.
-    const review = await t.call(OWNER, 'GET', '/api/brain-changes/review?bot=helperbot')
-    expect(review.body.review.find((x: any) => x.id === 'c-000000b1').generalizable).toBeUndefined()
-    expect(reviewRows(await listChanges(t.home, 'helperbot'), true)[0]!.generalizable).toBeUndefined()
+  })
+
+  test('a line that still waits is the agent\'s to change, not the Steward\'s: 409, no card, no marker', async () => {
+    const t = await setup()
+    await saveChange(t.home, t.base('c-000000b1', {}))
+    const r = await t.ask('c-000000b1')
+    expect(r.status).toBe(409)
+    expect(r.body.error).toContain('ask the agent for changes')
+    expect(await readPending(t.home, 'helperbot')).toEqual({})
+    expect((await loadBoard(t.mDir, 'maintainer')).tasks).toEqual([])
+    // Nor can the agent be asked while a rewrite asked for before is still out.
+    expect(reviewRows(await listChanges(t.home, 'helperbot'), true, {}, NOW)[0]!.askable).toBeDefined()
+    await t.askWaiting('c-000000b1')
+    expect(reviewRows(await listChanges(t.home, 'helperbot'), true, await readPending(t.home, 'helperbot'), NOW)[0]!.askable).toBeUndefined()
   })
 
   test('the nonce is only on the Steward\'s card: never in a GET, and the card has it in the command', async () => {
@@ -305,7 +323,7 @@ describe('accept and decline the rewrite', () => {
   test('a still-waiting original: it is declined and the new one is what is accepted', async () => {
     const t = await setup()
     await saveChange(t.home, t.base('c-000000c1', { name: 'waiting-note' }))
-    const r = await t.answer('c-000000c1', 'Check the tree before pushing.')
+    const r = await t.answer('c-000000c1', 'Check the tree before pushing.', t.askWaiting)
     expect((await owner(t, r.body.change.id, 'accept')).status).toBe(200)
     expect((await readChange(t.home, 'helperbot', 'c-000000c1'))).toMatchObject({ state: 'declined', reason: 'made more general' })
     expect(await t.memory('waiting-note')).toContain('Check the tree before pushing.')
@@ -317,7 +335,7 @@ describe('accept and decline the rewrite', () => {
     const made = await t.call(AGENT, 'POST', '/api/brain-changes/learn', { bot: 'helperbot', rule: 'Delete notes.tmp before pushing PR 42.' })
     expect(made.status).toBe(200)
     expect(made.body.saved).toBeUndefined()
-    const r = await t.answer(made.body.change.id, 'Remove stray files before pushing, e.g. a leftover notes.tmp.')
+    const r = await t.answer(made.body.change.id, 'Remove stray files before pushing, e.g. a leftover notes.tmp.', t.askWaiting)
     expect(r.status).toBe(200)
     expect((await owner(t, r.body.change.id, 'accept')).status).toBe(200)
     expect(await readFile(join(t.botDir, 'CLAUDE.md'), 'utf8')).toContain('- Remove stray files before pushing, e.g. a leftover notes.tmp.')
@@ -405,7 +423,7 @@ describe('pending markers, purged rewrites, the waiting-rules cap, the running a
   test('declining or dropping the waiting original clears the marker and closes the card', async () => {
     const t = await setup()
     await saveChange(t.home, t.base('c-000000c1', { name: 'waiting-note' }))
-    const a = await t.ask('c-000000c1')
+    const a = await t.askWaiting('c-000000c1')
     expect((await t.call(OWNER, 'POST', '/api/brain-changes/c-000000c1/decline', { bot: 'helperbot', reason: 'x' })).status).toBe(200)
     expect(await readPending(t.home, 'helperbot')).toEqual({})
     expect((await loadBoard(t.mDir, 'maintainer')).tasks.find(c => c.id === a.body.card)!.status).toBe('Done')

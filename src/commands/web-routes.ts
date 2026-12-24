@@ -231,6 +231,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   const brainViewRoutes = createBrainViewRoutes({
     botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome,
     changes: (req, url, ctx) => brainChangeRoutes(req, url, ctx, { ...(opts.botsDir ? { botsDir: opts.botsDir } : {}), ...(opts.seeyouraiHome ? { seeyouraiHome: opts.seeyouraiHome } : {}), jobs }),
+    chat: (req, url, ctx) => chatRoutes(req, url, ctx, { ...opts, remote, ...(instances ? { instances } : {}) }),
   })
   const instances = opts.instances ?? (opts.seeyouraiHome ? createInstanceService({ home: opts.seeyouraiHome, ...(opts.botsDir ? { botsDir: opts.botsDir } : {}) }) : undefined)
   const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)

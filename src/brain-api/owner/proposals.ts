@@ -2,8 +2,9 @@
 // came from outside input, and rewrites. A yes or a no goes through the change queue's own route (`decide`): nothing is
 // decided here, and nothing written but the owner's own wording into the proposal before a yes.
 
-import { CHANGE_ID_RE, CHANGE_LIMITS, ChangeError, fileText, headOf, heldFile, inTurn, listChanges, readChange, saveChange, targetOf, teachExpired, type ChangeRecord } from '../../brain/brain-changes.ts'
-import { currentText } from '../../brain/generalize.ts'
+import { CHANGE_ID_RE, SLUG_RE, CHANGE_LIMITS, ChangeError, fileText, headOf, heldFile, inTurn, listChanges, readChange, saveChange, targetOf, teachExpired, type ChangeRecord } from '../../brain/brain-changes.ts'
+import { ASK_MAX_CHARS, askForChanges, proposalVersion, whyNoNewVersion } from '../../brain/new-version.ts'
+import { currentText, readPending } from '../../brain/generalize.ts'
 import { hiddenCount } from '../../brain/held-text.ts'
 import { isNotePrivate } from '../../brain/note-rules.ts'
 import { textOf, triggerOf, whyOf } from '../../brain/learning-review.ts'
@@ -17,7 +18,8 @@ import { readPlainText } from './files.ts'
 import { lostWords } from './own-words.ts'
 import { linkedLine, type AgentNotes, linksIn, oneLine, readRaw, memoryDir, sha, type ViewAgent } from './notes.ts'
 import { agentsFor, bad, noPaths, openNote, type ReadCtx, sourceWords } from './common.ts'
-import type { Answered, Changed, Picked, Proposal, Proposals, Saves } from './types.ts'
+import { proposalHref } from '../../lib/core/proposal-link.ts'
+import type { Answered, Asked, Changed, Picked, Proposal, Proposals, Saves } from './types.ts'
 
 const open = (r: ChangeRecord): boolean => r.state === 'queued' || r.state === 'quarantined'
 
@@ -37,9 +39,6 @@ const HELD_BYTES = 2 * CHANGE_LIMITS.contentBytes
 /** The text a yes writes: for held text the file that is kept apart, which is what promote reads. Null: that file is gone, or not a plain one. */
 const textToSave = async (c: ReadCtx, r: ChangeRecord): Promise<string | null> =>
   (r.state === 'quarantined' && !r.generalizes ? readPlainText(heldFile(c.home, r.agent, r.id), HELD_BYTES) : r.content)
-
-/** Names everything the owner is shown and a yes writes: for a rule also the instructions file it was made against. */
-const versionOf = (r: ChangeRecord, text: string | null): string => sha(JSON.stringify([r.kind, r.op, r.name, r.source, r.worker, r.outside ?? '', r.fileHash ?? '', r.content, text]))
 
 function savesOf(r: ChangeRecord, text: string, before: string | null, read: AgentNotes): Saves | null {
   if (r.kind === 'instructions' || r.op === 'archive') return null
@@ -73,7 +72,7 @@ async function pickedOf(c: ReadCtx, agents: readonly ViewAgent[], id: string): P
 
 export async function proposals(c: ReadCtx, q: { agent?: string; pick?: string }): Promise<Proposals> {
   const lists = await Promise.all(agentsFor(c, q.agent).map(async a => {
-    const [waiting, read] = await Promise.all([waitingFor(c, a), c.cache.notes.read(a)])
+    const [waiting, read, rewriting] = await Promise.all([waitingFor(c, a), c.cache.notes.read(a), readPending(c.home, a.name)])
     return Promise.all(waiting.map(async (r): Promise<{ at: number; p: Proposal }> => {
       const [kept, before] = await Promise.all([textToSave(c, r), beforeOf(c, a, r)])
       const text = kept ?? r.content
@@ -82,7 +81,9 @@ export async function proposals(c: ReadCtx, q: { agent?: string; pick?: string }
         title: r.kind === 'instructions' ? textOf(r) : oneLine(r.name), text, saves: savesOf(r, text, before, read), before, why: oneLine(whyOf(r)),
         from: r.outside ? oneLine(r.outside) : FROM[triggerOf(r)] ?? sourceWords(r.source), chat: chatWords(r.source) || null,
         links: r.kind === 'note' ? linksIn(text, r.name).map(id => linkedLine(read, id)) : [], can_change: canChange(r), held: r.state === 'quarantined', made: new Date(r.createdAt).toISOString(),
-        hidden_characters: hiddenCount(text), expired: teachExpired(r, c.now), version: versionOf(r, kept),
+        hidden_characters: hiddenCount(text), expired: teachExpired(r, c.now), version: proposalVersion(r, kept),
+        can_ask: !rewriting[r.id] && whyNoNewVersion(r, c.now) === null, asked: r.asked ? { words: r.asked.words, at: new Date(r.asked.at).toISOString() } : null,
+        revised: r.revised ? { number: r.revised.n, at: new Date(r.revised.at).toISOString(), before: r.revised.before, asked: r.revised.asked ?? null } : null,
       } }
     }))
   }))
@@ -124,19 +125,21 @@ export async function answer(c: ReadCtx, q: { agent: string; id: string; yes: bo
   if (!open(asked)) throw new Fail('conflict', `this proposal is already ${asked.state}`, 'read the list again')
   // A yes is to the words the owner saw, not to whatever the proposal says by now.
   const shown = await textToSave(c, asked)
-  if (q.yes && q.version !== versionOf(asked, shown)) throw new Fail('conflict', 'this proposal changed since you read it', 'read it again, then answer')
+  if (q.yes && q.version !== proposalVersion(asked, shown)) throw new Fail('conflict', 'this proposal changed since you read it', 'read it again, then answer')
   const r = q.yes && q.text !== undefined ? await withText(c, a, asked, q.text) : asked
   if (q.yes && shown === null) throw new Fail('not_found', 'the text of this one is not there any more, so it cannot be accepted: reject it', 'reject it')
   // The owner's words go into the record in the agent's turn, and only while it is still the one that was read: a decision made meanwhile stands.
   if (r !== asked) await inTurn(c.home, a.name, async () => {
     const live = await readChange(c.home, a.name, q.id)
     if (!live || !open(live)) throw new Fail('conflict', live ? `this proposal is already ${live.state}` : 'this proposal is gone', 'read the list again')
-    if (versionOf(live, await textToSave(c, live)) !== q.version) throw new Fail('conflict', 'this proposal changed since you read it', 'read it again, then answer')
+    if (proposalVersion(live, await textToSave(c, live)) !== q.version) throw new Fail('conflict', 'this proposal changed since you read it', 'read it again, then answer')
     await saveChange(c.home, r)
   })
   const held = r.state === 'quarantined'
   const verb: Verb = q.yes ? (held ? 'promote' : 'accept') : held ? 'drop' : 'decline'
   const body = verb === 'decline' ? { reason: q.reason?.trim() || 'The owner said no.' } : verb === 'accept' && r.kind === 'instructions' ? { contentHash: sha(r.content), fileHash: r.fileHash ?? '' }
+    // Checked again in the agent's turn: a new version may have come since.
+    : verb === 'accept' && !r.generalizes ? { contentHash: sha(r.content) }
     // Checked again where the text is read to be saved.
     : verb === 'promote' && !r.generalizes ? { shownHash: shown === null ? '' : sha(shown) } : {}
   const done = await decide(a.name, r.id, verb, body)
@@ -151,6 +154,38 @@ export async function answer(c: ReadCtx, q: { agent: string; id: string; yes: bo
   // What takeBack can take back: a new note or rule, not outside text, a replacement or a rewrite, nor a rule that was there already.
   const undo = q.yes && !held && !(r.kind === 'instructions' && (await readChange(c.home, a.name, r.id))?.already) && r.op === 'add' && r.kind !== 'skill' && !r.generalizes && !r.undoes ? r.id : null
   return { agent: a.name, id: r.id, answer: q.yes ? 'yes' : 'no', message: q.yes ? `${a.label} knows this now.${done.say ? ` ${done.say}` : ''}` : 'Nothing was saved.', undo }
+}
+
+/** Puts the owner's words in the agent's web chat, as the dashboard's own chat page does (chat/routes.ts). */
+export type Tell = (agent: string, text: string) => Promise<{ ok: boolean; error?: string }>
+
+const KIND = { instructions: 'rule', note: 'note', skill: 'skill' } as const
+/** The owner's own message. What the agent wrote is not repeated in it, but for a plain name: these are the owner's words. */
+const askMessage = (r: ChangeRecord, words: string): string => [
+  `Please change the ${KIND[r.kind]} you proposed${r.kind !== 'instructions' && SLUG_RE.test(r.name) ? `, ${r.name}` : ''} (${r.id}):`, '', words, '',
+  `The card: ${proposalHref(r.agent, r.id)}`,
+  `[Read it with: seeyourai brain changes show ${r.id}. Send the whole new text with: seeyourai learn replace ${r.id} --file <path>. It takes the place of the old text on the same card, so do not propose it a second time. Then tell me it is there, with the card's link.]`,
+].join('\n')
+
+/** Asks the agent for a new version. The proposal's text is not touched, so the owner can still answer it as it is. */
+export async function askChanges(c: ReadCtx, q: { agent: string; id: string; version: string; words: string }, tell: Tell): Promise<Asked> {
+  if (!q.agent) throw bad('say which agent', 'pass agent, as the proposal names it')
+  const a = agentsFor(c, q.agent)[0]!
+  const words = q.words.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim()
+  if (!words) throw bad('say what should change', 'write a few words')
+  if (words.length > ASK_MAX_CHARS) throw bad(`at most ${ASK_MAX_CHARS.toLocaleString('en-US')} characters`, 'say it shorter')
+  // One turn, so a new version sent at the same moment is neither lost nor taken for the one these words are about.
+  return inTurn(c.home, a.name, async () => {
+    const r = await readChange(c.home, a.name, q.id)
+    if (!r) throw new Fail('not_found', 'no proposal with that id', 'read the list again')
+    const why = (await readPending(c.home, a.name))[r.id] ? 'is being rewritten by the Steward' : whyNoNewVersion(r, c.now)
+    if (why) throw new Fail('conflict', `this one ${why}`, 'accept it or reject it as it is')
+    if (q.version !== proposalVersion(r, await textToSave(c, r))) throw new Fail('conflict', 'this proposal changed since you read it', 'read it again, then ask')
+    const sent = await tell(a.name, askMessage(r, words))
+    if (!sent.ok) throw new Fail('failed', `Your message could not be sent: ${noPaths(sent.error ?? 'the chat did not take it')}`, 'try again')
+    await askForChanges(c.home, r, words, c.now)
+    return { agent: a.name, id: r.id, message: `Sent to ${a.label}. The new version comes back to this card.` }
+  })
 }
 
 export const isAnswerUndo = (undo: string): boolean => CHANGE_ID_RE.test(undo)

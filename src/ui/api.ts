@@ -1522,6 +1522,7 @@ export const api = {
     history: (agent: string, id: string, limit?: number) => getJSON<Brain.NoteHistory>(`/api/brain-view/history?${queryOf({ agent, id, limit })}`),
     proposals: (agent = '', pick = '') => getJSON<Brain.Proposals>(`/api/brain-view/proposals?${queryOf({ agent, pick })}`),
     answer: (p: Pick<Brain.Proposal, 'agent' | 'id' | 'version'>, yes: boolean, text?: string) => postJSON<Brain.Answered>('/api/brain-view/answer', { agent: p.agent, id: p.id, yes, version: p.version, text }),
+    ask: (p: Pick<Brain.Proposal, 'agent' | 'id' | 'version'>, words: string) => postJSON<Brain.Asked>('/api/brain-view/ask', { agent: p.agent, id: p.id, version: p.version, words }),
     edit: (agent: string, id: string, text: string, version: string) => postJSON<Brain.Changed>('/api/brain-view/edit', { agent, id, text, version }),
     outdated: (agent: string, id: string, outdated: boolean, version: string) => postJSON<Brain.Changed>('/api/brain-view/outdated', { agent, id, outdated, version }),
     forget: (agent: string, id: string, version: string) => postJSON<Brain.Changed>('/api/brain-view/forget', { agent, id, version }),
@@ -1766,8 +1767,8 @@ export const api = {
   homeFeed: (days?: number) => getJSON<import('../lib/bot/home-feed-types.ts').HomeFeed>(`/api/brain-changes/feed${days ? `?days=${days}` : ''}`),
   learningReview: (bot: string) => getJSON<{ agent: string; canReadHeld: boolean; auto?: boolean; review: import('../brain/learning-review-types.ts').ReviewRow[]; ownEdits?: import('../brain/learning-review-types.ts').OwnEditRow[]; learned: import('../brain/learning-review-types.ts').LearnedRow[]; digest?: import('../brain/learning-review-types.ts').LearningDigest | null; digests?: import('../brain/learning-review-types.ts').LearningDigest[] }>(`/api/brain-changes/review?bot=${encodeURIComponent(bot)}`),
   /** One change with its content and hashes (for a rule's accept). */
-  changeOf: (bot: string, id: string) => getJSON<{ change: { id: string; content: string; fileHash?: string } }>(`/api/brain-changes/${encodeURIComponent(id)}?bot=${encodeURIComponent(bot)}`),
-  acceptNote: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot }),
+  changeOf: (bot: string, id: string) => getJSON<{ change: { id: string; content: string; fileHash?: string; revised?: { n: number } } }>(`/api/brain-changes/${encodeURIComponent(id)}?bot=${encodeURIComponent(bot)}`),
+  acceptNote: (bot: string, id: string, contentHash?: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot, contentHash }),
   flagLearned: (bot: string, id: string, reason?: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/flag`, { bot, ...(reason ? { reason } : {}) }),
   flagOwnEdit: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/flag`, { bot }),
   undoOwnEdit: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/undo`, { bot }),

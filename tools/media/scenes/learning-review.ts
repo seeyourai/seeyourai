@@ -14,7 +14,7 @@ const heldText = `---\nname: Supplier lead times\ndescription: How long orders t
 
 const review = (canRead: boolean) => [
   { id: 'c-1a2b3c4d', kind: 'note', state: 'quarantined', name: 'dream-fact-1', text: canRead ? 'Supplier lead times: flour needs 5 days\' notice, butter 3.' : null, why: '', trigger: 'dream-outside', source: 'mail:mail7', outside: 'dream', createdAt: NOW - 1 * H },
-  { id: 'c-2b3c4d5e', kind: 'instructions', state: 'queued', name: 'taught', text: 'Check the oven calendar before confirming a custom cake.', why: 'Two cakes landed in the same oven slot this week.', trigger: 'agent', source: 'agent', outside: null, createdAt: NOW - 2 * H },
+  { id: 'c-2b3c4d5e', kind: 'instructions', state: 'queued', name: 'taught', text: 'Check the oven calendar before confirming a custom cake.', why: 'Two cakes landed in the same oven slot this week.', trigger: 'agent', source: 'agent', outside: null, askable: { version: 'example' }, createdAt: NOW - 2 * H },
   { id: 'c-3c4d5e6f', kind: 'note', state: 'queued', name: 'oven-calendar', text: 'Check the oven calendar before confirming any custom order, for example a wedding cake on a day the oven is booked.', why: '', trigger: 'generalize', source: 'generalize:HELP-7', outside: null, createdAt: NOW - 30 * 60_000, generalizes: { of: 'c-0a000009', before: 'Two cakes landed in the same oven slot on 12-01, so check the oven calendar in the shared sheet before confirming cake orders.' } },
 ]
 

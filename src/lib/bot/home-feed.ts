@@ -13,6 +13,7 @@ import { listChanges, type ChangeRecord } from '../../brain/brain-changes.ts'
 import { heldMarks } from '../../brain/own-held.ts'
 import { wasDropped } from '../../brain/quarantine.ts'
 import { readDigest } from '../../brain/learning-digest.ts'
+import { readPending } from '../../brain/generalize.ts'
 import { learnedRows, localDay, reviewRows, textOf, triggerOf, whyOf } from '../../brain/learning-review.ts'
 import type { LearnedRow, OwnEditRow, ReviewRow } from '../../brain/learning-review-types.ts'
 import { ownEditRows } from '../../brain/own-edits.ts'
@@ -169,7 +170,7 @@ export async function readHomeFeed(o: { home: string; agents: readonly FeedAgent
       const dreams = [...readDreamRuns(o.home, a.name), ...dreamSkips(o.home, a.name, a.dir)]
       const board = await boardOf(a).feed({ now: new Date(o.now), limit: 200 }).catch(() => [] as FeedEvent[])
       const rows = feedRows({ agent: a.name, records, learned: learnedRows(records, growth), ownEdits: ownEditRows(o.home, a.name), dreams, board })
-      const waiting = reviewRows(records, o.canReadHeld).map(r => ({ ...r, agent: a.name }))
+      const waiting = reviewRows(records, o.canReadHeld, await readPending(o.home, a.name), o.now).map(r => ({ ...r, agent: a.name }))
       const digests = days.slice(0, 2).map(d => readDigest(o.home, a.name, d)).filter((d): d is NonNullable<typeof d> => !!d).map(d => ({ ...d, agent: a.name }))
       return { rows: rows.filter(r => inWindow(r.at)), waiting, digests, missed: dreamMisses(a.name, dreams, o.now, days) }
     } catch { return { rows: [], waiting: [] as (ReviewRow & { agent: string })[], digests: [], missed: [] } }

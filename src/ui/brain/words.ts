@@ -1,6 +1,7 @@
 // What the Brain page says, in words. Pure.
 
 import { searchWords } from '../../brain/note-rank.ts'
+import type { BotStatusKind } from '../bot-status.ts'
 import type { BrainCounts, HistoryChange, NoteHistory, NoteView, Picked, Proposal, WhyMatched } from '../../brain-api/owner/types.ts'
 
 export const count = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
@@ -83,8 +84,20 @@ const WHAT: Record<Proposal['kind'], string> = { note: 'note', rule: 'rule', ski
 export const proposalWords = (p: Pick<Proposal, 'kind' | 'action'>): string =>
   (p.action === 'add' ? `New ${WHAT[p.kind]}` : p.action === 'change' ? `Change to a ${WHAT[p.kind]}` : `Remove a ${WHAT[p.kind]}`)
 
-/** Where a proposal came from: "dreaming, from your own words · your web chat, 12-01". */
-export const fromWords = (p: Pick<Proposal, 'from' | 'chat'>): string => [p.from, ...(p.chat && p.chat !== p.from ? [p.chat] : [])].join(' · ')
+/** Where a proposal came from: "dreaming, from your own words · your web chat, 12-01". Who made it stays said when the agent wrote a new version. */
+export const fromWords = (p: Pick<Proposal, 'from' | 'chat'> & Partial<Pick<Proposal, 'revised'>>): string =>
+  [p.from, ...(p.chat && p.chat !== p.from ? [p.chat] : []), ...(p.revised ? ['new version by the agent'] : [])].join(' · ')
+
+/** What happens to a message to an agent that is not up; null when there is nothing to say. */
+export function hearsWords(name: string, state: BotStatusKind | null): string | null {
+  switch (state) {
+    case 'sleeping': return `${name} is asleep. Your message wakes it.`
+    case 'stopped': return `${name} is stopped. It reads your message once you start it.`
+    case 'disabled': return `${name} is turned off. It reads your message once you enable it.`
+    case 'limited': return `${name} has reached its plan limit, so the new version can take a while.`
+    default: return null
+  }
+}
 
 export interface Line { text: string; changed: boolean }
 /** Two texts line by line, each line marked when the other text does not have it at that place. */

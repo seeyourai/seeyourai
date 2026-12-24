@@ -136,9 +136,9 @@ export const brain: Command['run'] = async args => {
   const code = await runBrainCli(args, {
     home: SEEYOURAI_HOME, port: DAEMON_PORT, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s),
     // A stale change taken anyway is the owner's hand: signed in at this terminal.
-    forceAsOwner: async (agent, id) => {
+    forceAsOwner: async (agent, id, contentHash) => {
       const r = await asOwner<{ ok: true; path: string; say?: string } | { ok: false; error: string }>({ home: SEEYOURAI_HOME, port: DAEMON_PORT, tailnet: localTailnet, write: s => process.stdout.write(s), terminal }, authDir(SEEYOURAI_HOME), 'accept a stale change', async call => {
-        const res = await call(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot: agent, force: true })
+        const res = await call(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot: agent, force: true, contentHash })
         const b = await res.json().catch(() => null) as { path?: string; say?: string; error?: string } | null
         return res.ok && b?.path ? { ok: true, path: b.path, ...(b.say ? { say: b.say } : {}) } : { ok: false, error: b?.error ?? `the dashboard answered ${res.status}` }
       })

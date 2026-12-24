@@ -3,8 +3,9 @@
 // (brain-changes.ts records, teach.ts growth log). The route is GET /api/brain-changes/review?bot=<agent>.
 
 import type { ChangeRecord } from './brain-changes.ts'
+import { proposalVersion, whyNoNewVersion } from './new-version.ts'
 import { fromOwnDay, heldMarks } from './own-held.ts'
-import type { GrowthEntry } from './teach.ts'
+import { sha256, type GrowthEntry } from './teach.ts'
 import type { PendingGeneralize } from './generalize.ts'
 
 export const REVIEW_TEXT_CAP = 300
@@ -49,15 +50,8 @@ export function triggerOf(r: ChangeRecord): string {
   return r.source.startsWith('job:') ? 'job' : r.source.split(':')[0] || 'unknown'
 }
 
-/** Can the owner ask for this line to be made general: a rule or note, not an undo, not itself a rewrite, with no request out and no rewrite waiting. Held (outside) text cannot be: it is never sent to the Steward, the owner keeps it first. */
-function canGeneralize(r: ChangeRecord, all: readonly ChangeRecord[], pending: Readonly<Record<string, unknown>>): boolean {
-  if (r.kind === 'skill' || r.undoes || r.generalizes || r.flagged || r.replacedBy || r.trigger === 'undo' || pending[r.id]) return false
-  if (r.state !== 'queued') return false
-  return !all.some(x => x.generalizes?.of === r.id && (x.state === 'queued' || x.state === 'quarantined'))
-}
-
 /** Sources shown only to a caller that may read held text: a held change's text is outside input. */
-export function reviewRows(records: readonly ChangeRecord[], canReadHeld: boolean, pending: Readonly<Record<string, Pick<PendingGeneralize, 'card'>>> = {}): ReviewRow[] {
+export function reviewRows(records: readonly ChangeRecord[], canReadHeld: boolean, pending: Readonly<Record<string, Pick<PendingGeneralize, 'card'>>> = {}, now = Date.now()): ReviewRow[] {
   const byId = new Map(records.map(r => [r.id, r]))
   return records
     .filter(r => r.state === 'queued' || r.state === 'quarantined')
@@ -67,10 +61,12 @@ export function reviewRows(records: readonly ChangeRecord[], canReadHeld: boolea
       return {
         id: r.id, kind: r.kind, state: r.state as 'queued' | 'quarantined', name: r.name,
         // A rule is shown whole: a yes is to the very words on the row.
-        text: hidden ? null : r.kind === 'instructions' ? clean(r.content.trim()) : textOf(r), ...(r.kind === 'instructions' && r.op === 'archive' ? { removes: true as const } : {}), why: hidden ? '' : whyOf(r), trigger: triggerOf(r), source: r.source, outside: r.outside ?? null, ...heldMarks(r), createdAt: r.createdAt,
+        text: hidden ? null : r.kind === 'instructions' ? clean(r.content.trim()) : textOf(r), ...(r.kind === 'instructions' && r.op === 'archive' ? { removes: true as const } : {}), ...(r.state === 'queued' && r.kind !== 'instructions' && !r.generalizes ? { contentHash: sha256(r.content) } : {}), why: hidden ? '' : whyOf(r), trigger: triggerOf(r), source: r.source, outside: r.outside ?? null, ...heldMarks(r), createdAt: r.createdAt,
         ...(r.generalizes ? { generalizes: { of: r.generalizes.of, before: hidden ? null : (byId.get(r.generalizes.of) ? textOf(byId.get(r.generalizes.of)!) : null), ...(r.generalizes.rev ? { rev: r.generalizes.rev } : {}), ...(r.generalizes.asks?.length ? { asks: r.generalizes.asks } : {}), ...(r.generalizes.earlier?.length && !hidden ? { earlier: r.generalizes.earlier.map(t => (r.kind === 'instructions' ? cap(clean(t.trim())) : firstLine(t))) } : {}) } } : {}),
         ...(r.generalizes ? (pending[r.generalizes.of] ? { generalizing: { card: pending[r.generalizes.of]!.card } } : {}) : pending[r.id] ? { generalizing: { card: pending[r.id]!.card } } : {}),
-        ...(canGeneralize(r, records, pending) ? { generalizable: true } : {}),
+        ...(!pending[r.id] && whyNoNewVersion(r, now) === null ? { askable: { version: proposalVersion(r) } } : {}),
+        ...(r.asked && !hidden ? { asked: r.asked } : {}),
+        ...(r.revised && !hidden ? { revised: { number: r.revised.n, at: r.revised.at, before: r.revised.before, after: r.content, asked: r.revised.asked ?? null } } : {}),
       }
     })
 }

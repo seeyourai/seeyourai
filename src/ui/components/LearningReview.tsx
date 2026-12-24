@@ -16,6 +16,7 @@ import { usePoll } from '../hooks.ts'
 import { botLabel } from '../bot-identity.ts'
 import { rowAnswers, type AnswerWords, type RowAnswer, type RowAnswers, type RowButton } from '../row-answers.ts'
 import { heldAge } from '../held-memory.ts'
+import { AskedNote, AskOnRow, NewVersion, SAY_IT } from '../brain/AskChanges.tsx'
 import { ErrorBox } from './basics.tsx'
 import { Fold } from './Fold.tsx'
 import { Textarea } from './ui/textarea.tsx'
@@ -90,27 +91,24 @@ export function RewriteDecision({ busy, answer, working, onDecline, onAccept, on
   )
 }
 
-/** What the box says before the owner types: the usual ask. */
-export const DEFAULT_REWRITE_ASK = 'Make it more general and keep one short example.'
-
-/** "Rewrite…": opens a small box where the owner says what to change, then sends it to the Steward. */
+/** "Rewrite…", on a line that is already learned: opens a small box where the owner says what to change, then sends it to the Steward. */
 export function RewriteAsk({ busy, onSend, testid, className = '' }: { busy?: boolean; onSend?: (ask: string) => void; testid: string; className?: string }) {
   const [open, setOpen] = useState(false)
-  const [ask, setAsk] = useState(DEFAULT_REWRITE_ASK)
+  const [ask, setAsk] = useState('')
   if (!open) return <Button variant="outline" size="sm" className={`self-start ${className}`} disabled={busy} onClick={() => setOpen(true)} data-testid={testid}>Rewrite…</Button>
   return (
     <div className="flex flex-col gap-2 pt-1" data-testid={`${testid}-box`}>
       <label className="text-xs text-muted-foreground" htmlFor={`${testid}-ask`}>What should change? Your Steward rewrites it, and you see the before and after.</label>
-      <Textarea id={`${testid}-ask`} value={ask} maxLength={500} rows={2} onChange={e => setAsk(e.target.value)} className="text-sm" data-testid={`${testid}-ask`} />
+      <Textarea id={`${testid}-ask`} value={ask} maxLength={500} rows={2} placeholder={SAY_IT} onChange={e => setAsk(e.target.value)} className="text-sm" data-testid={`${testid}-ask`} />
       <div className="flex gap-2">
-        <Button variant="outline" size="sm" onClick={() => { setOpen(false); setAsk(DEFAULT_REWRITE_ASK) }} data-testid={`${testid}-cancel`}>Cancel</Button>
-        <Button size="sm" disabled={busy || !ask.trim()} onClick={() => { onSend?.(ask.trim()); setOpen(false) }} data-testid={`${testid}-send`}>Send to Steward</Button>
+        <Button variant="outline" size="sm" onClick={() => { setOpen(false); setAsk('') }} data-testid={`${testid}-cancel`}>Cancel</Button>
+        <Button size="sm" disabled={busy || !ask.trim()} onClick={() => { onSend?.(ask.trim()); setOpen(false); setAsk('') }} data-testid={`${testid}-send`}>Send to Steward</Button>
       </div>
     </div>
   )
 }
 
-export function ReviewRowView({ row, now, canRead = true, busy: off, answer, onSeen, full, onReadAll, onAccept, onDecline, onKeep, onDrop, onGeneralize, onRevise, reviseOpen, agent }: {
+export function ReviewRowView({ row, now, canRead = true, busy: off, answer, onSeen, full, onReadAll, onAccept, onDecline, onKeep, onDrop, askTo, onAsk, onRevise, reviseOpen, agent }: {
   row: ReviewRow; now?: number; canRead?: boolean; busy?: boolean
   /** What the owner's last press on this row is doing, did, or why it was refused. */
   answer?: RowAnswer
@@ -121,7 +119,9 @@ export function ReviewRowView({ row, now, canRead = true, busy: off, answer, onS
   /** The whole text, once the owner opened it (a note or held change shows its first line until then). */
   full?: string
   onReadAll?: () => void
-  onAccept?: () => void; onDecline?: () => void; onKeep?: () => void; onDrop?: () => void; onGeneralize?: (ask: string) => void
+  onAccept?: () => void; onDecline?: () => void; onKeep?: () => void; onDrop?: () => void
+  /** The agent that made it, and Ask for changes: rejects when the words could not be sent. */
+  askTo?: string; onAsk?: (words: string) => Promise<void>
   /** Change it…: ask for another revision of a waiting rewrite. */
   onRevise?: (ask: string) => void; reviseOpen?: boolean
 }) {
@@ -172,7 +172,9 @@ export function ReviewRowView({ row, now, canRead = true, busy: off, answer, onS
       {row.why && <div className="text-xs text-muted-foreground" data-testid="review-why">Why: {held ? showHidden(row.why) : row.why}</div>}
       <div className="text-xs text-muted-foreground" data-testid="review-from">From: {fromLabel(row)}</div>
       {!over && held && !whole && shown !== null && <div className="text-xs text-muted-foreground" data-testid="review-keep-hint">{own ? 'Read all of it, then keep it in its memory or drop it.' : 'Outside text. Read all of it before you keep it: it came from outside.'}</div>}
-      {!over && row.generalizable && !row.generalizing && !rewrite && <RewriteAsk busy={busy} onSend={onGeneralize} testid="review-generalize" />}
+      {!over && row.revised && <NewVersion revised={{ ...row.revised, at: new Date(row.revised.at).toISOString() }} text={row.revised.after} now={now} whole={false} />}
+      {!over && row.asked && askTo && <AskedNote agent={askTo} asked={{ ...row.asked, at: new Date(row.asked.at).toISOString() }} now={now} />}
+      {!over && row.askable && canRead && askTo && onAsk && <AskOnRow agent={askTo} again={!!row.asked} busy={busy} onSend={onAsk} />}
       <span className="sr-only" role="status" data-testid="review-status">{answer && answer.phase !== 'refused' ? answer.text : ''}</span>
       {answer?.phase === 'done' && <div className="flex min-h-11 items-center gap-2 pt-1 text-sm font-medium text-ok" aria-hidden="true" data-testid="review-done"><CheckIcon className="size-4 shrink-0" />{answer.text}</div>}
       {answer?.phase === 'refused' && <div className="mt-1 min-w-0 rounded-md border border-warn/40 bg-warn/10 px-2.5 py-2 text-sm break-words" role="alert" data-testid="review-refused">{answer.text}{!answer.gone && answer.next ? ` ${answer.next}` : ''}</div>}
@@ -442,20 +444,27 @@ export function useRowAnswers<R>(keyOf: (r: R) => string, reload: () => void): R
   return (made.current ??= rowAnswers<R>({ keyOf, changed, reload: () => latest.current() }))
 }
 
-/** The buttons of one waiting row, on the same owner-only routes as the Memory tab. `act` runs one and reloads; `onFull` keeps the whole text once read. */
-export function reviewHandlers(bot: string, r: ReviewRow, act: Act, onFull: (id: string, content: string) => void) {
+/** Where a row's whole text is kept once read: under its version, so one that was opened is never shown for a newer one. */
+export const wholeKey = (row: string, version = 1): string => `${row} ${version}`
+
+/** The buttons of one waiting row, on the same owner-only routes as the Memory tab. `act` runs one and reloads; `onFull` keeps the whole text once read, with the version it is. */
+export function reviewHandlers(bot: string, r: ReviewRow, act: Act, onFull: (id: string, content: string, version?: number) => void) {
   return {
     onAccept: () => void act(r.id, r.generalizes ? () => api.acceptRewrite(bot, r.id) : r.kind === 'instructions'
       // The yes is to the words on this row, so they are what is hashed, never what the record says by now.
       ? async () => api.acceptTaught(bot, r.id, { contentHash: await sha256Hex(r.text ?? ''), fileHash: (await api.changeOf(bot, r.id)).change.fileHash ?? '' })
-      : () => api.acceptNote(bot, r.id), answerWords(bot, r, 'accept')),
+      : () => api.acceptNote(bot, r.id, r.contentHash), answerWords(bot, r, 'accept')),
     onDecline: () => void act(r.id, () => (r.generalizes ? api.declineRewrite(bot, r.id) : api.declineTaught(bot, r.id)), answerWords(bot, r, 'decline')),
-    onGeneralize: (ask: string) => void act(r.id, () => api.generalizeLearned(bot, r.id, ask)),
+    askTo: bot,
+    // The box says itself why the words were not sent, and keeps them, so the row has no refusal of its own to show.
+    onAsk: (words: string) => new Promise<void>((sent, failed) => void act(r.id, () => api.brain.ask({ agent: bot, id: r.id, version: r.askable?.version ?? '' }, words).then(() => sent(), failed))),
     onRevise: (ask: string) => void act(r.id, () => api.reviseRewrite(bot, r.id, ask)),
     onKeep: () => void act(r.id, () => api.keepHeld(bot, r.id), answerWords(bot, r, 'keep')),
     onDrop: () => void act(r.id, () => api.dropHeld(bot, r.id), answerWords(bot, r, 'drop')),
     onReadAll: () => void act(r.id, async () => {
-      onFull(r.id, r.state === 'quarantined' ? (await api.heldText(bot, r.id)).content : (await api.changeOf(bot, r.id)).change.content)
+      if (r.state === 'quarantined') return onFull(r.id, (await api.heldText(bot, r.id)).content)
+      const { change } = await api.changeOf(bot, r.id)
+      onFull(r.id, change.content, change.revised?.n)
     }),
   }
 }
@@ -477,8 +486,8 @@ export function LearningReview({ bot }: { bot: string }) {
   }
   const now = Date.now()
   const row = (r: ReviewRow) => (
-    <ReviewRowView key={r.id} row={r} canRead={canReadHeld} answer={answers.of(r.id)} onSeen={() => answers.dismiss(r.id)} full={full[r.id]}
-      {...reviewHandlers(bot, r, answers.act, (id, content) => setFull(f => ({ ...f, [id]: content })))} />
+    <ReviewRowView key={r.id} row={r} canRead={canReadHeld} answer={answers.of(r.id)} onSeen={() => answers.dismiss(r.id)} full={full[wholeKey(r.id, r.revised?.number)]}
+      {...reviewHandlers(bot, r, answers.act, (id, content, version) => setFull(f => ({ ...f, [wholeKey(id, version)]: content })))} />
   )
   return (
     <div className="flex flex-col gap-4 pb-2" data-testid="learning">

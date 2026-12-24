@@ -404,6 +404,7 @@ const MEMBER_RULE_REVIEW: Record<string, string> = {
   'memory held for the owner': 'refused: owner',
   'the owner\'s view of the brain': 'refused: owner',
   'withdraw a proposed rule': 'refused: owner',
+  'a new version of a proposal': 'refused: the agent\'s own, from this computer',
   "approve a schedule's check": 'refused: owner',
   'passkey enrolment': 'refused: owner',
   'MCP endpoint': 'refused: Full and above',

@@ -2,7 +2,7 @@
 // a note. Plain records in and out, no file path in any answer and no throw for a caller's mistake, so a screen can use it
 // from here today and from another server later.
 //
-//   const view = brainView({ home, agents, cache, decide })        cache: one ViewCache per server
+//   const view = brainView({ home, agents, cache, decide, tell })  cache: one ViewCache per server
 //   await view.search({ words: 'deploy port' })                    { ok: true, result: { items: [{ id, why, excerpt, ... }] } }
 //   await view.edit({ agent: 'helperbot', id: 'deploy-steps', text, version })
 //
@@ -13,13 +13,13 @@ import { Fail } from '../types.ts'
 import { edit, forget, markOutdated, undo } from './changes.ts'
 import type { ReadCtx, ViewCache } from './common.ts'
 import type { ViewAgent } from './notes.ts'
-import { answer, isAnswerUndo, proposals, takeBack, type Decide } from './proposals.ts'
+import { answer, askChanges, isAnswerUndo, proposals, takeBack, type Decide, type Tell } from './proposals.ts'
 import { history, map, note, overview, search } from './read.ts'
 import type { ViewError, ViewOutcome } from './types.ts'
 
 export { ViewCache } from './common.ts'
 export type { ViewAgent } from './notes.ts'
-export type { Decide, Verb } from './proposals.ts'
+export type { Decide, Tell, Verb } from './proposals.ts'
 export type * from './types.ts'
 
 export interface BrainViewOpts {
@@ -29,6 +29,8 @@ export interface BrainViewOpts {
   cache: ViewCache
   /** The change queue's own accept and decline. */
   decide: Decide
+  /** Sends the owner's words to an agent's web chat. */
+  tell: Tell
   now?: number
 }
 
@@ -49,6 +51,7 @@ export function brainView(o: BrainViewOpts) {
   return {
     overview: say((x, _q: void) => overview(x)), map: say(map), search: say(search), note: say(note), history: say(history), proposals: say(proposals),
     answer: say((x, q: Parameters<typeof answer>[1]) => answer(x, q, o.decide)),
+    ask: say((x, q: Parameters<typeof askChanges>[1]) => askChanges(x, q, o.tell)),
     edit: say(edit), markOutdated: say(markOutdated), forget: say(forget),
     undo: say((x, q: { agent: string; undo: string }) => (isAnswerUndo(q.undo) ? takeBack(x, q, o.decide) : undo(x, q))),
   }

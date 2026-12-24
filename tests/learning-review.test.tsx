@@ -16,7 +16,8 @@ import { saveChange, type ChangeRecord } from '../src/brain/brain-changes.ts'
 import { growthFile, type GrowthEntry } from '../src/brain/teach.ts'
 import { firstLine, learnedRows, reviewRows } from '../src/brain/learning-review.ts'
 import { writeDigest } from '../src/brain/learning-digest.ts'
-import { boldParts, RewriteDecision, revisionLine, DayByDay, DEFAULT_REWRITE_ASK, RewriteAsk, generalizingText, LearnedRowView, dayCounts, DigestCard, dayGist, dayLabel, fallbackSummary, fromLabel, summaryItem, groupDays, kindLabel, noteParts, ReviewRowView, sourceWords } from '../src/ui/components/LearningReview.tsx'
+import { boldParts, RewriteDecision, revisionLine, DayByDay, RewriteAsk, generalizingText, LearnedRowView, dayCounts, DigestCard, dayGist, dayLabel, fallbackSummary, fromLabel, summaryItem, groupDays, kindLabel, noteParts, reviewHandlers, ReviewRowView, sourceWords, wholeKey } from '../src/ui/components/LearningReview.tsx'
+import { AskBox } from '../src/ui/brain/AskChanges.tsx'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
@@ -308,26 +309,56 @@ describe('Rewrite (page parts)', () => {
   const rr = (o: object) => ({ id: 'c-00000001', kind: 'note', state: 'queued', name: 'n', text: 'Use tabs.', why: '', trigger: 'job', source: 'job:j-1', outside: null, createdAt: NOW, ...o }) as never
   const view = (o: object, extra: object = {}) => renderToStaticMarkup(createElement(ReviewRowView, { row: rr(o), now: NOW, ...extra }))
 
-  test('a waiting line has a small Rewrite… button; a pending one shows the card and no button', () => {
-    expect(view({ generalizable: true })).toContain('data-testid="review-generalize"')
-    expect(view({})).not.toContain('review-generalize')
-    const pending = view({ generalizing: { card: 'HELP-4' } })
-    expect(view({ generalizable: true })).toContain('Rewrite…')
+  test('a waiting line has no Rewrite… button; it has Ask for changes, for the agent that made it, unless a rewrite is under way', () => {
+    const ask = { askTo: 'helperbot', onAsk: async () => {} }
+    const out = view({ askable: { version: 'v' } }, ask)
+    expect(out).toContain('data-testid="review-ask"')
+    expect(out).toContain('Ask for changes')
+    expect(out).not.toContain('Rewrite…')
+    expect(view({}, ask)).not.toContain('review-ask')
+    const pending = view({ generalizing: { card: 'HELP-4' } }, ask)
     expect(pending).toContain('Rewriting… (card HELP-4)')
-    expect(pending).not.toContain('data-testid="review-generalize"')
+    expect(pending).not.toContain('review-ask')
     expect(generalizingText({ card: 'HELP-4' })).toBe('Rewriting… (card HELP-4)')
   })
 
-  test('the Rewrite box sends what the owner typed to the handler', () => {
-    const calls: string[] = []
-    const tree = (ReviewRowView as any)({ row: rr({ generalizable: true }), onGeneralize: (ask: string) => calls.push(ask) })
-    const found: any[] = []
-    const walk = (n: any): void => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) return n.forEach(walk); if (n.type === RewriteAsk) found.push(n); walk(n.props?.children) }
-    walk(tree)
-    expect(found[0].props.testid).toBe('review-generalize')
-    found[0].props.onSend('Make it about any custom order')
-    expect(calls).toEqual(['Make it about any custom order'])
-    expect(DEFAULT_REWRITE_ASK).toBe('Make it more general and keep one short example.')
+  test('what was asked, and the new version with before and after, on the same row; the words are text, never markup', () => {
+    const ask = { askTo: 'helperbot', onAsk: async () => {} }
+    const asked = view({ askable: { version: 'v' }, asked: { words: 'Say <b>less</b>', at: NOW } }, ask)
+    expect(asked).toContain('You asked for changes')
+    expect(asked).toContain('Say &lt;b&gt;less&lt;/b&gt;')
+    expect(asked).toContain('Ask again')
+    expect(asked).toContain('data-testid="review-accept"')
+    const revised = view({ askable: { version: 'w' }, text: 'Use spaces.', revised: { number: 2, at: NOW, before: 'Use tabs.', after: 'Use spaces.', asked: 'Not tabs' } }, ask)
+    for (const w of ['New version', 'You asked:', 'Not tabs', 'Use tabs.', 'Use spaces.', 'data-testid="review-accept"', 'data-testid="review-decline"']) expect(revised).toContain(w)
+  })
+
+  test('a text that was opened is not shown for a newer version: the words on the row are the ones a yes saves', async () => {
+    const was = globalThis.fetch
+    const full: Record<string, string> = {}
+    const read = async (row: never, change: object) => {
+      globalThis.fetch = (async () => Response.json({ change })) as never
+      let done: Promise<unknown> = Promise.resolve()
+      reviewHandlers('helperbot', row, async (_id, run) => { done = run(); await done }, (id, content, version) => { full[wholeKey(id, version)] = content }).onReadAll()
+      await done
+    }
+    const drawn = (o: object) => { const row = rr(o) as { id: string; revised?: { number: number } }; return view(o, { full: full[wholeKey(row.id, row.revised?.number)], onReadAll: () => {} }) }
+    const second = { text: 'New start', revised: { number: 2, at: NOW, before: 'Old start', after: 'New start', asked: null } }
+    try {
+      await read(rr({ text: 'Old start' }), { content: 'Old start and the old rest.' })
+      expect(drawn({ text: 'Old start' })).toContain('the old rest')
+      expect(drawn(second)).not.toContain('the old rest')
+      expect(drawn(second)).toContain('review-read-all')
+      await read(rr(second), { content: 'New start and the new rest.', revised: { n: 2 } })
+      expect(drawn(second)).toContain('the new rest')
+    } finally { globalThis.fetch = was }
+  })
+
+  test('the box is empty until the owner types, and says who it goes to', () => {
+    const box = renderToStaticMarkup(createElement(AskBox, { agent: 'helperbot', onSend: () => {}, onCancel: () => {} }))
+    expect(box).toMatch(/<textarea[^>]*placeholder="Say it in your own words"[^>]*><\/textarea>/)
+    expect(box).toContain('Send to helperbot')
+    expect(box).toMatch(/<button[^>]*disabled[^>]*>Send to helperbot/)
   })
 
   test('the rewrite card: "Rewritten as you asked", Before struck and muted, After, Decline and Accept (also for held text)', () => {

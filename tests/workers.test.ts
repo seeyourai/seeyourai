@@ -1589,11 +1589,12 @@ describe('the primary instance manages its worker instances', () => {
         const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
         const base = h.url + '/api/workers/worker-box'
         const status = async (expected: string) => {
-          const response = await fetch(base + '/info?wait=2', { method: 'POST', headers: { cookie } })
+          // The first report measures the CPU for 2 seconds (local-jobs.ts CPU_SAMPLE_S), so 2 seconds are not enough.
+          const response = await fetch(base + '/info?wait=20', { method: 'POST', headers: { cookie } })
           expect(await response.json()).toMatchObject({ info: { agents: [{ name: 'gardenbot', status: expected }] } })
         }
         const control = async (action: 'start' | 'stop') => {
-          const response = await fetch(base + '/agent?wait=2', {
+          const response = await fetch(base + '/agent?wait=20', {
             method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ agent: 'gardenbot', action }),
           })
           expect(await response.json()).toMatchObject({ command: { status: 'done' } })

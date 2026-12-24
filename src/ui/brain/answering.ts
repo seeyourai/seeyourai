@@ -21,13 +21,13 @@ export class Settle {
 /** One card with the words it shows: other words are another card to look at. */
 export const cardId = (p: Pick<Proposal, 'agent' | 'id' | 'version'>): string => `${p.agent}/${p.id}/${p.version}`
 
-/** What the card is asking: its three answers, the owner's own words, or one more time before a yes or a no. */
-export type Stage = 'answers' | 'words' | 'sure' | 'reject'
+/** What the card is asking: its three answers, the owner's own words, what the agent should change, or one more time before a yes or a no. */
+export type Stage = 'answers' | 'words' | 'ask' | 'sure' | 'reject'
 export type Act = 'yes' | 'no' | 'ask-yes' | 'ask-no' | 'words' | null
 
 /** What one press of Accept, Change or Reject does. Outside text: a yes is asked once more, and so is a no, which deletes it. */
 export function actOn(what: AnswerKey, p: Pick<Proposal, 'held' | 'expired' | 'can_change'>, stage: Stage): Act {
-  if (stage === 'words' || stage === 'reject') return null
+  if (stage === 'words' || stage === 'ask' || stage === 'reject') return null
   if (what === 'reject') return p.held ? 'ask-no' : 'no'
   if (p.expired) return null
   if (what === 'change') return p.can_change ? 'words' : null
@@ -39,8 +39,8 @@ export const KEYS_TAKEN = 'input, textarea, select, [contenteditable], [role="co
 /** Open over the page. */
 export const PAGE_COVERED = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'
 
-/** The owner's own words for a card, while they are typed. */
-export interface Draft { key: string; version: string; /** The text it was begun from. */ from: string; text: string }
+/** The owner's own words for a card, while they are typed. `ask`: they are for the agent, about the text, and begin empty. */
+export interface Draft { ask?: true; key: string; version: string; /** The text it was begun from. */ from: string; text: string }
 /** What became of the card the words are for: still as it was, its text changed, or no longer waiting. Null: that too, but nothing was typed. */
 export const draftState = (d: Draft, items: readonly Pick<Proposal, 'agent' | 'id' | 'version'>[]): 'same' | 'changed' | 'gone' | null => {
   const p = items.find(x => `${x.agent}/${x.id}` === d.key)

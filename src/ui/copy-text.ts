@@ -1,9 +1,9 @@
 // Copy text to the clipboard from a page. Browser code (it needs the DOM).
 
-/** Copy text; navigator.clipboard needs a secure page, so fall back to a hidden textarea. */
-export async function copyText(text: string): Promise<void> {
+/** Copy text; navigator.clipboard needs a secure page, so fall back to a hidden textarea. Answers whether it was copied. */
+export async function copyText(text: string): Promise<boolean> {
   try {
-    if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return }
+    if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true }
   } catch { /* fall through */ }
   const ta = document.createElement('textarea')
   ta.value = text
@@ -12,5 +12,5 @@ export async function copyText(text: string): Promise<void> {
   ta.style.opacity = '0'
   document.body.appendChild(ta)
   ta.select()
-  try { document.execCommand('copy') } finally { ta.remove() }
+  try { return document.execCommand('copy') } catch { return false } finally { ta.remove() }
 }
