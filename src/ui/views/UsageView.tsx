@@ -13,6 +13,7 @@ import { Button } from '../components/ui/button.tsx'
 import { cn } from '@/lib/utils'
 import { useDesk } from '../canvas/useDesk.ts'
 import { cardsEmpty, detailsOpen, jobsEmpty, kindsEmpty, localDetailsStore, rememberDetails, sessionsEmpty, whereEmpty } from '../usage-details.ts'
+import { allTimeLabel, runningWords, type Spend, SPEND_COVERS, spendSplit } from '../../plan/view.ts'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { CapacityView } from './CapacityView.tsx'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -192,6 +193,17 @@ function DetailsBody({ u, plans }: { u: Usage; plans: PlanState }) {
   )
 }
 
+/** Under the four numbers: whose work they are, what they mean, and how the all-time one splits. */
+export function SpendCovers({ spend }: { spend: Spend }) {
+  const split = spendSplit(spend, 'all', money)
+  return (
+    <div className="mt-2 px-0.5 text-xs text-dim" data-testid="usage-covers">
+      {split && <p className="m-0 tabular-nums">All time: {split}</p>}
+      <p className="mt-1 mb-0">{[SPEND_COVERS, runningWords(spend.running)].filter(Boolean).join(' ')}</p>
+    </div>
+  )
+}
+
 function SpendTab() {
   const state = usePoll(() => api.usage(), 60_000)
   const plans = usePoll(() => api.planMeter(), 60_000)
@@ -201,11 +213,12 @@ function SpendTab() {
         <>
           {/* Four tiles, two by two at every width: what it cost. */}
           <div className="grid grid-cols-2 gap-3" data-testid="usage-tiles">
-            <Stat n={money(u.totals.costToday)} k="Today" />
-            <Stat n={money(u.totals.costWeek)} k={u.weekLabel} />
-            <Stat n={money(u.totals.costMonth)} k={u.monthLabel} />
-            <Stat n={money(u.totals.cost)} k="All time" />
+            <Stat n={money(u.spend.total.today)} k="Today" />
+            <Stat n={money(u.spend.total.week)} k={u.weekLabel} />
+            <Stat n={money(u.spend.total.month)} k={u.monthLabel} />
+            <Stat n={money(u.spend.total.all)} k={allTimeLabel(u.spend)} />
           </div>
+          <SpendCovers spend={u.spend} />
 
           <Section title="Plans" className="mt-6">
             <Plans state={plans} />

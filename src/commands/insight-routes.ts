@@ -2,7 +2,7 @@
 // folder, the links bots declare, usage and telemetry from their transcripts, the
 // fleet and recent activity, and what one bot did on its other channels.
 
-import { isMaintainerBot, maintainerOf, rosterFor } from '../host/index.ts'
+import { hiddenFrom, isMaintainerBot, maintainerOf, rosterFor } from '../host/index.ts'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { leadBot, leadHasFullScope, botRefs, resolveBotRef, type RosterOpts, gatherLinks, LINKS_FILE, telegramStateDirOf, configSet } from '../agents/index.ts'
@@ -33,7 +33,7 @@ import { schedulesOf, schedulesOnComputer } from '../schedules/index.ts'
 import { parseLocalDate, computerZone } from '../lib/core/dates.ts'
 import { observedModel } from '../lib/claude/observed-model.ts'
 import { readEffort, modelOf } from '../agent-settings/launch.ts'
-import { gatherPlanMeter } from '../plan/app.ts'
+import { gatherPlanMeter, gatherSpend, gatherWindow, usageSources } from '../plan/app.ts'
 import { planLeft, type ProviderLimitsOpts, providerPlans, planUsage } from '../plan/index.ts'
 import { scopeAllows } from '../access/view.ts'
 import { join } from 'node:path'
@@ -309,17 +309,16 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     try {
       const known = (await botRefs(bots)).map(b => ({ name: b.name, dir: b.dir }))
       const hours = Math.min(720, Math.max(0.1, Number(url.searchParams.get('hours')) || 24))
-      const { gatherWindow } = await import('../plan/app.ts')
-      const { jobsAt } = await import('../workers/index.ts')
-      return Response.json(await gatherWindow({ hours, bots: known, jobs: jobsAt(homeOf(o)).reader() }), nostore)
+      return Response.json(await gatherWindow({ hours, bots: known, ...await usageSources(homeOf(o), hiddenFrom(ctx, homeOf(o))) }), nostore)
     } catch (err) {
       return failed(err)
     }
   }
+  // Tokens and cost from the transcripts here, and `spend`: the page's four numbers, jobs and clones on every computer included (plan/spend.ts).
   if (url.pathname === '/api/usage') {
     try {
       const known = (await botRefs(bots)).map(b => ({ name: b.name, dir: b.dir }))
-      const { buckets: _buckets, ...usage } = await planUsage.sessions({ bots: known })
+      const { buckets: _buckets, ...usage } = await gatherSpend({ bots: known, ...await usageSources(homeOf(o), hiddenFrom(ctx, homeOf(o))) })
       return Response.json(usage, nostore)
     } catch (err) {
       return failed(err)

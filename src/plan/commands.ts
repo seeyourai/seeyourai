@@ -8,7 +8,7 @@ const code = () => import('./cli.ts')
 const usage: Command = {
   name: 'usage',
   help: [
-    '  seeyourai usage [--json]             [whole computer] per-agent token usage + equivalent API cost (from Claude Code logs)',
+    '  seeyourai usage [--json]             [whole computer] what your agents, their jobs and clones cost at API prices, on all accounts and computers; then per agent here',
     '  seeyourai usage --since 24h [--by trigger|card|where] [--json]   [whole computer] the last N hours: what started each turn, which cards, where it ran, each with its cost and share',
   ],
   run: (args, daemon) => code().then(m => m.usage(args, daemon)),
