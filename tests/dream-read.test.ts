@@ -279,10 +279,10 @@ describe('the plan', () => {
     expect(dreamCaps({ BOT_DREAM_MAX_CHUNKS: 'lots', BOT_DREAM_MAX_DAYS: '1.5' })).toEqual({ maxChunks: 20, maxDays: 2 })
   })
 
-  test('chunks are about 20,000 characters and a night keeps its cap; the rest stays behind', () => {
+  test('chunks are about 20,000 characters and a backfill run keeps its cap, oldest first; the rest stays behind', () => {
     const items = Array.from({ length: 70 }, (_, i) => item('web', new Date(NOW - (80 - i) * 60_000).toISOString(), `m-${String(i).padStart(3, '0')}`, 2000))
     expect(cutChunks(items).length).toBeGreaterThan(6)
-    const p = planDreamRead({ now: NOW, state: null, maxChunks: 6, outs: [out(items)] })
+    const p = planDreamRead({ now: NOW, state: null, maxChunks: 6, outs: [out(items)], backfill: true })
     expect(p.chunks.length).toBe(6)
     expect(p.behind).toBe(70 - p.items.length)
     expect(p.behind).toBeGreaterThan(0)

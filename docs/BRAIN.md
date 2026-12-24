@@ -48,7 +48,7 @@ its own repo (see [Sync](SYNC.md)).
 | `.brain-allow` | Files you want committed although the sync guard would hold them (images, big files). One pattern per line. | You | Yes |
 | `.watchdog/` | seeyourai's own state for the agent: logs, status, markers such as `HAD_REMOTE`, the message inbox of agents that run without a terminal. | seeyourai | No: the sync guard always holds it, but see the note below |
 
-When a proposed note is accepted, the harness also adds one line for it (`- [name](name.md) — description`, under 200 characters) to the topic index the note names with an `index: <topic>` front-matter key, else to `memory/MEMORY.md`; a note an index already links gets no second line. For a note git keeps private, the line says `private note` instead of the description ([Sync](SYNC.md)).
+When a proposed note is accepted, the harness also adds one line for it (`- [name](name.md) — description`, under 200 characters; for a note of the nightly read, whose name is a code, the link is the start of its sentence) to the topic index the note names with an `index: <topic>` front-matter key. With no topic it goes to `memory/index-learned.md` when the agent keeps topic indexes (made when needed, with one pointer line in `memory/MEMORY.md`), else to `memory/MEMORY.md`; a note an index already links gets no second line. For a note git keeps private, the line says `private note` instead of the description ([Sync](SYNC.md)).
 
 A **skill the agent wrote itself** has `origin: agent` in its frontmatter (with `written` and
 `patched` dates). `seeyourai skills` and the dashboard show it with an "agent-written" badge.

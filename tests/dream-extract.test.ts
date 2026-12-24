@@ -107,12 +107,15 @@ describe('who is the owner', () => {
 describe('the answer is hostile input', () => {
   const items = [web('m-1', 'a'), mail('a.json', 'b'), tg(2, 'in', '1')]
 
-  test('only the four shapes; headings, prose and shell lines are ignored', () => {
+  test('only the known shapes; an OPEN line, no longer asked for, is dropped; headings, prose and shell lines are ignored', () => {
     const out = parseExtract([
       '# Notes', 'Sure! Here you go:', 'DECISION 1 the owner decided to ship the release on friday',
       '- FACT 3 the owner prefers morning calls', 'rm -rf everything', 'OPEN 1,3 the report was promised and not sent',
     ].join('\n'), items, authors)
-    expect(out.lines.map(l => [l.kind, l.items])).toEqual([['DECISION', [1]], ['FACT', [3]], ['OPEN', [1, 3]]])
+    expect(out.lines.map(l => [l.kind, l.items])).toEqual([['DECISION', [1]], ['FACT', [3]]])
+    expect(out).toMatchObject({ recognised: 3, dropped: 1 })
+    expect(parseExtract('OPEN 1 the report was promised', items, authors)).toMatchObject({ lines: [], recognised: 1, dropped: 1 })
+    expect(extractSystemPrompt('')).not.toContain('OPEN')
   })
 
   test('a number that was not shown voids the line', () => {
@@ -209,9 +212,12 @@ function setup(opts: { raw?: Record<string, string>; webTexts?: string[]; mailTe
   return { home, botDir, ctx }
 }
 
+/** The check before a note saves itself: this fake keeps every line (tests/dream-check.test.ts has the check's own tests). */
+const isCheck = (req: OneshotRequest) => req.system.startsWith('You are the last look')
+const keepAll = (req: OneshotRequest) => [...req.user.matchAll(/^\[(\d+)\] /gm)].map(m => `KEEP ${m[1]}`).join('\n')
 const fake = (answer: string | ((req: OneshotRequest, n: number) => string)) => {
   const calls: OneshotRequest[] = []
-  const ask: Ask = async req => { calls.push(req); return { ok: true, text: typeof answer === 'string' ? answer : answer(req, calls.length), costUsd: 0.001, ms: 5 } }
+  const ask: Ask = async req => { if (isCheck(req)) return { ok: true, text: keepAll(req), costUsd: 0.001, ms: 5 }; calls.push(req); return { ok: true, text: typeof answer === 'string' ? answer : answer(req, calls.length), costUsd: 0.001, ms: 5 } }
   return { ask, calls }
 }
 const deps = (ask: Ask, extra: Record<string, unknown> = {}) => ({ ask, freeMemory: async () => 90, now: () => NOW, rand: () => 'r4nd0m', ...extra })
@@ -350,19 +356,20 @@ describe('a read run', () => {
     expect((await dreamRead(ctx, log, deps(fake('NOTHING_TO_REMEMBER').ask))).outcome).toBe('ok')
   })
 
-  test('BOT_DREAM_MAX_CHUNKS caps the calls; the rest stays behind and the marker does not move', async () => {
+  test('a backfill: BOT_DREAM_MAX_CHUNKS caps the calls; the rest stays behind and the marker does not move', async () => {
     const big = 'x'.repeat(1900)
     const { home, ctx } = setup({ raw: { BOT_DREAM_MAX_CHUNKS: '1' }, webTexts: Array.from({ length: 24 }, (_, i) => `${i} ${big}`) })
     const { ask, calls } = fake('NOTHING_TO_REMEMBER')
-    const r = await dreamRead(ctx, log, deps(ask))
+    const r = await dreamRead(ctx, log, deps(ask), { backfill: true })
     expect(calls.length).toBe(1)
+    expect(calls[0]!.user).toContain('| owner | 0 xxx') // oldest first
     expect(r.chunks).toBe(1)
     expect(r.behind).toBeGreaterThan(0)
     const st = readDreamState(home, 'helperbot')!
     expect(st.readUpTo).toBe(new Date(0).toISOString())
     expect(st.cursors['web:main']).toBeDefined()
     // the next run continues after the cursor and reads the rest
-    const r2 = await dreamRead({ ...ctx, raw: { TELEGRAM_CHAT_ID: '1' } }, log, deps(fake('NOTHING_TO_REMEMBER').ask))
+    const r2 = await dreamRead({ ...ctx, raw: { TELEGRAM_CHAT_ID: '1' } }, log, deps(fake('NOTHING_TO_REMEMBER').ask), { backfill: true })
     expect(r2.behind).toBe(0)
     expect(readDreamState(home, 'helperbot')!.readUpTo).toBe(new Date(NOW).toISOString())
   })
@@ -370,13 +377,13 @@ describe('a read run', () => {
   const lineSet = (n: number, tag: string, from = 0) => Array.from({ length: n }, (_, i) => `FACT 1 the peer reported ${tag} item ${'abcdefghijklmnopqrst'[from + i]} in the status mail`).join('\n')
   const newMail = (home: string, hoursAgo: number, n: number) => writeFileSync(join(home, 'mail', 'helperbot', 'inbox', `${NOW - hoursAgo * 3600_000}-a${n}.json`), JSON.stringify({ from: 'peer@example.com', body: 'more' }))
 
-  test('a chunk with no place waits before any model call, with no failure and the cursor kept', async () => {
+  test('in a backfill, a chunk with no place waits before any model call, with no failure and the cursor kept', async () => {
     const { home, ctx } = setup()
     await dreamRead(ctx, log, deps(fake('NOTHING_TO_REMEMBER').ask))
     await jobsHold(home, FULL)
     newMail(home, 2, 2)
     const { ask, calls } = fake('FACT 1 never asked')
-    const second = await dreamRead(ctx, log, deps(ask, { now: () => NOW + 1000 }))
+    const second = await dreamRead(ctx, log, deps(ask, { now: () => NOW + 1000 }), { backfill: true })
     expect(calls.length).toBe(0)
     expect(second.outcome).toBe('deferred')
     expect(second.behind).toBe(1)
@@ -462,20 +469,20 @@ describe('BOT_LEARN_AUTO: the owner\'s own words are saved on their own', () => 
     for (const nums of [[1], [2], [1, 2]]) expect(isTrusted([owner, mailItem], nums, authors, false)).toBe(false)
   })
 
-  test('one run saves at most the dream\'s share on its own; the rest wait in To review', async () => {
+  test('one backfill run saves at most the dream\'s share on its own; the rest are dropped and counted', async () => {
     // Enough near-full owner messages for three owner chunks, each answered with the most lines a chunk may give.
     const long = (n: number) => `message ${n}: ` + 'we talked about the spare parts on the shelf. '.repeat(40)
     const { home, ctx } = setup({ raw: { BOT_LEARN_AUTO: 'on' }, webTexts: Array.from({ length: 30 }, (_, i) => long(i)) })
     const answer = (req: OneshotRequest, n: number) => req.user.includes('| owner |')
       ? Array.from({ length: MAX_EXTRACT_LINES }, (_, i) => `FACT 1 the owner keeps spare part number ${n * 100 + i} on the top shelf`).join('\n')
       : 'NOTHING_TO_REMEMBER'
-    const r = await dreamRead(ctx, log, deps(fake(answer).ask))
+    const r = await dreamRead(ctx, log, deps(fake(answer).ask), { backfill: true })
     expect(r.chunks).toBeGreaterThanOrEqual(3)
     expect(r.accepted).toBe(DREAM_LIMITS.queued)
     const recs = await listChanges(home, 'helperbot')
     expect(recs.filter(x => x.auto).length).toBe(DREAM_LIMITS.queued)
-    expect(recs.filter(x => x.state === 'queued').length).toBe(r.queued)
-    expect(r.queued).toBeGreaterThan(0)
+    expect(recs.length).toBe(DREAM_LIMITS.queued)
+    expect(r).toMatchObject({ queued: 0, why: { over: r.kept - DREAM_LIMITS.queued } })
   })
 
   test('a note that cannot be saved (the file is already there) stays queued and is counted as left for review', async () => {
@@ -525,7 +532,7 @@ describe('the daily digest', () => {
     expect(j.texts.length).toBe(2)
   })
 
-  test('the digest step also runs when a later chunk finds the queue full and the run is deferred', async () => {
+  test('the digest step also runs when a later chunk of a backfill finds the queue full and the run is deferred', async () => {
     const { home, ctx } = setup()
     // Jobs' notes leave no place for held ones; the owner's message is still read, and the new mail waits.
     await dreamRead(ctx, log, deps(fake('NOTHING_TO_REMEMBER').ask))
@@ -533,7 +540,7 @@ describe('the daily digest', () => {
     writeFileSync(join(home, 'mail', 'helperbot', 'inbox', `${NOW - 2 * 3600_000}-a2.json`), JSON.stringify({ from: 'peer@example.com', body: 'more' }))
     appendFileSync(join(home, 'channels', 'helperbot', 'web', 'threads', 'main.jsonl'), jl([{ kind: 'message', id: 'm-99', ts: iso(5), direction: 'in', role: 'owner', text: 'also we ship the release on friday' }]))
     const { ask, calls } = fake((req, _n) => isDigest(req) ? 'One thing today.' : byChunk('DECISION 1 the owner wants the van serviced every spring', 'FACT 1 never asked')(req))
-    const r = await dreamRead(ctx, log, deps(ask, { now: () => NOW + 1000 }))
+    const r = await dreamRead(ctx, log, deps(ask, { now: () => NOW + 1000 }), { backfill: true })
     expect(r.outcome).toBe('deferred')
     expect(calls.filter(isDigest).length).toBe(1)
     expect(JSON.parse(readFileSync(file(home), 'utf8'))).toMatchObject({ lines: 1, text: 'One thing today.' })
@@ -624,7 +631,7 @@ describe('the topic index a line belongs in', () => {
 
   test('the note carries the key and keeps its name', () => {
     const l = { kind: 'FACT' as const, items: [1], text: 'we ship on friday' }
-    expect(noteName({ ...l, topic: 'releases' })).toBe(noteName(l))
+    expect(noteName({ ...l, topic: 'releases' } as typeof l)).toBe(noteName(l))
     expect(noteContent({ ...l, topic: 'releases' })).toContain('\nindex: releases\nmetadata:')
     expect(noteContent(l)).not.toContain('index:')
   })

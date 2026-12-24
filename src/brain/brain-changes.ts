@@ -18,7 +18,7 @@ import { withMachineLock } from '../lib/core/machine-lock.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { answerHoldsSecret, SECRET_NOT_SENT } from '../lib/core/secret-text.ts'
 import { agentDataDir } from '../lib/core/data-dir.ts'
-import { isIndexName, isOnlyEntryOf, withoutNote } from './memory-index-links.ts'
+import { indexLineOf, isIndexName, isOnlyEntryOf, withoutNote } from './memory-index-links.ts'
 import { MARKED_PRIVATE, notePrivacy } from './note-rules.ts'
 
 export const CHANGE_ID_RE = /^c-[0-9a-f]{8}$/
@@ -365,34 +365,58 @@ async function morePrivate(root: string, note: string, index: string): Promise<b
   return keptMorePrivate(await ignoredPaths(root, [note, index]), await pathFilters(root, [note, index]), note, index)
 }
 
+/** Where a note with no topic is listed when the agent keeps topic indexes: MEMORY.md loads at every turn and holds what always counts. */
+export const LEARNED_TOPIC = 'learned'
+const LEARNED_FILE = `index-${LEARNED_TOPIC}.md`
+const LEARNED_FIRST_LINE = '# Learned along the way: notes that fit no other topic'
+const LEARNED_POINTER = `- [Learned along the way](${LEARNED_FILE}): notes that fit no other topic`
+
+/** An index file's text, '' when there is none yet. A link, or bytes that are not plain text (still encrypted), is refused: a line written into those would break them. */
+async function indexText(memDir: string, name: string): Promise<string> {
+  const st = await lst(join(memDir, name))
+  if (!st) return ''
+  if (!st.isFile()) throw new ChangeError(`memory/${name} is a link or not a regular file: refused`, 409)
+  const bytes = await readFile(join(memDir, name))
+  const text = bytes.toString('utf8')
+  if (!Buffer.from(text).equals(bytes)) throw new ChangeError(`memory/${name} is not plain text: refused`, 409)
+  return text
+}
+
+const withLine = (text: string, line: string): string => `${text}${text && !text.endsWith('\n') ? '\n' : ''}${line}\n`
+
 /**
- * List an accepted note in the agent's memory index so it loads at session start: one line
- * `- [name](name.md) — description` (under 200 chars) in the topic index the note names (when that file exists),
- * else the core memory/MEMORY.md. Nothing is added when any index already links the note. For a note git keeps
- * more private than that index, the line says `private note` in place of the description: then the answer is true.
+ * List an accepted note in the agent's memory index: one line (indexLineOf, under 200 chars) in the topic index the note names,
+ * when that file exists. With no topic it goes in memory/index-learned.md when the agent keeps topic indexes (made when needed,
+ * with one pointer line in MEMORY.md that first time), else in the core memory/MEMORY.md. Nothing is added when any index already
+ * links the note. For a note git keeps more private than that index, the line says `private note` in place of the description:
+ * then the answer is true.
  */
 export async function indexNote(home: string, root: string, rec: ChangeRecord): Promise<boolean> {
   return withMachineLock(indexLock(home, rec.agent), async () => {
     const memDir = join(root, 'memory')
     const names = (await readdir(memDir).catch(() => [] as string[])).filter(n => n === 'MEMORY.md' || /^index-[\w-]+\.md$/.test(n))
     const link = new RegExp(`\\]\\(\\s*(?:\\./)?${rec.name}\\.md\\s*\\)`)
+    const regular: string[] = []
     for (const n of names) {
       const st = await lst(join(memDir, n))
-      if (st?.isFile() && (await readFile(join(memDir, n), 'utf8').catch(() => '')).split('\n').some(l => link.test(l) || isOnlyEntryOf(l, rec.name))) return false
+      if (!st?.isFile()) continue
+      regular.push(n)
+      if ((await readFile(join(memDir, n), 'utf8').catch(() => '')).split('\n').some(l => link.test(l) || isOnlyEntryOf(l, rec.name))) return false
     }
     const topic = topicOf(rec.content)
-    const indexName = topic && names.includes(`index-${topic}.md`) ? `index-${topic}.md` : 'MEMORY.md'
-    const idx = join(memDir, indexName)
-    const st = await lst(idx)
-    if (st && !st.isFile()) throw new ChangeError(`memory/${indexName} is a link or not a regular file: refused`, 409)
+    const indexName = topic && names.includes(`index-${topic}.md`) ? `index-${topic}.md` : regular.some(n => n !== 'MEMORY.md') ? LEARNED_FILE : 'MEMORY.md'
+    const old = await indexText(memDir, indexName)
     const hide = await morePrivate(root, targetOf(rec).rel, `memory/${indexName}`)
-    const old = st ? await readFile(idx, 'utf8') : ''
     const f = readFront(rec.content)
     const body = f.body.replace(/^\s*\n/, '')
-    const description = hide ? 'private note' : oneLine(f.description ?? body.split(/\r?\n/).find(l => l.trim()) ?? rec.name)
-    const head = `- [${rec.name}](${rec.name}.md) — `
-    const line = head + description.slice(0, Math.max(0, 199 - head.length))
-    await writeFileAtomic(idx, `${old}${old && !old.endsWith('\n') ? '\n' : ''}${line}\n`, { mode: 0o644 })
+    const description = oneLine(f.description ?? body.split(/\r?\n/).find(l => l.trim()) ?? rec.name)
+    const learned = indexName === LEARNED_FILE && !names.includes(LEARNED_FILE)
+    if (learned) {
+      // The pointer first: a stop in between leaves the file to be made next time, and the pointer is not written twice.
+      const core = await indexText(memDir, 'MEMORY.md')
+      if (!core.includes(LEARNED_FILE)) await writeFileAtomic(join(memDir, 'MEMORY.md'), withLine(core, LEARNED_POINTER), { mode: 0o644 })
+    }
+    await writeFileAtomic(join(memDir, indexName), withLine(learned ? `${LEARNED_FIRST_LINE}\n\n` : old, indexLineOf(rec.name, description, hide)), { mode: 0o644 })
     return hide
   }, 30_000)
 }
