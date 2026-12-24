@@ -4,6 +4,7 @@
 //   const unit = daemonUnit()                          where the dashboard's service file is, its label, its port
 //   if (await userServicesUp()) ...                    can this computer run a user service?
 //   serviceFiles(bot, dir, ext) / serviceSays(...)     the service files that belong to an agent, and what one says
+//   await keepJobsOnOom({ seeyouraiHome })            running out of memory ends one process, not a whole systemd unit
 //   await registerTick(bin)                            put the every-minute tick on this computer (LaunchAgent or crontab)
 //   createDaemonTick({ run })  createBackgroundWatch   what the running dashboard does each minute, and its watch
 //
@@ -17,6 +18,7 @@ export { ensureProcessType } from './daemon-process-type.ts'
 export { createDaemonTick, type DaemonTick, everyMinute, spawnTick } from './daemon-tick.ts'
 export { type BackgroundWatch, createBackgroundWatch, describeBackground, type InstalledTick, installedTickServes, isInstalledCopy } from './background-watch.ts'
 export { registerTick } from './register-cron.ts'
+export { keepJobsOnOom, removeOomDropIn } from './oom-policy.ts'
 export { daemonRunning } from './running.ts'
 /** What starting it before a command did (./app.ts does it). */
 export type { EnsureDaemonOutcome } from './daemon-service.ts'

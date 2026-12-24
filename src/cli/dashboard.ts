@@ -15,7 +15,7 @@ import { switchAllDefaultBypass } from '../agent-settings/index.ts'
 import { botsDirOf } from '../lib/core/declared.ts'
 import { alreadyAnswering, daemonAction, daemonHow, daemonRunning, daemonServiceAction, daemonServiceInstalled, describePortHolder, foregroundAppApi, foregroundRefusal, installDaemonService, backgroundDeps, claimBackground } from '../service/app.ts'
 import { daemonStatus, loginCheck, machineChecks } from '../commands/machine-check.ts'
-import { daemonUnit, DEFAULT_PORT, userServicesUp } from '../service/index.ts'
+import { daemonUnit, DEFAULT_PORT, keepJobsOnOom, userServicesUp } from '../service/index.ts'
 import { DAEMON_PORT, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN, lifecycle } from './context.ts'
 import { stewardOnSignIn } from '../host/app.ts'
 import { agentControl } from '../session/control.ts'
@@ -169,6 +169,8 @@ export async function runDaemon(port: number, botsDir: string | undefined, o: { 
   // Say where this install is, for programs that cannot be told (the Buzz plugin). A failure here must not stop the dashboard.
   await writeInstallPointer({ home: SEEYOURAI_HOME, binary: launcherOf(SELF_HARNESS), dashboard: server.url, version: harnessVersion(), startedAt: new Date().toISOString() }).catch(() => {})
   void steward()
+  // Units from before OOMPolicy was in the templates get it here, so after the restart an update does.
+  void keepJobsOnOom({ seeyouraiHome: SEEYOURAI_HOME })
   process.stdout.write(`seeyourai daemon → ${server.url}  ·  dashboard + /api + MCP at ${server.url}/mcp\n`)
   // Bypass by default becomes auto mode, once per bot; each running bot keeps what it has until its next restart.
   await reportDefaultSwitch(await switchAllDefaultBypass(botsDirOf(SEEYOURAI_HOME), { home: SEEYOURAI_HOME }).catch(e => ({ switched: [], warned: [], failed: [{ bot: '*', error: e instanceof Error ? e.message : String(e) }] })))

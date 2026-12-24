@@ -200,6 +200,17 @@ describe('Linux: systemd --user', () => {
     expect(existsSync(bindir)).toBe(true) // a folder install did not make stays
   })
 
+  test("its seeyourai-oom.conf goes with it, and an owner's drop-in stays", async () => {
+    const unit = put(join(dir, 'units', 'seeyourai-daemon.service'), template('linux/seeyourai-daemon.service.example'))
+    const ours = put(join(`${unit}.d`, 'seeyourai-oom.conf'), '[Service]\nOOMPolicy=continue\n')
+    const theirs = put(join(`${unit}.d`, 'override.conf'), '[Service]\nNice=5\n')
+    const r = await run()
+    expect(r.code).toBe(0)
+    expect(r.out).toContain(ours)
+    expect(existsSync(ours)).toBe(false)
+    expect(existsSync(theirs)).toBe(true)
+  })
+
   test('a unit that could end every bot is not stopped', async () => {
     const unit = put(join(dir, 'units', 'seeyourai-daemon.service'), template('linux/seeyourai-daemon.service.example'))
     active.add('seeyourai-daemon')
