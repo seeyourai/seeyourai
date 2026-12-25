@@ -15,6 +15,7 @@ import { mkdtemp } from './tmp.ts'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { saveLocalJobs } from '../src/workers/local-jobs.ts'
 import { createInstanceService } from '../src/instances/instances.ts'
 import { runInstanceCli } from '../src/instances/instance-cli.ts'
 import { instanceRoutes } from '../src/instances/instance-routes.ts'
@@ -505,5 +506,30 @@ describe('the notice for a job a clone started', () => {
     for (let i = 0; i < 2; i++) await f.svc.tick()
     expect(f.tmux.typed.at(-1)).toContain(`Job ${mine.id} ended. Its notice was left out`)
     expect(JSON.stringify([f.tmux.typed, await readThread(f.home, 'helperbot', r.instance.thread)])).not.toContain(secret)
+  })
+})
+
+describe('clones and a computer switched off for jobs', () => {
+  test('a fresh install, and an off an older release saved, still start a clone', async () => {
+    const f = await fixture({ withJobs: true })
+    expect((await f.svc.start({ agent: 'helperbot', task: 'a' })).ok).toBe(true)
+    await writeFile(join(f.home, 'local-jobs.json'), JSON.stringify({ enabled: false }))
+    expect((await f.svc.start({ agent: 'helperbot', task: 'b' })).ok).toBe(true)
+  })
+
+  test('switched off: no new clone and no restart, with how to switch it on; a running clone goes on', async () => {
+    const f = await fixture({ withJobs: true })
+    const running = await f.svc.start({ agent: 'helperbot', task: 'a' })
+    if (!running.ok) throw new Error(running.error)
+    await saveLocalJobs(f.home, { enabled: false })
+    const refused = await f.svc.start({ agent: 'helperbot', task: 'b' })
+    expect(refused).toMatchObject({ ok: false })
+    expect((refused as { error: string }).error).toContain('seeyourai worker slots this-computer auto')
+    expect((await f.svc.restart(running.instance.id)).ok).toBe(false)
+    await f.jobs.sweepAll()
+    expect((await f.svc.get(running.instance.id))!.state).toBe('running')
+    expect(f.tmux.sessions.size).toBe(1)
+    await saveLocalJobs(f.home, { enabled: true })
+    expect((await f.svc.start({ agent: 'helperbot', task: 'b' })).ok).toBe(true)
   })
 })

@@ -1,5 +1,6 @@
 // What a page may show of the Claude cloud accounts: shapes, limits and words, with no files and no Node.
 
+import { offWords } from '../../lib/core/local-worker.ts'
 import type { SessionMessage } from '../run-record.ts'
 
 /** The most an owner may set as an account's jobs at once. */
@@ -46,6 +47,8 @@ export interface CloudAccountRow {
   running: number
   waiting: number
   maxAtOnce: number
+  /** The owner switched it off: it takes no jobs. `maxAtOnce` is what it runs when on again. */
+  off?: true
   /** How many repos are set up, for a caller that may not see which. */
   repoCount: number
   toClearCount: number
@@ -77,8 +80,8 @@ export const CLOUD_SET_UP: readonly string[] = [
 ]
 
 /** "2 of 5 jobs · 1 waiting", or "Nothing running". */
-export const cloudJobsWords = (a: Pick<CloudAccountRow, 'running' | 'waiting' | 'maxAtOnce'>): string =>
-  [a.running ? `${a.running} of ${a.maxAtOnce} jobs` : 'Nothing running', ...(a.waiting ? [`${a.waiting} waiting`] : [])].join(' · ')
+export const cloudJobsWords = (a: Pick<CloudAccountRow, 'running' | 'waiting' | 'maxAtOnce' | 'off'>): string =>
+  [a.off ? offWords(a.running) : a.running ? `${a.running} of ${a.maxAtOnce} jobs` : 'Nothing running', ...(a.waiting ? [`${a.waiting} waiting`] : [])].join(' · ')
 
 export const toClearWords = (n: number): string => `${n} ${n === 1 ? 'session' : 'sessions'} to clear`
 

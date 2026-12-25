@@ -33,7 +33,7 @@ export interface CloudRoutine {
   off?: true
   addedAt: number
 }
-export interface CloudAccount { name: string; /** What the owner calls it: the email of its plan, or any words. */ label?: string; maxAtOnce: number; routines: CloudRoutine[]; /** Repos whose entry cannot be used. */ unusableRepos?: string[] }
+export interface CloudAccount { name: string; /** What the owner calls it: the email of its plan, or any words. */ label?: string; maxAtOnce: number; /** The owner switched it off: none of its jobs starts. */ off?: true; routines: CloudRoutine[]; /** Repos whose entry cannot be used. */ unusableRepos?: string[] }
 /** A routine as it is shown: never its token. */
 export type CloudAccountView = Omit<CloudAccount, 'routines'> & { routines: Omit<CloudRoutine, 'token'>[] }
 
@@ -79,7 +79,7 @@ function accountOf(a: KeptAccount): CloudAccount {
   const maxAtOnce = typeof most === 'number' && Number.isInteger(most) && most > 0 ? Math.min(CLOUD_LIMIT_MAX, most) : CLOUD_MAX_AT_ONCE
   const label = typeof a.label === 'string' ? labelOf(a.label) : null
   const bad = a.routines.filter(r => !routineOk(r))
-  return { name: a.name, ...(label ? { label } : {}), maxAtOnce, routines: a.routines.filter(routineOk), ...(bad.length ? { unusableRepos: bad.map(unusableRepo) } : {}) }
+  return { name: a.name, ...(label ? { label } : {}), maxAtOnce, ...(a.off === true ? { off: true as const } : {}), routines: a.routines.filter(routineOk), ...(bad.length ? { unusableRepos: bad.map(unusableRepo) } : {}) }
 }
 const accountsOf = (k: Kept): CloudAccount[] => k.accounts.filter(accountOk).map(accountOf)
 
@@ -141,7 +141,7 @@ const changeAccounts = <T>(authFolder: string, change: (kept: Kept) => { answer:
     return r.answer
   })
 
-export const viewOfCloudAccount = (a: CloudAccount): CloudAccountView => ({ name: a.name, ...(a.label ? { label: a.label } : {}), maxAtOnce: a.maxAtOnce, routines: a.routines.map(({ token: _t, ...r }) => r) })
+export const viewOfCloudAccount = (a: CloudAccount): CloudAccountView => ({ name: a.name, ...(a.label ? { label: a.label } : {}), maxAtOnce: a.maxAtOnce, ...(a.off ? { off: true as const } : {}), routines: a.routines.map(({ token: _t, ...r }) => r) })
 
 /** Why an address cannot be a routine's; null when it can. The token is sent there, so only Anthropic's own host is taken. */
 export function routineAddressProblem(address: string, hosts: readonly string[] = ROUTINE_HOSTS): string | null {
@@ -226,11 +226,11 @@ export async function addCloudRoutine(authFolder: string, a: AddRoutine, o: { gi
   } catch (e) { return { ok: false, error: refusedUnreadable(e).error } }
 }
 
-export type CloudChange = { maxAtOnce: number } | { /** '' takes it away. */ label: string } | { repo: string; on: boolean }
+export type CloudChange = { /** 0 switches it off and keeps the number it had. */ maxAtOnce: number } | { takesJobs: boolean } | { /** '' takes it away. */ label: string } | { repo: string; on: boolean }
 
 /** One change by the owner to an account that is there. */
 export async function changeCloudAccount(authFolder: string, name: string, c: CloudChange): Promise<{ ok: true; account: CloudAccountView } | { ok: false; error: string; status: 400 | 404 | 409 }> {
-  if ('maxAtOnce' in c && !(Number.isInteger(c.maxAtOnce) && c.maxAtOnce >= 1 && c.maxAtOnce <= CLOUD_LIMIT_MAX)) return { ok: false, error: `the most at once is a whole number from 1 to ${CLOUD_LIMIT_MAX}`, status: 400 }
+  if ('maxAtOnce' in c && !(Number.isInteger(c.maxAtOnce) && c.maxAtOnce >= 0 && c.maxAtOnce <= CLOUD_LIMIT_MAX)) return { ok: false, error: `the most at once is a whole number from 0 (off) to ${CLOUD_LIMIT_MAX}`, status: 400 }
   const label = 'label' in c ? labelOf(c.label) : undefined
   if (label === null) return { ok: false, error: LABEL_PROBLEM, status: 400 }
   const repo = 'repo' in c ? normalizeRepoUrl(c.repo) : null
@@ -239,7 +239,10 @@ export async function changeCloudAccount(authFolder: string, name: string, c: Cl
     const account = await changeAccounts(authFolder, kept => {
       const acc = kept.accounts.filter(accountOk).find(a => a.name === name)
       if (!acc) return null
-      if ('maxAtOnce' in c) acc.maxAtOnce = c.maxAtOnce
+      if ('takesJobs' in c || ('maxAtOnce' in c && c.maxAtOnce === 0)) {
+        if ('takesJobs' in c && c.takesJobs) delete acc.off
+        else acc.off = true
+      } else if ('maxAtOnce' in c) acc.maxAtOnce = c.maxAtOnce
       else if ('label' in c) {
         if (label && holdsToken(label, acc.routines)) { refused = { error: LABEL_PROBLEM, status: 400 }; return null }
         if (label) acc.label = label

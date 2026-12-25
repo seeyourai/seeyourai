@@ -23,7 +23,8 @@ import { isRestrictedBot } from '../lib/core/restricted.ts'
 import { boardOf, type BoardAction } from '../board/index.ts'
 import { STOPPED_LABEL, isStoppedByYou } from '../lib/core/board-model.ts'
 import { normalizeKind } from '../lib/bot/work-kind.ts'
-import { AGENT_NAME_OK, agentTool, answerHoldsSecret, asksForSecret, type BrainLookup, bridgeRunner, checkRename, cloneJobFile, cloneMail, cloneMailRefusal, cloneMcpConfig, cloneSandboxLine, cloneStartedLine, commitsReadyLine, createJobMail, createTmuxLauncher, creditOf, FORK_ID_RE, gatherRecentMessages, inProgressLane, type Instance, INSTANCE_ID_RE, INSTANCE_TOOL_LABEL, INSTANCE_TOOL_NAMES, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceKickoff, instanceOfJob, instanceSession, type InstanceTool, isFinal, isRunnerChoice, type Job, jobLimits, LOCAL_WORKER, lookupAgentOf, lookupLog, lowCreditOf, maskWhole, MAX_RUNNING_PER_AGENT, newCloneJob, newJobId, NOTE_EVERY_MS, onOutsideInput, otherToolArgs, otherToolEnv, parseContextFrom, parseInstanceTool, parseTier, parseToolCall, pickPlacement, type Placement, proposalMail, quoted, readOwnerLimits, readTierRoutes, relatedCardsOf, RUNNER_CHOICES, runLookup, SECRET_NOT_SENT, secretReminder, SecretTextError, settledBy, signedOutOf, stateFor, stopHookSettings, TASK_MAX, TIER_ROUTES, TOOL_LIMITS, toolRefusal, type ToolResult, toolServerCommand, TYPED_MAX, typedMessage, unknownTierText, validateRepoRef, validateRepoUrl, withInstance, WORKER_NAME_RE, jobsAt, workersAt } from '../workers/index.ts'
+import { AGENT_NAME_OK, agentTool, answerHoldsSecret, asksForSecret, type BrainLookup, bridgeRunner, checkRename, cloneJobFile, cloneMail, cloneMailRefusal, cloneMcpConfig, cloneSandboxLine, cloneStartedLine, commitsReadyLine, createJobMail, createTmuxLauncher, creditOf, FORK_ID_RE, gatherRecentMessages, inProgressLane, type Instance, INSTANCE_ID_RE, INSTANCE_TOOL_LABEL, INSTANCE_TOOL_NAMES, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceKickoff, instanceOfJob, instanceSession, type InstanceTool, isFinal, isRunnerChoice, type Job, jobLimits, LOCAL_WORKER, lookupAgentOf, lookupLog, lowCreditOf, maskWhole, MAX_RUNNING_PER_AGENT, newCloneJob, newJobId, NOTE_EVERY_MS, onOutsideInput, otherToolArgs, otherToolEnv, parseContextFrom, parseInstanceTool, parseTier, parseToolCall, pickPlacement, type Placement, proposalMail, quoted, readOwnerLimits, readTierRoutes, relatedCardsOf, RUNNER_CHOICES, runLookup, SECRET_NOT_SENT, secretReminder, SecretTextError, settledBy, signedOutOf, stateFor, stopHookSettings, TASK_MAX, TIER_ROUTES, TOOL_LIMITS, toolRefusal, type ToolResult, toolServerCommand, TYPED_MAX, typedMessage, unknownTierText, validateRepoRef, validateRepoUrl, withInstance, WORKER_NAME_RE, jobsAt, workersAt, loadLocalJobs } from '../workers/index.ts'
+import { switchedOffCloneWords } from '../lib/core/local-worker.ts'
 import { cloneTitle, nameClone } from '../workers/view.ts'
 import { capThreadText, cloneHref, isCloneDiagnostic, isServiceJobNote, sideFromJobNote } from './clone-chat.ts'
 import { creditsAi } from '../lib/bot/attribution.ts'
@@ -342,6 +343,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (!held) return { ok: false, error: `another start of ${agent} is in progress: try again` }
     try { return await fn() } finally { await rm(lock, { force: true }) }
   }
+  const cloneOff = (): string => `${switchedOffCloneWords(LOCAL_WORKER)} (the owner: seeyourai worker slots this-computer auto, or "Takes jobs" on the Computers page)`
   const start = (a: StartArgs) => withAgentLock(a.agent.trim() || '_', () => startLocked(a)) as ReturnType<typeof startLocked>
   async function startLocked(a: StartArgs) {
     const agent = a.agent.trim()
@@ -376,6 +378,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (repoArgs && a.runner === 'agent-sdk') return { ok: false as const, error: 'a repo checkout is not available for the API-key runner' }
     // Every clone has a name from its start. It is made from the brief as written (its lines matter), never from the recent chat.
     const title = ttl || nameClone({ agent, brief: a.task, now: now() })
+    // This computer switched off: no clone starts here (one on another computer is refused by its job). Those that run go on.
+    if (a.on === undefined && (await loadLocalJobs(o.home)).off) return { ok: false as const, error: cloneOff() }
     if (a.on !== undefined) return startRemote({ ...a, title }, agent, task, info, repoArgs)
     if (a.runner === 'agent-sdk') return startRemote({ ...a, title, on: LOCAL_WORKER }, agent, task, info)
     // The tool: named (--tool), or by tier (--tier: the tier's route, skipping a tool with no plan left), or the agent's own.
@@ -1166,6 +1170,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const fork = (old.tool ?? 'claude') === 'claude' && old.sessionId && FORK_ID_RE.test(old.sessionId) ? old.sessionId : undefined
     const gone = fork ? cloneAccountGone(o.home, old.claudeAccount) : null
     if (gone) return { ok: false as const, error: `${id} was not restarted and still runs: ${gone}. Let it finish, or end it and start a new clone.`, status: 409 }
+    // A restart is a new clone: with this computer switched off the old one is left running.
+    if ((await loadLocalJobs(o.home)).off) return { ok: false as const, error: `${id} was not restarted and still runs: ${cloneOff()}`, status: 409 }
     // The old record names its successor before it ends: a finished clone's record is read once and kept.
     const newId = o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     old.restartedAs = newId

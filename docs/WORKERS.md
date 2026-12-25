@@ -592,7 +592,7 @@ The primary can also run jobs itself. It is **off until you turn it on**, and on
 seeyourai worker local on [--memory 80] [--cpu 80]   # Auto: use up to 80% of memory and of CPU (10-95)
 seeyourai worker local on --max 4                    # and at most 4 jobs at once (1-16)
 seeyourai worker local                               # status: "Auto: at most 4 at once, up to 80% memory, 80% CPU"
-seeyourai worker local off
+seeyourai worker local off                           # no jobs and no clones (see "Switch a computer off")
 seeyourai job run --on this-computer "run the test suite in ./app"
 ```
 
@@ -600,7 +600,7 @@ seeyourai job run --on this-computer "run the test suite in ./app"
 
 ![Jobs on this computer](media/machines-local-jobs-phone.webp)
 
-A job there runs as the same user as the dashboard service, so its only walls are the job's own limits (below). Its folder is under `<home>/local-jobs/`, apart from the job store, and it cannot read the job store or another running job's folder. Turning it off stops the runner, ends the job running now, and fails jobs still waiting.
+A job there runs as the same user as the dashboard service, so its only walls are the job's own limits (below). Its folder is under `<home>/local-jobs/`, apart from the job store, and it cannot read the job store or another running job's folder. Turning it off starts nothing new: what runs goes on to its end, and jobs still waiting [wait or move](#switch-a-computer-off).
 
 **When the dashboard restarts** (`seeyourai daemon restart`, an update, a crash), the jobs running here stop with it, and no work is lost:
 
@@ -611,6 +611,22 @@ A job there runs as the same user as the dashboard service, so its only walls ar
 - **On a trusted computer it does go on**, although it could reach any public host over HTTPS. This is on purpose; its note tells it not to repeat what it did outside its folder.
 - **A folder that cannot be moved** to `.kept` (a full disk, permissions) stays where it is, and no later start removes it. The job does not go on, and its result says where the folder is and why. If its record cannot be written either, that is tried again every 15 seconds; other jobs run meanwhile, and the dashboard says so beside the setting for jobs on this computer.
 - **A second dashboard** on the same home runs no jobs until the first one has stopped.
+
+## Switch a computer off
+
+Any computer that runs jobs (a worker, this computer, a Claude cloud account) can be switched off for jobs, and on again, by the owner: the **Takes jobs** switch on the Computers page, or at a terminal:
+
+```sh
+seeyourai worker slots demo-linux 0        # off (also: this-computer, cloud.ACCOUNT)
+seeyourai worker slots demo-linux auto     # on again (or a number of jobs)
+seeyourai worker list                      # "Off: takes no jobs · 1 still running"
+```
+
+- **Nothing new starts there**: no job and no clone, also not one that names it. What runs goes on to its end.
+- **A waiting job** that may move goes to another computer. One that names it (`--on`) waits, however long, and `job run`, `job list`, `job status` and its page say "demo-linux is switched off. It starts when the owner switches it on again". No reviewer starts there.
+- **It stays off** through restarts, updates and reconnects until the owner switches it on. The number of jobs it had is kept. A worker that is off still updates itself, runs its self-check and reports its health. A worker removed and added again starts on.
+- The primary enforces it, so it works with a worker on an older release.
+- **This computer** has two states that take no jobs. Never switched on (or switched off before this existed): "Takes no jobs; clones can start here". Switched off (`worker local off`, `slots this-computer 0`, the switch, or "Stop clones too"): no jobs and no clones.
 
 ## Claude cloud
 
@@ -640,7 +656,7 @@ Then: `seeyourai job run --on cloud.main --repo https://github.com/example/shop 
 no email), and wherever a job says where it runs it says the same. What an agent, or anyone but you, reads of an account is that name, the jobs,
 the limit and how many repos it has, never which. On its card and its page:
 
-- **How many jobs run**, and the most at once: 5 until you choose another number, from 1 to 20. With a lower number, jobs that
+- **How many jobs run**, and the most at once: 5 until you choose another number, from 1 to 20 (0, or **Takes jobs** off, [switches the account off](#switch-a-computer-off)). With a lower number, jobs that
   run go on, and no new one starts until there is room.
 - **Its repos**, each with the model you recorded and a switch. Off: no new jobs for that repo; the ones that run go on, and
   ones that wait stay queued. A job that waits says for which limit: a free place, the repo's switch, or Claude's starts an hour.
@@ -1059,6 +1075,7 @@ seeyourai worker slots demo-linux                  # show how it takes jobs
 seeyourai worker slots demo-linux 4                # exactly 4 at once
 seeyourai worker slots demo-linux auto --cap 6 --memory 70 --cpu 70 --disk 20
 seeyourai worker slots demo-mac --in-use 2         # at most 2 while someone is using it (off: no such limit)
+seeyourai worker slots demo-mac 0                  # takes no jobs ("Switch a computer off")
 ```
 
 Only the owner changes it (at a terminal, or on the worker's card on the Computers page, which also

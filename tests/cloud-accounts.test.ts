@@ -145,7 +145,10 @@ describe('the owner\'s routes', () => {
       repos: [{ repo: REPO, model: 'opus', on: true, mainNotProtected: true }, { repo: OTHER, on: true }],
     }])
     expect(computerLabel('cloud.main')).toBe(`Claude cloud · ${LABEL}`)
-    for (const bad of [0, 21, 2.5, '3', null]) expect((await setLimit(r, bad)).status, String(bad)).toBe(400)
+    for (const bad of [-1, 21, 2.5, '3', null]) expect((await setLimit(r, bad)).status, String(bad)).toBe(400)
+    // 0 switches the account off and keeps its number.
+    expect((await setLimit(r, 0)).status).toBe(200)
+    expect(await r.rows()).toMatchObject([{ off: true, maxAtOnce: 5 }])
     expect((await setLimit(r, 2)).status).toBe(200)
     expect((await setRepo(r, false, 'https://github.com/example/none')).status).toBe(404)
     expect((await r.call(OWNER, '/api/workers/cloud.none/settings', { maxAtOnce: 2 })).status).toBe(404)

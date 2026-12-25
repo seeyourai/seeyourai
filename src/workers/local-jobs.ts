@@ -15,6 +15,8 @@
 // far above the real use on a Mac running agents.
 //
 //   <home>/local-jobs.json   { "enabled": true, "memoryPct": 80, "cpuPct": 80, "maxAtOnce": 16 }   (0600)
+//   "off": true is there when the owner switched this computer off (switched-off.ts): no job and no clone starts here. Jobs merely
+//   never turned on, or turned off by an older release, have no "off": clones start here then.
 //   "autoRoute": false is there when the owner keeps this computer for jobs that name it.
 //   A file from an older release may hold "max": it is ignored.
 
@@ -47,6 +49,8 @@ export interface LocalJobsConfig {
   maxAtOnce: number
   /** The owner keeps this computer for jobs that name it. Absent = jobs nobody placed may run here. */
   autoRoute?: false
+  /** The owner switched it off in full: no jobs and no clones. `enabled` is false with it. */
+  off?: true
 }
 
 export const localJobsPath = (home: string): string => join(home, 'local-jobs.json')
@@ -66,13 +70,15 @@ export async function loadLocalJobs(home: string): Promise<LocalJobsConfig> {
   try { r = text ? (JSON.parse(text) as Record<string, unknown>) : {} } catch { r = {} }
   if (typeof r !== 'object' || r === null || Array.isArray(r)) r = {}
   const byOwner = typeof r.enabled === 'boolean'
+  const off = r.off === true
   return {
-    enabled: byOwner ? r.enabled === true : await computerTrustedFor(home, LOCAL_WORKER),
-    enabledByOwner: byOwner,
+    enabled: off ? false : byOwner ? r.enabled === true : await computerTrustedFor(home, LOCAL_WORKER),
+    enabledByOwner: off || byOwner,
     memoryPct: clampShare(r.memoryPct),
     cpuPct: clampShare(r.cpuPct),
     maxAtOnce: clampAtOnce(r.maxAtOnce),
     ...(r.autoRoute === false ? { autoRoute: false as const } : {}),
+    ...(off ? { off: true as const } : {}),
   }
 }
 
@@ -81,7 +87,10 @@ export async function saveLocalJobs(home: string, patch: { enabled?: boolean; me
   return withMachineLock(`${localJobsPath(home)}.lock`, async () => {
     const cur = await loadLocalJobs(home)
     const enabledByOwner = patch.enabled !== undefined || cur.enabledByOwner
+    // Only the owner's own "off" (a patch that says so) marks it; "on" takes the mark away.
+    const off = patch.enabled === undefined ? cur.off === true : !patch.enabled
     const next = {
+      ...(off ? { off: true } : {}),
       ...(enabledByOwner ? { enabled: patch.enabled ?? cur.enabled } : {}),
       memoryPct: patch.memoryPct === undefined ? cur.memoryPct : clampShare(patch.memoryPct),
       cpuPct: patch.cpuPct === undefined ? cur.cpuPct : clampShare(patch.cpuPct),

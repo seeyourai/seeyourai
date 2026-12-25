@@ -31,6 +31,9 @@ export const HARNESS_NAMES: Record<JobHarness, string> = { claude: 'Claude Code'
 export interface WorkerUpdate { from: string; to: string }
 export const updatingWords = (u: WorkerUpdate): string => `is being updated (v${u.from} to v${u.to})`
 
+/** The owner switched it off (switched-off.ts): its own reason, never full, out of credit or paused. */
+export const SWITCHED_OFF_WORDS = 'is switched off'
+
 /** One computer a job could run on, as the primary knows it now. */
 export interface PlacementCandidate {
   /** Its name: a worker's, or the reserved name for this computer. */

@@ -274,7 +274,16 @@ const claudeAccounts = (signIn = false): Omit<Shot, 'size'> => {
   }
 }
 
+// Computers switched off for jobs: each card's "Takes jobs" switch, off with what still runs.
+const switchedOff: Omit<Shot, 'size'> = {
+  ...still, path: '/machines', init: OWNER,
+  ready: `document.querySelectorAll('[data-testid^="cloud-card-"]').length === 2 && ${text('1 still running')} && !!document.querySelector('[data-testid="takes-jobs-this-computer-switch"]')`,
+  clip: '[data-testid="computers"]',
+}
+
 export const scenes: Scene[] = [
+  shot('machines-switched-off-phone', 'Computers on a phone with some switched off for jobs: "Takes jobs" on every card, off reading "takes no jobs" and how many still run', 'switched-off', { ...switchedOff, size: [390, 844] }),
+  shot('machines-switched-off-desktop', 'Computers on desktop with some switched off for jobs: "Takes jobs" on every card, off reading "takes no jobs" and how many still run', 'switched-off', { ...switchedOff, size: [1280, 880] }),
   ...pair('machines-cloud', 'Computers: two Claude cloud accounts among the computers, one with two of five jobs running and sessions to clear, one with nothing running', 'claude-cloud', cloudCards),
   ...pair('machines-cloud-add', 'Add a Claude cloud account: what to do on GitHub and claude.ai in numbered steps, then the fields', 'claude-cloud', cloudAdd),
   ...pair('machines-cloud-account', 'A Claude cloud account\'s own page: its limit, the sessions to clear, what runs there now and its repos', 'claude-cloud', cloudPage),

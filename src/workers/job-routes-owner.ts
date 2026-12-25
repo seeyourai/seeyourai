@@ -46,10 +46,11 @@ import { isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, publicWork
 import type { CloneCaller } from './job-caller.ts'
 import { loadLocalJobs, LOCAL_WORKER, MAX_LOCAL_AT_ONCE, MAX_SHARE_PCT, MIN_SHARE_PCT, saveLocalJobs } from './local-jobs.ts'
 import type { LocalJobsStatus } from './local-jobs-service.ts'
-import { isCloudWorker, localShareWords } from '../lib/core/local-worker.ts'
+import { isCloudWorker, localShareWords, offWords } from '../lib/core/local-worker.ts'
 import {
-  capacityWords, cancelInvite, countLegacyWorkers, loadWorkers, MAX_WORKER_SLOTS, revokeWorker, setWorkerAutoRoute, setWorkerCapacity, WORKER_NAME_RE, workerCapacity, workerSlots,
+  capacityWords, cancelInvite, setWorkerTakesJobs, countLegacyWorkers, loadWorkers, MAX_WORKER_SLOTS, revokeWorker, setWorkerAutoRoute, setWorkerCapacity, WORKER_NAME_RE, workerCapacity, workerSlots,
 } from './worker-tokens.ts'
+import { runningOn } from './switched-off.ts'
 import { fetchJobBundle, jobBundlePath } from './job-bundle.ts'
 import { jobOutputPath, servedType, shownKind } from './job-outputs.ts'
 import { contentDisposition, parseRange } from '../lib/core/http-file.ts'
@@ -96,7 +97,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     // Could a job go anywhere else? This computer's own runner, or another worker that is heard from and takes unplaced jobs.
     const local = await loadLocalJobs(homeOf(o))
     const takers = new Set(local.enabled && local.autoRoute !== false ? [LOCAL_WORKER] : [])
-    for (const w of f.workers) if (w.autoRoute !== false && (await o.workerCommands?.cachedInfo(w.name, w.tokenHash))?.connected) takers.add(w.name)
+    for (const w of f.workers) if (w.autoRoute !== false && !w.off && (await o.workerCommands?.cachedInfo(w.name, w.tokenHash))?.connected) takers.add(w.name)
     const workers = await Promise.all(f.workers.map(async w => {
       const a = auto[w.name]?.enrollment === w.tokenHash ? auto[w.name] : undefined
       const cached = o.workerCommands ? await o.workerCommands.cachedInfo(w.name, w.tokenHash) : { info: null, lastSeen: null, connected: false }
@@ -119,6 +120,8 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
         capacity: workerCapacity(w),
         capacityText: capacityWords(workerCapacity(w)),
         autoRoute: w.autoRoute !== false,
+        // Switched off for jobs, and how many still run there.
+        ...(w.off ? { off: true as const, running: runningOn(open, w.name) } : {}),
         busy: open.filter(j => j.worker === w.name && takesSlot(j)).length,
         connected: cached.connected,
         // The owner's terminal there: since when one is open (every device that sees this page, so anybody can end it), and for the owner whether one can be opened, and as whom.
@@ -185,7 +188,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
   }
   const sl = /^\/api\/workers\/([^/]+)\/slots$/.exec(p)
   if (sl) {
-    // How many jobs this worker runs at once: the owner's session only, 1 to MAX_WORKER_SLOTS.
+    // How many jobs this worker runs at once, and whether it takes any: the owner's session only. 1 to MAX_WORKER_SLOTS; 0 switches it off.
     if (req.method !== 'POST') return no('POST only', 405)
     const owner = requireOwnerSession(ctx)
     if (owner) return owner
@@ -194,6 +197,9 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     const b = await body(req)
     // {slots: N} is a fixed number; {auto: true|false, cap, memoryPct, cpuPct, minFreeDiskGb, inUseCap} change how it takes jobs (inUseCap 0: no limit while someone is using it). Each is made safe.
     const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : undefined
+    if (b?.slots !== undefined && !(Number.isInteger(b.slots) && (b.slots as number) >= 0)) return no(`slots is a whole number from 0 (off) to ${MAX_WORKER_SLOTS}`, 400)
+    // {takesJobs: false} or {slots: 0} switches it off and keeps its number; {takesJobs: true} or a number of slots switches it on.
+    const takes = typeof b?.takesJobs === 'boolean' ? b.takesJobs : b?.slots === 0 ? false : num(b?.slots) !== undefined ? true : undefined
     const patch = {
       ...(typeof b?.auto === 'boolean' ? { auto: b.auto } : {}),
       ...(num(b?.cap) !== undefined ? { cap: num(b?.cap)! } : {}),
@@ -201,13 +207,15 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
       ...(num(b?.cpuPct) !== undefined ? { cpuPct: num(b?.cpuPct)! } : {}),
       ...(num(b?.minFreeDiskGb) !== undefined ? { minFreeDiskGb: num(b?.minFreeDiskGb)! } : {}),
       ...(num(b?.inUseCap) !== undefined ? { inUseCap: num(b?.inUseCap)! } : {}),
-      ...(num(b?.slots) !== undefined ? { auto: false, cap: num(b?.slots)! } : {}),
+      ...(num(b?.slots) ? { auto: false, cap: num(b?.slots)! } : {}),
     }
-    if (!Object.keys(patch).length) return no(`send {slots: 1-${MAX_WORKER_SLOTS}} or {auto, cap, memoryPct, cpuPct, minFreeDiskGb, inUseCap}`, 400)
+    if (!Object.keys(patch).length && takes === undefined) return no(`send {slots: 0-${MAX_WORKER_SLOTS}}, {takesJobs} or {auto, cap, memoryPct, cpuPct, minFreeDiskGb, inUseCap}`, 400)
+    if (takes !== undefined && !(await setWorkerTakesJobs(aDir, name, takes))) return no(`no worker called '${name}'`, 404)
     const kept = await setWorkerCapacity(aDir, name, patch)
     if (!kept) return no(`no worker called '${name}'`, 404)
-    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: WORKER CAPACITY for '${name}' set by the owner: ${capacityWords(kept)}`)
-    return Response.json({ slots: kept.cap, capacity: kept, text: capacityWords(kept) }, nostore)
+    const off = !!(await loadWorkers(aDir)).workers.find(w => w.name === name)?.off
+    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: WORKER CAPACITY for '${name}' set by the owner: ${off ? 'off, takes no jobs' : capacityWords(kept)}`)
+    return Response.json({ slots: kept.cap, capacity: kept, text: off ? offWords(runningOn(await o.jobs.list(), name)) : capacityWords(kept), off }, nostore)
   }
   const ar = /^\/api\/workers\/([^/]+)\/auto-route$/.exec(p)
   if (ar) {
@@ -428,8 +436,9 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
 
   if (p === '/api/local-jobs') {
     if (!o.localJobs) return no('jobs on this computer are not available here', 404)
-    const view = (st: LocalJobsStatus) => ({ ...st, autoRoute: st.autoRoute !== false })
-    if (req.method === 'GET') return Response.json({ isOwner: isOwnerSession(ctx), worker: LOCAL_WORKER, trusted: await computerTrustedFor(homeOf(o), LOCAL_WORKER), unreachable: (await unreachableFrom(homeOf(o), (o.now ?? Date.now)())).get(LOCAL_WORKER), ...view(await o.localJobs.status()) }, nostore)
+    // `clones`: the local clones that run now are not the runner's, so they are counted from the records.
+    const view = async (st: LocalJobsStatus) => ({ ...st, autoRoute: st.autoRoute !== false, ...(st.off ? { stillRunning: runningOn(await o.jobs.list(), LOCAL_WORKER) } : {}) })
+    if (req.method === 'GET') return Response.json({ isOwner: isOwnerSession(ctx), worker: LOCAL_WORKER, trusted: await computerTrustedFor(homeOf(o), LOCAL_WORKER), unreachable: (await unreachableFrom(homeOf(o), (o.now ?? Date.now)())).get(LOCAL_WORKER), ...await view(await o.localJobs.status()) }, nostore)
     if (req.method !== 'POST') return no('GET or POST', 405)
     // Letting jobs run on this computer is the owner's own hand, never a bot's or a limited device's.
     const owner = await requireOwnerTerminal(req, ctx, o)
@@ -441,8 +450,8 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
       return no(`send {enabled?: true|false, memoryPct?: ${MIN_SHARE_PCT}-${MAX_SHARE_PCT}, cpuPct?: ${MIN_SHARE_PCT}-${MAX_SHARE_PCT}, maxAtOnce?: 1-${MAX_LOCAL_AT_ONCE}}`, 400)
     }
     const st = await o.localJobs.configure({ ...(b.enabled !== undefined ? { enabled: b.enabled } : {}), ...(b.memoryPct !== undefined ? { memoryPct: b.memoryPct as number } : {}), ...(b.cpuPct !== undefined ? { cpuPct: b.cpuPct as number } : {}), ...(b.maxAtOnce !== undefined ? { maxAtOnce: b.maxAtOnce as number } : {}) })
-    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: LOCAL JOBS ${st.enabled ? `ON (${localShareWords(st)})` : 'OFF'} set by the owner from ${ctx.peerIp ?? 'this computer'}`)
-    return Response.json({ isOwner: true, worker: LOCAL_WORKER, trusted: await computerTrustedFor(homeOf(o), LOCAL_WORKER), ...view(st) }, nostore)
+    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: LOCAL JOBS ${st.enabled ? `ON (${localShareWords(st)})` : st.off ? 'OFF (no jobs, no clones)' : 'OFF'} set by the owner from ${ctx.peerIp ?? 'this computer'}`)
+    return Response.json({ isOwner: true, worker: LOCAL_WORKER, trusted: await computerTrustedFor(homeOf(o), LOCAL_WORKER), ...await view(st) }, nostore)
   }
   if (p === '/api/worker-service') {
     if (req.method !== 'GET') return no('GET only', 405)

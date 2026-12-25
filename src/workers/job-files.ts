@@ -20,11 +20,12 @@ import { earlierCommand, limitMail, limitNote, limitRefusal, limitReport, queueL
 import type { PlanLimit } from './plan-limit.ts'
 import { renewPackage } from '../link/agent-package.ts'
 import { localTime } from '../lib/core/dates.ts'
+import { switchedOffNow } from './switched-off.ts'
 import { notTakenWords, waitingWords, type WaitState } from './job-wait-words.ts'
 import { ANOTHER_AGENT, copyRefusal, HELPER_LIMITS, helperRefusal, helperResultText, helpersOf, helperTime, helperVerdict, jobEnding, ofThisRun, parentLeft, reviewsOf, VERDICT_WORDS, type CopyHooks } from './job-helper.ts'
 import { firstOutputsDir, jobOutputPath, jobOutputsDir, OUTPUT_LIMITS, outputType, sameName, sizeWords } from './job-outputs.ts'
 import { loadWorkers } from './worker-tokens.ts'
-import { computerLabel, isCloudWorker } from '../lib/core/local-worker.ts'
+import { computerLabel, isCloudWorker, switchedOffCloneWords } from '../lib/core/local-worker.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
 import { CLOUD_REFUSAL, cloudWorkerName, loadCloudAccounts } from './cloud/accounts.ts'
 import { KEEP_MS } from './workspace.ts'
@@ -49,7 +50,7 @@ import { inQuietHours, LAND_UNKNOWN, noticeKind, noticeText, summaryText } from 
 import type { BuiltPackage } from '../link/agent-package.ts'
 import { jobManifestOf } from './package-manifest.ts'
 import { notWords, ruledOut, updatingWords, type WorkerUpdate } from './placement.ts'
-import { claim, dialsOf, finish, finishLate, isFinal, movable, moveJob, moveUnreached, reachMovable, requeueJob, waitingMovable, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, planHolds, requestCancel, type SessionMessage, startsOver, sweep, takeEvents, takesSlot, withRunRecord, type GoesOnFrom, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type LocalOk, type Step, queueWaitMs } from './job-store.ts'
+import { claim, dialsOf, finish, finishLate, heldOffAt, isFinal, movable, moveJob, moveUnreached, reachMovable, requeueJob, waitingMovable, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, planHolds, requestCancel, type SessionMessage, startsOver, sweep, takeEvents, takesSlot, withRunRecord, type GoesOnFrom, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type LocalOk, type Step, queueWaitMs } from './job-store.ts'
 import { checkLandingFile, endLandProcess, LAND_LIMITS, landDir, type LandingEntry, landingFor, landRefusal, landRunnerAlive, landText, loadLandings, runLanding, writeLandInputs, type LandResult, type StartOf } from './job-landing.ts'
 import { hasNews, lateAnswers, NEWS_LIMITS, newComments, newsLine, newsText, type LandNews, type LandSeen } from './land-news.ts'
 import { processStart } from '../service/index.ts'
@@ -628,6 +629,11 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (now() - (job.waitFrom ?? 0) >= Math.min(60_000, queueWaitMs(job) / 2)) { job = { ...job, waitFrom: now() }; await save(job) }
       return planNotice(await toCard(job))
     }
+    // Nor one that waits for a computer the owner switched off: it starts when that is on again. A reviewer and a clone are waited for by somebody: their own limits stay.
+    if (job.status === 'queued' && !job.cancelRequested && !job.helper && !job.instance && !job.clone && enrolled.off(job.worker)) {
+      if (!job.heldOff || now() - (job.waitFrom ?? 0) >= Math.min(60_000, queueWaitMs(job) / 2)) { job = heldOffAt(job, now()); await save(job) }
+      return planNotice(await toCard(job))
+    }
     const late = job.status === 'queued' && now() - job.createdAt > queueWaitMs(job)
     const update = late ? await updateOf(job.worker).catch(() => null) : null
     // This computer is not asked: it would measure its load while everything here waits.
@@ -837,15 +843,20 @@ export function createJobService(o: JobServiceOpts): JobService {
     if (job.claimedBy?.trusted && !(await computerTrustedFor(o.home, job.worker, job.claimedBy.enrollment).catch(() => false))) return false
     return keyOk({ ...job, jobKeyHash: job.tailKeyHash }, jobKey)
   }
+  /** May a job be moved there: enrolled, and not switched off. */
+  const takesJobs = async (worker: string): Promise<boolean> => { const e = await enrolledNow(); return e.has(worker) && !e.off(worker) }
   const enrolledNow = async () => {
     const names = new Set((await loadWorkers(o.authDirPath)).workers.map(w => w.name))
     const accounts = await loadCloudAccounts(o.authDirPath)
     for (const a of accounts ?? []) names.add(cloudWorkerName(a.name))
     // A list of cloud accounts that cannot be read takes none away: their jobs are held, not ended as revoked, and not handed out.
     const held = (worker: string) => !accounts && isCloudWorker(worker)
+    const off = await switchedOffNow(o.home, o.authDirPath)
+    // This computer switched off is still here: what runs goes on, and what names it waits.
+    if (off.has(LOCAL_WORKER)) names.add(LOCAL_WORKER)
     // Last, with nothing waited for after it: the runner of this computer may start meanwhile, and an old "off" would fail the job it just put back in the queue.
     if (await o.localEnabled?.().catch(() => false)) names.add(LOCAL_WORKER)
-    return { has: (worker: string) => names.has(worker) || held(worker), held }
+    return { has: (worker: string) => names.has(worker) || held(worker), held, off: (worker: string) => off.has(worker) }
   }
 
   /** Add an event written by the primary itself (a tool's note, an answer); inside serial. */
@@ -1460,6 +1471,8 @@ export function createJobService(o: JobServiceOpts): JobService {
         return { ok: false, error: c.worker === LOCAL_WORKER ? 'jobs on this computer are off: turn them on under Computers, then run it again' : `no worker called '${c.worker}' (seeyourai worker list)`, status: 404 }
       }
       if (ruledOut(c.notOn, c.worker)) return { ok: false, error: `the job says ${notWords(c.notOn!)}`, status: 409 }
+      // Somebody waits for a clone or a reviewer, so it is refused; any other job is taken, and waits.
+      if ((c.instance || c.helper) && enrolled.off(c.worker)) return { ok: false, error: c.instance ? switchedOffCloneWords(c.worker) : `${computerLabel(c.worker)} is switched off: no reviewer starts there`, status: 409 }
       // One open job per card, decided here inside the chain so two presses at once cannot both start one.
       if (c.card) {
         const open = (await all()).find(j => !isFinal(j.status) && j.card && j.card.id.toLowerCase() === c.card!.id.toLowerCase() && j.card.bot.toLowerCase() === c.card!.bot.toLowerCase())
@@ -1599,7 +1612,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       const noReviewer = still.some(j => j.status === 'queued' && j.helper) && !(await computerTrustedFor(o.home, worker, enrollment).catch(() => false))
       const mayTake = (j: Job) => features.eligible && !features.eligible(j) ? false : j.helper ? !noReviewer && (!features.reviewerOnly || still.some(p => p.id === j.parent && takesSlot(p))) : !features.reviewerOnly
       const held = !jobsFull && still.some(j => j.status === 'queued' && waitsForUpdate(j)) && !!await updateOf(worker).catch(() => null)
-      const next = still.filter(j => j.status === 'queued' && mayTake(j) && (j.instance ? !instancesFull : !jobsFull) && !(held && waitsForUpdate(j)) && !tooSoon.has(j.id) && !planHolds(j, worker, now()))
+      // Switched off: nothing new is handed out, whatever the worker's release asks.
+      const next = enrolled.off(worker) ? [] : still.filter(j => j.status === 'queued' && mayTake(j) && (j.instance ? !instancesFull : !jobsFull) && !(held && waitsForUpdate(j)) && !tooSoon.has(j.id) && !planHolds(j, worker, now()))
       // A reviewer first: the job it is for holds a place until it answers.
       let job = next.find(j => j.helper) ?? next[0]
       if (!job) return null
@@ -1685,7 +1699,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (lost && await gone(lost)) { const { trusted: _t, enrollment: _e, ...rest } = lost; claimed.interrupted = { ...claimed.interrupted!, lost: rest } }
       if (limit && await gone(limit)) { const { trusted: _t, enrollment: _e, ...rest } = limit; claimed.interrupted = { ...claimed.interrupted!, limit: rest } }
       // It may have waited longer, for its plan or on a second computer, than its package is good for. The file first: when the record is not written, this is done again.
-      if ((limit || claimed.unreached) && claimed.package) {
+      if ((limit || claimed.unreached || claimed.heldOff) && claimed.package) {
         try {
           if (!agentStillHere(o.home, job)) throw new Error('its agent is no longer on this computer')
           const good = renewPackage(await readFile(pkgFile(job.id)), { jobId: job.id, now: now() })
@@ -2073,7 +2087,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
       const why = reachMovable(job, worker)
         ?? (to.computer === worker ? 'it is there already' : ruledOut(job.notOn, to.computer) ? `the job says ${notWords(job.notOn!)}` : null)
-        ?? (!(await enrolledNow()).has(to.computer) ? `${to.computer} takes no jobs now` : null)
+        ?? (await takesJobs(to.computer) ? null : `${to.computer} takes no jobs now`)
         // As for a job that waits: this computer's own jobs read no inbox.
         ?? (to.computer === LOCAL_WORKER && (await readInbox(id)).length ? 'a message waits for it, and jobs on this computer read none' : null)
         ?? await still(job)
@@ -2108,7 +2122,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (to.computer === from) return no('it is there already')
       if (ruledOut(job.notOn, to.computer)) return no(`the job says ${notWords(job.notOn!)}`)
       if (job.unreached?.worker === to.computer) return no(unreachedThere(job))
-      if (!(await enrolledNow()).has(to.computer)) return no(`${to.computer} takes no jobs now`)
+      if (!(await takesJobs(to.computer))) return no(`${to.computer} takes no jobs now`)
       if (planHolds(job, to.computer, now())) return no(`the AI plan or the sign-in of ${to.computer} refused it, and is not back`)
       const there = (await all()).filter(j => j.worker === to.computer && !isFinal(j.status) && !j.clone && !j.instance && !j.away && !(j.status === 'queued' && planHolds(j, j.worker, now())))
       if (there.some(j => j.status === 'queued') || (to.cap !== undefined && there.length >= to.cap)) return no(`${to.computer} has no free slot any more`)

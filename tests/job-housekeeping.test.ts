@@ -60,6 +60,21 @@ describe('a worker clears checkouts it no longer needs', () => {
     expect(await pruneKept(h, [], { now: t0 + 4 * DAY })).toEqual(['j-dddddddddd'])
     expect(await exists(join(outside, 'f'))).toBe(true)
   })
+
+  test('the folder of a job that has not ended stays, however old and however many; it goes once the job ended', async () => {
+    const h = await home()
+    const t0 = Date.now()
+    const keep = async (id: string) => { await mkdir(join(jobsDir(h), id)); await writeFile(join(jobsDir(h), id, 'w'), id); await keepJobDir(h, id, [], undefined, () => t0) }
+    await put(h, 'j-dddddddddd', 'queued')
+    await keep('j-dddddddddd')
+    expect(await pruneKept(h, [], { now: t0 + 9 * DAY })).toEqual([])
+    expect(await pruneKept(h, [], { now: t0, max: 0 })).toEqual([])
+    expect(await exists(join(keptRoot(h), 'j-dddddddddd', 'w'))).toBe(true)
+    await writeFile(join(jobsDir(h), 'j-dddddddddd.json'), '{"id": "j-dd')
+    expect(await pruneKept(h, [], { now: t0 + 9 * DAY })).toEqual([])
+    await put(h, 'j-dddddddddd', 'done', t0)
+    expect(await pruneKept(h, [], { now: t0 + 9 * DAY })).toEqual(['j-dddddddddd'])
+  })
 })
 
 describe('the worker timer sweep', () => {

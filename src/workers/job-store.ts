@@ -225,6 +225,8 @@ export interface Job {
   createdAt: number
   /** Until when nothing could take it, because the list of Claude cloud accounts could not be read: its wait counts from then. */
   waitFrom?: number
+  /** It waited for a computer that was switched off (switched-off.ts): its package is made good again when it is taken, however long that was. */
+  heldOff?: true
   claimedAt?: number
   startedAt?: number
   endedAt?: number
@@ -409,6 +411,13 @@ export function queuedUntil(job: Job): number {
   if (!limit) return from + wait
   if (limit.holds.some(h => h.until === undefined)) return limit.most
   return Math.min(limit.most, Math.max(from, job.requeued?.at ?? 0, ...limit.holds.map(h => h.until!)) + wait)
+}
+
+/** A queued job whose computer is switched off (or cannot be asked): its wait counts from now, and one that waits for a plan has a whole queue time left after it. */
+export function heldOffAt(job: Job, now: number): Job {
+  const i = job.interrupted
+  const most = now + queueWaitMs(job)
+  return { ...job, waitFrom: now, heldOff: true, ...(i?.limit && i.limit.most < most ? { interrupted: { ...i, limit: { ...i.limit, most } } } : {}) }
 }
 
 /** The commits a helper looks at: `commit` on top of `base`, in the bundle with this hash. */
@@ -886,7 +895,7 @@ function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?:
     // A job that was interrupted counts its wait again, but its package does not start again: it ends no later than that.
     // (One that waits for a plan, or was moved for the network, gets its package made good again when it is taken: job-files.ts claimNext.)
     const limit = job.interrupted?.limit
-    const packageGone = !!job.package && !limit && !job.unreached && now - (job.packageAt ?? job.createdAt) > Math.max(PACKAGE_TTL_MS, wait)
+    const packageGone = !!job.package && !limit && !job.unreached && !job.heldOff && now - (job.packageAt ?? job.createdAt) > Math.max(PACKAGE_TTL_MS, wait)
     const over = now > queuedUntil(job)
     if (limit && over && planHolds(job, job.worker, now)) return end(untaken(job), 'failed', now, limit.signIn ? `the sign-in on ${job.worker} had expired while it ran, and that computer did not say that it is signed in again within ${spanWords(limit.most - limit.at)}`
       : `the AI plan of ${job.worker} hit its limit while it ran, and had no room again within ${spanWords(limit.most - limit.at)}`)

@@ -7,7 +7,7 @@
 //   const why = await sessionRefusal(place, job, words)         // may these words go into its session
 //   jobs = await withCloudWaits(place, jobs, running, now)      // which limit a queued one waits for
 
-export { addCloudRoutine, CLOUD_REFUSAL, type CloudAccount, type CloudFetch, cloudLabelsOf, cloudStartCheck, cloudWorkerName, loadCloudAccounts, readCloudFile, removeCloudAccount } from './accounts.ts'
+export { addCloudRoutine, changeCloudAccount, CLOUD_REFUSAL, type CloudAccount, type CloudFetch, cloudLabelsOf, cloudStartCheck, cloudWorkerName, loadCloudAccounts, readCloudFile, removeCloudAccount } from './accounts.ts'
 export { cloudRows, cloudWaitState, sessionRefusal, withCloudWaits } from './rows.ts'
 export type { CloudVoice } from './send.ts'
-export { CLOUD_UNREADABLE, CLOUD_UNREADABLE_HELP, type CloudAccountRow, clearWarnings, cloudJobsWords, repoName, toClearWords, unusableWords } from './view.ts'
+export { CLOUD_LIMIT_MAX, CLOUD_UNREADABLE, CLOUD_UNREADABLE_HELP, type CloudAccountRow, clearWarnings, cloudJobsWords, repoName, toClearWords, unusableWords } from './view.ts'

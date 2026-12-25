@@ -10,7 +10,7 @@ import type { WaitState } from './job-wait-words.ts'
 import { usageWords } from './worker-commands.ts'
 import { heldInUse } from './in-use.ts'
 import { workerHasRoom, workerHoldWords } from './worker-list.ts'
-import { planHolds, takesSlot, withRunRecord, type Job } from './job-store.ts'
+import { planHolds, takesSlot, withRunRecord, type Job, waitingMovable } from './job-store.ts'
 import { hostname } from 'node:os'
 import type { WorkerCommandService } from './worker-commands.ts'
 import type { BusyHistory } from './busy-history.ts'
@@ -20,12 +20,13 @@ import type { TerminalSwitch } from './terminal-switch.ts'
 import type { WorkerStewards } from './steward-hub.ts'
 import type { InstanceCallerDeps } from './job-caller.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
-import { isCloudWorker } from '../lib/core/local-worker.ts'
+import { isCloudWorker, switchedOffMovableWords, switchedOffWords } from '../lib/core/local-worker.ts'
 import { type CloudFetch, type CloudVoice, cloudLabelsOf, cloudWaitState, loadCloudAccounts, withCloudWaits } from './cloud/index.ts'
 import { viewOf } from './take-over-record.ts'
 import type { TakeOverView } from './take-over-view.ts'
 import type { LocalJobRunner } from './local-jobs-service.ts'
 import { loadWorkers, workerCapacity } from './worker-tokens.ts'
+import { switchedOffNow } from './switched-off.ts'
 import { updateWaitWords, workerUpdateOf } from './worker-updating.ts'
 import type { WorkerUpdate } from './placement.ts'
 import type { WorkerEndpoint } from './worker-invite.ts'
@@ -147,20 +148,26 @@ export function jobView(j: Job): Omit<Job, 'jobKeyHash' | 'setupRun' | 'setupAll
  * that does not ask (Auto: its memory or load is over the owner's share) says that, never "behind" a job. One whose update is
  * on its way takes no job before it (worker-updating.ts): the job says so.
  */
-export async function withWorkerAway<T extends ReturnType<typeof jobView>>(jobs: T[], o: Pick<JobRouteOpts, 'workerCommands' | 'seeyouraiHome' | 'localJobs' | 'jobs' | 'now' | 'localVersion'>): Promise<(T & { workerAway?: { lastSeen: number | null }; waiting?: string; updating?: string; waitsFor?: string })[]> {
+export async function withWorkerAway<T extends ReturnType<typeof jobView>>(jobs: T[], o: Pick<JobRouteOpts, 'workerCommands' | 'seeyouraiHome' | 'localJobs' | 'jobs' | 'now' | 'localVersion'>): Promise<(T & { workerAway?: { lastSeen: number | null }; waiting?: string; updating?: string; waitsFor?: string; switchedOff?: true })[]> {
   // One that waits for a plan (job-limit.ts) says that, not that its computer is away or has not asked.
   const nowMs = (o.now ?? Date.now)()
   const waits = (j: T) => j.status === 'queued' && !planHolds(j as unknown as Job, j.worker, nowMs)
+  // Switched off comes before every other reason, on every kind of computer.
+  const off = jobs.some(j => j.status === 'queued') ? await switchedOffNow(homeOf(o), authDir(homeOf(o))) : new Set<string>()
+  if (off.size) jobs = jobs.map(j => (j.status === 'queued' && off.has(j.worker)
+    ? { ...j, switchedOff: true as const, waitsFor: !j.instance && !j.helper && waitingMovable(j as unknown as Job, j.worker) === null ? switchedOffMovableWords(j.worker) : switchedOffWords(j.worker) }
+    : j))
+  const elsewise = (j: T) => waits(j) && !off.has(j.worker)
   // A job waiting on this computer says why it has not started (Auto: no room yet).
-  if (o.localJobs && jobs.some(j => waits(j) && j.worker === LOCAL_WORKER)) {
+  if (o.localJobs && jobs.some(j => elsewise(j) && j.worker === LOCAL_WORKER)) {
     const why = (await o.localJobs.status().catch(() => null))?.waiting
-    if (why) jobs = jobs.map(j => (waits(j) && j.worker === LOCAL_WORKER ? { ...j, waiting: why } : j))
+    if (why) jobs = jobs.map(j => (elsewise(j) && j.worker === LOCAL_WORKER ? { ...j, waiting: why } : j))
   }
   // One for a Claude cloud account says which of its limits it waits for.
-  if (jobs.some(j => waits(j) && isCloudWorker(j.worker))) {
+  if (jobs.some(j => elsewise(j) && isCloudWorker(j.worker))) {
     jobs = await withCloudWaits({ home: homeOf(o), authFolder: authDir(homeOf(o)) }, jobs, async w => (await o.jobs.list({ worker: w })).filter(takesSlot).length, nowMs)
   }
-  const queued = new Set(jobs.filter(j => waits(j) && j.worker !== LOCAL_WORKER && !isCloudWorker(j.worker)).map(j => j.worker))
+  const queued = new Set(jobs.filter(j => elsewise(j) && j.worker !== LOCAL_WORKER && !isCloudWorker(j.worker)).map(j => j.worker))
   if (!queued.size || !o.workerCommands) return jobs
   const enrolled = (await loadWorkers(authDir(homeOf(o)))).workers
   const away = new Map<string, { lastSeen: number | null }>()
@@ -178,11 +185,12 @@ export async function withWorkerAway<T extends ReturnType<typeof jobView>>(jobs:
     const why = workerHoldWords({ worker: name, busy, capacity: workerCapacity(w), info: st.info, now: (o.now ?? Date.now)() })
     if (why) held.set(name, why)
   }
-  return jobs.map(j => (!waits(j) ? j : updates.has(j.worker) && !j.instance && !j.helper ? { ...j, updating: updateWaitWords(j as unknown as Job, updates.get(j.worker)!) } : away.has(j.worker) ? { ...j, workerAway: away.get(j.worker)! } : held.has(j.worker) ? { ...j, waiting: held.get(j.worker)! } : j))
+  return jobs.map(j => (!elsewise(j) ? j : updates.has(j.worker) && !j.instance && !j.helper ? { ...j, updating: updateWaitWords(j as unknown as Job, updates.get(j.worker)!) } : away.has(j.worker) ? { ...j, workerAway: away.get(j.worker)! } : held.has(j.worker) ? { ...j, waiting: held.get(j.worker)! } : j))
 }
 
 /** Why a queued job has not started on that computer, for its words (job-wait-words.ts). `busy`: the jobs that hold a place on it now, as the job service counts them. It never calls that service, which asks this. */
 export async function waitStateOf(o: Pick<JobRouteOpts, 'seeyouraiHome' | 'workerCommands' | 'localJobs' | 'now'>, computer: string, busy: number, repo?: string): Promise<WaitState | null> {
+  if ((await switchedOffNow(homeOf(o), authDir(homeOf(o)))).has(computer)) return { is: 'off' }
   if (isCloudWorker(computer)) return cloudWaitState({ home: homeOf(o), authFolder: authDir(homeOf(o)) }, computer, repo, busy, (o.now ?? Date.now)())
   if (computer === LOCAL_WORKER) {
     const st = await o.localJobs?.status().catch(() => null)

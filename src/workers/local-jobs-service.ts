@@ -286,9 +286,9 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
         // What is left holds no work of its own: gone now, so that a job that goes on can make its folder.
         if (!stays) for (const root of roots) await removeJobDir(o.home, j.id, botDirs, root).catch(() => {})
         const at = await keptIn(roots, j.id)
-        const { enabled } = await loadLocalJobs(o.home)
+        const { enabled, off } = await loadLocalJobs(o.home)
         const kept: KeptCheckout | null = at ? { computer: hostname(), dir: join(keptRoot(o.home, at), j.id), days: KEEP_DAYS } : null
-        const not = !enabled ? 'jobs on this computer are off' : mayRun.has(j.id) ? 'it could not be told whether what it had started still runs' : null
+        const not = !enabled && !off ? 'jobs on this computer are off' : mayRun.has(j.id) ? 'it could not be told whether what it had started still runs' : null
         const r = await o.jobs.restarted(j.id, { kept, ...(stays ? { stays } : {}), not })
         if (!r.ok) log(`job ${j.id}: it was interrupted, but its record needs no word of it: ${r.error}`)
       }
@@ -397,6 +397,12 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
   const dispatch = async (signal: AbortSignal) => {
     while (!signal.aborted) {
       const c = await loadLocalJobs(o.home)
+      // Switched off with jobs still running: they go on, and nothing is asked for.
+      if (!c.enabled) {
+        waiting = undefined
+        await (o.roomWait ?? defaultRoomWait)(signal)
+        continue
+      }
       const free = Array.from({ length: LOCAL_SLOTS }, (_, i) => i).find(i => !active.has(i))
       const r = await roomNow(c)
       if (free === undefined || !r.start) waiting = free === undefined ? `waiting for one of the ${LOCAL_SLOTS} jobs running here to end` : r.why ?? undefined
@@ -445,6 +451,8 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
 
   const reconcile = async (): Promise<LocalJobsConfig> => {
     const c = await loadLocalJobs(o.home)
+    // Switched off by the owner: what runs goes on to its end (the loop takes nothing new). Off any other way ends it, as before.
+    if (c.off) { waiting = undefined; wakeUp(); return c }
     if (!c.enabled) { await halt(); return c }
     if (!own()) return c // startIfReady asks again until it has it
     if (!ac) {

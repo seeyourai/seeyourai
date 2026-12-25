@@ -19,7 +19,7 @@ import type { QuietWatchInfo } from './quiet-watch-words.ts'
 // this file cannot be, as viewerUrl reads `location`. Re-exported so views import one module.
 export * from './format.ts'
 export * from '../lib/core/usage-words.ts'
-import { setCloudLabels } from '../lib/core/local-worker.ts'
+import { CLOUD_PREFIX, setCloudLabels } from '../lib/core/local-worker.ts'
 import type { CloudAccountRow, TerminalKind, Unreachable, WeekByWorker, QueueRun, QueueStatus, JobEventView, JobFull, JobsOverview, TerminalPage, RunRecordJob as Job } from '../workers/view.ts'
 export type { JobFull, JobEventView }
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
@@ -2098,6 +2098,8 @@ export const api = {
   retryBuzzRestart: (agent: string) => postJSON<BuzzState & { ok: true; results: BuzzResult[] }>('/api/buzz', { retry: agent }),
   localJobs: () => getJSON<LocalJobsState>('/api/local-jobs'),
   setLocalJobs: (patch: { enabled?: boolean; memoryPct?: number; cpuPct?: number; maxAtOnce?: number }) => postJSON<LocalJobsState>('/api/local-jobs', patch),
+  /** A computer's "Takes jobs" switch: a worker by name, or a Claude cloud account (`cloud.<account>`). This computer's is setLocalJobs. */
+  setTakesJobs: (name: string, on: boolean) => postJSON<{ ok?: true }>(`/api/workers/${encodeURIComponent(name)}/${name.startsWith(CLOUD_PREFIX) ? 'settings' : 'slots'}`, { takesJobs: on }),
   workerService: () => getJSON<WorkerServiceState>('/api/worker-service'),
   /** On a computer becoming a worker: join the primary a pasted join link names. */
   workerJoin: (link: string) => postJSON<WorkerServiceState & { ok: true; name: string; url: string }>('/api/worker-service/join', { link }),
@@ -2153,6 +2155,9 @@ export interface LocalJobsState {
   enabled: boolean
   /** The owner set on/off themselves (else the default: off, or on when this computer is trusted). */
   enabledByOwner: boolean
+  /** Switched off in full: no jobs and no clones start here. And how many jobs still run. */
+  off?: true
+  stillRunning?: number
   /** Auto: local jobs start while the machine stays under these shares (10-95). */
   memoryPct: number
   cpuPct: number
@@ -2230,6 +2235,9 @@ export interface WorkerInstance {
   capacityText?: string
   /** Do jobs nobody placed go there (absent from an older computer)? */
   autoRoute?: boolean
+  /** The owner switched it off for jobs, and how many still run there. */
+  off?: true
+  running?: number
   connected: boolean
   lastSeen: number | null
   /** What its jobs cannot reach now (absent: nothing known, or an older computer). */

@@ -769,13 +769,16 @@ describe('running a job here', () => {
     }
   })
 
-  test('turning it off stops the runner and kills what is running', async () => {
+  test('off by default again (a trusted mark taken away) stops the runner and kills what is running', async () => {
     const t = await setup()
+    await rm(join(t.home, 'local-jobs.json'), { force: true })
+    await saveTrustedComputers(t.home, [LOCAL_WORKER])
     await t.runner.startIfReady()
     const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'HANG until off' })
     if (!made.ok) throw new Error(made.error)
     await until(() => t.states.includes(`${made.job.id}:started`), 'the job to start')
-    await t.runner.configure({ enabled: false })
+    await saveTrustedComputers(t.home, [])
+    await t.runner.configure({})
     expect((await t.runner.status()).running).toEqual([])
     expect((await t.jobs.get(made.job.id))!.status).not.toBe('running')
   }, 30_000)
@@ -1082,5 +1085,37 @@ describe('Auto: CPU measured, not the load average', () => {
     expect(r.room).toBe(0)
     expect(r.why).toBe('waiting for room on this computer (CPU: 75% in use on 10 cores, and one more job would pass 80%)')
     expect(autoRoom(busy, share, { running: 2, where: 'demo-host' }).why).toContain('waiting for room on demo-host (')
+  })
+})
+
+describe('this computer switched off while the runner works', () => {
+  test('its running job goes on to its end, and a waiting one starts only when it is on again', async () => {
+    const t = await setup()
+    const release = join(t.scratch, 'release')
+    await writeFile(join(t.scratch, 'fake-claude'), `#!/bin/bash
+cat > /dev/null
+echo '{"type":"system","subtype":"init","mcp_servers":[{"name":"job","status":"connected"}],"plugins":[],"tools":["Bash","mcp__job__ask"],"skills":[],"slash_commands":[],"agents":[],"sandbox_enabled":true,"permissionMode":"dontAsk","apiKeySource":"ANTHROPIC_API_KEY","claude_code_version":"2.1.341"}'
+while [ ! -f ${JSON.stringify(release)} ]; do sleep 0.05; done
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
+`)
+    const owner = { access: 'full', via: 'session', signIn: true } as const
+    const post = async (path: string, body: object) => {
+      const req = new Request(`http://x${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } })
+      return (await jobRoutes(req, new URL(req.url), owner, { seeyouraiHome: t.home, jobs: t.jobs, identify: async () => null, localJobs: t.runner, log: () => {} }))!
+    }
+    await t.runner.startIfReady()
+    const first = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'one' })
+    if (!first.ok) throw new Error(first.error)
+    await until(() => t.states.includes(`${first.job.id}:started`), 'the first job to start')
+    expect(await (await post('/api/local-jobs', { enabled: false })).json()).toMatchObject({ enabled: false, off: true, stillRunning: 1 })
+    const second = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'two' })
+    if (!second.ok) throw new Error(second.error)
+    expect(['claimed', 'running']).toContain((await t.jobs.get(first.job.id))!.status)
+    await writeFile(release, '')
+    await until(async () => (await t.jobs.get(first.job.id))?.status === 'done', 'the first job to finish')
+    expect((await t.jobs.get(second.job.id))!.status).toBe('queued')
+    await post('/api/local-jobs', { enabled: true })
+    await until(async () => (await t.jobs.get(second.job.id))?.status === 'done', 'the second job to run')
+    await t.runner.stop()
   })
 })

@@ -7,12 +7,14 @@ import { join } from 'node:path'
 import { authDir } from '../src/access/auth-store.ts'
 import { jobRoutes } from '../src/workers/job-routes.ts'
 import { computerLabel } from '../src/lib/core/local-worker.ts'
-import { addCloudRoutine, cloudStartCheck, loadCloudAccounts, removeCloudAccount, type CloudAsk } from '../src/workers/cloud/accounts.ts'
+import { addCloudRoutine, changeCloudAccount, cloudStartCheck, loadCloudAccounts, removeCloudAccount, type CloudAsk } from '../src/workers/cloud/accounts.ts'
 import { STARTS_PER_ROUTINE_HOUR } from '../src/workers/cloud/limits.ts'
 import { cloudGit, parseState } from '../src/workers/cloud/protocol.ts'
 import { sessionLink } from '../src/workers/cloud/start.ts'
 import { loadToClear } from '../src/workers/cloud/to-clear.ts'
 import { textRefusal, TEXT_MAX_CHARS } from '../src/workers/cloud/text.ts'
+import { cloudRows, withCloudWaits } from '../src/workers/cloud/rows.ts'
+import { cloudJobsWords } from '../src/workers/cloud/view.ts'
 import { runWorkerCli } from '../src/workers/worker-cli.ts'
 import { ADDRESS, allText, fakeCloud, MIN, ok, remoteRepo, REPO, session, setup, temp, TOKEN } from './cloud-kit.ts'
 
@@ -805,5 +807,67 @@ describe('the small ones', () => {
     })
     expect(asked[0]).toContain('and accept that a session could push to its default branch')
     expect(asked[1]).not.toContain('accept')
+  })
+})
+
+describe('an account switched off for jobs', () => {
+  test('a job that names it waits and says why, through a restart; nothing starts until the owner switches it on', async () => {
+    const t = await setup({ maxAtOnce: 3 })
+    await changeCloudAccount(authDir(t.home), 'main', { maxAtOnce: 0 })
+    const id = await t.create()
+    await t.runner.tick()
+    await t.pass(300)
+    expect(t.cloud.fired.length).toBe(0)
+    const rows = await cloudRows({ home: t.home, authFolder: authDir(t.home) }, await t.jobs.list(), true)
+    expect(rows.cloud![0]).toMatchObject({ off: true, maxAtOnce: 3, waiting: 1 })
+    expect(cloudJobsWords(rows.cloud![0]!)).toBe('Off: takes no jobs · 1 waiting')
+    const [seen] = await withCloudWaits({ home: t.home, authFolder: authDir(t.home) }, [await t.get(id)], async () => 0, Date.now())
+    expect(JSON.stringify(seen)).toContain('switched off')
+    const { runner: again, jobs } = t.restart()
+    await t.tick(4, again)
+    expect((await jobs.get(id))!.status).toBe('queued')
+    expect(t.cloud.fired.length).toBe(0)
+    await changeCloudAccount(authDir(t.home), 'main', { takesJobs: true })
+    await t.tick(2, again)
+    expect(t.cloud.fired.length).toBe(1)
+  })
+
+  test('a job taken before the switch, with no session yet, starts none until it is on again, and its log says so once', async () => {
+    const t = await setup()
+    t.cloud.answers.push('429')
+    const id = await t.create()
+    await t.runner.tick()
+    expect(t.cloud.fired.length).toBe(1)
+    await changeCloudAccount(authDir(t.home), 'main', { takesJobs: false })
+    await t.pass(12)
+    expect(t.cloud.fired.length).toBe(1)
+    const said = JSON.stringify((await t.jobs.events(id, 0))!.events).split('Not started yet: ').slice(1)
+    expect(said).toHaveLength(1)
+    expect(said[0]).toMatch(/^[^"]*main[^"]* is switched off\. It starts when the owner switches it on again/)
+    expect(said[0]).not.toContain('its repo')
+    await changeCloudAccount(authDir(t.home), 'main', { takesJobs: true })
+    await t.pass(2)
+    expect(t.cloud.fired.length).toBe(2)
+  })
+
+  test('a running job finishes, and the terminal switches it by 0 and a number; an agent cannot', async () => {
+    const t = await setup()
+    const id = await t.create()
+    await t.runner.tick()
+    const s = await session(t.repo.bare, t.cloud.fired[0]!.text)
+    await s.status('working', 'claimed')
+    const out: string[] = []
+    const cli = (args: string[], env: Record<string, string> = {}) => { out.length = 0; return runWorkerCli(args, { home: t.home, env, write: (x: string) => { out.push(x) }, ownerCheck: async () => null } as never) }
+    expect(await cli(['slots', 'cloud.main', '0'], { BOT_NAME: 'helperbot' })).toBe(1)
+    expect((await loadCloudAccounts(authDir(t.home)))![0]!.off).toBeUndefined()
+    expect(await cli(['slots', 'cloud.main', '0'])).toBe(0)
+    expect(out.join('')).toContain('cloud.main: Off: takes no jobs · 1 still running')
+    await s.commit('a.ts')
+    await s.status('done', 'finished')
+    await t.pass(2)
+    expect((await t.get(id)).status).toBe('done')
+    expect(await cli(['slots', 'cloud.main', '5'])).toBe(0)
+    expect((await loadCloudAccounts(authDir(t.home)))![0]).toMatchObject({ maxAtOnce: 5 })
+    expect((await loadCloudAccounts(authDir(t.home)))![0]!.off).toBeUndefined()
   })
 })

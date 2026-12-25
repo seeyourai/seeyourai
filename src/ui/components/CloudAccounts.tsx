@@ -12,6 +12,7 @@ import { computerHref } from '../computer-page.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { jobHref } from '../job-detail.ts'
 import { CopyLine } from './AddWorker.tsx'
+import { ComputerTakesJobs } from './TakesJobsSwitch.tsx'
 import { Empty, ErrorBox, Loading } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { RunsList } from './RunsList.tsx'
@@ -69,6 +70,7 @@ export function CloudCard({ account, isOwner, onChanged }: { account: CloudAccou
             : <div className="mt-1 text-xs text-faint">{account.repoCount} {account.repoCount === 1 ? 'repo' : 'repos'}</div>}
           {account.toClearCount > 0 && <Badge variant="warn" className="mt-2" data-testid="cloud-to-clear">{toClearWords(account.toClearCount)}</Badge>}
         </Link>
+        <ComputerTakesJobs name={account.name} label={computerLabel(account.name)} off={account.off} words={false} isOwner={isOwner} onChanged={onChanged} />
         <LimitRow account={account} isOwner={isOwner} onChanged={onChanged} />
       </CardContent>
     </Card>
@@ -217,6 +219,7 @@ export function CloudAccountPage({ name, now }: { name: string; now: ReactNode }
           <Card data-testid="cloud-account">
             <CardContent>
               <div data-testid="cloud-jobs">{cloudJobsWords(account)}</div>
+              <ComputerTakesJobs name={account.name} label={computerLabel(account.name)} off={account.off} words={false} isOwner={isOwner} onChanged={workers.reload} />
               <LimitRow account={account} isOwner={isOwner} onChanged={workers.reload} />
               <div className="mt-2 text-xs text-faint">Only a job that names it goes there: <code className="[overflow-wrap:anywhere]">--on {account.name}</code>. Work there uses this account's plan.</div>
             </CardContent>

@@ -31,7 +31,7 @@ export async function cloudRows(at: CloudPlace, jobs: readonly Job[], owner: boo
     const name = cloudWorkerName(a.name)
     const mine = jobs.filter(j => j.worker === name), clear = list.filter(s => s.account === a.name)
     return {
-      name, label: a.label ?? a.name, maxAtOnce: a.maxAtOnce,
+      name, label: a.label ?? a.name, maxAtOnce: a.maxAtOnce, ...(a.off ? { off: true as const } : {}),
       running: mine.filter(takesSlot).length, waiting: mine.filter(j => j.status === 'queued').length,
       repoCount: a.routines.length, toClearCount: clear.length,
       ...(owner ? {
@@ -79,6 +79,7 @@ export async function cloudWaitState(at: CloudPlace, worker: string, repo: strin
   const account = accounts.find(a => cloudWorkerName(a.name) === worker)
   const hold = account && cloudHold(account, normalizeRepoUrl(repo) ?? undefined, running, await recentStarts(at.home, now))
   if (!hold) return null
+  if (hold.is === 'switched-off') return { is: 'off' }
   if (hold.is === 'full') return { is: 'full', running: hold.running }
   return { is: 'busy', usage: hold.is === 'off' ? 'its repo is switched off there' : `Claude starts at most ${hold.of === 'repo' ? `${STARTS_PER_ROUTINE_HOUR} an hour for one repo` : `${STARTS_PER_ACCOUNT_HOUR} an hour`}` }
 }

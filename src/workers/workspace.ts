@@ -4,9 +4,9 @@
 // (not a symlink) whose real path sits directly in the real jobs root, and is not, holds or sits
 // inside a bot's folder or a folder with a bot's state in it. No globs, no `rm -rf` on a variable.
 
-import { lstat, mkdir, readdir, realpath, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
-import { JOB_ID_RE } from './job-store.ts'
+import { isFinal, JOB_ID_RE, type JobStatus } from './job-store.ts'
 import { jobEnvFile, jobEnvScript, jobTmpDir } from './job-command.ts'
 import { BEFORE_DIR_NAME } from './job-restart.ts'
 
@@ -79,9 +79,17 @@ export const keptRoot = (home: string, rootDir?: string): string => join(rootDir
 export const KEEP_MS = 3 * 24 * 60 * 60 * 1000
 export const KEEP_MAX_FOLDERS = 5
 
+/** Has the job of this kept folder (or of its second name, `<id>old1`) not ended? Known where the job records are; a worker has none. A record that cannot be read may be of an open job. */
+async function stillOpen(home: string, name: string): Promise<boolean> {
+  const text = await readFile(join(home, 'jobs', `${name.replace(/old\d$/, '')}.json`), 'utf8').catch((e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? null : ''))
+  if (text === null) return false
+  try { return !isFinal((JSON.parse(text) as { status: JobStatus }).status) } catch { return true }
+}
+
 /**
  * Remove kept checkouts that are older than `maxAgeMs`, then the oldest until at most `max` remain. Each goes through
- * removeJobDir (exact folder, same refusals as a job's own). Returns the ids removed.
+ * removeJobDir (exact folder, same refusals as a job's own). One whose job has not ended stays, however old: the job goes on from it
+ * (it can wait for long, for a computer that is switched off). Returns the ids removed.
  */
 export async function pruneKept(home: string, botDirs: readonly string[], o: { rootDir?: string; now?: number; maxAgeMs?: number; max?: number } = {}): Promise<string[]> {
   const kroot = keptRoot(home, o.rootDir)
@@ -98,6 +106,7 @@ export async function pruneKept(home: string, botDirs: readonly string[], o: { r
   const gone: string[] = []
   for (const [i, it] of items.entries()) {
     if (now - it.at <= (o.maxAgeMs ?? KEEP_MS) && i < max) continue
+    if (await stillOpen(home, it.id)) continue
     const r = await removeJobDir(home, it.id, botDirs, kroot)
     if (r.removed) gone.push(it.id)
   }

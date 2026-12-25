@@ -24,6 +24,7 @@ import { LOCAL_WORKER, saveLocalJobs } from '../src/workers/local-jobs.ts'
 import { cleanReset, resetInText, watchPlanLimit } from '../src/workers/plan-limit.ts'
 import { saveTrustedComputers } from '../src/workers/trusted-computers.ts'
 import { runJob } from '../src/workers/worker-run-job.ts'
+import { setWorkerTakesJobs } from '../src/workers/worker-tokens.ts'
 import type { JobLink, RunDeps } from '../src/workers/worker-types.ts'
 
 beforeEach(() => { setBoardsRoot(null); forgetBots() })
@@ -42,6 +43,27 @@ const later = async (r: Rig, ms: number) => { r.clock.t += ms - LOOP; await r.pa
 /** What a computer says of its Claude Code: its sign-in and what is left of its plan. */
 const setup = (r: Rig, left: number, o: { account?: string; readAt?: number; resetsAt?: number } = {}) => ({
   aiSetup: { computer: 'x', readAt: new Date(o.readAt ?? r.clock.t).toISOString(), tools: [{ id: 'claude-code', installed: { version: '2' }, signedIn: { account: o.account ?? null, plan: 'max' }, usage: [{ group: 'All', window: '5h', windowLabel: '5 hours', pct: 100 - left, remainingPct: left, resetsAt: o.resetsAt ? new Date(o.resetsAt).toISOString() : null }], models: [] }] },
+})
+
+describe('its computer is switched off while it waits for the plan', () => {
+  test('off for longer than the day such a job may wait: switched on, it starts there; not taken then, it ends after its queue time', async () => {
+    for (const taken of [true, false]) {
+      const r = await rig()
+      const j = await r.running({ on: A })
+      await ends(r, A, j, taken ? r.clock.t + HOUR : undefined)
+      await setWorkerTakesJobs(r.aDir, A, false)
+      for (let h = 0; h < 26; h++) await later(r, HOUR)
+      expect((await r.job(j.id)).status).toBe('queued')
+      await setWorkerTakesJobs(r.aDir, A, true)
+      await r.pass(2 * LOOP)
+      const waits = await r.job(j.id)
+      expect(waits.status).toBe('queued')
+      // The time it says it waits until is still to come.
+      expect(waits.interrupted!.limit!.most).toBeGreaterThan(r.clock.t)
+      if (taken) expect((await r.take(A))?.id).toBe(j.id)
+      else { await later(r, 4 * HOUR); expect((await r.job(j.id)).status).toBe('failed') }
+    }
+  })
 })
 
 describe('there is another computer with room', () => {

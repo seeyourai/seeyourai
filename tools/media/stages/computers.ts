@@ -15,10 +15,10 @@ import { saveTrustedComputers } from '../../../src/workers/trusted-computers.ts'
 import { newJob } from '../../../src/workers/job-store.ts'
 import { busyHistoryDir, busyHistoryPath, createBusyHistory } from '../../../src/workers/busy-history.ts'
 import { BUSY_SLOT_MS, type BusyPoint } from '../../../src/workers/busy-view.ts'
-import { addCloudRoutine } from '../../../src/workers/cloud/index.ts'
+import { addCloudRoutine, changeCloudAccount } from '../../../src/workers/cloud/index.ts'
 import { addToClear } from '../../../src/workers/cloud/to-clear.ts'
 import { createWorkerCommandService, WORKER_BUSY } from '../../../src/workers/worker-commands.ts'
-import { consumeInvite, createInvite, loadWorkers } from '../../../src/workers/worker-tokens.ts'
+import { consumeInvite, createInvite, loadWorkers, setWorkerTakesJobs } from '../../../src/workers/worker-tokens.ts'
 import { newWorkerKeys } from '../../../src/workers/worker-trust.ts'
 import { hostStandIns, MIN, psStandIn, standIns, startExample, TAILNET_IP, type StageCtx } from '../lib/serve-kit.ts'
 
@@ -29,7 +29,7 @@ const SCREEN = ['─────────────────────
 /** What the overview's computers say they run (a release number, as a real one reads). */
 const OVERVIEW_VERSION = '2026.12.99'
 /** The variants with this computer and its workers only: no other computer on the network. */
-const OVERVIEWS = new Set(['overview', 'busy', 'claude-cloud'])
+const OVERVIEWS = new Set(['overview', 'busy', 'claude-cloud', 'switched-off'])
 const LINUX_SEEN = (3 * 60 + 5) * MIN
 
 function exampleMachine(root: string, host: string, now: number, overview = false): void {
@@ -103,6 +103,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
   const worker = ctx.arg === 'overview' ? await exampleOverview(home, ctx.now)
     : ctx.arg === 'busy' ? await exampleBusy(home, ctx.now)
     : ctx.arg === 'claude-cloud' ? await exampleCloud(home, ctx.now)
+    : ctx.arg === 'switched-off' ? await exampleSwitchedOff(home, ctx.now)
     : ctx.arg === 'workers' || ctx.arg === 'worker-busy' ? await exampleWorker(home, ctx.now, ctx.arg === 'worker-busy')
     : sameMachine ? await exampleWorker(home, ctx.now, false, { name: 'laptop-worker', nodeId: MAC_NODE })
     : ctx.arg === 'worker-signin-off' || ctx.arg === 'worker-no-pin' ? await exampleSignInOff(home, ctx.now, ctx.arg === 'worker-signin-off')
@@ -307,6 +308,16 @@ async function exampleBusy(home: string, now: number) {
   await says('demo-new', 4, 16, 6, 0.24, 0)
   await says(LOCAL_WORKER, 10, 32, 23.4, 0.37, 0)
   return { ...has, busyHistory }
+}
+
+/** The overview with cloud accounts, where the owner switched off a worker with a job running, the idle worker and one account. */
+async function exampleSwitchedOff(home: string, now: number) {
+  const has = await exampleCloud(home, now)
+  const dir = authDir(home)
+  await setWorkerTakesJobs(dir, 'demo-linux', false)
+  const changed = await changeCloudAccount(dir, 'spare', { takesJobs: false })
+  if (!changed.ok) throw new Error(changed.error)
+  return has
 }
 
 /** The overview with two Claude cloud accounts. No runner: nothing here starts a session, and GitHub's answers are stand-ins. */

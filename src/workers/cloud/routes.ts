@@ -1,7 +1,7 @@
 // The owner's changes to a Claude cloud account, as POSTs under its worker name (a worker's own name holds no dot, so they never
 // meet a worker's routes). Reading the accounts is part of GET /api/workers (rows.ts).
 //   POST /api/workers/cloud.<account>/routine  {repo, address, token, label?, model?, mainNotProtected?}   add a repo, and the account with it
-//   POST /api/workers/cloud.<account>/settings {maxAtOnce} or {label}
+//   POST /api/workers/cloud.<account>/settings {maxAtOnce} (0: off), {takesJobs} or {label}
 //   POST /api/workers/cloud.<account>/repo     {repo, on}      new jobs for this repo: yes or no
 //   POST /api/workers/cloud.<account>/cleared  {session}       the owner archived it: off the list
 //   POST /api/workers/cloud.<account>/remove
@@ -61,10 +61,10 @@ export async function cloudRoutes(req: Request, url: URL, ctx: RouteCtx, o: Clou
     return await takeOffToClear(o.home, name, text('session')) ? Response.json({ ok: true }, nostore) : no('that session is not on the list', 404)
   }
   const change = what === 'repo' ? typeof b.on === 'boolean' && text('repo') ? { repo: text('repo'), on: b.on } : null
-    : typeof b.maxAtOnce === 'number' ? { maxAtOnce: b.maxAtOnce } : typeof b.label === 'string' ? { label: b.label } : null
-  if (!change) return no(what === 'repo' ? 'send {repo, on: true | false}' : 'send {maxAtOnce} or {label}', 400)
+    : typeof b.takesJobs === 'boolean' ? { takesJobs: b.takesJobs } : typeof b.maxAtOnce === 'number' ? { maxAtOnce: b.maxAtOnce } : typeof b.label === 'string' ? { label: b.label } : null
+  if (!change) return no(what === 'repo' ? 'send {repo, on: true | false}' : 'send {maxAtOnce}, {takesJobs} or {label}', 400)
   const r = await changeCloudAccount(o.authFolder, name, change)
   if (!r.ok) return no(r.error, r.status)
-  said('maxAtOnce' in change ? `at most ${change.maxAtOnce} at once, set` : 'label' in change ? 'its label was changed' : `a repo was switched ${change.on ? 'on' : 'off'}`)
+  said('takesJobs' in change ? `switched ${change.takesJobs ? 'on' : 'off'} for jobs` : 'maxAtOnce' in change ? `at most ${change.maxAtOnce} at once, set` : 'label' in change ? 'its label was changed' : `a repo was switched ${change.on ? 'on' : 'off'}`)
   return Response.json({ ok: true }, nostore)
 }

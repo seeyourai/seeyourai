@@ -188,10 +188,26 @@ describe('a job that ran when the dashboard stopped', () => {
     const id = await make(one)
     await w.started
     await pc.kill()
-    await saveLocalJobs(pc.home, { enabled: false })
+    // Off without the owner's switch (a file an older release saved).
+    await writeFile(join(pc.home, 'local-jobs.json'), JSON.stringify({ enabled: false }))
     const two = pc.dashboard(second().runJob)
     await two.runner.startIfReady()
     expect(await two.jobs.get(id)).toMatchObject({ status: 'failed', reason: RESTARTED, result: expect.stringContaining('jobs on this computer are off') })
+    expect(await keptFile(pc.home, id)).toBe('not committed')
+  })
+
+  test('the owner switched this computer off meanwhile: it is queued again and waits, and its work is kept', async () => {
+    const pc = await computer()
+    const w = working()
+    const one = pc.dashboard(w.runJob)
+    await one.runner.startIfReady()
+    const id = await make(one)
+    await w.started
+    await pc.kill()
+    await saveLocalJobs(pc.home, { enabled: false })
+    const two = pc.dashboard(second().runJob)
+    await two.runner.startIfReady()
+    expect(await two.jobs.get(id)).toMatchObject({ status: 'queued', heldOff: true })
     expect(await keptFile(pc.home, id)).toBe('not committed')
   })
 

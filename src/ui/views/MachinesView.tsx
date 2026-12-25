@@ -41,6 +41,7 @@ import { TrustedReposSection } from '../components/TrustedReposSection.tsx'
 import { LandingSection } from '../components/LandingSection.tsx'
 import { TrustedComputerSwitch } from '../components/TrustedComputerSwitch.tsx'
 import { AutoRouteSwitch } from '../components/AutoRouteSwitch.tsx'
+import { ComputerTakesJobs, LocalTakesJobs } from '../components/TakesJobsSwitch.tsx'
 import { QuietWatchSwitch } from '../components/QuietWatchSwitch.tsx'
 import { atOnceOf, autoWords, shareOf } from '../local-jobs-words.ts'
 import { Input } from '@/components/ui/input'
@@ -431,6 +432,7 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
             </Button>
           </div>
         )}
+        <ComputerTakesJobs name={worker.name} label={worker.name} off={worker.off} running={worker.running} isOwner={isOwner} onChanged={onChanged} />
         <AutoRouteSwitch name={worker.name} label={worker.name} on={worker.autoRoute} isOwner={isOwner} onChanged={onChanged} />
         <TrustedComputerSwitch name={worker.name} label={worker.name} isOwner={isOwner} />
         {!isOwner && <div className="tiny faint mt-3" data-testid="worker-update-why">{workerUpdateHiddenReason(isOwner)}</div>}
@@ -585,15 +587,14 @@ export function LocalJobsPanel() {
     <Section title="Jobs on this computer" note={st.enabled ? (st.running.length ? `${st.running.length} running` : 'on') : 'off'} testid="local-jobs">
       <Card>
         <CardContent>
-          <div className="row between gap-3">
+          <div>
             <div className="small muted">
               Let this computer run jobs itself, in a folder of their own, inside Claude Code's sandbox (Claude and Ollama jobs only). No second computer is needed.
               {st.trusted ? ' This computer is trusted: on unless you turn it off, and your agents may start jobs here too.' : ' Only you can start one: an agent cannot.'}
               {!st.isOwner && ' Only the owner can change this.'}
             </div>
-            <Switch checked={st.enabled} disabled={busy || !st.isOwner} aria-label="Run jobs on this computer" data-testid="local-jobs-switch"
-              onCheckedChange={on => void change({ enabled: on })} />
           </div>
+          <LocalTakesJobs state={st} onChanged={poll.reload} />
           {st.enabled && (
             <div className="mt-3" data-testid="local-jobs-auto">
               <div className="small">{autoWords(st)}</div>
@@ -809,7 +810,7 @@ export function ThisComputerPanels({ isOwner, part }: { isOwner: boolean; part: 
 }
 
 /** One computer, compact: the whole card opens its page; Forget and Hide sit under it, apart from the link. */
-export function SummaryCard({ row, newest, trusted, onChanged, selfUpdate, selfName }: { selfName?: string; selfUpdate?: ReturnType<typeof useSelfUpdate>; row: ComputerSummary; newest: string | null; trusted: boolean; onChanged: () => void }) {
+export function SummaryCard({ row, newest, trusted, onChanged, selfUpdate, selfName, takes }: { /** Its "Takes jobs" switch, for a computer that runs jobs. */ takes?: ReactNode; selfName?: string; selfUpdate?: ReturnType<typeof useSelfUpdate>; row: ComputerSummary; newest: string | null; trusted: boolean; onChanged: () => void }) {
   const { busy, error, run } = useComputerAction(onChanged)
   const running = runningWords(row)
   const mem = row.memory, disk = row.disk
@@ -856,6 +857,7 @@ export function SummaryCard({ row, newest, trusted, onChanged, selfUpdate, selfN
         </Link>
         {/* Outside the link, so the command can be selected and copied. */}
         {notSharing && <div className="small muted mt-1.5 break-words" data-testid="computer-not-sharing">{notSharing}</div>}
+        {takes}
         {row.self && selfUpdate && <div className="-mx-3.5 mt-1"><SelfUpdate u={selfUpdate} /></div>}
         {peer && !row.self && (
           <div className="row mt-3 gap-2 flex-wrap">
@@ -880,6 +882,7 @@ export function MachinesView() {
   const clones = usePoll(api.allInstances, 15_000, [], useMayReadClones())
   const trusted = usePoll(api.trustedComputers, 60_000)
   const selfUpdate = useSelfUpdate()
+  const localJobs = usePoll(api.localJobs, 15_000)
   const workerList = workers.data?.workers ?? []
   const peerList = peers.data || workers.data ? withThisComputer(peers.data?.peers ?? [], selfUpdate.info?.version?.split('+')[0]) : []
   const newest = newestKnown([...peerList, ...workerList.map(w => ({ version: w.info?.version }))], selfUpdate.info?.binary ? selfUpdate.info.latest : undefined)
@@ -926,7 +929,9 @@ export function MachinesView() {
                 <div className="grid cols3">
                   {rows.map(r => (
                     <SummaryCard key={`${r.name}-${r.peer?.ip ?? 'worker'}`} row={r} newest={newest} onChanged={peers.reload} selfUpdate={selfUpdate} selfName={rows.find(x => x.self)?.name}
-                      trusted={trustedNames.includes(r.self ? LOCAL_WORKER : r.worker?.name ?? r.name)} />
+                      trusted={trustedNames.includes(r.self ? LOCAL_WORKER : r.worker?.name ?? r.name)}
+                      takes={r.self ? localJobs.data && <LocalTakesJobs state={localJobs.data} onChanged={localJobs.reload} testid="takes-jobs-this-computer" />
+                        : r.worker && <ComputerTakesJobs name={r.worker.name} label={r.name} off={r.worker.off} running={r.worker.running} isOwner={isOwner} onChanged={workers.reload} />} />
                   ))}
                   {cloud.map(c => <CloudCard key={c.name} account={c} isOwner={isOwner} onChanged={workers.reload} />)}
                 </div>
