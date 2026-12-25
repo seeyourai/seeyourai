@@ -80,8 +80,8 @@ A laptop closes, a computer restarts, the network drops: the primary hears nothi
 
 A Claude Code job uses the Claude plan of the computer it runs on. When that plan hits a limit while the job runs, the job does not fail: it goes back in the queue by itself, under the same id and card, and starts again from the beginning when there is room.
 
-- **Where it goes on.** A job the router placed goes to another computer that fits and has room, unless that one is signed in to the same Claude account. If there is none, or you gave the job a computer (`--on`, or its card), it waits for the reset: "its plan hit its limit at 14:05, goes on at 20:00", on the card, in `job status`, in `job list` and on the job's page.
-- **When the reset is.** Claude Code says it, and only a time with its zone, still to come and at most 7 days away counts. Without one, the job waits until the meter of that computer, read at least 15 minutes after the limit, shows room in every window. It also goes on when you switch that computer to another Claude account.
+- **Where it goes on.** A job the router placed goes to another computer that fits and has room, unless that one is signed in to the same Claude account. On a computer that [uses its next account](#several-claude-accounts-on-one-computer), it starts again there on that one. If there is none, or you gave the job a computer (`--on`, or its card), it waits for the reset: "its plan hit its limit at 14:05, goes on at 20:00", on the card, in `job status`, in `job list` and on the job's page.
+- **When the reset is.** Claude Code says it, and only a time with its zone, still to come and at most 7 days away counts. Without one, the job waits until the meter of that computer, read at least 15 minutes after the limit, shows room in every window. It also goes on when that computer uses another Claude account.
 - **At most 24 hours.** A job that has not started a day after the limit ends failed and says why. If the plan is back only later than that, the job says so from the start.
 - **At most twice.** The third limit ends the job, with the reason; an expired sign-in (below) counts in the same two. A computer whose plan refused the job does not get it back before that plan has room.
 - **The commits it had made are kept** on the primary, apart from those of the next run, for two weeks after the job ends: `seeyourai job fetch <id> --run 1`. The next run does not have them, and is told so. What was not committed is gone.
@@ -92,7 +92,7 @@ A Claude Code job uses the Claude plan of the computer it runs on. When that pla
 
 - **Where it goes on.** A job the router placed goes to another computer that says it is signed in, also one on the same Claude account: each computer has a sign-in of its own. If there is none, or you gave the job a computer, it waits: "the sign-in on demo-linux has expired; goes on when it is signed in there, or on another computer".
 - **You sign in there.** seeyourai cannot do it for you. The mail says which computer, and how: `claude auth login` in its terminal, or `seeyourai worker claude login <name>` for an account you added.
-- **When it goes on there.** When that computer's AI setup, read at least 15 minutes after the job stopped, says that Claude Code is signed in. "Not known" and an old reading do not count. Claude Code can say so of a sign-in that has expired, because it only looks whether there is one. So the last new start a job has, there or on another computer, is kept until the plan's meter could be read too, which takes a sign-in that works. It also goes on when you switch that computer to another Claude account that is signed in.
+- **When it goes on there.** When that computer's AI setup, read at least 15 minutes after the job stopped, says that Claude Code is signed in. "Not known" and an old reading do not count. Claude Code can say so of a sign-in that has expired, because it only looks whether there is one. So the last new start a job has, there or on another computer, is kept until the plan's meter could be read too, which takes a sign-in that works. It also goes on when that computer uses another Claude account that is signed in.
 
 **"the worker disconnected; its work is kept on demo-linux for 3 days and is delivered by itself when it reconnects".** This is how a job ends that lost its worker and may not start again. It is not always the worker's fault:
 
@@ -991,27 +991,41 @@ runs out.
 
 ## Several Claude accounts on one computer
 
-A computer can hold up to four Claude accounts, and you choose which one its new jobs and clones use. Nothing ever switches
-by itself.
+A computer can hold up to four Claude accounts. You put them in order and switch each on or off. New jobs and clones use the
+first one that is on. Turn on **Use the next one when one is out** and they go on to the next by themselves; it is off until you do.
 
-- **Where.** The "Claude accounts" card on a computer's page (**Computers**): each account's name, plan, sign-in and what is
-  left of the plan, with **Use this one first**, **Sign in**, **Add an account** and **Remove**. At that computer's terminal:
+- **Where.** The "Claude accounts" card on a computer's page (**Computers**): each account's name, email, sign-in, what is left
+  of its plan and how old that reading is, an on/off switch, buttons to move it up or down, and **Rename**, **Sign in**,
+  **Add an account** and **Remove**. At that computer's terminal:
 
   ```sh
-  seeyourai worker claude              # the accounts here, and which one is used
-  seeyourai worker claude add second   # add one and sign it in
-  seeyourai worker claude use second   # new jobs and clones use it from now on
+  seeyourai worker claude              # the accounts here in order, and which one is used now
+  seeyourai worker claude add          # add one and sign it in (a name is optional: account-2, account-3)
+  seeyourai worker claude use second   # put it first, and switch it on
+  seeyourai worker claude off second   # not used for new work; on takes it back
+  seeyourai worker claude next on      # use the next one when one is out
   ```
 
-- **A worker's accounts** show on its page on the main computer, and you can switch them there. Adding and signing in happens
-  on the worker itself.
-- **What moves.** Only new jobs and new clones. What runs stays on the account it started with, a restarted clone stays with
+- **When one is out.** Its 5-hour or 7-day window is used up in a reading of the last 15 minutes, or Claude itself refused a
+  job on it for the whole account: then until the reset Claude named, or, when it named none, until a later reading shows room (at most 5 hours).
+  With the switch on, an account that is signed out, or whose sign-in was refused, is passed over too. An account nothing is
+  known about counts as usable, in its place. One model's own weekly limit does not take the account out: jobs with that model
+  wait or fail there, also when the next account has room for it. When an earlier account has room again, new work goes back to it.
+- **When every one is out,** the computer is out, and says which account is back first. **When every one is off,** it takes no
+  Claude jobs and starts no new clones, and says so. Always-on agents go on, on the first account.
+- **A worker's accounts** show on its page on the main computer, and you can order, switch and rename them there. Adding and
+  signing in happens on the worker itself, and only its own dashboard shows the emails: they are never sent in full to the main computer.
+- **The email** is shown to you alone, signed in with sign-in required. No agent, job, log or record gets it.
+- **An older release** on the same computer uses the first account that is on and never switches. With every account off it says
+  the list is damaged and starts no Claude jobs or clones. If it changes the list, your order and switches are lost: every
+  account is on again and the next one is not used by itself.
+- **What moves.** Only new jobs and new clones, and a job that starts again after a limit. What runs stays on the account it started with, a restarted clone stays with
   its conversation, and always-on agents stay on the first account. An agent with its own token, API key or model provider
   keeps it.
 - **The first account** is the sign-in the computer already had, in its usual folder. Each added one has a folder of its own in
   `claude-accounts/` in the seeyourai home. seeyourai reads no sign-in in there: it asks Claude Code whether that folder is
   signed in, with which plan and how much is left. When Claude Code does not say, the card says it is not known.
-- **Whose plan counts.** Choosing a computer for a job and the overnight queue's weekly stop read the chosen account. A clone
+- **Whose plan counts.** Choosing a computer for a job and the overnight queue's weekly stop read the account used now. A clone
   is told, and paused by, its own account's plan; an always-on agent the first one's. The Usage page's meter is the first one's.
 - **A word before it is full.** When a reading shows an account's 5-hour or 7-day window at 80%, and again at 95%, the agents
   on this computer that use the account get one mail, once per window until it resets. It uses only readings already taken,

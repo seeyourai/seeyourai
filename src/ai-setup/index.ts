@@ -4,7 +4,8 @@
 //   parseAiSetup(json)                             another computer's answer, or null when it is not one
 //   await readAuth({ botDir, botCmd })             how one agent pays: a plan, an API key, a provider
 //   authOutageTold(ctx)                            its sign-in failed, and its owner knows
-//   primaryAccount(home), claudeEnvFor(a, env)     the Claude account new work here uses, and the environment that runs on it
+//   await claudeAccountForWork(o)                  the Claude account a job or clone that starts here now uses (claudeAccountNow: from what is known)
+//   claudeEnvFor(a, env)                           the environment that runs on it
 //   await listModels('http://localhost:11434')     what an Ollama has installed
 //
 // Other doors: ./view.ts (words for the dashboard page, and how to sign in; pure), ./validate.ts (only the checks of another computer's report, for
@@ -16,9 +17,11 @@ export { type AuthState, authWatchEnabled, statusFromTurn } from './answering.ts
 export { authOutageTold, readAuthState } from './auth-state.ts'
 export { readAuth } from './auth-read.ts'
 export { keptAccountMeter, sessionPlanLeft } from './claude-account-meter.ts'
-export { ACCOUNT_READ_TTL_MS, type AccountStatusOpts, chooseClaudeAccount, chosenWeekUsed, claudeAccountDetails, claudeAccountOnPlan, claudeAccountViews, claudeSignIn } from './claude-account-status.ts'
-export { checkAccountFolder, type ClaudeAccount, ClaudeAccountError, claudeAccounts, claudeAccountsRoot, claudeEnvFor, primaryAccount } from './claude-accounts.ts'
+export { ACCOUNT_READ_TTL_MS, type AccountStatusOpts, changeClaudeAccounts, chosenWeekUsed, claudeAccountDetails, claudeAccountForWork, claudeAccountOnPlan, claudeAccountViews, claudeSignIn } from './claude-account-status.ts'
+export { checkAccountFolder, type ClaudeAccount, ClaudeAccountError, claudeAccounts, claudeAccountsRoot, claudeEnvFor, usesNextAccount } from './claude-accounts.ts'
 export { CREDIT_READING_MAX_AGE_MS, lowCreditReason, outOfCreditWindows } from './credit.ts'
+export { type AccountChoice, ALL_ACCOUNTS_OFF, chooseAccount } from './account-choice.ts'
+export { claudeAccountNow, noteAccountRefused } from './claude-account-standing.ts'
 export { AI_TOOL_BINS, localAiSetupReader } from './local.ts'
 export { listModels, listProviderModels, MIN_CONTEXT, type ModelList, type OllamaModel } from './ollama-models.ts'
 export { signedInEmail } from './signed-in.ts'

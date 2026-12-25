@@ -19,7 +19,7 @@ import { meets, missingNeeds, NEED_FIX, NEED_WORDS, type JobNeed } from './needs
 import { parseTier, resolveTier, TIER_NAMES, TIER_ROUTES, TIERS, tierOfModel, unknownTierText, type Tier, type TierRoutes } from './model-tiers.ts'
 import { API_KEY_PLAN_ID, planOrderRank, planStanding, unmeteredPlanKey, type Plan, type PlanSettings, type PlanStanding } from './plan-capacity.ts'
 import { outOfCreditWindows } from '../ai-setup/view.ts'
-import { outOfCreditReason } from '../ai-setup/view.ts'
+import { ALL_ACCOUNTS_OFF, outOfCreditReason } from '../ai-setup/view.ts'
 import { computerLabel, LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { aboutOf } from '../harness/which.ts'
 
@@ -68,6 +68,10 @@ export interface PlacementCandidate {
   planIds?: Partial<Record<JobHarness, string>>
   /** Tools installed there whose usage meter shows no credit left, each with its short reason ("out of credit", "limit reached, back Dec 15 22:34"). A tool not listed is available or its meter is unknown. */
   outOfCredit?: Partial<Record<JobHarness, string>>
+  /** Every Claude account there is switched off: no Claude Code job goes there, but one on an API key does. */
+  claudeOff?: true
+  /** Every Claude account there that is on is out, and which is back first: it counts whatever the meter of a shared plan says. */
+  claudeOut?: string
   /** Tools with under 10% of their plan left ("7% left"): still usable, but a tier route that names one goes to the back unless it was named. */
   lowCredit?: Partial<Record<JobHarness, string>>
   /** Tools installed there that are not signed in: a tier route never picks one (a tool named outright is still asked for). */
@@ -103,6 +107,8 @@ export interface PlacementRequest {
   not?: readonly string[]
   /** Set by the server for owner sessions that have no runner override. */
   allowApiKey?: boolean
+  /** Set by the server for a job an API key pays for: whether a computer's Claude accounts are on or out is nothing to it. */
+  onKey?: true
   /** Set by the server when the caller may not start a job on this computer (words that follow "this computer": "is only for the owner's own session"): it is never picked, and a refusal says so. */
   localRefused?: string
   /** It must start now (a copy of an agent, which someone waits for): never placed to wait for an update. */
@@ -146,7 +152,7 @@ export function ladder(tier: Tier): Tier[] {
 }
 
 const has = (c: PlacementCandidate, h: JobHarness, model: string | null): boolean =>
-  c.harnesses.includes(h) && (!model || !c.models?.[h] || c.models[h]!.includes(model))
+  c.harnesses.includes(h) && !(h === 'claude' && c.claudeOff) && (!model || !c.models?.[h] || c.models[h]!.includes(model))
 const credit = (c: PlacementCandidate, h: JobHarness): boolean => !c.outOfCredit?.[h]
 /** Every slot is taken: a job sent there waits behind another. */
 const full = (c: PlacementCandidate): boolean => c.busy >= (c.slots ?? 1)
@@ -243,7 +249,9 @@ function pickNeeding(req: PlacementRequest, all: readonly PlacementCandidate[], 
     candidates = candidates.filter(c => c.platform === undefined || setupRunsOn(c.platform))
     if (!candidates.length) return { ok: false, error: `No computer can run this repo's setup step, so the job was not started (${[...autoSkipped, ...setupSkipped].join('; ')}). Run it on a macOS or Linux worker, or without --setup` }
   }
-  const p = pickAmong(req, candidates, routes, auto)
+  if (req.onKey) candidates = candidates.map(({ claudeOff: _off, claudeOut: _out, outOfCredit: { claude: _plan, ...outOfCredit } = {}, ...c }) => ({ ...c, outOfCredit }))
+  // Auto mode only weighs the plans, and the key uses none of them.
+  const p = pickAmong(req, candidates, routes, req.onKey ? undefined : auto)
   // Only the computers that have what it needs were looked at: a refusal says so.
   if (!p.ok && !p.invalid && needs.length) return { ...p, error: `${p.error} (only computers with ${needs.map(n => NEED_WORDS[n]).join(' and ')} were looked at: the job needs it${autoSkipped.map(s => `; ${s}`).join('')})` }
   const left = [...autoSkipped, ...repoSkipped, ...setupSkipped]
@@ -374,6 +382,7 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
       const unmeteredHeld = !!unmetered && (auto?.openJobs.get(unmeteredPlanKey(c.computer, h)) ?? 0) > 0
       // Use the same meter on every computer in a pool, including for the spent check.
       const spent = t.runner === 'agent-sdk' ? null
+        : h === 'claude' && c.claudeOut ? c.claudeOut
         : plan && auto ? outOfCreditReason(plan.windows, auto.now, plan.readAt) : c.outOfCredit?.[h]
       const capacityBlocked = !!spent || !!standing?.outOfCredit || !!(standing?.known && standing.held)
       const skip = auto && rated && capacityBlocked ? planSkip(rated, !!spent, auto.now, t.model) : undefined
@@ -484,7 +493,11 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
     // not mistaken for "not installed here".
     const here = candidates.find(c => c.local)
     const hereNote = here?.harnesses.length && t0.h && !here.harnesses.includes(t0.h) ? `this computer runs jobs with ${here.harnesses.map(named).join(' or ')} only, even if ${named(t0.h)} is installed on it` : null
-    const others = [...(hereNote ? [hereNote] : []), ...candidates.filter(c => !c.local).map(c => `${c.computer} ${c.available || c.queueable ? `does not have ${what}` : c.unavailable ?? 'is not available'}`)]
+    // Any route of a tier may be the Claude one: that it is switched off is the reason, whichever route came first.
+    const claude = tries.some(t => (t.h ?? 'claude') === 'claude' && t.runner !== 'agent-sdk')
+    const off = candidates.filter(c => claude && c.claudeOff && c.harnesses.includes('claude'))
+    if (off.length && off.length === candidates.filter(c => c.harnesses.includes('claude')).length) return { ok: false, error: `No computer takes Claude Code jobs now: on ${off.map(c => c.local ? 'this computer' : c.computer).join(' and ')} every Claude account is switched off. Switch one on, on that computer's page` }
+    const others = [...(hereNote ? [hereNote] : []), ...candidates.filter(c => !c.local).map(c => `${c.computer} ${wanted === 'claude' && off.includes(c) ? `takes no Claude Code jobs (${ALL_ACCOUNTS_OFF})` : c.available || c.queueable ? `does not have ${what}` : c.unavailable ?? 'is not available'}`)]
     return { ok: false, error: `No connected computer has ${what}: add a worker that does${others.length ? ` (${others.join('; ')})` : ''}` }
   }
   const why = holders.map(c => c.available && !credit(c, fitsWith(c, t0, false)!)

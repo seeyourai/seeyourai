@@ -1,7 +1,11 @@
-// The Claude accounts of this computer: a short list the owner keeps by hand (<home>/claude-accounts.json), one of them the
-// primary. Claude Code keeps one account per configuration folder (CLAUDE_CONFIG_DIR: its own settings, history and sign-in), so
-// an account here is a name and a folder, nothing else. No credential is read, copied or stored, and nothing here ever
-// switches by itself: only setPrimaryAccount does, and only the owner's routes call it.
+// The Claude accounts of this computer: a short list the owner keeps by hand (<home>/claude-accounts.json), in the order they
+// are used, each on or off. Claude Code keeps one account per configuration folder (CLAUDE_CONFIG_DIR: its own settings, history
+// and sign-in), so an account here is a name and a folder, nothing else. No credential is read, copied or stored. Nothing but the
+// owner's hand ever changes this list. Which account new work uses now is worked out from it each time (account-choice.ts); it
+// goes on to the next one by itself only when the owner turned that on (`next`).
+//
+// The file is still version 1, so an older release reads it: it knows `primary` alone, which is always the first account that
+// is on. With every account off it is NO_PRIMARY, which an older release takes for a damaged list and starts nothing on.
 //
 // The FIRST account is the sign-in this computer already has. It has no folder of its own here: jobs on it run exactly as
 // they did before there was a list. An added one has <home>/claude-accounts/<id>.
@@ -10,6 +14,7 @@ import { randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
+import type { ClaudeAccountChange } from './types.ts'
 
 export const FIRST_ACCOUNT = 'first'
 const FIRST_NAME = 'main'
@@ -23,13 +28,19 @@ export interface ClaudeAccount {
   name: string
   /** Its configuration folder; null = the first account, wherever this computer's Claude Code already keeps it. */
   dir: string | null
+  on: boolean
+  /** The first in the order that is on: the owner's choice, not always what new work uses now (claudeAccountForWork says that). */
   primary: boolean
 }
 
 /** A refusal in words for the owner. */
 export class ClaudeAccountError extends Error {}
+export class ClaudeAccountListChanged extends ClaudeAccountError {}
+export class ClaudeAccountNameRefused extends ClaudeAccountError {}
 
-interface Stored { v: 1; first: string; primary: string; added: { id: string; name: string }[] }
+interface Stored { v: 1; first: string; primary: string; added: { id: string; name: string }[]; /** Every account's id. An id that is no account here (of a later release) is passed over. */ order: string[]; off: string[]; next: boolean }
+const NO_PRIMARY = 'none'
+const firstOn = (s: Pick<Stored, 'order' | 'off'>): string => s.order.find(id => !s.off.includes(id)) ?? NO_PRIMARY
 
 const listFile = (home: string): string => join(home, 'claude-accounts.json')
 /** Every added account's folder is in here. */
@@ -52,7 +63,7 @@ export function checkAccountName(v: unknown, taken: readonly string[] = []): { n
 function load(home: string): Stored {
   let text: string
   try { text = readFileSync(listFile(home), 'utf8') } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { v: 1, first: FIRST_NAME, primary: FIRST_ACCOUNT, added: [] }
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { v: 1, first: FIRST_NAME, primary: FIRST_ACCOUNT, added: [], order: [FIRST_ACCOUNT], off: [], next: false }
     throw new ClaudeAccountError('the list of Claude accounts on this computer could not be read')
   }
   const damaged = () => new ClaudeAccountError(`the list of Claude accounts on this computer is damaged (${listFile(home)})`)
@@ -65,23 +76,29 @@ function load(home: string): Stored {
     if (typeof id !== 'string' || id === FIRST_ACCOUNT || !CLAUDE_ACCOUNT_ID_RE.test(id) || typeof name !== 'string' || !NAME_RE.test(name) || added.some(x => x.id === id)) throw damaged()
     added.push({ id, name })
   }
-  if (raw.primary !== FIRST_ACCOUNT && !added.some(a => a.id === raw.primary)) throw damaged()
-  return { v: 1, first: raw.first, primary: raw.primary!, added }
+  const ids = [FIRST_ACCOUNT, ...added.map(a => a.id)]
+  const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === 'string')
+  // A list from before there was an order: the one used first, then the others, all on.
+  const { order = [...ids].sort((a, b) => Number(b === raw.primary) - Number(a === raw.primary)), off = [], next = false } = raw
+  if (!strings(order) || !strings(off) || typeof next !== 'boolean' || new Set(order).size !== order.length || ids.some(id => !order.includes(id))) throw damaged()
+  const s: Stored = { v: 1, first: raw.first, primary: raw.primary!, added, order: order.filter(id => ids.includes(id)), off: off.filter(id => ids.includes(id)), next }
+  if (s.primary !== firstOn(s)) throw damaged()
+  return s
 }
 
-const save = (home: string, s: Stored): void => writeFileAtomicSync(listFile(home), `${JSON.stringify(s, null, 2)}\n`, { mode: 0o600 })
+const save = (home: string, s: Stored): void => writeFileAtomicSync(listFile(home), `${JSON.stringify({ ...s, primary: firstOn(s) }, null, 2)}\n`, { mode: 0o600 })
 
-/** Every account, the first one first. Throws ClaudeAccountError when the list cannot be read. */
+/** Every account, in the owner's order. Throws ClaudeAccountError when the list cannot be read. */
 export function claudeAccounts(home: string): ClaudeAccount[] {
   const s = load(home)
-  return [
-    { id: FIRST_ACCOUNT, name: s.first, dir: null, primary: s.primary === FIRST_ACCOUNT },
-    ...s.added.map(a => ({ id: a.id, name: a.name, dir: join(claudeAccountsRoot(home), a.id), primary: s.primary === a.id })),
-  ]
+  return s.order.map(id => ({
+    id, name: id === FIRST_ACCOUNT ? s.first : s.added.find(a => a.id === id)!.name, dir: id === FIRST_ACCOUNT ? null : join(claudeAccountsRoot(home), id),
+    on: !s.off.includes(id), primary: s.primary === id,
+  }))
 }
 
-/** The account new work on this computer uses. Read it once, when the work starts: what runs stays where it started. */
-export const primaryAccount = (home: string): ClaudeAccount => claudeAccounts(home).find(a => a.primary)!
+/** "Use the next one when one is out": off until the owner turns it on. */
+export const usesNextAccount = (home: string): boolean => load(home).next
 
 /** Is an added account's folder there, and really a folder of ours (not a link to somewhere else)? Throws when not. */
 export function checkAccountFolder(a: ClaudeAccount): void {
@@ -101,11 +118,18 @@ export function claudeEnvFor<T extends Record<string, string | undefined>>(a: Pi
   return { ...rest, CLAUDE_CONFIG_DIR: a.dir } as unknown as T
 }
 
-/** Add an account: a name and a new, empty folder of its own. It is not signed in and not the primary. */
-export function addClaudeAccount(home: string, name: unknown): ClaudeAccount {
+/** "account-2", "account-3": the first that is free. */
+function freeName(taken: readonly string[]): string {
+  for (let n = 2; ; n++) if (!taken.some(t => t.toLowerCase() === `account-${n}`)) return `account-${n}`
+}
+
+const names = (s: Stored): string[] => [s.first, ...s.added.map(a => a.name)]
+
+/** Add an account: a name (or none: it gets one) and a new, empty folder of its own. It is not signed in, on, and last in the order. */
+export function addClaudeAccount(home: string, name?: unknown): ClaudeAccount {
   const s = load(home)
   if (s.added.length + 1 >= MAX_CLAUDE_ACCOUNTS) throw new ClaudeAccountError(`this computer holds at most ${MAX_CLAUDE_ACCOUNTS} Claude accounts`)
-  const c = checkAccountName(name, [s.first, ...s.added.map(a => a.name)])
+  const c = checkAccountName(name === undefined ? freeName(names(s)) : name, names(s))
   if ('error' in c) throw new ClaudeAccountError(c.error)
   const root = claudeAccountsRoot(home)
   mkdirSync(root, { recursive: true, mode: 0o700 })
@@ -114,8 +138,8 @@ export function addClaudeAccount(home: string, name: unknown): ClaudeAccount {
   const dir = join(root, id)
   mkdirSync(dir, { mode: 0o700 })
   chmodSync(root, 0o700)
-  save(home, { ...s, added: [...s.added, { id, name: c.name }] })
-  return { id, name: c.name, dir, primary: false }
+  save(home, { ...s, added: [...s.added, { id, name: c.name }], order: [...s.order, id] })
+  return claudeAccounts(home).at(-1)!
 }
 
 /** Take an account off the list. Its folder, with its sign-in and history, stays where it is. */
@@ -125,16 +149,31 @@ export function removeClaudeAccount(home: string, id: string): { name: string; d
   const a = s.added.find(x => x.id === id)
   if (!a) throw new ClaudeAccountError('there is no such Claude account on this computer')
   if (s.primary === id) throw new ClaudeAccountError(`${a.name} is the account used first: choose another one first, then remove it`)
-  save(home, { ...s, added: s.added.filter(x => x.id !== id) })
+  save(home, { ...s, added: s.added.filter(x => x.id !== id), order: s.order.filter(x => x !== id), off: s.off.filter(x => x !== id) })
   return { name: a.name, dir: join(claudeAccountsRoot(home), id) }
 }
 
-/** Make an account the one new work uses. Only the owner's hand comes here (claude-account-routes.ts, and the owner's command to a worker). */
-export function setPrimaryAccount(home: string, id: string): ClaudeAccount {
+/** Change the list as the owner asked. Only the owner's hand comes here (changeClaudeAccounts in claude-account-status.ts, for the page's route and the owner's command to a worker). */
+export function applyAccountChange(home: string, c: ClaudeAccountChange): void {
   const s = load(home)
-  const a = claudeAccounts(home).find(x => x.id === id)
-  if (!a) throw new ClaudeAccountError('there is no such Claude account on this computer')
-  checkAccountFolder(a)
-  if (s.primary !== id) save(home, { ...s, primary: id })
-  return { ...a, primary: true }
+  if ('id' in c && !s.order.includes(c.id)) throw new ClaudeAccountError('there is no such Claude account on this computer')
+  switch (c.do) {
+    case 'use': {
+      checkAccountFolder(claudeAccounts(home).find(a => a.id === c.id)!)
+      return save(home, { ...s, order: [c.id, ...s.order.filter(id => id !== c.id)], off: s.off.filter(id => id !== c.id) })
+    }
+    case 'on': return save(home, { ...s, off: s.off.filter(id => id !== c.id) })
+    case 'off': return save(home, { ...s, off: [...s.off.filter(id => id !== c.id), c.id] })
+    case 'order': {
+      if (c.ids.length !== s.order.length || new Set(c.ids).size !== c.ids.length || c.ids.some(id => !s.order.includes(id))) throw new ClaudeAccountListChanged('the list of Claude accounts has changed: look at it again, then set the order')
+      return save(home, { ...s, order: c.ids })
+    }
+    case 'name': {
+      const was = claudeAccounts(home).find(a => a.id === c.id)!.name
+      const to = checkAccountName(c.name, names(s).filter(n => n !== was))
+      if ('error' in to) throw new ClaudeAccountNameRefused(to.error)
+      return save(home, c.id === FIRST_ACCOUNT ? { ...s, first: to.name } : { ...s, added: s.added.map(a => a.id === c.id ? { ...a, name: to.name } : a) })
+    }
+    case 'next': return save(home, { ...s, next: c.on })
+  }
 }

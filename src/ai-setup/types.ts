@@ -1,3 +1,4 @@
+import type { AccountRefusal } from './account-choice.ts'
 import type { ModelChoice } from '../harness/view.ts'
 import type { ProviderLimitWindow } from '../plan/view.ts'
 
@@ -25,20 +26,36 @@ export interface AiSetup {
   tools: ToolSetup[]
 }
 
-/** One Claude account of a computer (claude-accounts.ts), as the dashboard and a worker's report show it. No email, no folder. */
+/** One Claude account of a computer (claude-accounts.ts), as the dashboard and a worker's report show it, in the owner's order. No email, no folder. */
 export interface ClaudeAccountView {
   id: string
   name: string
   /** The sign-in the computer already had. */
   first: boolean
-  /** New jobs and clones there use it. */
+  /** New jobs and clones there use it now (account-choice.ts). On none when every account is off. */
   primary: boolean
+  /** The owner's switch; absent from an older worker, which has none. */
+  on?: boolean
   /** null = Claude Code did not say. */
   signedIn: boolean | null
   plan: string | null
   /** null = not known. */
   usage: ProviderLimitWindow[] | null
+  /** When `usage` was read. */
+  readAt?: string | null
+  /** Claude refused a job on it, and it is not known to be over. */
+  refused?: AccountRefusal
 }
+
+/** What the owner can change about the list, here or on a worker. Read by parseAccountChange (validate.ts). */
+export type ClaudeAccountChange =
+  /** `use`: first in the order, and on. */
+  | { do: 'use' | 'on' | 'off'; id: string }
+  /** Every account, in the new order. */
+  | { do: 'order'; ids: string[] }
+  | { do: 'name'; id: string; name: string }
+  /** "Use the next one when one is out". */
+  | { do: 'next'; on: boolean }
 
 export type LoginState = 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'failed' | 'cancelled' | 'timeout'
 
@@ -57,8 +74,12 @@ export interface LoginView {
 export interface ClaudeAccountsAnswer {
   accounts: ClaudeAccountView[]
   max: number
+  /** "Use the next one when one is out" is on. */
+  next: boolean
   /** This visitor may change them. */
   canChange: boolean
+  /** Who each account is signed in as, by account id, when Claude Code says: the owner's own signed-in session only, and only here. */
+  emails?: Record<string, string>
   /** The sign-in going on for each added account; only for who may change them (it holds the sign-in link). */
   logins?: Record<string, LoginView>
   /** What runs on an added account now, in words, by account id: it cannot be removed meanwhile. Only for who may change them. */

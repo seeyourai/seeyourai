@@ -229,6 +229,9 @@ describe('the CLI: job run --card', () => {
     expect(await runJobCli(['run', '--detach', 'hi'], { ...base(out), env, fetch })).toBe(1)
     expect(out.join('')).not.toContain('which worker')
     expect(calls.at(-1)!.path).toBe('/api/jobs/placement')
+    // A card that needs a tier: asked with the card, whose labels say what pays for it.
+    await runJobCli(['run', '--card', t.otherId, '--tier', 'workhorse', '--detach'], { ...base(out), home: t.home, env, fetch })
+    expect(calls.at(-1)).toMatchObject({ path: '/api/jobs/placement', body: { card: t.otherId, bot: 'helperbot', tier: 'workhorse' } })
   })
 })
 

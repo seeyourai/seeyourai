@@ -24,7 +24,7 @@ export const refusedSetup = (b: { status?: unknown; reason?: unknown; result?: u
 /** What the job's first placement asked of a computer, to ask again. */
 export const asBefore = (job: Job) => ({
   ...(job.harness ? { harness: job.harness } : {}), ...(job.needs?.length ? { needs: job.needs } : {}), ...(job.repo ? { repo: job.repo } : {}),
-  ...(job.notOn?.length ? { not: job.notOn } : {}),
+  ...(job.notOn?.length ? { not: job.notOn } : {}), ...(job.runner === 'agent-sdk' ? { onKey: true as const } : {}),
 })
 
 /** The computer that could not reach its repo's host (job-reach-move.ts): never chosen for this job again. */

@@ -24,7 +24,9 @@ import { parseWorkerInfo, type WorkerCommandService } from '../src/workers/worke
 import { consumeInvite, createInvite } from '../src/workers/worker-tokens.ts'
 import { newWorkerKeys } from '../src/workers/worker-trust.ts'
 import { placementCandidates } from '../src/workers/job-placement.ts'
+import { asBefore } from '../src/workers/job-setup-move.ts'
 import { startQueuedJob } from '../src/workers/job-start.ts'
+import { botEnvPath, botsDirOf } from '../src/lib/core/declared.ts'
 
 const NOW = Date.parse('2026-12-01T14:40:00Z')
 const HOUR = 3_600_000
@@ -590,6 +592,7 @@ test('owner tier starts can spend the API-key plan, while agent starts and fixed
       }],
     }
     let jobsApiKey = true
+    let claudeAccounts: object[] | undefined
     const workerCommands = {
       cachedInfo: async () => ({ connected: true, lastSeen: now, info: parseWorkerInfo({
         version: 'demo', os: { platform: 'Linux', release: 'demo', arch: 'x64' }, cpuCores: 1,
@@ -597,7 +600,7 @@ test('owner tier starts can spend the API-key plan, while agent starts and fixed
         harnesses: { claude: true, antigravity: false, grok: false, codex: false, ollama: false },
         aiSetup: { ...report, tools: AI_TOOLS.map(id => report.tools.find(t => t.id === id)
           ?? { id, installed: null, signedIn: null, usage: null, models: [] }) },
-        jobsApiKey,
+        jobsApiKey, ...(claudeAccounts ? { claudeAccounts, claudeNext: false } : {}),
       }) }),
     } as unknown as WorkerCommandService
     const opts = {
@@ -626,6 +629,37 @@ test('owner tier starts can spend the API-key plan, while agent starts and fixed
     }
 
     await configure('on')
+    // Every Claude account there is switched off: nothing on a plan starts there, but a job on the API key uses none of them.
+    claudeAccounts = [{ id: 'first', name: 'main', first: true, primary: false, on: false, signedIn: null, plan: null, usage: null }]
+    const there = { on: 'demo-linux', harness: 'claude', tier: undefined }
+    const refused = await send('/api/jobs', owner, there)
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toMatchObject({ reason: 'accounts-off' })
+    const onKey = await send('/api/jobs', owner, { ...there, runner: 'agent-sdk' })
+    expect(onKey.status).toBe(201)
+    await jobs.cancel((await onKey.json() as { job: Job }).job.id)
+    // The same when no computer is named, and when the agent's "Runs on" says the key and not the request.
+    const placedKey = await send('/api/jobs', owner, { harness: 'claude', tier: undefined, not: ['this-computer'], runner: 'agent-sdk' })
+    expect([placedKey.status, await placedKey.clone().json()]).toMatchObject([201, { job: { worker: 'demo-linux', runner: 'agent-sdk' } }])
+    await jobs.cancel((await placedKey.json() as { job: Job }).job.id)
+    expect((await send('/api/jobs', owner, { harness: 'claude', tier: undefined, not: ['this-computer'] })).status).toBe(409)
+    // The page and the command ask first where it would run: the same answer.
+    const asks = { harness: 'claude', tier: undefined, not: ['this-computer'] }
+    expect(await preview(owner, asks)).toMatchObject({ ok: false, why: expect.stringContaining('every Claude account is switched off') })
+    expect(await preview(owner, { ...asks, runner: 'agent-sdk' })).toMatchObject({ ok: true, computer: 'demo-linux' })
+    const envFile = botEnvPath(botsDirOf(home), 'helperbot')
+    const wasEnv = await readFile(envFile, 'utf8').catch(() => null)
+    await mkdir(botsDirOf(home), { recursive: true })
+    await writeFile(envFile, `${wasEnv ?? ''}\nBOT_DIR=${home}\nBOT_HARNESS=claude-agent-sdk\n`)
+    expect(await preview(owner, { ...asks, bot: 'helperbot' })).toMatchObject({ ok: true, computer: 'demo-linux' })
+    for (const extra of [there, { harness: 'claude', tier: undefined, not: ['this-computer'] }]) {
+      const byAgent = await send('/api/jobs', owner, { ...extra, bot: 'helperbot' })
+      expect([byAgent.status, await byAgent.clone().json()]).toMatchObject([201, { job: { worker: 'demo-linux', runner: 'agent-sdk' } }])
+      await jobs.cancel((await byAgent.json() as { job: Job }).job.id)
+    }
+    await (wasEnv === null ? rm(envFile) : writeFile(envFile, wasEnv))
+    claudeAccounts = undefined
+
     expect(await preview()).toMatchObject({ computer: 'demo-linux', model: 'sonnet', runner: 'agent-sdk',
       reason: expect.stringContaining('api-key expires at 2026-12-02 00:00 UTC with 100% left, so it is used now') })
     jobsApiKey = false
@@ -679,3 +713,20 @@ test('owner tier starts can spend the API-key plan, while agent starts and fixed
     await rm(home, { recursive: true, force: true })
   }
 }, 20_000) // one long story: dozens of requests, each reading and writing the home on disk
+
+test('a job on an API key goes where every Claude plan is out: it uses none of them', () => {
+  const out: PlacementCandidate = { computer: 'demo-linux', available: true, harnesses: ['claude', 'codex'], busy: 0, outOfCredit: { claude: 'limit reached', codex: 'out of credit' }, claudeOut: 'every account is out' }
+  expect(pickPlacement({ harness: 'claude' }, [out], TIER_ROUTES)).toMatchObject({ ok: false })
+  expect(pickPlacement({ harness: 'claude', onKey: true }, [out], TIER_ROUTES)).toMatchObject({ ok: true, computer: 'demo-linux' })
+  // Another tool's plan still counts.
+  expect(pickPlacement({ harness: 'codex', onKey: true }, [out], TIER_ROUTES)).toMatchObject({ ok: false })
+})
+
+test('a job on an API key: auto mode, which weighs the plans, does not stop it', () => {
+  const spent = { ...claude, windows: [window(100, 2)] }
+  const only: PlacementRequest = { tier: 'workhorse', harness: 'claude' }
+  expect(place([spent], {}, only)).toMatchObject({ ok: false })
+  expect(place([spent], {}, { ...only, onKey: true })).toMatchObject({ ok: true, computer: 'demo-linux', harness: 'claude' })
+  expect(asBefore({ harness: 'claude', runner: 'agent-sdk' } as Job)).toMatchObject({ onKey: true })
+  expect(asBefore({ harness: 'claude', runner: 'claude-code' } as Job)).not.toHaveProperty('onKey')
+})

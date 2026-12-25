@@ -267,6 +267,28 @@ describe('it waits for its plan', () => {
     await r.pass(LOOP)
     expect((await again(r, A)).id).toBe(j.id)
   })
+  test('that computer goes on to its next account by itself: the job starts there again with nobody\'s hand, though not while every account is out', async () => {
+    const r = await rig()
+    const j = await r.running({ on: A })
+    const at = r.clock.t
+    /** Its report: main has refused; the second has `left`, on a list the owner may have renamed since. */
+    const report = (left: number, o: { next?: boolean; name?: string } = {}) => {
+      const one = (id: string, name: string, left: number, primary: boolean, more: object = {}) => ({ id, name, first: id === 'first', primary, on: true, signedIn: true, plan: 'Max', usage: [{ group: '', window: '5-hour', windowLabel: '5-hour', pct: 100 - left, remainingPct: left, resetsAt: new Date(at + 9 * HOUR).toISOString() }], readAt: new Date(r.clock.t).toISOString(), ...more })
+      return { claudeNext: o.next ?? true, claudeAccounts: [one('first', o.name ?? 'main', 60, left === 0, { refused: { at, until: at + 5 * HOUR } }), one('a-00000002', 'second', left, left > 0)] }
+    }
+    await ends(r, A, j, at + 5 * HOUR, { claudeAccount: 'main', claudeAccountId: 'first' })
+    expect((await r.job(j.id)).interrupted!.limit!.holds[0]).toMatchObject({ account: 'main', accountId: 'first' })
+    // Without the switch it waits for the reset; so it does with every account out; and another name is not another account.
+    for (const info of [report(80, { next: false }), report(0), report(0, { name: 'own' })]) {
+      r.info[A] = info
+      await r.pass(5 * MIN)
+      expect(await r.take(A)).toBeUndefined()
+    }
+    r.info[A] = report(80, { name: 'own' })
+    await r.pass(LOOP)
+    expect(await r.log(j.id)).toContain('demo-linux uses another Claude account now')
+    expect((await again(r, A)).id).toBe(j.id)
+  })
   test('the dashboard is restarted while it waits: it still waits, and goes on after the reset', async () => {
     const r = await rig()
     const j = await r.running({ on: A })

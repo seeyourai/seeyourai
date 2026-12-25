@@ -1,7 +1,7 @@
 // Running one job on a worker: the setup phase, the sandbox, the program, its events, the bundle and the files it brings back.
 
 import { providerUrl } from '../harness/index.ts'
-import { checkAccountFolder, claudeAccountOnPlan, claudeAccounts, claudeAccountsRoot, claudeEnvFor, type ClaudeAccount, readAuth } from '../ai-setup/index.ts'
+import { checkAccountFolder, ALL_ACCOUNTS_OFF, claudeAccountForWork, claudeAccountOnPlan, claudeAccounts, claudeAccountsRoot, claudeEnvFor, type ClaudeAccount, ClaudeAccountError, noteAccountRefused, readAuth } from '../ai-setup/index.ts'
 import { processLauncher } from './launcher.ts'
 import { constants, readdirSync, realpathSync } from 'node:fs'
 import { copyFile, lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
@@ -95,8 +95,10 @@ export function trackAsking(link: JobLink, onAsking: (asking: boolean, review?: 
   }
 }
 
+const claudeBinOf = (d: RunDeps): string | null => d.bins && 'claude' in d.bins ? d.bins.claude ?? null : (d.claudeBin ?? findHarnessBin('claude', d.env.PATH, d.userHome))
+
 async function resolveJobHarness(harness: JobHarness, d: RunDeps, model?: string): Promise<{ ok: true; bin: string; ollama?: { url: string; model: string } } | { ok: false; error: string }> {
-  const claudeBin = d.bins && 'claude' in d.bins ? d.bins.claude : (d.claudeBin ?? findHarnessBin('claude', d.env.PATH, d.userHome))
+  const claudeBin = claudeBinOf(d)
   switch (harness) {
     case 'claude':
       return claudeBin ? { ok: true, bin: claudeBin } : { ok: false, error: 'Claude Code (claude) is not installed on this worker' }
@@ -404,13 +406,13 @@ export const UNFINISHED_BY_MS = 40_000
 const TERMINAL_END_MS = 3_000
 
 /** The Claude account a job signs in with: a Claude Code job on a plan sign-in. An API-key job, Ollama and the other tools have none. */
-function accountOfJob(job: WorkerJobPayload, home: string): { account?: ClaudeAccount; name?: string } {
+async function accountOfJob(job: WorkerJobPayload, d: RunDeps): Promise<{ account?: ClaudeAccount; name?: string; /** The ones before it in the owner's order, and why not they. */ passed?: string }> {
   if ((job.harness ?? 'claude') !== 'claude' || job.runner === 'agent-sdk') return {}
-  const all = claudeAccounts(home)
-  const account = all.find(a => a.primary)!
+  const { account, passed } = await claudeAccountForWork({ home: d.home, env: d.env, userHome: d.userHome, claude: () => claudeBinOf(d), now: d.now ?? Date.now })
+  if (!account) throw new ClaudeAccountError(ALL_ACCOUNTS_OFF.replace('there', 'on this computer'))
   checkAccountFolder(account)
   // With one account there is nothing to tell apart, so nothing is said.
-  return { account, ...(all.length > 1 ? { name: account.name } : {}) }
+  return { account, ...(claudeAccounts(d.home).length > 1 ? { name: account.name } : {}), ...(passed.length ? { passed: passed.map(p => `${p.name}: ${p.why}`).join('; ') } : {}) }
 }
 
 export async function runJob(job: WorkerJobPayload, link: JobLink, d0: RunDeps, log: (l: string) => void): Promise<'ok' | 'revoked'> {
@@ -418,9 +420,9 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d0: RunDeps, 
   let unnote: (() => Promise<void>) | undefined
   try {
     // Read once, here: the job stays on this account to its end, whatever the owner chooses meanwhile.
-    let on: ReturnType<typeof accountOfJob>
+    let on: Awaited<ReturnType<typeof accountOfJob>>
     try {
-      on = accountOfJob(job, d0.home)
+      on = await accountOfJob(job, d0)
       // An added account stays on the owner's list while a job runs on it.
       if (on.account?.dir) unnote = await noteJobAccount(d0.home, job.id, on.account.id)
     } catch (e) {
@@ -430,7 +432,7 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d0: RunDeps, 
       d0.onState?.({ job: job.id, state: 'finished', detail: 'failed' })
       return 'ok'
     }
-    if (on.name) setup.step(`Claude account: ${on.name}`)
+    if (on.name) setup.step(`Claude account: ${on.name}${on.passed ? ` (${on.passed})` : ''}`)
     // Everything below takes the account from the environment, as it always took this computer's own sign-in.
     const d = on.account ? { ...d0, env: claudeEnvFor(on.account, d0.env) } : d0
     // The first account's folder, when this computer keeps it elsewhere than ~/.claude, is closed to every job but its own.
@@ -442,7 +444,7 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d0: RunDeps, 
   }
 }
 
-async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void, setup: Setup, on: ReturnType<typeof accountOfJob>): Promise<'ok' | 'revoked'> {
+async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void, setup: Setup, on: Awaited<ReturnType<typeof accountOfJob>>): Promise<'ok' | 'revoked'> {
   const now = d.now ?? Date.now
   /** The primary counts a job's time limit from its claim, which is about now. */
   const claimedAt = now()
@@ -1645,7 +1647,10 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         : `${harness} printed nothing${stderrLine ? `: ${stderrLine}` : ''}`
       log(`job ${job.id}: ${status}${result ? ` — ${oneLine(result, 160)}` : ''}`)
       const stopped = status === 'failed' && !killedFor && resultOk !== true && !limitHit && jobBilling !== 'api-key' ? planWatch.ended() : null
-      const endBody = { status, result, ...(resultCut ? { resultCut: true as const } : {}), ...(rawVerdict ? { rawVerdict } : {}), ...(jobBilling ? { billing: jobBilling } : {}), ...(on.name ? { claudeAccount: on.name } : {}), ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}), ...(stopped?.signIn ? { signInRefused: true as const } : stopped ? { planLimit: stopped } : {}) }
+      // Known here before anybody hears of the end, so the next job goes on to the next account when the owner allows that.
+      // Not for the week of one model: the account still has room for the others.
+      if (stopped && on.name && !planWatch.oneModel()) noteAccountRefused(d.home, on.account!.id, { at: now(), ...(stopped.signIn ? { signIn: true as const } : stopped.resetsAt !== undefined ? { until: stopped.resetsAt } : {}) })
+      const endBody = { status, result, ...(resultCut ? { resultCut: true as const } : {}), ...(rawVerdict ? { rawVerdict } : {}), ...(jobBilling ? { billing: jobBilling } : {}), ...(on.name ? { claudeAccount: on.name, claudeAccountId: on.account!.id } : {}), ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}), ...(stopped?.signIn ? { signInRefused: true as const } : stopped ? { planLimit: stopped } : {}) }
       // A primary that takes ends late: an end that does not get through (or whose commits wait) is kept and sent again, never lost.
       const keepLate = async (why: string) => {
         try {

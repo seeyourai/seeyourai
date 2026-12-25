@@ -1,5 +1,6 @@
 import { maskAccount } from './accounts.ts'
-import { AI_TOOLS, type AiSetup, type ClaudeAccountView } from './types.ts'
+import type { AccountRefusal } from './account-choice.ts'
+import { AI_TOOLS, type AiSetup, type ClaudeAccountChange, type ClaudeAccountView } from './types.ts'
 
 /**
  * The same setup as anyone below an Owner session sees it, and as it leaves this computer for a
@@ -88,6 +89,20 @@ export function parseAiSetup(value: unknown): AiSetup | null {
   return { computer: s.computer, readAt: s.readAt, tools } as unknown as AiSetup
 }
 
+/** The windows of a meter; null = none known, undefined = not windows at all. */
+export function parseUsage(value: unknown): ClaudeAccountView['usage'] | undefined {
+  if (value === null) return null
+  const windows = list(value, 32)?.map(parseWindow)
+  return !windows || windows.some(w => w === null) ? undefined : windows as ClaudeAccountView['usage']
+}
+
+const time = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
+export function parseRefusal(value: unknown): AccountRefusal | null {
+  const r = obj(value)
+  if (!r || !time(r.at) || (r.until !== undefined && !time(r.until))) return null
+  return { at: r.at, ...(r.until !== undefined ? { until: r.until } : {}), ...(r.signIn === true ? { signIn: true as const } : {}) }
+}
+
 /** Another computer's report of its Claude accounts, or null when it is not one. Only the known fields are kept. */
 export function parseClaudeAccounts(value: unknown): ClaudeAccountView[] | null {
   const raw = list(value, 16)
@@ -96,10 +111,31 @@ export function parseClaudeAccounts(value: unknown): ClaudeAccountView[] | null 
   for (const v of raw) {
     const a = obj(v)
     if (!a || !text(a.id, 1, 32) || !/^[a-z0-9-]+$/.test(a.id) || !text(a.name, 1, 24) || typeof a.first !== 'boolean' || typeof a.primary !== 'boolean') return null
-    if ((a.signedIn !== null && typeof a.signedIn !== 'boolean') || !textOrNull(a.plan)) return null
-    const windows = a.usage === null ? null : list(a.usage, 32)?.map(parseWindow)
-    if (windows === undefined || windows?.some(w => w === null)) return null
-    out.push({ id: a.id, name: a.name, first: a.first, primary: a.primary, signedIn: a.signedIn, plan: a.plan, usage: windows as ClaudeAccountView['usage'] })
+    if ((a.signedIn !== null && typeof a.signedIn !== 'boolean') || !textOrNull(a.plan) || (a.on !== undefined && typeof a.on !== 'boolean')) return null
+    const usage = parseUsage(a.usage)
+    const refused = a.refused === undefined ? undefined : parseRefusal(a.refused)
+    if (usage === undefined || refused === null || (a.readAt !== undefined && a.readAt !== null && !timestamp(a.readAt))) return null
+    out.push({
+      id: a.id, name: a.name, first: a.first, primary: a.primary, ...(a.on !== undefined ? { on: a.on } : {}), signedIn: a.signedIn, plan: a.plan, usage,
+      ...(a.readAt !== undefined ? { readAt: a.readAt } : {}), ...(refused ? { refused } : {}),
+    })
   }
-  return new Set(out.map(a => a.id)).size === out.length && out.filter(a => a.primary).length === 1 ? out : null
+  // One is used, or every one is off.
+  return new Set(out.map(a => a.id)).size === out.length && out.filter(a => a.primary).length === (out.every(a => a.on === false) ? 0 : 1) ? out : null
+}
+
+const ACCOUNT_ID_RE = /^(?:first|a-[0-9a-f]{8})$/
+const accountId = (v: unknown): v is string => typeof v === 'string' && ACCOUNT_ID_RE.test(v)
+
+/** What the owner asks to change about a computer's Claude accounts, or null when it is not that. Always the same fields in the same order: a worker's command is compared and signed by them. */
+export function parseAccountChange(value: unknown): ClaudeAccountChange | null {
+  const c = obj(value)
+  if (!c) return null
+  switch (c.do) {
+    case 'use': case 'on': case 'off': return accountId(c.id) ? { do: c.do, id: c.id } : null
+    case 'order': { const ids = list(c.ids, 16); return ids?.length && ids.every(accountId) ? { do: 'order', ids } : null }
+    case 'name': return accountId(c.id) && text(c.name, 0, 64) ? { do: 'name', id: c.id, name: c.name.trim() } : null
+    case 'next': return typeof c.on === 'boolean' ? { do: 'next', on: c.on } : null
+    default: return null
+  }
 }

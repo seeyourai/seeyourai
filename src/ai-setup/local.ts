@@ -6,7 +6,8 @@ import { planLeft } from '../plan/index.ts'
 import { MODEL_CHOICES } from '../harness/view.ts'
 import { execCapture } from '../lib/core/proc.ts'
 import { shortHostName } from '../lib/system/system-info.ts'
-import { claudeAccountDetails } from './claude-account-status.ts'
+import { claudeAccountNow } from './claude-account-standing.ts'
+import { claudeAccountDetails, claudeAccountForWork } from './claude-account-status.ts'
 import { ClaudeAccountError, claudeAccounts } from './claude-accounts.ts'
 import { readOllamaVersion } from './ollama-setup.ts'
 import { channelsOn, unavailableText } from '../channels/index.ts'
@@ -57,7 +58,7 @@ interface LocalAiSetupOpts {
   userHome?: string
   binary?: (id: AiToolId) => string | null
   now?: () => number
-  /** The id of the Claude account to report: 'first' is what always-on agents run on. Absent = the primary, which new jobs and clones use. */
+  /** The id of the Claude account to report: 'first' is what always-on agents run on. Absent = the one new jobs and clones use now. */
   claude?: string
 }
 
@@ -68,9 +69,8 @@ export function localAiSetupReader(o: LocalAiSetupOpts) {
   const now = o.now ?? Date.now
   const ollama = providerUrl({ BOT_PROVIDER_URL: env.BOT_PROVIDER_URL ?? '' })
   const models = modelReaders(env, binary, now, ollama)
-  const accountOf = () => {
-    const all = claudeAccounts(o.home)
-    const account = all.find(a => (o.claude === undefined ? a.primary : a.id === o.claude))
+  const named = () => {
+    const account = claudeAccounts(o.home).find(a => a.id === o.claude)
     if (!account) throw new ClaudeAccountError('there is no such Claude account on this computer')
     return account
   }
@@ -78,8 +78,8 @@ export function localAiSetupReader(o: LocalAiSetupOpts) {
   return createAiSetupReader({
     computer: sandboxed ? () => 'localhost' : shortHostName,
     now,
-    // A switch of the primary account shows at once, not after the kept answer runs out.
-    about: () => { try { return accountOf().id } catch { return 'unreadable' } },
+    // Another account used now shows at once, not after the kept answer runs out.
+    about: () => { try { return o.claude === undefined ? claudeAccountNow(o.home, now()).account?.id ?? 'none' : named().id } catch { return 'unreadable' } },
     async installed(id) {
       // Fixtures inject their inventory. A sandboxed daemon never probes this machine.
       if (sandboxed) return null
@@ -96,8 +96,10 @@ export function localAiSetupReader(o: LocalAiSetupOpts) {
     async details(id): Promise<Pick<ToolSetup, 'signedIn' | 'usage'>> {
       if (id === 'ollama') return { signedIn: 'unknown', usage: null }
       if (id === 'claude-code') {
-        const account = accountOf()
-        return claudeAccountDetails({ home: o.home, env, ...(o.userHome ? { userHome: o.userHome } : {}), claude: () => binary('claude-code'), now }, account)
+        const of = { home: o.home, env, ...(o.userHome ? { userHome: o.userHome } : {}), claude: () => binary('claude-code'), now }
+        const account = o.claude === undefined ? (await claudeAccountForWork(of)).account : named()
+        // Every account is off: as a tool nobody is signed in to, which is how an older main computer reads it too.
+        return account ? claudeAccountDetails(of, account) : { signedIn: null, usage: null }
       }
       const [limits, file] = await Promise.all([
         providers[id]({ home: o.home, bin: binary(id), pathEnv: env.PATH, userHome: o.userHome, env }),

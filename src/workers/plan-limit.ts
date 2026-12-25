@@ -81,10 +81,11 @@ export function resetInText(text: string, now: number): number | undefined {
  * Give it every line Claude Code prints. `ended()`: the limit or the refused sign-in its last turn ended on, or null when it did not. A helper it
  * started inside itself says nothing here, and any later turn that worked clears it.
  */
-export function watchPlanLimit(now: () => number): { line(line: string): void; ended(): PlanLimit | null } {
+export function watchPlanLimit(now: () => number): { line(line: string): void; ended(): PlanLimit | null; /** Was it the week of one model only (Opus, say)? The rest of the plan may have room. */ oneModel(): boolean } {
   let hit: PlanLimit | null = null
   /** From the last `rate_limit_event`: when the plan that refused is back. */
   let said: number | undefined
+  let model = false
   return {
     line(line) {
       if (!line.includes('"rate_limit') && !line.includes('"authentication_failed"') && !(hit && line.includes('"assistant"'))) return
@@ -92,9 +93,10 @@ export function watchPlanLimit(now: () => number): { line(line: string): void; e
       try { o = JSON.parse(line) as Record<string, unknown> } catch { return }
       if (!o || typeof o !== 'object') return
       if (o.type === 'rate_limit_event') {
-        const i = o.rate_limit_info as { status?: unknown; resetsAt?: unknown } | undefined
+        const i = o.rate_limit_info as { status?: unknown; resetsAt?: unknown; rateLimitType?: unknown } | undefined
         // In seconds, as the API's own header has it.
         said = i && i.status === 'rejected' && typeof i.resetsAt === 'number' ? i.resetsAt * 1000 : undefined
+        model = i?.status === 'rejected' && typeof i.rateLimitType === 'string' && /^seven_day_(?!overage)[a-z]+$/.test(i.rateLimitType)
         return
       }
       if (o.type !== 'assistant' || o.parent_tool_use_id) return
@@ -105,6 +107,7 @@ export function watchPlanLimit(now: () => number): { line(line: string): void; e
       const at = resetInText(text, now())
       hit = at === undefined ? {} : { resetsAt: at }
     },
+    oneModel: () => !!hit && !hit.signIn && model,
     ended() {
       if (!hit || hit.signIn) return hit
       const at = cleanReset(said, now()) ?? cleanReset(hit.resetsAt, now())

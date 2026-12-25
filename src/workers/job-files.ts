@@ -234,7 +234,7 @@ export interface JobService {
    * The worker's end. A job ended only by a lost connection (`job.lost`) takes it once more, late, from the same enrollment with the
    * same key within LATE_DELIVERY_MS (`enrollment`: the caller's token hash; without it nothing late is taken). So do putBundle and putFile.
    */
-  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; resultCut?: unknown; rawVerdict?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; claudeAccount?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; planLimit?: unknown; signInRefused?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown; mainNote?: unknown }, enrollment?: string): Promise<Step>
+  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; resultCut?: unknown; rawVerdict?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; claudeAccount?: unknown; claudeAccountId?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; planLimit?: unknown; signInRefused?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown; mainNote?: unknown }, enrollment?: string): Promise<Step>
   /**
    * The worker refused the job's setup step and the router found it another computer: the job is queued there, once (job-store.ts movable).
    * Only with the job's own key. Returns the moved job, or the reason it was not moved (the caller then ends it as the worker said).
@@ -687,12 +687,12 @@ export function createJobService(o: JobServiceOpts): JobService {
     return startsAgain(again, `Lost its worker ${job.worker} (${stopped ? 'it was stopped' : 'last heard from'} at ${localTime(at)}). It is queued again, once, and starts from the beginning.`, 'lost its worker and starts again', againMail)
   }
   /** Its AI plan hit its limit, or its sign-in was refused (job-limit.ts): queued again under the rule of the caller, its commits set aside first. Null: that could not be written, and nothing changed. Inside serial. */
-  const queueLimitedJob = async (job: Job, limit: PlanLimit, body: { claudeAccount?: unknown; commitsLost?: unknown }): Promise<Job | null> => {
+  const queueLimitedJob = async (job: Job, limit: PlanLimit, body: { claudeAccount?: unknown; claudeAccountId?: unknown; commitsLost?: unknown }): Promise<Job | null> => {
     const by = job.claimedBy
     const trusted = by?.trusted && await computerTrustedFor(o.home, job.worker, by.enrollment).catch(() => false) ? by.enrollment : undefined
     const commitsLost = !job.bundle && typeof body.commitsLost === 'string' && body.commitsLost.trim() ? oneLine(body.commitsLost.slice(0, 4000), 500) : undefined
     const account = typeof body.claudeAccount === 'string' && /^[A-Za-z0-9][A-Za-z0-9 _-]{0,23}$/.test(body.claudeAccount) ? body.claudeAccount : undefined
-    const again = queueLimited(job, now(), limit, { unread: (await readInbox(job.id)).length, ...(account ? { account } : {}), ...(commitsLost ? { commitsLost: true } : {}), ...(trusted ? { trusted } : {}) })
+    const again = queueLimited(job, now(), limit, { unread: (await readInbox(job.id)).length, ...(account ? { account } : {}), ...(typeof body.claudeAccountId === 'string' && /^(?:first|a-[0-9a-f]{8})$/.test(body.claudeAccountId) ? { accountId: body.claudeAccountId } : {}), ...(commitsLost ? { commitsLost: true } : {}), ...(trusted ? { trusted } : {}) })
     // The copy, then the record that names it, then the first file goes: a stop in between loses no commit.
     const aside = setAside(job, limit)
     try {

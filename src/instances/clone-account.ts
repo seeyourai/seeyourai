@@ -1,15 +1,16 @@
 // Which Claude account a clone on this computer runs on, and getting an added account's folder ready for one.
 //
-// A new clone runs on the primary account (ai-setup/claude-accounts.ts). Its agent does not move: an always-on agent stays on
+// A new clone runs on the account new work uses now (ai-setup/account-choice.ts). Its agent does not move: an always-on agent stays on
 // the first account. A clone that carries on a conversation (a restart, --fork-session) runs where that conversation is, since
 // Claude Code keeps it in the account's own folder and nothing here copies history between accounts.
 
 import { existsSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { checkAccountFolder, type ClaudeAccount, ClaudeAccountError, claudeAccounts, claudeAccountsRoot, readAuth } from '../ai-setup/index.ts'
+import { ALL_ACCOUNTS_OFF, checkAccountFolder, claudeAccountForWork, type ClaudeAccount, ClaudeAccountError, claudeAccounts, claudeAccountsRoot, readAuth } from '../ai-setup/index.ts'
 import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
 import { cwdKeys } from '../lib/core/transcript.ts'
+import { findHarnessBin } from '../harness/index.ts'
 
 type Env = Record<string, string | undefined>
 
@@ -23,20 +24,21 @@ const holds = (folder: string, cwd: string, session: string): boolean =>
  * The account of a new Claude Code clone, or null when its agent signs in some other way (its own token, folder, API key or
  * provider), which the clone keeps. Throws, in words for the owner, when the list or the chosen folder cannot be used.
  */
-export async function accountForClone(o: { home: string; env: Env; declared: Env; agentDir: string; botCmd?: string; forkSession?: string; /** The account a restarted clone ran on: its conversation is there and nowhere else. */ accountId?: string }): Promise<{ account: ClaudeAccount; many: boolean } | null> {
+export async function accountForClone(o: { home: string; env: Env; declared: Env; agentDir: string; botCmd?: string; forkSession?: string; /** The account a restarted clone ran on: its conversation is there and nowhere else. */ accountId?: string; claude?: () => string | null; now?: () => number }): Promise<{ account: ClaudeAccount; many: boolean } | null> {
   const all = claudeAccounts(o.home)
   if (o.forkSession && o.accountId && !all.some(a => a.id === o.accountId)) throw new ClaudeAccountError(GONE)
   const first = all.find(a => a.dir === null)!
-  if (all.length === 1) return { account: first, many: false }
+  if (all.length === 1 && (first.on || o.forkSession)) return { account: first, many: false }
   const d = o.declared
   if (d.BOT_PROVIDER || d.CLAUDE_CODE_OAUTH_TOKEN || d.CLAUDE_CONFIG_DIR || d.BOT_CLAUDE_CONFIG_DIR) return null
   const pays = await readAuth({ botDir: o.agentDir, ...(o.botCmd ? { botCmd: o.botCmd } : {}), env: d, claudeHome: firstFolder(o.env), home: o.home }).catch(() => null)
   if (pays?.kind === 'api-key') return null
   const account = o.forkSession
     ? all.find(a => a.id === o.accountId) ?? all.find(a => holds(a.dir ?? firstFolder(o.env), o.agentDir, o.forkSession!)) ?? first
-    : all.find(a => a.primary)!
+    : (await claudeAccountForWork({ home: o.home, env: o.env, claude: o.claude ?? (() => findHarnessBin('claude', o.env.PATH)), now: o.now ?? Date.now })).account
+  if (!account) throw new ClaudeAccountError(`no new clone starts on this computer: ${ALL_ACCOUNTS_OFF.replace(' there', '')}. Switch one on, on this computer's page`)
   checkAccountFolder(account)
-  return { account, many: true }
+  return { account, many: all.length > 1 }
 }
 
 const GONE = 'the Claude account it ran on is not on this computer\'s list any more, and its conversation is in that account\'s folder'

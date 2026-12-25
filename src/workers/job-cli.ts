@@ -147,7 +147,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       // Nobody named a computer: when it needs a tool, model or tier, the primary says which one fits (and why not this one).
       let placedLine = ''
       if (!on) {
-        const p = (await api('POST', '/api/jobs/placement', { ...(notOn.length ? { not: notOn } : {}), ...(f.v.needs ? { needs: f.v.needs } : {}), ...(f.v.repo ? { repo: f.v.repo } : {}), ...(f.v.setup !== undefined ? { setup: f.v.setup } : {}), ...(f.v.tier ? { tier: f.v.tier } : {}), ...(f.v.model ? { model: f.v.model } : {}), ...(f.v.harness ? { harness: f.v.harness } : {}) })) as unknown as Extract<Placement, { ok: true }> | { ok: false; why: string }
+        const p = (await api('POST', '/api/jobs/placement', { ...(notOn.length ? { not: notOn } : {}), ...(f.v.needs ? { needs: f.v.needs } : {}), ...(f.v.repo ? { repo: f.v.repo } : {}), ...(f.v.setup !== undefined ? { setup: f.v.setup } : {}), ...(f.v.tier ? { tier: f.v.tier } : {}), ...(f.v.model ? { model: f.v.model } : {}), ...(f.v.harness ? { harness: f.v.harness } : {}), ...(f.v.runner ? { runner: f.v.runner } : {}), ...(bot ? { bot, ...(f.v.card ? { card: f.v.card } : {}) } : {}) })) as unknown as Extract<Placement, { ok: true }> | { ok: false; why: string }
         if (!p.ok) throw new Stop(p.why)
         on = p.computer
         placedLine = `${sentLine(p, computerLabel)}.\n`
