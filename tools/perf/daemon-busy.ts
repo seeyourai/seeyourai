@@ -1,20 +1,24 @@
-// bun tools/perf/daemon-busy.ts [--seconds N] [--keep]
+// bun tools/perf/daemon-busy.ts [--seconds N] [--jobs N] [--running N] [--record-kb N] [--only idle,workers,dashboard,list,transcripts] [--whole-list] [--keep]
 //
 // What the dashboard service reads and starts on a busy, made-up machine: 12 agents, a jobs folder of
-// about 2,300 files (840 job records, 780 event logs, 660 commit bundles) and 200 folders of Claude Code
+// about 2,300 files (840 job records, 780 event logs, 660 commit bundles; --jobs, --running and --record-kb
+// make it another size, with the logs and bundles in proportion) and 200 folders of Claude Code
 // transcripts. The real service (startDaemon, with its real timers) runs in a child process with a clean
 // environment (HOME, PATH and SEEYOURAI_HOME inside a temp folder); nothing listens on a port: its
 // request handler is called directly. tools/perf/count-io.ts counts every file call and every process
 // it starts, by the source file that asked.
 //
-// Four windows, each N seconds (default 60): idle; a dashboard open on Home (its polls at their own
-// pace); `job list` called back to back (10 calls); new transcript folders appearing (50 a minute).
+// Five windows (--only names the ones to run), each N seconds (default 60): idle; workers asking for jobs
+// while the running ones report; a dashboard open on Home (its polls at their own pace); `job list` called
+// back to back (10 calls); new transcript folders appearing (50 a minute).
 // Prints one table per window. Every name and number in it is invented.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { localJobs } from '../../src/commands/web-routes.ts'
+import { digest } from '../../src/lib/core/secrets.ts'
 import { newTaskFile } from '../../src/board/app.ts'
 import { escapeCwd } from '../../src/lib/core/transcript.ts'
 import { writeExampleSession } from '../capacity/example-tree.ts'
@@ -26,13 +30,25 @@ const DAY = 24 * H
 const AGENTS = ['helperbot', 'notesbot', 'buildbot', 'gardenbot', 'docsbot', 'testbot', 'mailbot', 'calendarbot', 'shopbot', 'travelbot', 'readerbot', 'photobot']
 const WORKER = 'demo-linux'
 const LOCAL = 'this-computer'
+/** Every enrolled worker; the open jobs are all on the first. */
+const WORKERS = [WORKER, 'demo-mac', 'demo-host', 'demo-spare']
+/** The open jobs' key, for the window in which their worker reports. */
+const JOB_KEY = 'an-invented-job-key-for-this-tool'
 
 const args = process.argv.slice(2)
-const seconds = Number(args[args.indexOf('--seconds') + 1]) > 0 && args.includes('--seconds') ? Number(args[args.indexOf('--seconds') + 1]) : 60
+const flag = (name: string, fallback: number): number => { const v = args.includes(name) ? Number(args[args.indexOf(name) + 1]) : NaN; return v > 0 ? v : fallback }
+const seconds = flag('--seconds', 60)
+const ONLY = args.includes('--only') ? args[args.indexOf('--only') + 1]!.split(',') : null
+/** What `seeyourai job list` asks for (--whole-list: every record whole, as older ones ask). */
+const JOB_LIST = args.includes('--whole-list') ? '/api/jobs' : '/api/jobs?limit=20'
+/** Job records, the open ones among them (three of those are queued), and the least size of a finished record. */
+const JOBS = flag('--jobs', 840)
+const OPEN_JOBS = Math.min(JOBS, flag('--running', 10))
+const RECORD_KB = flag('--record-kb', 0)
 
 // ------------------------------------------------------------------ the made-up machine
 
-function writeMachine(p: StagePaths, now: number): void {
+function writeMachine(p: StagePaths, now: number, keyHash: string): void {
   mkdirSync(p.botsDir, { recursive: true })
   const declared = join(p.home, 'bots')
   mkdirSync(declared, { recursive: true })
@@ -63,32 +79,44 @@ function writeMachine(p: StagePaths, now: number): void {
     writeFileSync(join(threads, 'main.jsonl'), t)
   })
 
-  // A worker enrolled (a made-up key; nothing ever calls as it).
+  // The workers enrolled (made-up keys).
   const auth = join(p.home, 'auth')
   mkdirSync(auth, { recursive: true })
-  const publicKey = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'der' }).toString('base64url')
-  writeFileSync(join(auth, 'workers.json'), JSON.stringify({ workers: [{ name: WORKER, tokenHash: randomBytes(32).toString('base64url'), nodeId: 'nDEMO1', publicKey, createdAt: now - 40 * DAY }], invites: [] }))
+  const publicKey = () => generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'der' }).toString('base64url')
+  writeFileSync(join(auth, 'workers.json'), JSON.stringify({ workers: WORKERS.map((name, n) => ({ name, tokenHash: randomBytes(32).toString('base64url'), nodeId: `nDEMO${n + 1}`, publicKey: publicKey(), createdAt: now - 40 * DAY })), invites: [] }))
 
-  // The jobs folder: 840 records, 780 event logs, 660 bundles, over the last 25 days.
+  // The jobs folder: JOBS records (840), 13 of 14 with an event log (780), 11 of 14 with a bundle (660), over the last 25 days.
+  const logs = Math.round(JOBS * 13 / 14)
+  const bundles = Math.round(JOBS * 11 / 14)
   const jobs = join(p.home, 'jobs')
   mkdirSync(jobs, { recursive: true })
   const prompt = 'Task EXA-1: an example task with a few lines of brief.\n'.repeat(30)
-  for (let i = 0; i < 840; i++) {
+  for (let i = 0; i < JOBS; i++) {
     const id = `j-${(1_000_000_000 + i).toString(36)}`
-    const created = now - Math.round((25 * DAY * (840 - i)) / 840)
+    const open = i >= JOBS - OPEN_JOBS
+    // An open one is minutes old, so none reaches its time limit while this measures.
+    const created = now - (open ? (JOBS - i) * 10_000 : Math.round((25 * DAY * (JOBS - i)) / JOBS))
     const agent = AGENTS[i % AGENTS.length]!
-    const open = i >= 830
-    const status = open ? (i >= 837 ? 'queued' : 'running') : i % 9 === 0 ? 'failed' : 'done'
-    const worker = i % 4 === 0 ? LOCAL : WORKER
-    const events = i < 780 ? 20 + (i % 7) * 40 : 0
+    const status = open ? (i >= JOBS - 3 ? 'queued' : 'running') : i % 9 === 0 ? 'failed' : 'done'
+    const worker = !open && i % 4 === 0 ? LOCAL : WORKER
+    const events = i < logs ? 20 + (i % 7) * 40 : 0
     const job: Record<string, unknown> = {
       id, worker, prompt, repo: '/demo/repo', status, createdAt: created, timeoutSec: 1800, seq: events ? 1 : 0, events, eventBytes: events * 120,
       askedBy: agent, agent, runner: 'claude-code', billing: 'plan', harness: 'claude',
-      ...(status !== 'queued' ? { claimedAt: created + 2000, startedAt: created + 4000, beatAt: open ? now - 5000 : created + 20 * MIN, jobKeyHash: open ? randomBytes(32).toString('base64url') : undefined } : {}),
+      ...(status !== 'queued' ? { claimedAt: created + 2000, startedAt: created + 4000, beatAt: open ? now - 5000 : created + 20 * MIN, jobKeyHash: open ? keyHash : undefined } : {}),
       ...(open ? {} : { endedAt: created + 20 * MIN, result: 'Finished the example task.\nAll checks passed.', exitCode: 0, outcome: status === 'done' ? 'done' : 'failed' }),
       ...(i % 3 === 0 ? { card: { bot: agent, id: `${agent.slice(0, 3).toUpperCase()}-${(i % 40) + 1}`, written: events, noteAt: 0, started: true, closed: !open }, workKind: 'build', notice: { state: open ? 'due' : 'sent', at: created + 20 * MIN } } : {}),
-      ...(i < 660 && !open ? { bundle: { bytes: 40_000, commits: 2, sha256: randomBytes(32).toString('hex'), branches: [`job/${id}`], at: created + 19 * MIN } } : {}),
+      ...(i < bundles && !open ? { bundle: { bytes: 40_000, commits: 2, sha256: randomBytes(32).toString('hex'), branches: [`job/${id}`], at: created + 19 * MIN } } : {}),
       tokens: { input: 1200, output: 34_000, cacheRead: 2_000_000, cacheWrite: 80_000 }, modelUsed: 'claude-opus-5',
+    }
+    // The long parts of a real record, in the shares they were seen in: the package's file list, a longer task, result and done call.
+    if (RECORD_KB && !open) {
+      const kb = (share: number, line: string) => line.repeat(Math.ceil((RECORD_KB * 1024 * share) / line.length))
+      job.prompt = kb(0.16, prompt)
+      job.result = kb(0.14, 'Finished a step of the example task, and all checks passed.\n')
+      job.doneCall = { summary: kb(0.1, 'Finished the example task.\n'), at: created + 19 * MIN }
+      const files = Array.from({ length: Math.ceil((RECORD_KB * 1024 * 0.6) / 110) }, (_, f) => ({ path: `memory/example-note-${f}.md`, part: 'memory', bytes: 1200 + f }))
+      job.package = { sha256: randomBytes(32).toString('hex'), files: files.length, bytes: 900_000, manifest: { files, counts: { instructions: 1, skills: 0, memory: files.length, mcp: 0 }, mcpServers: [], warnings: [], leftOut: [], bytes: 900_000 } }
     }
     writeFileSync(join(jobs, `${id}.json`), `${JSON.stringify(job, null, 2)}\n`)
     if (events) {
@@ -96,7 +124,7 @@ function writeMachine(p: StagePaths, now: number): void {
       for (let e = 0; e < events; e++) ev += JSON.stringify({ type: e % 5 === 0 ? 'note' : 'tool', text: `Step ${e + 1} of the example job: read a file, ran a check.` }) + '\n'
       writeFileSync(join(jobs, `${id}.events.jsonl`), ev)
     }
-    if (i < 660 && !open) writeFileSync(join(jobs, `${id}.bundle`), randomBytes(40_000))
+    if (i < bundles && !open) writeFileSync(join(jobs, `${id}.bundle`), randomBytes(40_000))
   }
 
   // Claude Code transcripts: a session per agent folder, and 188 more project folders (short runs).
@@ -120,7 +148,7 @@ function writeShortRun(projects: string, i: number, at: number): void {
 
 // ------------------------------------------------------------------ the child: the service, counted
 
-interface Window { name: string; cpuMs: number; fs: Record<string, { calls: number; bytes: number }>; spawns: Record<string, number>; latency?: Record<string, number[]> }
+interface Window { name: string; cpuMs: number; rssMb: [number, number]; fs: Record<string, { calls: number; bytes: number }>; spawns: Record<string, number>; latency?: Record<string, number[]> }
 
 async function child(root: string): Promise<void> {
   const p = stagePaths(root)
@@ -138,7 +166,9 @@ async function child(root: string): Promise<void> {
   const { memoryInboxCheck } = await import('../../src/brain-care/inbox-check.ts')
   const { skillUsageCheck } = await import('../../src/skills/usage-check.ts')
   const voice = { config: {}, pending: 0, availability: () => ({ transcribe: { ok: false, missing: [] }, speak: { ok: false, missing: [], voices: [] } }), transcribe: async () => ({ text: '', empty: true }), speak: async () => new Uint8Array(), close: async () => {} }
+  const jobs = localJobs({ botsDir: p.botsDir, seeyouraiHome: p.home, loopMs: 15_000 })
   const server = await startDaemon({
+    jobs,
     port: 4300, hostname: '127.0.0.1', botsDir: p.botsDir, seeyouraiHome: p.home, hasSession, version: 'example', startedOn: null,
     tlsAutoRenew: false, appApiPort: null, workerPort: null, voice, verifyHost: async () => null, loopbackRisks: async () => [],
     deviceNotifier: { kind: 'none', describe: 'none', notify: async () => ({ delivered: false, detail: '' }) },
@@ -156,26 +186,51 @@ async function child(root: string): Promise<void> {
     return performance.now() - t
   }
   const out: Window[] = []
-  const window = async (name: string, body: (lat: Record<string, number[]>) => Promise<void>) => {
+  const window = async (key: string, name: string, body: (lat: Record<string, number[]>) => Promise<void>) => {
+    if (ONLY && !ONLY.includes(key)) return
     const lat: Record<string, number[]> = {}
     io.ioReset()
+    let low = Infinity
+    let high = 0
+    const look = () => { const mb = Math.round(process.memoryUsage.rss() / 1e6); low = Math.min(low, mb); high = Math.max(high, mb) }
+    look()
+    const looking = setInterval(look, 500)
     const c0 = process.cpuUsage()
     await body(lat)
     const c1 = process.cpuUsage(c0)
-    out.push({ name, cpuMs: Math.round((c1.user + c1.system) / 1000), ...io.ioSnapshot(), latency: lat })
+    clearInterval(looking)
+    look()
+    out.push({ name, cpuMs: Math.round((c1.user + c1.system) / 1000), rssMb: [low, high], ...io.ioSnapshot(), latency: lat })
   }
   const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
   const ms = seconds * 1000
   // Settle the start (first looks at every board, the first sweeps).
   await sleep(5000)
 
-  await window('idle', () => sleep(ms))
+  await window('idle', 'idle', () => sleep(ms))
+  // As on a busy day: every worker holds a request for its next job, and each running job reports an event every 5 s.
+  await window('workers', 'workers at work', async lat => {
+    const until = Date.now() + ms
+    const running = (await jobs.list()).filter(j => j.status === 'running')
+    const asking = WORKERS.map(async w => { while (Date.now() < until) await jobs.claimNext(w, Math.min(25_000, until - Date.now()), 1) })
+    const reporting = running.map(async (j, n) => {
+      await sleep((5000 * n) / running.length)
+      for (let seq = j.seq + 1; Date.now() < until; seq++) {
+        const t = performance.now()
+        const r = await jobs.report(j.id, j.worker, JOB_KEY, seq, [{ type: 'progress', text: `Example step ${seq}.` }])
+        if (!r.ok) process.stderr.write(`daemon-busy: a report was refused: ${r.error}\n`)
+        ;(lat['a job reports'] ??= []).push(performance.now() - t)
+        await sleep(5000)
+      }
+    })
+    await Promise.all([...asking, ...reporting])
+  })
 
   const polls: [string, number][] = [
     ['/api/bots', 15_000], [`/api/bot-states?bots=${AGENTS.join(',')}`, 15_000], ['/api/peers', 30_000], ['/api/board/work', 30_000],
-    ['/api/board/waiting', 30_000], ['/api/instances', 5_000], ['/api/fleet', 60_000], ['/api/jobs', 15_000], ['/api/brain-changes/feed', 20_000],
+    ['/api/board/waiting', 30_000], ['/api/instances', 5_000], ['/api/fleet', 60_000], ['/api/jobs?live=1', 15_000], ['/api/brain-changes/feed', 20_000],
   ]
-  await window('dashboard open', async lat => {
+  await window('dashboard', 'dashboard open', async lat => {
     const timers = polls.map(([path, every]) => {
       const go = () => void get(path).then(t => { (lat[path.replace(/\?.*/, '')] ??= []).push(t) })
       go()
@@ -186,11 +241,11 @@ async function child(root: string): Promise<void> {
     await sleep(500)
   })
 
-  await window('job list x10', async lat => {
-    for (let i = 0; i < 10; i++) (lat['/api/jobs'] ??= []).push(await get('/api/jobs'))
+  await window('list', 'job list x10', async lat => {
+    for (let i = 0; i < 10; i++) (lat[JOB_LIST] ??= []).push(await get(JOB_LIST))
   })
 
-  await window('new transcripts', async () => {
+  await window('transcripts', 'new transcripts', async () => {
     const projects = join(p.claude, 'projects')
     const t = setInterval(() => writeShortRun(projects, 1000 + Math.floor(Math.random() * 1e6), Date.now()), 1200)
     await sleep(ms)
@@ -226,7 +281,7 @@ function table(w: Window): string {
   const rows = [...byFile.entries()].sort((a, b) => (b[1].open + b[1].dir + b[1].stat + b[1].spawns * 50) - (a[1].open + a[1].dir + a[1].stat + a[1].spawns * 50))
   const total = rows.reduce((t, [, r]) => ({ open: t.open + r.open, dir: t.dir + r.dir, stat: t.stat + r.stat, other: t.other + r.other, bytes: t.bytes + r.bytes, spawns: t.spawns + r.spawns }), { open: 0, dir: 0, stat: 0, other: 0, bytes: 0, spawns: 0 })
   const mb = (b: number) => (b / 1e6).toFixed(1)
-  const lines = [`### ${w.name} (${seconds}s window unless a count; CPU ${(w.cpuMs / 1000).toFixed(1)} s)`, '', '| cause (src/…) | file reads | dir lists | stats | MB read | spawns |', '|---|---:|---:|---:|---:|---:|']
+  const lines = [`### ${w.name} (${seconds}s window unless a count; CPU ${(w.cpuMs / 1000).toFixed(1)} s, memory ${w.rssMb.join(' to ')} MB)`, '', '| cause (src/…) | file reads | dir lists | stats | MB read | spawns |', '|---|---:|---:|---:|---:|---:|']
   for (const [f, r] of rows.slice(0, 10)) lines.push(`| ${f} | ${r.open} | ${r.dir} | ${r.stat} | ${mb(r.bytes)} | ${r.spawns} |`)
   lines.push(`| **all** | **${total.open}** | **${total.dir}** | **${total.stat}** | **${mb(total.bytes)}** | **${total.spawns}** |`)
   if (spawnWhat.size) lines.push('', `spawned: ${[...spawnWhat.entries()].sort((a, b) => b[1] - a[1]).map(([c, n]) => `${c} ${n}`).join(', ')}`)
@@ -244,9 +299,9 @@ if (args[0] === '--child') {
   const p = stagePaths(root)
   const now = Date.now()
   process.stderr.write(`daemon-busy: writing the made-up machine in ${root}\n`)
-  writeMachine(p, now)
+  writeMachine(p, now, await digest(JOB_KEY))
   mkdirSync(join(root, 'tmux'), { recursive: true })
-  const proc = Bun.spawn([process.execPath, '--preload', join(import.meta.dir, 'count-io.ts'), import.meta.path, '--child', root, '--seconds', String(seconds)], {
+  const proc = Bun.spawn([process.execPath, '--preload', join(import.meta.dir, 'count-io.ts'), import.meta.path, '--child', root, ...args], {
     env: stageEnv(p, { SEEYOURAI_NO_HISTORY_INDEX: '1', ...(process.env.COUNT_IO_WHY ? { COUNT_IO_WHY: process.env.COUNT_IO_WHY } : {}), ...(process.env.DAEMON_BUSY_OFF ? { DAEMON_BUSY_OFF: process.env.DAEMON_BUSY_OFF } : {}) }), stdout: 'pipe', stderr: 'pipe', cwd: dirname(dirname(import.meta.dir)),
   })
   const errs: string[] = []

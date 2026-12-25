@@ -113,6 +113,11 @@ describe('the CLI', () => {
     expect(lines.at(-1)).toContain('5 older jobs not shown')
     const three = await run(['list', '--limit', '3'], { '/api/jobs': () => ({ jobs }) })
     expect(three.text.split('\n').filter(l => l.startsWith('j-')).length).toBe(3)
+    // A dashboard that knows `limit` sends only those, and how many there are.
+    const asked: string[] = []
+    const two = await run(['list', '--limit', '2'], { '/api/jobs': (u: URL) => { asked.push(u.search); return { jobs: jobs.slice(-2), total: 25 } } })
+    expect(two.text.trim().split('\n').at(-1)).toBe('23 older jobs not shown: --limit 25 shows all')
+    expect(asked).toEqual(['?limit=2'])
     expect((await run(['list', '--limit', '0'], { '/api/jobs': () => ({ jobs }) })).code).toBe(1)
   })
 
