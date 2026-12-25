@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/access/auth-store.ts'
 import { createJobService } from '../src/workers/job-files.ts'
-import { createWorkerCommandService, parseCommandSpec, type WorkerInfo } from '../src/workers/worker-commands.ts'
+import { createWorkerCommandService, parseCommandClaim, parseCommandSpec, type WorkerCommandKind, type WorkerInfo } from '../src/workers/worker-commands.ts'
 import { boundInspect, INSPECT_LINE_MAX, INSPECT_MAX_BYTES, inspectLines, inspectRefusal, lastLines, parseWorkerInspect, type WorkerInspect } from '../src/workers/worker-inspect.ts'
 import { consumeInvite, createInvite } from '../src/workers/worker-tokens.ts'
 import { newWorkerKeys } from '../src/workers/worker-trust.ts'
@@ -147,6 +147,31 @@ async function rig() {
   }
   return { home, clock, workerCommands, worker, call, askInspect, fakeWorker, ownerCtx }
 }
+
+describe('what a worker is offered', () => {
+  const SPECS: Record<WorkerCommandKind, Record<string, unknown>[]> = {
+    info: [{}], restart: [{}], resume: [{}], inspect: [{}],
+    agent: [{ agent: 'helperbot', action: 'stop' }],
+    update: [{}, { version: '2026.12.2', source: 'example/repo' }],
+    'claude-account': [{ account: 'a-0123abcd' }],
+    terminal: [{ session: 't-0123456789abcdef', secret: 's'.repeat(43), cols: 80, rows: 24, trusted: true, by: 'owner' }],
+  }
+  for (const [kind, specs] of Object.entries(SPECS)) {
+    for (const spec of specs) test(`${kind}${Object.keys(spec).length ? ` with ${Object.keys(spec).join(', ')}` : ''}: every field arrives, and the worker can read it`, async () => {
+      const r = await rig()
+      try {
+        const asked = parseCommandSpec({ kind, ...spec })
+        if (!asked) throw new Error('the example is not a valid command')
+        await r.workerCommands.reportInfo('demo-linux', info({ commands: ['inspect', 'claude-account', 'terminal', 'terminal-steward'] }), r.worker.tokenHash)
+        const sent = await r.workerCommands.enqueue({ worker: 'demo-linux', ...asked })
+        if (!sent.ok) throw new Error(sent.error)
+        const offer = await r.fakeWorker('ignore')
+        expect(offer.command as unknown).toEqual({ id: sent.command.id, ...asked })
+        expect(parseCommandClaim(offer.command)).toEqual({ id: sent.command.id, ...asked })
+      } finally { r.workerCommands.close() }
+    })
+  }
+})
 
 describe('asking a worker', () => {
   test('a worker that knows inspect answers; the owner gets the bounded, redacted answer', async () => {
