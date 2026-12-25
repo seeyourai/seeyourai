@@ -32,8 +32,3 @@ export async function fireRoutine(o: { fetch: CloudFetch; address: string; token
   const id = b?.claude_code_session_id
   return typeof id === 'string' && SESSION_ID_RE.test(id) ? { is: 'started', session: id } : { is: 'unknown', reason: 'the start call\'s answer named no session' }
 }
-
-/** Send a text into a running session. Not built yet: a job's question ends it (runner.ts), and `job say` does not reach it. */
-export async function sendToSession(_session: string, _text: string): Promise<{ ok: false; error: string }> {
-  return { ok: false, error: 'messages into a cloud session are not built yet' }
-}

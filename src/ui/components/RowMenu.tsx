@@ -19,8 +19,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 export type Ask = { kind: 'end' | 'cancel' } | { kind: 'error'; text: string } | null
 
 /** The confirm and the error dialog both rows share (and a job's page). */
-export function AskDialog({ ask, busy, title, text, yes, yesLabel, close, testid }: {
-  ask: Ask; busy: boolean; title: string; text: string; yes: () => void; yesLabel: string; close: () => void; testid: string
+export function AskDialog({ ask, busy, title, text, yes, yesLabel, noLabel = 'Cancel', close, testid }: {
+  ask: Ask; busy: boolean; title: string; text: string; yes: () => void; yesLabel: string; noLabel?: string; close: () => void; testid: string
 }) {
   return (
     <Dialog open={!!ask} onOpenChange={o => { if (!o && !busy) close() }}>
@@ -31,7 +31,7 @@ export function AskDialog({ ask, busy, title, text, yes, yesLabel, close, testid
         </DialogHeader>
         <DialogFooter>
           {ask?.kind !== 'error' && <Button disabled={busy} onClick={yes} data-testid={testid}>{busy ? '…' : yesLabel}</Button>}
-          <Button variant="outline" disabled={busy} onClick={close}>{ask?.kind === 'error' ? 'Close' : 'Cancel'}</Button>
+          <Button variant="outline" disabled={busy} onClick={close}>{ask?.kind === 'error' ? 'Close' : noLabel}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -105,7 +105,7 @@ export function JobRowMenu({ j, agent, isOwner, open, onPick, children }: { j: A
         <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
         <Sections sections={jobMenuItems({ isOwner, hasCard: !!j.cardId })} item={item} label={`${j.label} menu`} />
       </ContextMenu>
-      <AskDialog ask={ask} busy={busy} title={`Cancel ${j.label}?`} text={cancelJobQuestion} yes={() => void cancel()} yesLabel="Cancel job" close={() => setAsk(null)} testid="menu-cancel-job-yes" />
+      <AskDialog ask={ask} busy={busy} title={`Cancel ${j.label}?`} text={cancelJobQuestion(j.worker)} yes={() => void cancel()} yesLabel="Cancel job" noLabel="Keep it" close={() => setAsk(null)} testid="menu-cancel-job-yes" />
     </>
   )
 }

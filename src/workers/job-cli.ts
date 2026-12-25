@@ -33,6 +33,7 @@ import { computerWorkspaceFile } from './job-key.ts'
 import { terminalSpan, terminalText, type TerminalPage } from './job-terminal-view.ts'
 import { cleanText, exitCodeFor, isFinal, MAX_QUEUE_TTL_MS, MIN_QUEUE_TIMEOUT_S, spanWords, type Job, type JobEvent } from './job-store.ts'
 import { computerLabel, LOCAL_WORKER } from './local-jobs.ts'
+import { isCloudWorker } from '../lib/core/local-worker.ts'
 import { parseTier, unknownTierText } from './model-tiers.ts'
 import { sentLine, type Placement } from './placement.ts'
 import { needsOf } from './needs.ts'
@@ -52,7 +53,7 @@ import { boardOf } from '../board/index.ts'
 import { normalizeKind, WORK_KINDS } from '../lib/bot/work-kind.ts'
 import { cardWorker } from './card-where.ts'
 import { pickable, pickUpCommand } from './job-lines.ts'
-import { aheadOf, awayWarning, blockedLines, copyJobFiles, detachedLine, eventLine, filesLines, frameEnd, frameStart, givenLines, offListText, questionLines, resultWithoutCommitsNote, squash, statusLine, withoutResultEcho } from './job-words.ts'
+import { aheadOf, awayWarning, blockedLines, copyJobFiles, detachedLine, eventLine, filesLines, frameEnd, frameStart, givenLines, offListText, questionLines, resultWithoutCommitsNote, sessionMessageLines, squash, statusLine, withoutResultEcho } from './job-words.ts'
 import { Api, JobCliDeps, Stop, client, flags, parseTimeout, processInterrupt } from './job-client.ts'
 
 export { localTime }
@@ -260,6 +261,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       for (const l of earlierLines(job)) d.write(`  ${l}\n`)
       for (const l of filesLines(job)) d.write(`  ${l}\n`)
       for (const l of questionLines(job)) d.write(`${l}\n`)
+      for (const l of sessionMessageLines(job)) d.write(`${l}\n`)
       for (const l of blockedLines(job)) d.write(`  ${l}\n`)
       return 0
     }
@@ -324,7 +326,8 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         d.write(`${made.id}  a new job on ${computerLabel(made.worker)} that goes on from ${id}, which has ended: ${String(sent.from)}\n`)
         return 0
       }
-      d.write(sent.queued === true ? `${id} has not started: it will read this when it does, if its worker can read messages\n` : `told ${id}; it reads it at its next turn, so a single long command finishes first\n`)
+      if (sent.queued === true && isCloudWorker(String((sent.job as Job | undefined)?.worker ?? ''))) { d.write(`${id}: ${String(sent.note)}\n`); return 0 }
+      d.write(sent.question !== undefined ? `answered ${String(sent.question)} of ${id}; it carries on\n` : sent.queued === true ? `${id} has not started: it will read this when it does, if its worker can read messages\n` : `told ${id}; it reads it at its next turn, so a single long command finishes first\n`)
       return 0
     }
     case 'cancel': {

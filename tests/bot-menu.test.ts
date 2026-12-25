@@ -2,6 +2,8 @@
 // another computer gets only Open and Copy.
 
 import { describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { botMenuItems, restartQuestion } from '../src/ui/bot-menu.ts'
 
 const mine = { remote: false, running: true, lead: false, canMove: false }
@@ -75,6 +77,10 @@ describe('the menu on a job row', () => {
   test('a job has no page of its own, so no Open in new tab; the clone and the job menus differ', () => {
     expect(jobMenuItems({ isOwner: true, hasCard: true }).flat()).not.toContain('open-new-tab' as never)
     expect(jobLogsCommand('j-demo1234')).toBe('seeyourai job logs j-demo1234')
-    expect(cancelJobQuestion.length).toBeGreaterThan(0)
+    expect(cancelJobQuestion('demo-mac')).toContain('stops working')
+    expect(cancelJobQuestion('cloud.main')).toContain('Only claude.ai can really stop it')
+  })
+  test('where a job is cancelled, the way out does not say Cancel too', () => {
+    for (const f of ['JobPage.tsx', 'RowMenu.tsx']) expect(readFileSync(join(import.meta.dir, '..', 'src', 'ui', 'components', f), 'utf8')).toContain('yesLabel="Cancel job" noLabel="Keep it"')
   })
 })

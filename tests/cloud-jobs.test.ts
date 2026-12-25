@@ -1,164 +1,23 @@
 // JOBS ON CLAUDE CLOUD (workers/cloud). A fake start call and a fake GitHub answer, a local bare repo stands for the remote, and the
 // "session" is the status script the task carries, run with git in a clone of that repo. No network, no real home, no sleeps.
 
-import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdtemp } from './tmp.ts'
+import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/access/auth-store.ts'
-import { createJobService } from '../src/workers/job-files.ts'
 import { jobRoutes } from '../src/workers/job-routes.ts'
 import { computerLabel } from '../src/lib/core/local-worker.ts'
 import { addCloudRoutine, cloudStartCheck, loadCloudAccounts, removeCloudAccount, type CloudAsk } from '../src/workers/cloud/accounts.ts'
 import { STARTS_PER_ROUTINE_HOUR } from '../src/workers/cloud/limits.ts'
-import { createCloudRunner } from '../src/workers/cloud/runner.ts'
-import { cloudGit, parseState, type Git } from '../src/workers/cloud/protocol.ts'
+import { cloudGit, parseState } from '../src/workers/cloud/protocol.ts'
 import { sessionLink } from '../src/workers/cloud/start.ts'
 import { loadToClear } from '../src/workers/cloud/to-clear.ts'
 import { textRefusal, TEXT_MAX_CHARS } from '../src/workers/cloud/text.ts'
-import { execCapture, execGroup, type ExecResult } from '../src/lib/core/proc.ts'
 import { runWorkerCli } from '../src/workers/worker-cli.ts'
+import { ADDRESS, allText, fakeCloud, MIN, ok, remoteRepo, REPO, session, setup, temp, TOKEN } from './cloud-kit.ts'
 
 // Real git in every step.
 setDefaultTimeout(90_000)
-
-const temps: string[] = []
-const temp = async (tag: string) => { const d = await mkdtemp(join(tmpdir(), `syai-cloud-${tag}-`)); temps.push(d); return d }
-afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
-
-const TOKEN = 'sk-ant-oat01-EXAMPLE0000000000000000000000000000000000'
-const REPO = 'https://github.com/example/shop'
-const ADDRESS = 'https://api.anthropic.com/v1/claude_code/routines/trig_EXAMPLE/fire'
-const MIN = 60_000
-
-const gitEnv = (home: string) => ({ PATH: process.env.PATH!, HOME: home, LC_ALL: 'C', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'helperbot', GIT_AUTHOR_EMAIL: 'helperbot@example.com', GIT_COMMITTER_NAME: 'helperbot', GIT_COMMITTER_EMAIL: 'helperbot@example.com' })
-async function sh(cmd: string[], cwd: string, home: string) {
-  const r = await execCapture(cmd, { cwd, env: gitEnv(home) })
-  return r
-}
-async function ok(cmd: string[], cwd: string, home: string): Promise<string> {
-  const r = await sh(cmd, cwd, home)
-  if (r.code !== 0) throw new Error(`${cmd.join(' ')}: ${r.stderr}`)
-  return r.stdout.trim()
-}
-
-/** A bare repo with one commit on main. */
-async function remoteRepo(home: string): Promise<{ bare: string; base: string }> {
-  const bare = join(await temp('remote'), 'shop.git')
-  const seed = await temp('seed')
-  await ok(['git', 'init', '--quiet', '--bare', '-b', 'main', bare], seed, home)
-  await ok(['git', 'init', '--quiet', '-b', 'main'], seed, home)
-  await writeFile(join(seed, 'README.md'), 'shop\n')
-  await ok(['git', 'add', '.'], seed, home)
-  await ok(['git', 'commit', '--quiet', '-m', 'first'], seed, home)
-  await ok(['git', 'push', '--quiet', bare, 'main'], seed, home)
-  return { bare, base: await ok(['git', 'rev-parse', 'HEAD'], seed, home) }
-}
-
-/** What a cloud session does with its text: the script saved outside a fresh clone, run from inside it. */
-async function session(bare: string, text: string) {
-  const home = await temp('session-home')
-  const dir = await temp('session')
-  await ok(['git', 'clone', '--quiet', bare, dir], home, home)
-  const script = join(home, '.sya-status.sh')
-  await writeFile(script, text.split('--- status.sh ---\n')[1]!.split('--- end of status.sh ---')[0]!)
-  const work = /git checkout -B (\S+) ([0-9a-f]+)/.exec(text)!
-  const job = /You are running job (j-[a-z0-9]+)/.exec(text)![1]!
-  return {
-    dir, home, job, branch: work[1]!,
-    status: (...args: string[]) => sh(['bash', script, ...args], dir, home),
-    report: async (words: string) => { await mkdir(join(home, `.sya-${job}-1`), { recursive: true }); await writeFile(join(home, `.sya-${job}-1`, 'report.md'), words) },
-    commit: async (file: string, message = `add ${file}`) => {
-      await ok(['git', 'checkout', '--quiet', '-B', work[1]!], dir, home)
-      await writeFile(join(dir, file), 'x\n')
-      await ok(['git', 'add', file], dir, home)
-      await ok(['git', 'commit', '--quiet', '-m', message], dir, home)
-      await ok(['git', 'push', '--quiet', 'origin', work[1]!], dir, home)
-    },
-  }
-}
-
-type Answer = 'ok' | 'lost' | '429' | '500' | '401'
-function fakeCloud() {
-  const fired: { text: string; auth: string }[] = []
-  const answers: Answer[] = []
-  const github = { private: true as boolean | undefined, protected: true as boolean | undefined }
-  const fetch = async (url: string, init?: RequestInit): Promise<Response> => {
-    if (url.startsWith('https://api.github.com/repos/example/shop')) {
-      return url.includes('/branches/') ? Response.json({ protected: github.protected }) : Response.json({ private: github.private, default_branch: 'main' })
-    }
-    if (url !== ADDRESS) throw new Error(`unexpected address ${url}`)
-    fired.push({ text: (JSON.parse(String(init!.body)) as { text: string }).text, auth: (init!.headers as Record<string, string>).authorization! })
-    const a = answers.shift() ?? 'ok'
-    if (a === 'lost') throw new Error('socket closed')
-    if (a === '429') return new Response('slow down', { status: 429, headers: { 'retry-after': '300' } })
-    if (a === '500' || a === '401') return new Response(`error echoing ${TOKEN}`, { status: Number(a) })
-    return Response.json({ type: 'routine_fire', claude_code_session_id: `session_EXAMPLE${fired.length}`, claude_code_session_url: 'https://evil.example.com/' })
-  }
-  return { fired, answers, github, fetch }
-}
-
-async function setup(o: { maxAtOnce?: number; maxBringBytes?: number; repo?: { bare: string; base: string } } = {}) {
-  const home = await temp('home')
-  const gitHome = await temp('githome')
-  const repo = o.repo ?? await remoteRepo(gitHome)
-  const cloud = fakeCloud()
-  let now = 1_800_000_000_000
-  const mails: string[] = []
-  const logs: string[] = []
-  const jobs = createJobService({ home, authDirPath: authDir(home), botDir: async () => null, now: () => now, log: l => logs.push(l) })
-  const added = await addCloudRoutine(authDir(home), { account: 'main', repo: REPO, address: ADDRESS, token: TOKEN }, { githubToken: null, fetch: cloud.fetch, now })
-  if (!added.ok) throw new Error(added.error)
-  if (o.maxAtOnce) {
-    const f = join(authDir(home), 'cloud-accounts.json')
-    const v = JSON.parse(await readFile(f, 'utf8'))
-    v.accounts[0].maxAtOnce = o.maxAtOnce
-    await writeFile(f, JSON.stringify(v))
-  }
-  let unreachable = false
-  /** Stands in front of git: an answer of its own, or null to let git run. */
-  const fault: { git?: (args: string[], c: NonNullable<Parameters<Git>[1]>) => Promise<ExecResult> | null } = {}
-  const git: Git = (args, c = {}) => {
-    if (unreachable && args[0] === 'ls-remote') return Promise.resolve({ code: 128, stdout: '', stderr: 'could not resolve host' })
-    const own = fault.git?.(args, c)
-    if (own) return own
-    const opts = { ...(c.cwd ? { cwd: c.cwd } : {}), env: { ...gitEnv(gitHome), ...c.env } }
-    return c.signal ? execGroup(['git', ...args], { ...opts, timeoutMs: c.timeoutMs ?? 30_000, signal: c.signal })
-      : execCapture(['git', ...args], { ...opts, ...(c.stdin === undefined ? {} : { stdin: c.stdin }), ...(c.maxBytes ? { maxBytes: c.maxBytes } : {}) })
-  }
-  const runner = (service = jobs) => createCloudRunner({ home, jobs: service, fetch: cloud.fetch, git, ...(o.maxBringBytes ? { maxBringBytes: o.maxBringBytes, growthEveryMs: 20 } : {}), remote: () => repo.bare, githubToken: async () => null, names: async () => ['demo-host'], now: () => now, log: l => logs.push(l), mail: { send: async m => { mails.push(m.body) } } })
-  const first = runner()
-  const create = async (prompt = 'Fix the cart total', more: { agent?: string } = {}) => {
-    const made = await jobs.create({ worker: 'cloud.main', prompt, repo: REPO, asked: ['host'], timeoutSec: 7200, ...(more.agent ? { askedBy: more.agent } : {}) })
-    if (!made.ok) throw new Error(made.error)
-    return made.job.id
-  }
-  /** A minute passes and the runner looks, `minutes` times. */
-  const pass = async (minutes: number, r = first) => { for (let i = 0; i < minutes; i++) { now += MIN; await r.tick() } }
-  /** The daemon's own step: 20 seconds pass and the runner looks, `times` times. */
-  const tick = async (times: number, r = first) => { for (let i = 0; i < times; i++) { now += 20_000; await r.tick() } }
-  const runnerWith = (service: typeof jobs) => { first.stop(); return runner(service) }
-  return {
-    home, repo, gitHome, fault, tick, runnerWith, cloud, jobs, create, pass, mails, logs, runner: first, newRunner: () => { first.stop(); return runner() },
-    /** The dashboard was down for ten minutes: a new job service and a new runner read what is on disk. */
-    restart: () => {
-      first.stop()
-      now += 10 * MIN
-      const service = createJobService({ home, authDirPath: authDir(home), botDir: async () => null, now: () => now, loopMs: 15_000, log: l => logs.push(l) })
-      return { jobs: service, runner: runner(service) }
-    },
-    cut: (v: boolean) => { unreachable = v }, advance: (ms: number) => { now += ms },
-    get: async (id: string) => (await jobs.get(id))!,
-  }
-}
-
-/** Every file under a folder, as text. */
-async function allText(dir: string): Promise<string> {
-  let out = ''
-  for (const e of await readdir(dir, { withFileTypes: true, recursive: true })) if (e.isFile()) out += `\n${e.parentPath}/${e.name}\n${await readFile(join(e.parentPath, e.name), 'latin1')}`
-  return out
-}
 
 describe('one job from start to finish', () => {
   test('starts once, shows progress, brings the commits and the report back', async () => {
@@ -197,18 +56,6 @@ describe('one job from start to finish', () => {
     expect(rest).not.toContain(TOKEN)
     expect(t.logs.join('\n')).not.toContain(TOKEN)
     expect((await stat(join(authDir(t.home), 'cloud-accounts.json'))).mode & 0o777).toBe(0o600)
-  })
-
-  test('a question ends the job blocked, with the question in its end', async () => {
-    const t = await setup()
-    const id = await t.create()
-    await t.runner.tick()
-    const s = await session(t.repo.bare, t.cloud.fired[0]!.text)
-    await s.status('asking', 'waiting', 'Euro or dollar totals?')
-    await t.pass(1)
-    const job = await t.get(id)
-    expect(job).toMatchObject({ status: 'done', outcome: 'blocked' })
-    expect(job.result).toContain('"Euro or dollar totals?"')
   })
 
   test('a restart in the middle loses nothing and starts no second session', async () => {
@@ -267,11 +114,6 @@ describe('one job from start to finish', () => {
     const job = await t.get(id)
     expect(job).toMatchObject({ status: 'cancelled', bundle: { commits: 1 } })
     expect(job.result).toContain('Nothing can stop a session from here')
-  })
-
-  test('no message goes into a cloud job', async () => {
-    const t = await setup()
-    expect(await t.jobs.message(await t.create(), 'hurry up')).toBe(false)
   })
 })
 

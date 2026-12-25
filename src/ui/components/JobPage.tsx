@@ -10,8 +10,8 @@ import { navigate, usePoll } from '../hooks.ts'
 import { useSharedPoll } from '../shared-poll.ts'
 import { botTabHref, taskHref } from '../../lib/core/bot-tabs.ts'
 import { findCard, type Board } from '../../lib/core/board-model.ts'
-import { computerLabel } from '../../lib/core/local-worker.ts'
-import { diffStatSummary, filesFetchCommand, filesWords, manifestView, pickable, pickUpCommand, shownKind, sizeWords, takeOverLine, UNFINISHED_WORDS, withRunRecord, type JobQuestion } from '../../workers/view.ts'
+import { computerLabel, isCloudWorker } from '../../lib/core/local-worker.ts'
+import { diffStatSummary, filesFetchCommand, filesWords, manifestView, pickable, pickUpCommand, sessionMessageWords, shownKind, sizeWords, takeOverLine, UNFINISHED_WORDS, withRunRecord, type JobQuestion } from '../../workers/view.ts'
 import { titleOf } from '../agent-jobs.ts'
 import { JOB_CAPS } from '../chat-caps.ts'
 import { cloneHref } from '../clones.ts'
@@ -217,6 +217,7 @@ export function JobPageView({ job: raw, events, actions, title, view, onView, no
   const footer = (l: { id: string; text: string }): ReactNode => {
     const line = of(l)
     if (line?.kind === 'task' && foldedText(line.text) !== null) return <Button type="button" variant="link" size="sm" className="h-auto min-h-8 p-0 text-xs" aria-expanded={whole} onClick={() => setWhole(w => !w)} data-testid="job-task-more">{whole ? 'Show less' : 'Show the whole task'}</Button>
+    if (line?.message) return <span className={`text-xs ${line.message.state === 'refused' || line.message.state === 'unsure' ? 'text-warn' : 'text-muted-foreground'}`} data-testid={`job-message-${line.message.n}`}>{sessionMessageWords(line.message, ended, job.questions?.some(q => q.answer === undefined))}</span>
     if (!ended && line === lines.at(-1) && said.some(s => s.id === l.id)) return <span className="text-xs text-muted-foreground">It reads this at its next turn.</span>
     return null
   }
@@ -292,7 +293,7 @@ export function JobPageView({ job: raw, events, actions, title, view, onView, no
           </div>
         </>
       )}
-      <AskDialog ask={ask} busy={busy} title="Cancel this job?" text={cancelJobQuestion} yes={() => void cancel()} yesLabel="Cancel job" close={() => setAsk(null)} testid="job-cancel-yes" />
+      <AskDialog ask={ask} busy={busy} title="Cancel this job?" text={cancelJobQuestion(job.worker)} yes={() => void cancel()} yesLabel="Cancel job" noLabel="Keep it" close={() => setAsk(null)} testid="job-cancel-yes" />
     </div>
   )
 }
@@ -323,6 +324,8 @@ export function JobPage({ id }: { id: string }) {
     answer: async (q, text) => { await api.answerJob(id, text, q); poll.reload() },
     say: async text => {
       const r = await api.sayJob(id, text)
+      // The record keeps what goes into a cloud session, and how far it got.
+      if (isCloudWorker(job.worker)) { poll.reload(); return undefined }
       const at = Date.now() + (terminal.state?.ahead ?? 0)
       // Added to what is there now: another message may have gone out while this one was on its way.
       const next = [...readSaid(id), { id: `said-${at}-${text.length}`, at, text }]

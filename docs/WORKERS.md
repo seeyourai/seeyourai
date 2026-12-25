@@ -626,13 +626,13 @@ Set up, once per account and repo (private GitHub repos only):
    them all: they are included by default.
 3. Under "Trigger", add "API", and copy the "Fire URL" and the token ("token shown once").
 4. On the dashboard, signed in as the owner: **Computers**, "Add Claude cloud". The same steps are there, and the fields: the
-   email of the plan (or any label), a short name, the repo, the Fire URL, the token and the model you chose. A repo whose
-   default branch is not protected (or cannot be protected on your GitHub plan) is refused until you say you accept that: a
-   session could then push to it. More repos are added on the account's page.
+   email of the plan (with any other label no message can go to its jobs), a short name, the repo, the Fire URL, the token and
+   the model you chose. A repo whose default branch is not protected (or cannot be protected on your GitHub plan) is refused
+   until you say you accept that: a session could then push to it. More repos are added on the account's page.
 
 Or at a terminal: `seeyourai worker cloud add main --repo https://github.com/example/shop --address <Fire URL>`. It asks for the
-token. `--label you@example.com` is the email or label, `--model <name>` records the model, and `--main-not-protected` accepts a
-default branch that is not protected.
+token. `--label you@example.com` is the email of the plan (messages to a job need it), `--model <name>` records the model, and
+`--main-not-protected` accepts a default branch that is not protected.
 
 Then: `seeyourai job run --on cloud.main --repo https://github.com/example/shop "<task>"`.
 
@@ -672,14 +672,40 @@ one job may add beyond that commit is 200 MB; over it, the job fails. A fetch th
 failed, with the branch's name. git's object check runs over the status branch and the session's new commits, not over the
 repo's old history. The copy of a repo is removed when its last job ends.
 
-What works now: one named job from start to finish, progress, the commits and the report, a restart of the dashboard in the
-middle, and a question, which ends the job blocked with the question in its end.
+What works now: one named job from start to finish, progress, messages, questions, the commits and the report, and a restart of
+the dashboard in the middle.
+
+**Messages.** `seeyourai job say <id> "..."` and the message box on the job's page write into the running session. An agent can
+write to its own jobs, you to any. The text passes the same check as a task (at most 8000 characters) and goes in with the job's
+id and a number. A session that works reads it between two steps, in a few minutes; one that has ended its turn starts a new one.
+The page and `seeyourai job status <id>` say what became of each message:
+
+- **Not sent yet:** the session has not claimed the job, or the message goes out at one of the next looks (one message at each,
+  every 20 seconds). While the job waits for an answer, only the answer goes in: other messages follow it.
+- **Sent:** Claude Code took it. **Read:** the session said so with its next report.
+- **Not sent,** with the reason. The agent gets that as mail. Say it again when the reason is gone.
+- **It may not have arrived:** the command gave no clear answer, or the dashboard stopped in the middle. It is never sent again
+  by itself, because then the session could do it twice. Look at claude.ai, or send a new message.
+
+**Questions.** A question from the session goes to the agent that sent the job, like any job's: on the job's page, as mail, and
+answered with `seeyourai job answer`, `job say` or a reply to the mail. The answer goes in as a message. While the job waits it
+keeps its place on the account, and neither its time limit nor the hour of quiet counts. With no answer in 24 hours, or when it
+can ask no more (10 questions), it ends blocked, with the question in its end.
+
+**Whose sign-in.** A message goes in through Claude Code on this computer (`claude -p ... --cloud <session>`), so Claude Code here
+must be signed in to the same Claude account the session runs on. That is why the account's label must be the email of its plan:
+it is compared with who `claude auth status` says is signed in, for the first Claude account here and each one you added. No match,
+or no email as the label: the message is refused with the reason. Another account is never used instead. The jobs themselves need
+no such sign-in. The email is what you typed: with the wrong one there, the session is not found and nothing is sent.
+
+**Cancel** and the time limit end the job here, and one message asks the session to push what it has and stop. That is only a
+request: nothing here can stop a session. It goes before any message that still waits, and a message on its way is broken off.
+If it still runs, stop it at claude.ai. It stays under "Sessions to clear".
 
 What does not yet:
 
-- **No stop.** Cancel and the time limit end the job here. The session may go on: stop it at claude.ai.
+- **No messages after a second start** (see above, 15 minutes): it is not known which of the two sessions has the job.
 - **No cost** is known.
-- **No messages in:** `job say` and answers do not reach a session.
 - No agent package and no notes: the task text must hold all the session needs.
 - No reviewer, no landing, no picking up, no web search, setup command or extra hosts.
 - The branches are not deleted afterwards, and a finished session is not archived: see "Sessions to clear".
