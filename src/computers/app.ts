@@ -4,3 +4,4 @@
 export { createRemoteServices, refuseHiddenCaller } from './services.ts'
 export { createQuietWatch } from './quiet-watch.ts'
 export { quietWatchRoutes, quietWatchTick } from './quiet-watch-routes.ts'
+export { computerNameRoutes } from './name-routes.ts'

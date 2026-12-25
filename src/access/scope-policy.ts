@@ -238,7 +238,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   // "This computer was off from ... to ...", with the schedules it skipped (names and times, as /api/schedules). Hiding it has no rule: the owner's.
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/gap-notice$/, label: 'computer was off notice' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:board\/waiting|board\/work|board\/usage|board\/feed|boards|boards\/[^/]+\/board)$/, label: 'read-only boards' },
-  { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:mail|inbox|peers|mailgraph)$/, label: 'read-only mail and peers' },
+  { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:mail|inbox|peers|computer-names|mailgraph)$/, label: 'read-only mail and peers' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:push\/key|notify\/settings|notify\/feed)$/, label: 'read-only notifications' },
   // Whoever reads the chats says how far they read them; it moves nothing but their own notifications.
   { minScope: 'chat', methods: ['POST'], match: /^\/api\/notify\/read$/, label: 'what this person has read' },

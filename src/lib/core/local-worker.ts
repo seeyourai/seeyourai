@@ -13,11 +13,21 @@ export const setCloudLabels = (labels: Readonly<Record<string, string>>): void =
   cloudLabels = new Map(Object.entries(labels))
   if (cloudLabelsKey() !== before) for (const tell of labelWatchers) tell()
 }
+/** The names computers are shown by (ui/computer-merge.ts shownNames), by every name each goes by, lower-cased. */
+let computerNames: { byWorker: Readonly<Record<string, string>>; byHost: Readonly<Record<string, string>> } = { byWorker: {}, byHost: {} }
+export const setComputerNames = (names: typeof computerNames): void => {
+  const before = cloudLabelsKey()
+  computerNames = names
+  if (cloudLabelsKey() !== before) for (const tell of labelWatchers) tell()
+}
+const named = (of: Readonly<Record<string, string>>, name: string): string => (Object.hasOwn(of, name.toLowerCase()) ? of[name.toLowerCase()]! : name)
+/** What a page calls another computer, by its own name (an agent's `@host`). */
+export const hostLabel = (host: string): string => named(computerNames.byHost, host)
 /** The labels as one string, and a call when they change: for what is drawn before the answer that carries them. */
-export const cloudLabelsKey = (): string => JSON.stringify([...cloudLabels])
+export const cloudLabelsKey = (): string => JSON.stringify([...cloudLabels, computerNames])
 export const onCloudLabels = (tell: () => void): (() => void) => { labelWatchers.add(tell); return () => { labelWatchers.delete(tell) } }
-/** What a page calls the computer a job ran on. */
-export const computerLabel = (worker: string): string => (worker === LOCAL_WORKER ? 'this computer' : isCloudWorker(worker) ? `Claude cloud · ${cloudLabels.get(worker) ?? worker.slice(CLOUD_PREFIX.length)}` : worker)
+/** What a page calls the computer a job ran on (a worker's name). */
+export const computerLabel = (worker: string): string => (worker === LOCAL_WORKER ? 'this computer' : isCloudWorker(worker) ? `Claude cloud · ${cloudLabels.get(worker) ?? worker.slice(CLOUD_PREFIX.length)}` : named(computerNames.byWorker, worker))
 
 /** Names no enrolled worker may take: the runner's own, and the words the CLI takes for it. */
 export const RESERVED_WORKER_NAMES: readonly string[] = [LOCAL_WORKER, 'local', 'this']

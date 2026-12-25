@@ -4,6 +4,7 @@
 // stays what every link, request and file uses.
 import type { BotNames } from '../agents/view.ts'
 import { maintainerLabel } from '../host/view.ts'
+import { hostLabel } from '../lib/core/local-worker.ts'
 
 const botNames = new Map<string, string>()
 const botUsernames = new Map<string, string>()
@@ -72,7 +73,7 @@ export const botLabel = (bot: string, fallback: string = bot): string => {
   if (shown) return shown
   // A Steward the owner gave no name to: `maintainer@<computer>`, worked out now, so a computer rename is followed.
   const m = maintainers.get(bot)
-  return m ? maintainerLabel(m.username, m.host ?? thisComputer) : fallback
+  return m ? maintainerLabel(m.username, hostLabel(m.host ?? thisComputer)) : fallback
 }
 
 /** The display name only: '' when the bot has none (so a page shows its ID once, not twice). */

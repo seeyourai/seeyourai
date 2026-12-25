@@ -13,6 +13,7 @@ import { botsOnBoard, cardsOf, homeLanes, hostNotes, LANE_TITLE, waitingTotals, 
 import { navigate } from '../hooks.ts'
 import { Link } from './bot-parts.tsx'
 import { computerHref } from '../computer-page.ts'
+import { hostLabel } from '../../lib/core/local-worker.ts'
 import { cardUrl } from '../work-links.ts'
 import { Button } from '@/components/ui/button'
 import { Card as UiCard } from '@/components/ui/card'
@@ -35,7 +36,7 @@ function Owner({ c }: { c: Pick<HomeCard, 'bot' | 'host'> }) {
     <div className="mb-1.5 flex items-center gap-1.5 text-xs text-dim" data-testid="card-bot">
       <BotPicture bot={c.bot} host={c.host} size="xs" />
       <b className="min-w-0 truncate font-semibold text-fg" title={name !== c.bot ? c.bot : undefined}>{name}</b>
-      {c.host && <span className="truncate text-faint">on <Link to={computerHref(c.host)} className="linkish" data-testid="card-computer" onClick={e => e.stopPropagation()}>{c.host}</Link></span>}
+      {c.host && <span className="truncate text-faint">on <Link to={computerHref(c.host)} className="linkish" data-testid="card-computer" onClick={e => e.stopPropagation()}>{hostLabel(c.host)}</Link></span>}
     </div>
   )
 }
@@ -58,7 +59,7 @@ function BotChips({ bots, only, onPick }: { bots: BoardBot[]; only: string | nul
     <div className="-mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1 [-webkit-overflow-scrolling:touch]" role="group" aria-label="Show the cards of" data-testid="board-bots">
       <Chip on={only === null} onClick={() => onPick(null)} label="All agents">All</Chip>
       {bots.map(b => (
-        <Chip key={b.key} on={only === b.key} onClick={() => onPick(only === b.key ? null : b.key)} label={`${label(b)}${b.host ? ` on ${b.host}` : ''}, ${b.count} card${b.count === 1 ? '' : 's'}${b.waiting ? `, ${b.waiting} waiting on you` : ''}`}>
+        <Chip key={b.key} on={only === b.key} onClick={() => onPick(only === b.key ? null : b.key)} label={`${label(b)}${b.host ? ` on ${hostLabel(b.host)}` : ''}, ${b.count} card${b.count === 1 ? '' : 's'}${b.waiting ? `, ${b.waiting} waiting on you` : ''}`}>
           <BotPicture bot={b.bot} host={b.host} size="xs" />{label(b)}
           <span className="tabular-nums text-xs opacity-70">{b.count}</span>
         </Chip>

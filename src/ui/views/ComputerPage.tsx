@@ -4,6 +4,7 @@
 
 import { computerSectionHref, computerSectionOf, COMPUTER_SECTIONS, type ComputerSection } from '../computer-sections.ts'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useSyncExternalStore } from 'react'
 import { api } from '../api.ts'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { useMayReadClones } from '../useClones.ts'
@@ -14,8 +15,11 @@ import { awayDetail } from '../worker-away.ts'
 import { chatWhen } from '../home-list.ts'
 import { awayLine, runsOf } from '../run-rows.ts'
 import { openWork } from '../../workers/view.ts'
-import { isCloudWorker, LOCAL_WORKER } from '../../lib/core/local-worker.ts'
-import { withThisComputer } from '../computer-overview.ts'
+import { cloudLabelsKey, isCloudWorker, LOCAL_WORKER, onCloudLabels } from '../../lib/core/local-worker.ts'
+import { findMachine, machines } from '../../computers/view.ts'
+import { useComputerNames } from '../useBotList.ts'
+import { RenameComputer } from '../components/RenameComputer.tsx'
+import { THIS_COMPUTER, withThisComputer } from '../computer-overview.ts'
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { ClaudeAccounts, WorkerClaudeAccounts } from '../components/ClaudeAccounts.tsx'
 import { jobHref } from '../job-detail.ts'
@@ -85,6 +89,7 @@ export function ComputerPage({ name }: { name: string }) {
 }
 
 function OneComputer({ name }: { name: string }) {
+  useSyncExternalStore(onCloudLabels, cloudLabelsKey, cloudLabelsKey)
   const peers = usePoll(api.peers, 60_000)
   const workers = usePoll(api.workers, 15_000)
   const localSetup = usePoll(signal => api.aiSetup(undefined, signal), 60_000)
@@ -94,13 +99,18 @@ function OneComputer({ name }: { name: string }) {
   const isOwner = workers.data?.isOwner === true
   const newest = newestKnown([...peerList, ...workerList.map(w => ({ version: w.info?.version }))], selfUpdate.info?.binary ? selfUpdate.info.latest : undefined)
   const ref = resolveComputer(name, peerList, workerList)
+  const given = useComputerNames().data?.names
+  const machine = findMachine(machines(peerList, workerList, given), name)
   // Only this computer has sections; any other computer's page is the one list.
   const address = usePathname() + (typeof location === 'undefined' ? '' : location.hash)
   const section: ComputerSection = ref?.self ? computerSectionOf(address) : 'computer'
   const settled = (peers.data || peers.error) && (workers.data || workers.error)
   return (
     <SectionStack>
-      <h1 className="page m-0 [overflow-wrap:anywhere]" data-testid="computer-title">{ref?.peer?.name ?? ref?.worker?.name ?? (name === LOCAL_WORKER ? 'This computer' : name)}</h1>
+      <h1 className="page m-0 [overflow-wrap:anywhere]" data-testid="computer-title">{machine?.shown ?? (name === LOCAL_WORKER ? 'This computer' : name)}</h1>
+      {machine && machine.shown !== machine.host && <p className="-mt-2 m-0 text-sm text-dim [overflow-wrap:anywhere]" data-testid="computer-host">Host name: {machine.host}</p>}
+      {/* Not for the placeholder row of an install with no other computer: there is nothing to tell it from. */}
+      {machine && isOwner && machine.host !== THIS_COMPUTER && <RenameComputer computer={name} shown={machine.shown} />}
       {!ref ? (
         !settled ? <Loading what="Looking for this computer" /> : (
           <Empty>

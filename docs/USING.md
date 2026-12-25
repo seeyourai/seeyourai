@@ -332,6 +332,8 @@ An agent on another computer has its own page here too (`/bot/<bot>@<computer>`,
 
 That computer must let this one read them (`seeyourai auth hosts add <this one> --chat` there, when it requires sign-in; see [SECURITY](SECURITY.md#sign-in)). If it doesn't, the Chat tab shows the web chat only, with one line saying why, and the other tabs say "<computer> does not let this computer read this." An older computer says "<computer> needs an update to show this.", and one that is not answering says "<computer> is not answering."
 
+A computer that is also one of your [workers](WORKERS.md) is one computer, in the side menu and on Home too: it counts as offline only when neither its dashboard nor its worker is reached. It goes by the worker name you typed, or else its host name. **Rename** on its page changes what this dashboard shows (owner only; empty puts the host name back), and nothing else: links, `agent@computer`, mail and `--on` keep the old names.
+
 On the Computers page, each other computer has two buttons:
 
 - **Forget this computer** (offline ones): for a computer retired for good. It is taken off

@@ -8,6 +8,8 @@ import type { PermissionSummary } from '../agent-settings/view.ts'
 import { labelOf } from '../agents/view.ts'
 import { peerDashboardUrl } from '../access/view.ts'
 import { awayDetail, awayRest, hasStuckWork, type AwayFacts } from './worker-away.ts'
+import { mergeWorkers } from '../computers/view.ts'
+import { computerLabel, hostLabel } from '../lib/core/local-worker.ts'
 
 // The shapes it reads are its own (api.ts's BotBrief, BotList, Peer and MachineCheck fit them):
 // api.ts is browser code, and this module is tested without a DOM.
@@ -58,7 +60,16 @@ export interface HomeGroup<B extends HomeBot = HomeBot> {
   /** When it last answered, for a computer that is not answering now. */
   seenAt: string | null
   bots: B[]
+  /** False when the computer is on (its worker is connected) but its dashboard does not answer, so its own agents cannot be reached. */
+  answering?: boolean
+  /** The worker enrolled from it (joined by node id). */
+  workerName?: string
+  /** Set on a worker that is not the listed computer of the same name: what tells the two apart. */
+  id?: string
 }
+
+/** What tells one group from another: in a list, and for what is remembered of it. */
+export const groupId = (g: Pick<HomeGroup, 'host' | 'id'>): string => g.id ?? g.host
 
 const time = (iso: string | undefined): number => {
   const t = Date.parse(iso ?? '')
@@ -110,24 +121,40 @@ export function selfName(peers: readonly Pick<HomePeer, 'name' | 'self'>[] | nul
 
 /**
  * The groups, in the order Home shows them: this computer first, then the other computers that
- * answer, then those that do not, each by name. This computer is listed even with no bots (it is
+ * are on, then those that are not, each by the name shown. This computer is listed even with no bots (it is
  * where a new bot goes); another computer only when it has bots. A name is one computer however it is capitalised.
+ *
+ * A worker's Steward goes with the computer it is enrolled from, found by node id (computers/view.ts), never by name. That
+ * computer is on when its dashboard answers or its worker is connected.
  */
-export function homeGroups<B extends HomeBot>(list: HomeList<B>, peers: readonly Pick<HomePeer, 'name' | 'self'>[] | null | undefined): HomeGroup<B>[] {
+export function homeGroups<B extends HomeBot>(list: HomeList<B>, peers: readonly GroupPeer[] | null | undefined, workers: readonly HomeWorker[] = []): HomeGroup<B>[] {
   const self: HomeGroup<B> = { host: selfName(peers), self: true, reachable: true, seenAt: null, bots: [] }
   const others = new Map<string, HomeGroup<B>>()
+  const listedPeers = peers ?? []
+  const { computers, loose } = mergeWorkers(listedPeers, workers)
+  const joined = new Map(computers.flatMap(c => (c.worker ? [[c.worker.name.toLowerCase(), { peer: c.peer, worker: c.worker }] as const] : [])))
+  // A worker that is no listed computer, under a name a listed one has: two computers, two groups.
+  const apart = new Set(loose.map(w => w.name.toLowerCase()).filter(n => listedPeers.some(p => p.name.toLowerCase() === n)))
+  const stewardUp = new Set<HomeGroup<B>>()
   for (const b of list.bots) {
     if (!b.remote) { self.bots.push(b); continue }
-    const host = b.remote.host
-    const g: HomeGroup<B> = others.get(host.toLowerCase()) ?? { host, self: false, reachable: b.remote.reachable, seenAt: null, bots: [] }
+    const at = b.workerSteward ? joined.get(b.remote.host.toLowerCase()) : undefined
+    if (at?.peer.self) { self.bots.push(b); continue }
+    const host = at ? at.peer.name : b.remote.host
+    const id = b.workerSteward && apart.has(host.toLowerCase()) ? `worker:${host}` : undefined
+    const key = (id ?? host).toLowerCase()
+    const g: HomeGroup<B> = others.get(key) ?? { host, ...(id ? { id } : {}), self: false, reachable: b.remote.reachable, seenAt: null, bots: [] }
     // The newest look at any of its bots stands for the computer.
     if (time(b.remote.seenAt) > time(g.seenAt ?? undefined)) g.seenAt = b.remote.seenAt
     // A Steward speaks for its computer only where nothing else does: a worker that is off may still answer as a computer, and the reverse.
     const peersHere = g.bots.some(x => !x.workerSteward)
     if (!b.workerSteward) g.reachable = (!peersHere || g.reachable) && b.remote.reachable
-    else if (!peersHere) g.reachable = b.remote.reachable
+    else {
+      if (b.remote.reachable) stewardUp.add(g)
+      if (!peersHere) g.reachable = b.remote.reachable
+    }
     g.bots.push(b)
-    others.set(host.toLowerCase(), g)
+    others.set(key, g)
   }
   for (const h of list.remote?.hosts ?? []) {
     const g = others.get(h.host.toLowerCase())
@@ -135,8 +162,19 @@ export function homeGroups<B extends HomeBot>(list: HomeList<B>, peers: readonly
     g.reachable = h.reachable
     if (h.seenAt && time(h.seenAt) > time(g.seenAt ?? undefined)) g.seenAt = h.seenAt
   }
+  // One machine: on when its dashboard answers or its worker is connected.
+  for (const { peer, worker } of joined.values()) {
+    const g = peer.self ? self : others.get(peer.name.toLowerCase())
+    if (!g) continue
+    g.workerName = worker.name
+    if (peer.self) continue
+    const answering = g.bots.some(b => !b.workerSteward) ? g.reachable : peer.reachable === true
+    const up = answering || worker.connected === true || stewardUp.has(g)
+    g.reachable = up
+    if (up && !answering) g.answering = false
+  }
   for (const g of [self, ...others.values()]) g.bots.sort(byConversation)
-  const rest = [...others.values()].sort((a, b) => Number(b.reachable) - Number(a.reachable) || a.host.localeCompare(b.host))
+  const rest = [...others.values()].sort((a, b) => Number(b.reachable) - Number(a.reachable) || hostLabel(a.host).localeCompare(hostLabel(b.host)))
   return [self, ...rest]
 }
 
@@ -205,7 +243,9 @@ const names = (bots: readonly HomeBot[]): string => {
 }
 
 /** What is read of a worker (api.ts WorkerInstance); `away` comes to the owner only. */
-export interface HomeWorker { name: string; nodeId?: string; away?: AwayFacts }
+export interface HomeWorker { name: string; nodeId?: string; connected?: boolean; away?: AwayFacts }
+/** What grouping reads of a computer. */
+export type GroupPeer = Pick<HomePeer, 'name' | 'self'> & { nodeId?: string; reachable?: boolean }
 
 /**
  * A strip line for each computer that stopped answering: since when, and whose chats wait on it. A worker gone silent with
@@ -232,17 +272,19 @@ export function offlineItems(
       const w = workerOn(g.host)
       if (w) stuck.delete(w)
       return {
-        key: `host:${g.host}`,
+        key: `host:${groupId(g)}`,
         tone: 'warn' as const,
-        title: `${g.host} is offline`,
+        title: `${hostLabel(g.host)} is offline`,
         detail: `${g.seenAt ? `Last seen ${when(g.seenAt)} · ` : ''}${names(g.bots)} can't be reached until it's back.${w?.away ? ` ${awayRest(w.away)}` : ''}`,
         action: { label: 'See', href: w ? computerHref(g.host) : '/machines' },
       }
     })
+  // Its computer's dashboard may answer all the same: then it is the worker that is away, not the computer.
+  const on = (w: HomeWorker): boolean => !!w.nodeId && peers.some(p => p.nodeId === w.nodeId && groups.some(g => g.host.toLowerCase() === p.name.toLowerCase() && g.reachable))
   return [...lines, ...[...stuck].map(w => ({
     key: `host:${w.name}`,
     tone: 'warn' as const,
-    title: `${w.name} is offline`,
+    title: on(w) ? `${computerLabel(w.name)}: its worker is not connected` : `${computerLabel(w.name)} is offline`,
     detail: awayDetail(w.away!, when),
     action: { label: 'See', href: computerHref(w.name) },
   }))]
@@ -273,7 +315,7 @@ export function askingItems(bots: readonly { bot: string; displayName?: string; 
       ? {
           key: `ask:${b.bot}`,
           tone: 'err' as const,
-          title: `${labelOf(b.remote.bot, b.displayName)} needs input on ${b.remote.host}`,
+          title: `${labelOf(b.remote.bot, b.displayName)} needs input on ${hostLabel(b.remote.host)}`,
           detail: 'It waits for an Allow or Deny, which is given on that computer.',
           action: { label: 'Open', href: chatHref(b.bot) },
         }
