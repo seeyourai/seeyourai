@@ -2035,6 +2035,7 @@ export const api = {
   /** Which tool is out of credit on which computer, from the meters already read (GET /api/jobs/credit). */
   jobCredit: () => getJSON<{ tools: { computer: string; local: boolean; harness: string; reason: string }[] }>('/api/jobs/credit'),
   runNow: (bot: string, card: string, shown?: { shownBuild?: JobTerms['builds']; maxBudgetUsd?: number; maxTurns?: number; tier?: string; model?: string; on?: string; runner?: 'claude-code' | 'agent-sdk' }) => postJSON<{ job: Job }>('/api/jobs/run-now', { bot, card, ...shown }),
+  runNextJob: (id: string) => postJSON<{ job: Job; place: number; of: number; waits?: string }>(`/api/jobs/${encodeURIComponent(id)}/run-next`, {}),
   cancelJob: (id: string) => postJSON<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/cancel`, {}),
   /** One run with its result, commits and questions, and its events from `after` (GET /api/jobs/<id>/events). The job's key is never in it. */
   jobDetail: (id: string, after = 0) => getJSON<{ job: JobFull; events: JobEventView[]; next: number } & Named>(`/api/jobs/${encodeURIComponent(id)}/events?after=${after}`).then(named),

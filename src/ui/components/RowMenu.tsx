@@ -96,6 +96,7 @@ export function JobRowMenu({ j, agent, isOwner, open, onPick, children }: { j: A
       case 'copy-logs': return <ContextMenuItem key={id} onSelect={() => void copyText(jobLogsCommand(j.id)).catch(fail)}>Copy “{jobLogsCommand(j.id)}”</ContextMenuItem>
       case 'card': return <ContextMenuItem key={id} onSelect={() => { onPick(); navigate(taskHref(agent, j.cardId!)) }}>Open its card</ContextMenuItem>
       case 'computer': return <ContextMenuItem key={id} onSelect={() => { onPick(); navigate(computerHref(j.worker)) }}>Computer: {j.where}</ContextMenuItem>
+      case 'run-next': return <ContextMenuItem key={id} onSelect={() => void api.runNextJob(j.id).catch(fail)} data-testid="menu-run-next">Run next</ContextMenuItem>
       case 'cancel': return <ContextMenuItem key={id} variant="destructive" onSelect={() => setAsk({ kind: 'cancel' })} data-testid="menu-cancel-job">Cancel job…</ContextMenuItem>
     }
   }
@@ -103,7 +104,7 @@ export function JobRowMenu({ j, agent, isOwner, open, onPick, children }: { j: A
     <>
       <ContextMenu>
         <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-        <Sections sections={jobMenuItems({ isOwner, hasCard: !!j.cardId })} item={item} label={`${j.label} menu`} />
+        <Sections sections={jobMenuItems({ isOwner, hasCard: !!j.cardId, canRunNext: j.canRunNext })} item={item} label={`${j.label} menu`} />
       </ContextMenu>
       <AskDialog ask={ask} busy={busy} title={`Cancel ${j.label}?`} text={cancelJobQuestion(j.worker)} yes={() => void cancel()} yesLabel="Cancel job" noLabel="Keep it" close={() => setAsk(null)} testid="menu-cancel-job-yes" />
     </>

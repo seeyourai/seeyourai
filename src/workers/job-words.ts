@@ -1,5 +1,6 @@
 // The words `seeyourai job` prints: a job's status line, its events, questions, files and the frame around a worker's output.
 
+import { byLine, movedWords } from './job-lines.ts'
 import { localTime } from '../lib/core/dates.ts'
 import { copyFile, mkdir, realpath, stat } from 'node:fs/promises'
 import { constants } from 'node:fs'
@@ -66,7 +67,7 @@ export function aheadOf(j: Job, all: Job[]): string | undefined {
   // One that waits for a plan holds nobody up, and waits behind nobody.
   if (planHolds(j, j.worker, Date.now())) return undefined
   const open = all.filter(o => o.id !== j.id && o.worker === j.worker && !isFinal(o.status) && !(o.status === 'queued' && planHolds(o, o.worker, Date.now())))
-  return (open.find(o => o.status !== 'queued') ?? open.filter(o => o.createdAt <= j.createdAt).sort((a, b) => b.createdAt - a.createdAt)[0])?.id
+  return (open.find(o => o.status !== 'queued') ?? open.filter(o => byLine(o, j) < 0).sort(byLine).at(-1))?.id
 }
 
 /** The files a job brought back, one per line with type and size, and the command that copies them; what was left out, and why. */
@@ -127,7 +128,7 @@ export function withoutResultEcho(events: JobEvent[], job: Pick<Job, 'status' | 
 
 export const squash = (t: string) => t.replace(/\s+/g, ' ').trim()
 
-export function statusLine(j: Job, o: { tz?: string; now?: number; ahead?: string; lastError?: string } = {}): string {
+export function statusLine(j: Job, o: { tz?: string; now?: number; ahead?: string; /** No other job waits before it (job-lines.ts isFirstInLine). */ first?: boolean; lastError?: string } = {}): string {
   const card = j.card ? ` card ${j.card.id}` : ''
   const open = (j.questions ?? []).filter(q => q.answer === undefined).length
   const shown = displayStatus(j)
@@ -139,7 +140,8 @@ export function statusLine(j: Job, o: { tz?: string; now?: number; ahead?: strin
   const waitsFor = (j as Job & { waitsFor?: string }).waitsFor
   const waits = j.status === 'queued' ? (waitsFor ? ` (${waitsFor})` : updating ? ` (${updating})` : away ? ` (waiting for ${j.worker} to connect${seen})` : (j as Job & { waiting?: string }).waiting ? ` (${(j as Job & { waiting?: string }).waiting})` : o.ahead ? ` (behind ${o.ahead} on ${j.worker})` : '') : ''
   const lost = lostLine(j, o.tz, o.now)
-  const why = (lost ? ` (${lost})` : '') + (reason && j.status !== 'done' ? ` (${reason})` : '') + waits + (!isFinal(j.status) && open ? ` BLOCKED on ${open} question${open > 1 ? 's' : ''}` : '')
+  const moved = movedWords(j, !!o.first)
+  const why = (moved ? ` (${moved})` : '') + (lost ? ` (${lost})` : '') + (reason && j.status !== 'done' ? ` (${reason})` : '') + waits + (!isFinal(j.status) && open ? ` BLOCKED on ${open} question${open > 1 ? 's' : ''}` : '')
   const pkg = j.package ? `  package ${packageWords(j.package)}` : ''
   const net = (j.allowHosts?.length ? `  network: ${j.allowHosts.join(', ')}` : '') + (j.setupRun || (j as { setup?: unknown }).setup ? '  setup: owner command' : '') + (j.web ? '  web: on' : '') + (j.needs?.length ? `  needs: ${j.needs.join(', ')}` : '') + (j.notOn?.length ? `  ${notWords(j.notOn)}` : '')
   const from = j.startedAt ?? j.claimedAt

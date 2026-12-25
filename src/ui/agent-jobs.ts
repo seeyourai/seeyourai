@@ -2,7 +2,7 @@
 // Pure, with no React in it. A job runs while it is claimed or running and has no outcome, on a worker or this computer; it waits while it is queued.
 // Only work jobs ("go do this work"): clones and the agent's own session are not counted here.
 
-import { behindOf, isCloneJob, titleOf, type RunRecordJob } from '../workers/view.ts'
+import { behindOf, byLine, isCloneJob, isFirstInLine, movedWords, titleOf, type RunRecordJob } from '../workers/view.ts'
 import { computerLabel } from '../lib/core/local-worker.ts'
 import { durationWords } from './run-rows.ts'
 import { jobsHref } from './activity-view.ts'
@@ -32,6 +32,10 @@ export interface AgentJob {
   queued?: true
   /** Queued only: how many jobs on the same computer are ahead of it (running, or queued earlier), for every agent. */
   behind?: number
+  /** Queued only: another job waits before it, so Run next would move it. */
+  canRunNext?: true
+  /** Queued and moved: "Runs next, moved by the owner". */
+  moved?: string
 }
 
 /** The running jobs, by agent. Finished, queued-but-unclaimed and agentless jobs are left out; the longest-running first. */
@@ -50,18 +54,20 @@ export function runningJobsByAgent(jobs: readonly RunRecordJob[] | null | undefi
   return out
 }
 
-/** Running and queued jobs, by agent: running first (longest first), then queued in the order asked. A queued job says how many jobs
+/** Running and queued jobs, by agent: running first (longest first), then queued in the order of their line. A queued job says how many jobs
  *  on its computer are ahead of it, whoever they belong to, which is why a busy computer shows an agent's wait. */
 export function jobsByAgent(jobs: readonly RunRecordJob[] | null | undefined): Map<string, AgentJob[]> {
   const out = runningJobsByAgent(jobs)
   const live = (jobs ?? []).filter(j => !j.outcome && !isFinalStatus(j.status))
-  const queuedJobs = live.filter(j => j.status === 'queued' && !isCloneJob(j)).sort((a, b) => a.createdAt - b.createdAt)
+  const queuedJobs = live.filter(j => j.status === 'queued' && !isCloneJob(j)).sort(byLine)
   for (const j of queuedJobs) {
     const agent = j.agent ?? j.card?.bot
     if (!agent) continue
     const behind = behindOf(j, live)
+    const first = isFirstInLine(j, live)
+    const moved = movedWords(j, first)
     const list = out.get(agent) ?? []
-    list.push({ id: j.id, cardId: j.card?.id ?? null, label: j.card?.id ?? 'Job', title: titleOf((j as { prompt?: string }).prompt, j.card?.id), where: computerLabel(j.worker), worker: j.worker, since: j.createdAt, queued: true, behind })
+    list.push({ id: j.id, cardId: j.card?.id ?? null, label: j.card?.id ?? 'Job', title: titleOf((j as { prompt?: string }).prompt, j.card?.id), where: computerLabel(j.worker), worker: j.worker, since: j.createdAt, queued: true, behind, ...(first ? {} : { canRunNext: true as const }), ...(moved ? { moved } : {}) })
     out.set(agent, list)
   }
   return out
@@ -86,7 +92,7 @@ export const queuedWords = (where: string, behind: number): string =>
 
 /** One list line's second part: "on demo-host · 12m", or for a queued job "queued on demo-mac, behind 6 jobs". */
 export function jobWhereLine(j: AgentJob, now: number): string {
-  if (j.queued) return queuedWords(j.where, j.behind ?? 0)
+  if (j.queued) return [queuedWords(j.where, j.behind ?? 0), j.moved].filter(Boolean).join(' · ')
   return `${j.where === 'this computer' ? 'on this computer' : `on ${j.where}`} · ${durationWords(now - j.since)}`
 }
 

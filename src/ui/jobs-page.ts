@@ -2,8 +2,8 @@
 // side menu's (agent-jobs.ts). Pure, so the tests compile it.
 
 import { computerLabel } from '../lib/core/local-worker.ts'
-import { OVERVIEW_LIMITS, type JobsOverview, type OverviewComputer, type OverviewJob } from '../workers/view.ts'
-import { queuedWords } from './agent-jobs.ts'
+import { movedWords, OVERVIEW_LIMITS, type JobsOverview, type OverviewComputer, type OverviewJob } from '../workers/view.ts'
+import { queuedWords, type AgentJob } from './agent-jobs.ts'
 import { awayLine, modelWords, runDuration } from './run-rows.ts'
 
 /** How many older ones each "Show more" adds. */
@@ -22,7 +22,13 @@ export const jobTitle = (j: OverviewJob): string => [j.card?.id, j.title].filter
 export const runningFacts = (j: OverviewJob, now: number): string[] => [runDuration(j, now), j.modelUsed ?? modelWords(j)].filter((x): x is string => !!x)
 
 /** Where a waiting job stands: "queued on demo-mac, behind 3 jobs". */
-export const waitingWords = (j: OverviewJob): string => queuedWords(computerLabel(j.worker), j.behind ?? 0)
+export const waitingWords = (j: OverviewJob): string => [queuedWords(computerLabel(j.worker), j.behind ?? 0), movedWords(j, !!j.firstInLine)].filter(Boolean).join(' · ')
+
+/** A waiting row as the job menu takes it (components/RowMenu.tsx). */
+export const menuJob = (j: OverviewJob): AgentJob => ({
+  id: j.id, cardId: j.card?.id ?? null, label: j.card?.id ?? 'Job', title: j.title ?? null, where: computerLabel(j.worker), worker: j.worker, since: j.createdAt, queued: true,
+  ...(j.firstInLine === false ? { canRunNext: true as const } : {}),
+})
 
 /** What is under the finished list: how many "Show more" asks for next (null: no button), and a line when the page goes no further. */
 export function finishedMore(f: JobsOverview['finished']): { next: number | null; line: string | null } {
