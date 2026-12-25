@@ -1258,6 +1258,36 @@ describe('a new bundled skill or agent (fails closed on anything else)', () => {
       expect(localExtensionNames([dir])).toBeDefined()
     } finally { await rm(dir, { recursive: true, force: true }) }
   })
+  test('skills of an account that is signed in here no longer are put away in .trash: a job still starts, and none of them passes as a new built-in one', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'local-trash-'))
+    try {
+      const skills = join(dir, '.claude', 'skills')
+      const put = async (at: string, name: string) => { await mkdir(join(skills, at, name), { recursive: true }); await writeFile(join(skills, at, name, 'SKILL.md'), `---\nname: ${name}\n---\n`) }
+      // As Claude Code lays them out: an account's folder, moved whole. Several accounts, each skill with folders of its own, far down.
+      for (const account of ['a', 'b', 'c']) for (const name of ['verify', 'demo-letters']) {
+        await put(`.trash/moved-${account}/account-${account}`, name)
+        await mkdir(join(skills, `.trash/moved-${account}/account-${account}`, name, 'scripts/one/two/three/four/five/six/seven/eight/nine'), { recursive: true })
+      }
+      await put('synced/account-now', 'demo-now')
+      await mkdir(join(skills, 'synced/account-now/demo-now/scripts/one/two/three/four/five'), { recursive: true })
+      const synced = new Set<string>()
+      const names = localExtensionNames([dir], [], synced, new Set([skills]))
+      expect(names).toEqual([])
+      expect([...synced].sort()).toEqual(['demo-letters', 'demo-now', 'verify'])
+      const check = (init: object) => checkInit({ ...goodInit(), ...init }, { withTools: true, localNames: names!, syncedNames: [...synced] })
+      // 'verify' is a built-in name as well: put away, it shadows nothing.
+      expect(check({})).toEqual({ ok: true })
+      expect(check({ skills: [...(goodInit().skills as string[]), 'demo-letters'] })).toMatchObject({ ok: false })
+      expect(check({ slash_commands: [...(goodInit().slash_commands as string[]), 'demo-letters'] })).toMatchObject({ ok: false, why: expect.stringContaining('demo-letters') })
+      // A folder of that name anywhere else is like any other: its skills are the person's own, and too deep a one cannot be told.
+      expect(localExtensionNames([dir])).toBeUndefined()
+      await put('mine/.trash', 'debug')
+      expect(localExtensionNames([dir], [], new Set(), new Set([skills]))).toContain('debug')
+      // What cannot be told still stops the job.
+      await writeFile(join(skills, '.trash/moved-a/account-a/verify/SKILL.md'), '---\nname: no-close\n')
+      expect(localExtensionNames([dir], [], new Set(), new Set([skills]))).toBeUndefined()
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
   test('a frontmatter name that is not plainly one name cannot be read, so the job stops', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'local-fm-'))
     try {

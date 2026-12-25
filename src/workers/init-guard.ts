@@ -70,7 +70,7 @@ const onWsl = (): boolean => { try { return /microsoft/i.test(readFileSync('/pro
 
 const MAX_FRONTMATTER_BYTES = 64 * 1024
 /** Deepest folder and most entries one scan walks; past either, the answer is "cannot tell" and the job stops. */
-export const MAX_SCAN_DEPTH = 8
+export const MAX_SCAN_DEPTH = 12
 export const MAX_SCAN_ENTRIES = 5000
 
 /**
@@ -132,7 +132,8 @@ export function localExtensionNames(roots: readonly string[], direct: readonly s
     if (link) unread?.add(link)
     return link !== null
   }
-  const walk = (d: string, depth: number, skillsOnly: boolean, synced = false): boolean => {
+  /** `synced`: under one of Claude Code's own folders for account skills. `trash`: under the one for skills it put away. */
+  const walk = (d: string, depth: number, skillsOnly: boolean, synced = false, trash = false): boolean => {
     const into = synced && syncedOut ? syncedOut : out
     if (depth > MAX_SCAN_DEPTH) return false
     let list: import('node:fs').Dirent[]
@@ -164,9 +165,15 @@ export function localExtensionNames(roots: readonly string[], direct: readonly s
           const n = skillFile.isSymbolicLink() && closed(file) ? (unread ? null : undefined) : frontmatterName(file)
           if (n === undefined) return false
           if (n) into.add(n.toLowerCase())
+          // Of a skill that was put away only the name counts: what is inside it can be deep, and grows with every account that was used.
+          // Accepted: a SKILL.md further down in it is not seen (Claude Code runs nothing from this folder).
+          if (trash) continue
         }
         // `skills/synced/` is Claude Code's own root for the skills of the user's claude.ai account: the source of several built-in names, so kept apart from local names.
-        if (!walk(path, depth + 1, skillsOnly, synced || (skillsOnly && depth === 0 && f.name === 'synced' && syncRoots.has(d)))) return false
+        // `skills/.trash/` is where it puts those of an account that is signed in here no longer: the same names.
+        const own = skillsOnly && depth === 0 && syncRoots.has(d)
+        const away = trash || (own && f.name === '.trash')
+        if (!walk(path, depth + 1, skillsOnly, synced || away || (own && f.name === 'synced'), away)) return false
       } else if (!skillsOnly && /\.md$/i.test(f.name) && f.name !== 'SKILL.md') {
         into.add(f.name.replace(/\.md$/i, '').toLowerCase())
         const n = frontmatterName(path)
@@ -257,7 +264,7 @@ export function checkInit(init: Record<string, unknown>, o: { withTools: boolean
   // Every check above has passed: no outside plugin, no MCP server but ours, no unknown skill or agent. Only now
   // may a new slash command be taken as one of Claude Code's own (see the top of this file).
   const cmds = names(init.slash_commands).filter(s => !BUNDLED_COMMANDS.has(s) && !mine.has(s))
-  const localCmd = cmds.filter(s => local.has(s.toLowerCase()) && !newSkills.includes(s))
+  const localCmd = cmds.filter(s => (local.has(s.toLowerCase()) || synced.has(s.toLowerCase())) && !newSkills.includes(s))
   if (localCmd.length) return bad(`a user or project command was loaded: ${localCmd.slice(0, 5).map(x => `'${x.slice(0, 80)}'`).join(', ')}`)
   const shady = cmds.filter(s => !BARE_COMMAND.test(s))
   if (shady.length) return bad(`a slash command from a plugin or an MCP server was loaded: ${shady.slice(0, 5).map(x => `'${x.slice(0, 80)}'`).join(', ')}`)
