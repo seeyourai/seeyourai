@@ -23,7 +23,9 @@ export const REPO = 'https://github.com/example/shop'
 export const ADDRESS = 'https://api.anthropic.com/v1/claude_code/routines/trig_EXAMPLE/fire'
 export const MIN = 60_000
 
-const gitEnv = (home: string) => ({ PATH: process.env.PATH!, HOME: home, LC_ALL: 'C', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'helperbot', GIT_AUTHOR_EMAIL: 'helperbot@example.com', GIT_COMMITTER_NAME: 'helperbot', GIT_COMMITTER_EMAIL: 'helperbot@example.com' })
+/** As the runner's own git (protocol.ts). Else a fetch leaves a process behind that writes into the copy while a test looks whether it was deleted. */
+const NO_UPKEEP = { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false' }
+const gitEnv = (home: string) => ({ PATH: process.env.PATH!, HOME: home, LC_ALL: 'C', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...NO_UPKEEP, GIT_AUTHOR_NAME: 'helperbot', GIT_AUTHOR_EMAIL: 'helperbot@example.com', GIT_COMMITTER_NAME: 'helperbot', GIT_COMMITTER_EMAIL: 'helperbot@example.com' })
 async function sh(cmd: string[], cwd: string, home: string) {
   const r = await execCapture(cmd, { cwd, env: gitEnv(home) })
   return r
