@@ -17,7 +17,7 @@ import { homeOf, knownBots } from '../commands/route-kit.ts'
 import { isDone } from '../lib/core/board-model.ts'
 import { isRestrictedBot } from '../lib/core/restricted.ts'
 import { NO_MEMORY } from '../link/agent-package.ts'
-import { bundleNeeds, inspectBundle, jobBundlePath } from './job-bundle.ts'
+import { bundleCountedFrom, bundleNeeds, inspectBundle, jobBundlePath } from './job-bundle.ts'
 import type { JobService } from './job-files.ts'
 import { helperVerdict } from './job-helper.ts'
 import { prOf } from './job-notice.ts'
@@ -124,7 +124,7 @@ export async function changeOf(o: JobRouteOpts, first: Job): Promise<Change | nu
   const file = jobBundlePath(homeOf(o), src.id)
   if (!await stat(file).then(s => s.isFile(), () => false) || !head?.ok) return { state: 'gone', why: 'the file that held them is not on this computer any more' }
   if (!tip) return { state: 'unknown', why: 'it left more than one branch, and which one to go on from is not known' }
-  const at = startOn(src, tip, await bundleNeeds(file) ?? [])
+  const at = startOn(src, tip, await bundleNeeds(file) ?? [], await bundleCountedFrom(file))
   if (!at) return { state: 'unknown', why: `it is not known which commit they are counted from. They are still kept: seeyourai job fetch ${src.id}` }
   return { state: 'open', start: { parent: src.id, commit: tip, ...at, commits: src.bundle.commits, sha256: src.bundle.sha256 }, ...(src.id === first.id ? {} : { older: true as const }), ...(answers.length ? {} : { unasked: true as const }), ...(src.bundle.unfinished ? { unfinished: true as const } : {}) }
 }
@@ -132,14 +132,15 @@ export async function changeOf(o: JobRouteOpts, first: Job): Promise<Change | nu
 /**
  * Where the commits are counted from: the one commit the bundle builds on. A bundle that holds a merge made for the job
  * (`--with-main`) builds on two; that merge is known when the job was itself started on it, or was packed for a reviewer or a
- * landing (which asks for a trusted computer) at this very commit. So it is for one that left out what the remote had (slimBundle),
- * which names the first commit among those it builds on.
+ * landing (which asks for a trusted computer) at this very commit. One that left out what the remote had (slimBundle) names the
+ * first commit among those it builds on, and says which one that is.
  */
-function startOn(src: Job, tip: string, needs: string[]): { base: string; from?: string } | null {
+function startOn(src: Job, tip: string, needs: string[], marked: string | null): { base: string; from?: string } | null {
   if (needs.length === 1) return { base: needs[0]! }
   const { start, pack } = src
   const known = start?.base ? { base: start.base, ...(start.from ? { from: start.from } : {}) } : pack?.commit === tip ? { base: pack.base, ...(pack.from ? { from: pack.from } : {}) } : null
-  return known && needs.includes(known.from ?? known.base) ? known : null
+  if (known && needs.includes(known.from ?? known.base)) return known
+  return marked && needs.includes(marked) ? { base: marked } : null
 }
 
 /** The first job as a request for the same again: agent, card, repo, tool, model, limits. Where: only when it named its computer. */

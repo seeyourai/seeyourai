@@ -8,7 +8,7 @@ import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
-import { applyStart, bundleLostWhy, bundleNeeds, bundleNote, fetchFromRemote, fetchJobBundle, fetchMissing, makeJobBundle, makeUnfinishedBundle, type MadeBundle } from '../src/workers/job-bundle.ts'
+import { applyStart, bundleCountedFrom, bundleLostWhy, bundleNeeds, bundleNote, fetchFromRemote, fetchJobBundle, fetchMissing, makeJobBundle, makeUnfinishedBundle, SLIM_OVER_BYTES, type BundleGit, type MadeBundle } from '../src/workers/job-bundle.ts'
 import { runLanding, writeLandInputs } from '../src/workers/job-landing.ts'
 import { prepareJobWorktree } from '../src/workers/repo.ts'
 import { resultWithoutCommitsNote } from '../src/workers/run-record.ts'
@@ -28,8 +28,15 @@ const branches = (dir: string) => git(dir, 'for-each-ref', '--format=%(refname:s
 const okOf = (m: MadeBundle) => { if (m.kind !== 'ok') throw new Error(JSON.stringify(m)); return m }
 const errorOf = (r: { ok: boolean; error?: string }) => { expect(r.ok).toBe(false); return r.error! }
 
+/** Delete a branch on the remote so that its commits are really gone there, reflog and all. */
+async function forget(src: string, branch: string) {
+  await git(src, 'branch', '-q', '-D', branch)
+  await git(src, 'reflog', 'expire', '--expire=now', '--all')
+  await git(src, 'gc', '-q', '--prune=now')
+}
+
 /** A remote with `main` and a heavy `release`; a job's checkout made as the worker makes it; a starter's checkout that has only `main`. */
-async function world(o: { withMain?: true } = {}) {
+async function world(o: { withMain?: true; /** `main` moves on by so much after `topic`, where the job then starts. */ mainMoved?: number[] } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'syai-remote-'))
   const src = join(root, 'origin')
   await mkdir(src)
@@ -50,18 +57,20 @@ async function world(o: { withMain?: true } = {}) {
   await git(mine, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
   const release = await onBranch('release', Array.from({ length: RELEASE_COMMITS }, (_, i) => `r${i}.bin`))
   if (o.withMain) { await onBranch('topic', ['t.txt'], 0); await commit(src, 'm.txt') }
+  let main = ''
+  for (const [i, bytes] of (o.mainMoved ?? []).entries()) main = await onBranch('main', [`main${i}.bin`], bytes)
   const checkout = async (name: string) => {
     const jobDir = join(root, 'jobs', name)
-    const got = await prepareJobWorktree({ home: join(root, 'home'), jobDir, repo: src, allowLocal: true, ...(o.withMain ? { ref: 'topic', withMain: true } : {}) })
+    const got = await prepareJobWorktree({ home: join(root, 'home'), jobDir, repo: src, allowLocal: true, ...(o.withMain ? { ref: 'topic', withMain: true } : o.mainMoved ? { ref: 'topic' } : {}) })
     return { ...got, jobDir, base: await git(jobDir, 'rev-parse', 'HEAD') }
   }
   const job = await checkout('one')
   const out = join(root, 'out.bundle')
-  const opts = { jobDir: job.jobDir, jobId: ID, baseSha: job.base, remoteTips: job.remoteTips, outFile: out, maxBytes: LIMIT, git: gitHere, ...(job.upstream ? { upstream: job.upstream } : {}) }
+  const opts = { jobDir: job.jobDir, jobId: ID, baseSha: job.base, remoteTips: job.remoteTips, mainTip: job.mainTip, outFile: out, maxBytes: LIMIT, git: gitHere, ...(job.upstream ? { upstream: job.upstream } : {}) }
   const make = (more: object = {}) => makeJobBundle({ ...opts, ...more })
   const merge = (ref = 'origin/release', how = '--no-ff') => git(job.jobDir, 'merge', '-q', how, '--no-edit', ref)
   const take = (more: object = {}) => fetchJobBundle({ bundleFile: out, jobId: ID, repoDir: mine, ...more })
-  return { root, src, mine, release, commit, onBranch, checkout, ...job, out, opts, make, merge, take, tip: () => git(job.jobDir, 'rev-parse', 'HEAD') }
+  return { root, src, mine, main, release, commit, onBranch, checkout, ...job, out, opts, make, merge, take, tip: () => git(job.jobDir, 'rev-parse', 'HEAD') }
 }
 
 describe('a job that merged a release branch', () => {
@@ -121,12 +130,12 @@ describe('a job that merged a release branch', () => {
     await w.merge()
     await w.commit(w.jobDir, 'more.txt')
     okOf(await w.make())
-    await git(w.src, 'branch', '-m', 'release', 'kept')
-    await git(w.src, 'update-ref', 'refs/hidden/x', w.release)
-    await git(w.src, 'update-ref', '-d', 'refs/heads/kept')
+    const copy = join(w.root, 'copy')
+    await git(w.root, 'clone', '-q', '--mirror', '--no-hardlinks', w.src, copy)
+    await forget(w.src, 'release')
     expect(errorOf(await w.take({ remoteFetch: fetchFromRemote }))).toContain('it is still missing after git fetch origin')
     expect(await branches(w.mine)).toBe('')
-    await git(w.src, 'branch', 'release', w.release)
+    await git(w.src, 'fetch', '-q', copy, 'refs/heads/release:refs/heads/release')
     expect(await w.take({ remoteFetch: fetchFromRemote })).toMatchObject({ ok: true })
     expect(await git(w.mine, 'rev-parse', BRANCH)).toBe(await w.tip())
   })
@@ -284,6 +293,133 @@ describe('the others who take a bundle', () => {
     expect(await readFile(join(w.root, 'landed'), 'utf8')).toBe(`${await git(w.jobDir, 'diff', '--name-only', w.base, tip)}\n`)
     expect(await refs()).toBe(before)
     expect(await fetchMissing()(w.mine, 'origin', [])).toMatchObject({ code: 1 })
+  })
+})
+
+describe('a bundle that fits but is large', () => {
+  const MB = 1024 * 1024
+  /** More than SLIM_OVER_BYTES together. */
+  const MOVED = [2 * MB, 2 * MB, 2 * MB]
+  /** As a worker makes it: with its real limit. */
+  const whole = { maxBytes: undefined }
+
+  test('the default branch it merged stays behind; fetched, reviewed and counted from where the job began', async () => {
+    const w = await world({ mainMoved: MOVED })
+    expect(w.mainTip).toBe(w.main)
+    await w.merge('origin/main')
+    const tip = await w.commit(w.jobDir, 'mine.txt')
+    const made = okOf(await w.make(whole))
+    expect(made).toMatchObject({ commits: MOVED.length + 2, left: MOVED.length, stat: { files: MOVED.length + 1 } })
+    expect(made.bytes).toBeLessThan(MB)
+    expect((await bundleNeeds(w.out))!.sort()).toEqual([w.base, w.main].sort())
+    expect(await bundleCountedFrom(w.out)).toBe(w.base)
+    const r = await w.checkout('reviewer')
+    expect(await applyStart({ parent: ID, commit: tip, file: w.out, readDeny: [], git: gitHere, jobDir: r.jobDir })).toBeNull()
+    // The starter's checkout never fetched what main has now: it gets it before it says anything is missing.
+    expect(await has(w.mine, w.main)).toBe(false)
+    expect(await w.take({ remoteFetch: fetchFromRemote })).toMatchObject({ ok: true })
+    expect(await git(w.mine, 'rev-parse', BRANCH)).toBe(tip)
+  })
+
+  test('a checkout that follows only another branch, and a fetch by id alone, get them too', async () => {
+    for (const remoteFetch of [fetchFromRemote, fetchMissing()]) {
+      const w = await world({ mainMoved: MOVED })
+      await w.merge('origin/main')
+      expect(okOf(await w.make(whole)).left).toBe(MOVED.length)
+      await git(w.mine, 'config', 'remote.origin.fetch', '+refs/heads/topic:refs/remotes/origin/topic')
+      expect(await w.take({ remoteFetch })).toMatchObject({ ok: true })
+    }
+  })
+
+  test('a branch the default branch does not hold travels, so deleting it loses nothing', async () => {
+    const w = await world()
+    await w.onBranch('release', ['heavy0.bin', 'heavy1.bin', 'heavy2.bin'], 2 * MB)
+    await git(w.jobDir, 'fetch', '-q', w.src, '+refs/heads/*:refs/remotes/origin/*')
+    const heavy = await git(w.jobDir, 'rev-parse', 'origin/release')
+    await w.merge()
+    // As if the branch had been there when the checkout was made.
+    const made = okOf(await w.make({ ...whole, remoteTips: [...w.remoteTips, heavy] }))
+    expect(made.left).toBeUndefined()
+    expect(made.bytes).toBeGreaterThan(SLIM_OVER_BYTES)
+    expect(await bundleNeeds(w.out)).toEqual([w.base])
+    await forget(w.src, 'release')
+    expect(await has(w.src, heavy)).toBe(false)
+    expect(await w.take({ remoteFetch: fetchFromRemote })).toMatchObject({ ok: true })
+  })
+
+  test('rebased onto the default branch: it names the one commit the whole bundle built on, not the start it left', async () => {
+    const w = await world({ mainMoved: MOVED })
+    await w.commit(w.jobDir, 'mine.txt')
+    const start = await git(w.jobDir, 'commit-tree', '-p', w.base, '-m', 'a start the remote may lose', `${w.base}^{tree}`)
+    await git(w.jobDir, 'checkout', '-q', '--detach', start)
+    await w.commit(w.jobDir, 'mine.txt')
+    await git(w.jobDir, 'rebase', '-q', '--onto', 'origin/main', start)
+    expect(okOf(await w.make({ ...whole, baseSha: start, mainTip: undefined })).left).toBeUndefined()
+    expect(await bundleNeeds(w.out)).toEqual([w.base])
+    expect(okOf(await w.make({ ...whole, baseSha: start })).left).toBe(MOVED.length)
+    expect((await bundleNeeds(w.out))!.sort()).toEqual([w.base, w.main].sort())
+    expect(await bundleCountedFrom(w.out)).toBe(w.base)
+    expect(await w.take({ remoteFetch: fetchFromRemote })).toMatchObject({ ok: true })
+  })
+
+  test('a commit that is titled like the mark is not taken for it', async () => {
+    const w = await world()
+    const one = async (title: string) => { await writeFile(join(w.jobDir, 'n.txt'), title); await git(w.jobDir, 'add', '.'); await git(w.jobDir, 'commit', '-q', '-m', title); return git(w.jobDir, 'rev-parse', 'HEAD') }
+    for (const title of ['counted-from', `counted-from ${w.base}`]) {
+      await git(w.jobDir, 'checkout', '-q', '--detach', w.base)
+      const titled = await one(title)
+      await one('after')
+      // Made by git alone, as an older worker does: it writes the titles beside the ids.
+      await git(w.jobDir, 'update-ref', `refs/heads/${BRANCH}`, 'HEAD')
+      await git(w.jobDir, 'bundle', 'create', w.out, `refs/heads/${BRANCH}`, '--not', titled)
+      expect(await bundleNeeds(w.out)).toEqual([titled])
+      expect((await readFile(w.out)).includes(`-${titled} ${title}\n`)).toBe(true)
+      expect(await bundleCountedFrom(w.out)).toBeNull()
+    }
+  })
+
+  test('the default branch is the one the remote has now, not the one of the first clone', async () => {
+    const w = await world({ mainMoved: MOVED })
+    await git(w.src, 'checkout', '-q', '-b', 'trunk', w.base)
+    const trunk = await w.commit(w.src, 'trunk.txt')
+    expect((await w.checkout('later')).mainTip).toBe(trunk)
+    // Not on any branch: the remote does not say which one it is.
+    await git(w.src, 'checkout', '-q', '--detach')
+    expect((await w.checkout('unsure')).mainTip).toBeUndefined()
+  })
+
+  test('the merged branch is deleted afterwards: what was left out is still on the default branch', async () => {
+    const w = await world({ mainMoved: MOVED })
+    await git(w.src, 'branch', 'side', w.main)
+    await git(w.jobDir, 'fetch', '-q', w.src, '+refs/heads/*:refs/remotes/origin/*')
+    await w.merge('origin/side')
+    expect(okOf(await w.make(whole)).left).toBe(MOVED.length)
+    await forget(w.src, 'side')
+    expect(await w.take({ remoteFetch: fetchFromRemote })).toMatchObject({ ok: true })
+  })
+
+  test('its own large commit travels; where leaving out would not halve it, all of it does', async () => {
+    const w = await world({ mainMoved: MOVED })
+    await w.merge('origin/main')
+    await w.commit(w.jobDir, 'own.bin', randomBytes(2 * MB))
+    const made = okOf(await w.make(whole))
+    expect(made.left).toBe(MOVED.length)
+    expect(made.bytes).toBeGreaterThan(2 * MB)
+    await w.commit(w.jobDir, 'own2.bin', randomBytes(6 * MB))
+    const all = okOf(await w.make(whole))
+    expect(all.left).toBeUndefined()
+    expect(await bundleNeeds(w.out)).toEqual([w.base])
+  })
+
+  test('under the size it is packed as ever, by the same calls', async () => {
+    const w = await world({ mainMoved: [MB] })
+    await w.merge('origin/main')
+    const calls: string[] = []
+    const spy: BundleGit = (args, o) => { if (args.includes('bundle')) calls.push(args.slice(0, 2).concat(args.slice(3)).join(' ')); return gitHere(args, o) }
+    const made = okOf(await w.make({ ...whole, git: spy }))
+    expect(made.left).toBeUndefined()
+    expect(calls.filter(c => c.startsWith('bundle create'))).toEqual([`bundle create refs/heads/${BRANCH} --not ${w.base}`])
+    expect(await bundleCountedFrom(w.out)).toBeNull()
   })
 })
 

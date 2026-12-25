@@ -595,6 +595,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   /** `--with-main`: the two commits of the merge commit that is the base, and the line said when there was none to be had. */
   let upstream: Upstream | undefined
   let remoteTips: string[] = []
+  let mainTip: string | undefined
   let mainNote: string | undefined
   let conflicts: string[] | undefined
   /** What the job could not read (set once known): the sandbox the folder's git work is looked at in hides the same places. */
@@ -652,6 +653,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         cloneDir = wt.cloneDir
         upstream = wt.upstream
         remoteTips = wt.remoteTips
+        mainTip = wt.mainTip
         mainNote = wt.mainNote
         conflicts = wt.conflicts
         if (mainNote) {
@@ -819,7 +821,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     /** What git may not read in the job's folder, while the job runs and after it: everything the job may not. Set before the job starts. */
     let packDeny: string[] = []
     /** What every pack of its commits is told beside the commit they are counted from. */
-    const packFrom = () => ({ ...(upstream ? { upstream } : {}), remoteTips, readDeny: packDeny, ...(d.scanGit ? { git: d.scanGit } : {}), ...(d.maxBundleBytes ? { maxBytes: d.maxBundleBytes } : {}) })
+    const packFrom = () => ({ ...(upstream ? { upstream } : {}), remoteTips, ...(mainTip ? { mainTip } : {}), readDeny: packDeny, ...(d.scanGit ? { git: d.scanGit } : {}), ...(d.maxBundleBytes ? { maxBytes: d.maxBundleBytes } : {}) })
     let packing: Promise<unknown> = Promise.resolve()
     const tooBigToJob = (made: Extract<MadeBundle, { kind: 'toobig' }>) => mask(`your commits are too big to send (${tooBigWords(made)})`)
     let toldTooBig = false

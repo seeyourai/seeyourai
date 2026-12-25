@@ -11,9 +11,10 @@
 //   primary : checkBundleRefs() / listBundleRefs() on arrival (nothing else about the bundle is trusted)
 //   starter : fetchJobBundle()  <bundle>  ->  refs/heads/job/<id>[-<branch>] in its own checkout; never main, never the current branch
 //
-// A bundle holds everything after the starting commit. Only when that is too big are the commits left out that the remote's branches
-// had when the checkout was made (`remoteTips`: the worker's own list, never a ref of the job's). What a bundle leaves out stands in
-// its header, and git refuses it wherever one of those commits is missing: so it is never less than it looks.
+// A bundle holds everything after the starting commit. Commits are left out only for size, and only those the remote had when the
+// checkout was made, as the worker read it (never a ref of the job's): from a large bundle those of its default branch (`mainTip`),
+// from a too big one those of every branch (`remoteTips`). What a bundle leaves out stands in its header, and git refuses it
+// wherever one of those commits is missing: so it is never less than it looks.
 
 import { constants } from 'node:fs'
 import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
@@ -32,6 +33,8 @@ import { GIT_REDIRECTS, isEmpty } from './sandbox-leftovers.ts'
 
 /** The most a job's bundle may weigh. Over it the commits are not sent and the result says so (the job itself is not lost). */
 export const BUNDLE_MAX_BYTES = 50 * 1024 * 1024
+/** Over this the default branch's commits are left out too: merging it can add tens of MB, and each bundle is kept two weeks. */
+export const SLIM_OVER_BYTES = 5 * 1024 * 1024
 /** The most refs one bundle may carry (the job's HEAD, and the other branches it added). */
 export const BUNDLE_MAX_REFS = 12
 const GIT_TIMEOUT_MS = 120_000
@@ -343,6 +346,8 @@ interface BundleOptions {
   upstream?: { from: string; main: string }
   /** What the remote's branches were at when the checkout was made, as the WORKER read it from its own copy (repo.ts). */
   remoteTips?: readonly string[]
+  /** What its default branch was at, read the same way: the one branch a bundle that fits may count on the remote to keep. */
+  mainTip?: string
   outFile: string
   maxBytes?: number
   readDeny?: string[]
@@ -424,6 +429,10 @@ async function pack(o: BundleOptions, unfinished?: UnfinishedOptions & { until: 
       const slim = await slimBundle({ mine, made, name, head, has, tips: o.remoteTips ?? [], max })
       if (slim) ({ bytes, left: leftOut } = slim)
       if (bytes > max) return { kind: 'toobig', commits, bytes, ...(stat ? { stat } : {}), ...(leftOut ? { left: leftOut } : {}), largest: unfinished ? [] : await largestFiles(mine, head, slim?.not ?? has) }
+    } else if (bytes > SLIM_OVER_BYTES && o.mainTip) {
+      // It fits, so nothing may make it unreadable later: only the default branch is left out, and only when that halves it.
+      const slim = await slimBundle({ mine, made, name, head, has, tips: [o.mainTip], max, atMost: bytes / 2 })
+      if (slim) ({ bytes, left: leftOut } = slim)
     }
     const seen = await inspectBundle(made, o.jobId)
     if (!seen.ok) return { kind: 'failed', why: `the bundle was refused: ${seen.error}` }
@@ -444,7 +453,7 @@ type OwnGit = (args: string[], stdin?: string) => Promise<ExecResult>
  * job cannot have a commit of its own left out by naming it a remote branch; what the job fetched later is not on it and stays in.
  * Null when that leaves nothing out, or git could not: `made` is then as it was.
  */
-async function slimBundle(o: { mine: OwnGit; made: string; name: string; head: string; has: string[]; tips: readonly string[]; max: number }): Promise<{ bytes: number; left: number; not: string[] } | null> {
+async function slimBundle(o: { mine: OwnGit; made: string; name: string; head: string; has: string[]; tips: readonly string[]; max: number; /** Larger than this is not worth it. */ atMost?: number }): Promise<{ bytes: number; left: number; not: string[] } | null> {
   const tips = o.tips.filter(s => /^[0-9a-f]{40,64}$/.test(s))
   if (!tips.length) return null
   const count = async (not: readonly string[]) => {
@@ -468,24 +477,33 @@ async function slimBundle(o: { mine: OwnGit; made: string; name: string; head: s
   const b = await o.mine([...PLAIN_HISTORY, 'bundle', 'create', slim, ...w.args, o.name], w.stdin)
   if (b.code !== 0 || !(await lstat(slim).catch(() => null))?.isFile()) return null
   // Git names only the commits right below what it packed. The ones the work is counted from are named too, so that nobody takes
-  // another one for them (job-pick-up-start.ts startOn).
+  // another one for them (job-pick-up-start.ts startOn). For a bundle that fits, they are the ones it named as a whole: a job that
+  // was rebased no longer builds on its starting commit, and the remote may have lost that one.
   const over = (await stat(slim)).size > o.max
-  if (!over && !await alsoNeeds(slim, o.has)) return null
+  const whole = o.atMost === undefined ? null : await bundleNeeds(o.made)
+  // With one starting commit that is still under the work, or one that the whole bundle built on, the header says that it is the one.
+  const under = o.has.length === 1 && (await o.mine([...PLAIN_HISTORY, 'merge-base', '--is-ancestor', o.has[0]!, o.head])).code === 0 ? o.has[0] : undefined
+  if (!over && !await alsoNeeds(slim, whole ?? o.has, under ?? (whole?.length === 1 ? whole[0] : undefined))) return null
+  if (o.atMost !== undefined && (await stat(slim)).size > o.atMost) return null
   await rename(slim, o.made)
   return { bytes: (await stat(o.made)).size, left: all - own, not }
 }
 
-/** Name `shas` in the header of a bundle as commits it builds on. */
-async function alsoNeeds(file: string, shas: readonly string[]): Promise<boolean> {
+/** Beside the one commit of a bundle's header that its work is counted from. With that commit's own id: git writes commit subjects there, and none can hold its own id. */
+const COUNTED_FROM = 'counted-from'
+
+/** Name `shas` in the header of a bundle as commits it builds on, and mark `from`. Git's own words beside each (commit subjects) go. */
+async function alsoNeeds(file: string, shas: readonly string[], from?: string): Promise<boolean> {
   const has = await bundleNeeds(file)
   if (!has) return false
-  const add = shas.filter(s => !has.includes(s))
-  if (!add.length) return true
   const data = await readFile(file)
   // After the first line and, in version 3, its `@` lines.
   let at = data.indexOf(10) + 1
   while (data[at] === 64) at = data.indexOf(10, at) + 1
-  await writeFile(file, Buffer.concat([data.subarray(0, at), Buffer.from(add.map(s => `-${s} \n`).join('')), data.subarray(at)]))
+  let end = at
+  while (data[end] === 45) end = data.indexOf(10, end) + 1
+  const lines = [...new Set([...shas, ...has])].map(s => `-${s} ${s === from ? `${COUNTED_FROM} ${s}` : ''}\n`)
+  await writeFile(file, Buffer.concat([data.subarray(0, at), Buffer.from(lines.join('')), data.subarray(end)]))
   return true
 }
 
@@ -536,8 +554,8 @@ export async function startedAt(o: { jobDir: string; base: string; commit: strin
   return p.length === 3 && p[1] === o.from ? { ok: true, upstream: { from: o.from, main: p[2]! } } : { ok: false, why: 'the merge they are counted from is not the one the first job started on' }
 }
 
-/** The commits a bundle builds on and does not hold, from its header. Null when it is no bundle. */
-export async function bundleNeeds(file: string): Promise<string[] | null> {
+/** A bundle's header, up to the empty line. Null when it is no bundle. */
+async function bundleHeader(file: string): Promise<string[] | null> {
   const fh = await open(file, 'r').catch(() => null)
   if (!fh) return null
   try {
@@ -546,8 +564,19 @@ export async function bundleNeeds(file: string): Promise<string[] | null> {
     const text = buf.toString('latin1', 0, bytesRead)
     const end = text.indexOf('\n\n')
     if (end < 0 || !/^# v[23] git bundle\n/.test(text)) return null
-    return text.slice(0, end).split('\n').flatMap(l => /^-([0-9a-f]{40}(?:[0-9a-f]{24})?)(?: |$)/.exec(l)?.[1] ?? [])
+    return text.slice(0, end).split('\n')
   } finally { await fh.close().catch(() => {}) }
+}
+
+/** The commits a bundle builds on and does not hold, from its header. Null when it is no bundle. */
+export async function bundleNeeds(file: string): Promise<string[] | null> {
+  return (await bundleHeader(file))?.flatMap(l => /^-([0-9a-f]{40}(?:[0-9a-f]{24})?)(?: |$)/.exec(l)?.[1] ?? []) ?? null
+}
+
+/** Of those, the one its work is counted from, when the worker that left commits out of it said so (slimBundle). */
+export async function bundleCountedFrom(file: string): Promise<string | null> {
+  const said = new RegExp(`^-([0-9a-f]{40}(?:[0-9a-f]{24})?) ${COUNTED_FROM} \\1$`)
+  return (await bundleHeader(file))?.map(l => said.exec(l)?.[1]).find(Boolean) ?? null
 }
 
 const mbWords = (n: number): string => `${(n / 1024 / 1024).toFixed(1)} MB`
@@ -725,9 +754,17 @@ export interface FetchedBranch { branch: string; sha: string }
 
 /** `git fetch <remote>` in the person's own checkout: what they would type, with their own credentials; no https password prompt (ssh may still ask for a key passphrase at their own terminal). */
 export type RemoteFetch = (cwd: string, remote: string, /** The commits that are missing. */ shas?: readonly string[]) => Promise<{ code: number; stdout: string; stderr: string }>
-export const fetchFromRemote: RemoteFetch = (cwd, remote) => execCapture(['git', 'fetch', '--no-tags', '--no-recurse-submodules', '--quiet', remote], {
-  cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }, timeoutMs: GIT_TIMEOUT_MS,
-})
+export const fetchFromRemote: RemoteFetch = async (cwd, remote, shas) => {
+  const r = await execCapture(['git', 'fetch', '--no-tags', '--no-recurse-submodules', '--quiet', remote], {
+    cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }, timeoutMs: GIT_TIMEOUT_MS,
+  })
+  if (r.code !== 0 || !shas?.length) return r
+  // A checkout that follows only some branches does not get the others' commits that way: what is still missing is asked for by id.
+  const there = await Promise.all(shas.map(async s => (await realGit(['cat-file', '-e', `${s}^{commit}`], { cwd })).code === 0))
+  const still = shas.filter((_, i) => !there[i])
+  if (still.length) await fetchMissing()(cwd, remote, still)
+  return r
+}
 /** For a landing: exactly the missing commits, with the owner's sign-in and hooks off, as remoteDefaultTip. No ref of the checkout moves. */
 export const fetchMissing = (signal?: AbortSignal): RemoteFetch => (cwd, remote, shas) => shas?.length
   ? execGroup(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--', remote, ...shas], {
