@@ -1,7 +1,7 @@
 // What `seeyourai worker list` shows per worker, read from the files the daemon already keeps: the last info report
 // the worker sent (worker-commands/info/<name>.json) and the jobs folder. Nothing here reads a key, a token hash or an
 // address; only a name, a time, a job id, a version and which tools are installed.
-import { readdir, readFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { commandsDir, parseWorkerInfo, readSeen, usageWords, type WorkerInfo } from './worker-commands.ts'
 import { autoRoom } from './local-jobs.ts'
@@ -9,7 +9,7 @@ import { heldInUse, type InUse, inUseWords, mostNow } from './in-use.ts'
 import type { WorkerCapacity } from './worker-tokens.ts'
 import { factsOfInfo, metNeeds, type JobNeed } from './needs.ts'
 import { selfCheckWords } from './worker-self-check.ts'
-import { jobsDir } from './job-files.ts'
+import { jobNumbers } from './clone-jobs.ts'
 import type { Unreachable } from './lost-words.ts'
 import { unreachableFrom } from './repo-access.ts'
 import { WORKER_NAME_RE } from './worker-tokens.ts'
@@ -29,15 +29,7 @@ const ACTIVE = new Set(['claimed', 'running'])
 
 export async function workerLines(home: string, workers: ReadonlyArray<{ name: string; tokenHash: string }>, now: number): Promise<Map<string, WorkerLine>> {
   const out = new Map<string, WorkerLine>()
-  const jobs: Array<{ id: string; worker: string; status: string; beatAt: number; instance: boolean }> = []
-  for (const n of await readdir(jobsDir(home)).catch(() => [] as string[])) {
-    const m = /^(j-[a-z0-9]+)\.json$/.exec(n)
-    if (!m) continue
-    try {
-      const j = JSON.parse(await readFile(join(jobsDir(home), n), 'utf8')) as { worker?: unknown; status?: unknown; beatAt?: unknown; claimedAt?: unknown; instance?: unknown }
-      if (typeof j.worker === 'string' && typeof j.status === 'string') jobs.push({ id: m[1]!, worker: j.worker, status: j.status, beatAt: typeof j.beatAt === 'number' ? j.beatAt : typeof j.claimedAt === 'number' ? j.claimedAt : 0, instance: typeof j.instance === 'string' })
-    } catch { /* torn or unreadable: skip */ }
-  }
+  const jobs = (await jobNumbers(home)).filter(j => ACTIVE.has(j.status)).map(j => ({ id: j.id, worker: j.worker, beatAt: j.beatAt ?? j.claimedAt ?? 0, instance: typeof j.instance === 'string' }))
   const polled = await readSeen(home)
   const cut = await unreachableFrom(home, now)
   for (const w of workers) {
@@ -64,9 +56,9 @@ export async function workerLines(home: string, workers: ReadonlyArray<{ name: s
       } catch { /* never reported */ }
     }
     seen = Math.max(seen, polled[w.tokenHash] ?? 0)
-    const active = jobs.filter(j => j.worker === w.name && ACTIVE.has(j.status)).sort((a, b) => b.beatAt - a.beatAt)[0]
+    const active = jobs.filter(j => j.worker === w.name).sort((a, b) => b.beatAt - a.beatAt)[0]
     if (active) seen = Math.max(seen, active.beatAt)
-    out.set(w.name, { connected: seen > 0 && now - seen < CONNECTED_MS, lastSeen: seen || null, jobId: active?.id ?? null, busy: jobs.filter(j => j.worker === w.name && ACTIVE.has(j.status) && !j.instance).length, usage, version, harnesses, selfCheck, needs, ...(cut.has(w.name) ? { unreachable: cut.get(w.name)! } : {}), ...(inUse ? { inUse } : {}) })
+    out.set(w.name, { connected: seen > 0 && now - seen < CONNECTED_MS, lastSeen: seen || null, jobId: active?.id ?? null, busy: jobs.filter(j => j.worker === w.name && !j.instance).length, usage, version, harnesses, selfCheck, needs, ...(cut.has(w.name) ? { unreachable: cut.get(w.name)! } : {}), ...(inUse ? { inUse } : {}) })
   }
   return out
 }
