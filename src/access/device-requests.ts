@@ -27,8 +27,9 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { reverse } from 'node:dns/promises'
 import { join } from 'node:path'
 import { addDevice, defaultDeviceName, deviceOf, newDeviceId } from './devices.ts'
-import { allSessions, createSession, keysOfLiveSessions, signInMode, updateAuth, type AuthState } from './auth-store.ts'
+import { allSessions, createSession, keysOfLiveSessions, remoteSignInMethods, signInMode, updateAuth, type AuthState } from './auth-store.ts'
 import { digest, randomToken, timingSafeEqual, toB64Url } from '../lib/core/secrets.ts'
+import { remotePasskeys } from './local-link.ts'
 import { withMachineLock } from '../lib/core/machine-lock.ts'
 import { normalizeIp } from './peer-access.ts'
 import { cleanLabel } from './short-signin.ts'
@@ -558,6 +559,21 @@ export function listSessions(state: AuthState, seen?: { get(key: string): number
       ...(s.scope === 'owner' && typeof s.ownerUntil === 'number' ? { ownerUntil: s.ownerUntil } : {}),
     }) as SessionView)
     .sort((a, b) => b.createdAt - a.createdAt)
+}
+
+/**
+ * Is anyone signed in here who could approve another browser from a phone? An Owner session, or an approved device
+ * where a way to sign in again from another device is set up (approving asks it to confirm as the owner). A sign-in at this
+ * computer's own browser is no phone, and a person's device or one for Chat only never can. Only for words: who may approve is the gate's to say.
+ */
+export function someoneCanApprove(state: AuthState, now = Date.now()): boolean {
+  const remote = remoteSignInMethods(state)
+  const canRaise = remotePasskeys(state).length > 0 || (remote.pin && state.pinHash !== null) || (remote.password && state.passwordHash !== null)
+  return allSessions(state).some(([, s]) => {
+    if (s.local || s.expiresAt <= now) return false
+    const scope = sessionScope(s, now)
+    return scope === 'owner' || (scope !== 'member' && scope !== 'chat' && canRaise)
+  })
 }
 
 /** Revoke the session(s) with this handle, and an approved device left with no session. Returns how many were removed. */

@@ -109,6 +109,14 @@ export async function tailscaleJson(args: string[]): Promise<unknown> {
   try { return JSON.parse(r.stdout) } catch { return null }
 }
 
+/** Which machine holds this tailnet address, and its full DNS name; null when Tailscale cannot say or it has none. */
+export async function tailnetNameAt(ip: string): Promise<{ nodeId: string; dns: string } | null> {
+  const raw = await tailscaleJson(['whois', '--json', ip])
+  const node = nodeFromWhois(raw)
+  const dns = str((raw as { Node?: { Name?: unknown } } | null)?.Node?.Name).toLowerCase().replace(/\.$/, '')
+  return node && node.ips.includes(ip) && dns.includes('.') ? { nodeId: node.nodeId, dns } : null
+}
+
 /** Same person's machine? A tagged one belongs to no person, and all tagged ones share one user id, so never. */
 export const sameOwner = (a: TailnetNode, b: TailnetNode): boolean => !a.tagged && !b.tagged && a.userId === b.userId
 

@@ -114,7 +114,7 @@ export { RELAY_USER_AGENT, RELAYED_UNLISTED, senderHeader } from './sender.ts'
 export { busyDaemon, callBroke, daemonOwner, daemonProof, daemonTlsServing, ensureDaemonKey, NONCE_RE, otherDaemon, readDaemonKey } from './daemon-proof.ts'
 export type { DaemonOwner } from './daemon-proof.ts'
 export {
-  createHostVerifier, createNodeIdentifier, HOST_CALL, hostLabel, hostRoute, isHostCall, localTailnet, sameOwner,
+  createHostVerifier, createNodeIdentifier, HOST_CALL, hostLabel, hostRoute, isHostCall, localTailnet, sameOwner, tailnetNameAt,
 } from './host-credential.ts'
 export type { HostVerifier, NodeIdentifier, Tailnet, TailnetNode } from './host-credential.ts'
 export { peerUrlFor } from './peer-url.ts'

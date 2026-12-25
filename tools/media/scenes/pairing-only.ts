@@ -71,13 +71,13 @@ export const scenes: Scene[] = [
     },
     ready: `${drawn} && /What this device can do/.test(document.body.innerText)`,
   }),
-  shot('pairing-login-ask-phone', 'Sign-in page as it opens on another device when PIN/password remote sign-in is off: nothing is asked for yet, only the Approve from your phone button', 'computers', {
+  shot('pairing-login-ask-phone', 'Sign-in page as it opens on another device when PIN/password remote sign-in is off: nothing is asked for yet, only the Approve from your phone button', 'signin-main', {
     path: '/login', size: [390, 920], motion: 'reduce',
     answer: { '**/auth/state': pairOnlyState },
     ready: `!!document.querySelector('#askbox:not(.hide) #askBtn') && /Pair this device/.test(document.body.innerText)`,
     final: `!document.querySelector('#waitQr svg')`,
   }),
-  shot('pairing-login-remote-phone', 'The same sign-in page after pressing the ask button: the QR code and code to pair with, no PIN/password box', 'computers', {
+  shot('pairing-login-remote-phone', 'The same sign-in page after pressing the ask button: the QR code and code to pair with, no PIN/password box', 'signin-main', {
     path: '/login', size: [390, 920], motion: 'reduce',
     answer: {
       '**/auth/state': pairOnlyState,
