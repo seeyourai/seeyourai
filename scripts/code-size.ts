@@ -17,7 +17,7 @@ export const SECTIONS: ReadonlyArray<{ name: string; folders: readonly string[] 
   { name: 'Keeping agents on', folders: ['agents', 'agent-settings', 'new-agent', 'session', 'screen', 'service', 'clock', 'update', 'host', 'lib/bot'] },
   { name: 'Reaching the owner', folders: ['chat', 'channels', 'mail', 'telegram', 'buzz', 'voice', 'journal', 'notifications', 'owner', 'history', 'canvas', 'pictures', 'lib/gateway', 'lib/channels'] },
   { name: 'Schedules and board', folders: ['schedules', 'calendar', 'board'] },
-  { name: 'Helpers on other computers', folders: ['workers', 'instances', 'computers', 'portal'] },
+  { name: 'Helpers on other computers', folders: ['workers', 'instances', 'computers', 'keep-tailscale', 'portal'] },
   { name: 'Safety', folders: ['access', 'permissions', 'exposure'] },
   { name: 'Dashboard', folders: ['ui', 'reports'] },
   { name: 'Shared browser and computer info', folders: ['browser', 'insights'] },

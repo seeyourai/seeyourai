@@ -1,5 +1,6 @@
 // The shapes the worker's pieces pass around: what it keeps of its primary, its dependencies, the job it is handed.
 
+import type { TailscaleParts } from '../keep-tailscale/index.ts'
 import type { GroupMembers } from './job-groups.ts'
 import type { CarriedVerdict } from './job-verdict.ts'
 import type { Tailnet } from '../access/index.ts'
@@ -232,6 +233,8 @@ export interface WorkerManageDeps {
   port?: number
   selfRun?: readonly string[]
   collectInfo?: () => Promise<WorkerInfo>
+  /** Tests: a made-up Tailscale (a test run has none by itself). */
+  tailscale?: TailscaleParts
   readAiSetup?: () => Promise<AiSetup>
   runUpdate?: (version?: string) => Promise<{ ok: true; oldVersion: string; newVersion: string; updated: boolean; summary?: string } | { ok: false; error: string }>
   restartService?: () => Promise<{ ok: true; summary?: string } | { ok: false; error: string }>

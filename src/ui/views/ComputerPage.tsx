@@ -22,6 +22,7 @@ import { RenameComputer } from '../components/RenameComputer.tsx'
 import { THIS_COMPUTER, withThisComputer } from '../computer-overview.ts'
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { ClaudeAccounts, WorkerClaudeAccounts } from '../components/ClaudeAccounts.tsx'
+import { WorkerKeepTailscale } from '../components/KeepTailscale.tsx'
 import { jobHref } from '../job-detail.ts'
 import { Link } from '../components/bot-parts.tsx'
 import { CloudAccountPage } from '../components/CloudAccounts.tsx'
@@ -144,6 +145,7 @@ function OneComputer({ name }: { name: string }) {
           ) : null)}
           {ref.self && section === 'computer' && <ClaudeAccounts />}
           {!ref.self && ref.worker && <WorkerClaudeAccounts worker={ref.worker} isOwner={isOwner} onChanged={workers.reload} />}
+          {!ref.self && ref.worker && <WorkerKeepTailscale worker={ref.worker} isOwner={isOwner} onChanged={workers.reload} />}
           {section === 'computer' && <DashboardLine offer={dashboardOffer(ref, peerList)} />}
           {ref.self && section === 'jobs' && <LocalJobsPanel />}
           {ref.self && (section === 'jobs' || section === 'settings') && <ThisComputerPanels isOwner={isOwner} part={section} />}

@@ -269,7 +269,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'full', methods: ['GET'], match: /^\/api\/exposure$/, label: 'what each agent can reach' },
   // What each helper is doing: task text, file names, search patterns, command descriptions. More than a chat-only device sees (the plain count is in /api/fleet).
   { minScope: 'no-terminal', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT}/helpers$`), label: 'helpers list and steps' },
-  { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/(?:brain-folder|daemon-service|channels-check|install-defaults|model-tiers|own-responsibility|new-bot|new-bot\/models|setup|setup\/.+|fleet\/requests.*)$/, label: 'setup and fleet reads' },
+  { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/(?:brain-folder|daemon-service|channels-check|install-defaults|model-tiers|own-responsibility|keep-tailscale|new-bot|new-bot\/models|setup|setup\/.+|fleet\/requests.*)$/, label: 'setup and fleet reads' },
   { minScope: 'owner', methods: ['POST'], match: new RegExp(`^/api/bot/${BOT}/service$`), label: 'agent login service' },
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/daemon-service$/, label: 'dashboard login service' },
   { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/background$/, label: 'is background running alive' },
@@ -287,6 +287,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'full', methods: ['POST'], match: /^\/api\/maintainer\/do$/, label: 'a change the Steward makes and the owner can undo' },
   { minScope: 'full', methods: ['PUT'], match: /^\/api\/model-tiers$/, label: 'what each model tier is good at' },
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/own-responsibility$/, label: 'agents answer for themselves in macOS warnings' },
+  { minScope: 'owner', methods: ['POST'], match: /^\/api\/keep-tailscale$/, label: 'keep Tailscale connected' },
   { minScope: 'no-terminal', methods: ['POST'], match: new RegExp(`^/api/bot/${BOT}/(?:restart|restart-when-idle|start|wake|stop|remove|config|model|use-default|harness|provider|telegram|permission-mode|about|avatar|avatar/reset|picture|picture-image|lead|skills|permissions(?:/.*)?)$`), label: 'agent admin mutations' },
   { minScope: 'no-terminal', methods: ['POST'], match: /^\/api\/(?:bots\/restart-stale-when-idle|new-bot|new-bot\/plan)$/, label: 'agent lifecycle' },
   { minScope: 'no-terminal', methods: ['POST', 'PUT', 'PATCH', 'DELETE'], match: new RegExp(`^/api/bot/${BOT_OR_REMOTE}/board(?:\/.*)?$`), label: 'board mutations' },

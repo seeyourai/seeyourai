@@ -41,6 +41,7 @@ import { permissionsAt } from '../permissions/index.ts'
 import { resolveBotRef } from '../agents/index.ts'
 import { ownerAlertSender, ownerHere, ownerNoticeSender } from '../owner/index.ts'
 import { alertClock } from '../lib/core/alert-clock.ts'
+import { startTailscaleKeeper } from '../keep-tailscale/index.ts'
 import { checkLowDisk } from '../insights/app.ts'
 import { machineWatchdogDir } from '../lib/core/clock-stamp.ts'
 import { cloneTerminalTarget, sdkAgents, terminalTarget } from './terminal-routes.ts'
@@ -1038,6 +1039,12 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     browserHub.sweepControl()
     await agentBrowsers.sweepIdle()
   }, 60_000)
+  // "Keep Tailscale connected" (src/keep-tailscale), on the main computer and on every worker: this service runs on both.
+  const stopTailscaleKeeper = beside || !opts.seeyouraiHome ? null : startTailscaleKeeper({
+    home,
+    tell: ownerAlertSender({ push, seeyouraiHome: home, botsDir: opts.botsDir, title: 'Tailscale', url: '/machines', what: 'tailscale', log: l => console.error(`daemon: ${l}`) }),
+    log: l => console.error(`daemon: tailscale: ${l}`),
+  })
   // The every-minute tick, run here while the daemon is up; the LaunchAgent / crontab line is the fallback.
   // Only for an installed copy's own daemon (isInstalledCopy): a source checkout or a daemon beside a proven one does not tick.
   const tickRoot = opts.harnessDir ?? assets().root()
@@ -1114,6 +1121,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       if (telegramWatchTimer) clearInterval(telegramWatchTimer)
       telegramWatch?.stop()
       stopMinuteSweep()
+      stopTailscaleKeeper?.()
       stopDaemonTick?.()
       browserHub.shutdown()
       void agentBrowsers.stopAll()

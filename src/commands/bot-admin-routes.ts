@@ -37,6 +37,8 @@ import { maintainerRoute, ensureMaintainer, hostSwitchState, inJobOrCopy, type E
 import { exposureRoute } from '../exposure/app.ts'
 import { OWN_RESPONSIBILITY_KEY } from '../lib/bot/own-responsibility.ts'
 import { ownResponsibilityRoute } from './own-responsibility-route.ts'
+import { keepTailscaleRoute } from '../keep-tailscale/app.ts'
+import type { TailscaleParts } from '../keep-tailscale/index.ts'
 import { daemonServiceInstalled, installDaemonService, type DaemonInstallOpts } from '../service/app.ts'
 import { CONSENT, createBot, isNewAgentProgram, nameError, NewBotError, NOT_SIGNED_IN_YET, planBot, type NewBotDeps, type NewBotRequest } from '../new-agent/index.ts'
 import { ProviderSaveError, REPLIES, readProviderState, saveProvider, type ProviderChoice, claudeImports, HarnessError, modelInCmd, PICKS, pickedOf, preflight, readHarnessState, realPreflightDeps, realProbe, switchHarness, type PreflightDeps, type Picked, type HarnessChoice, type HarnessProbe, BillingError, readBilling, setBilling, type BillingChange, PermissionsError, readPermissionState, setPermissions } from '../agent-settings/index.ts'
@@ -60,6 +62,8 @@ export interface BotAdminDeps {
   channelsProbe?: Partial<ProbeDeps>
   /** Which system the owner-only "agents answer for themselves" setting believes it is on (a test or example). */
   ownResponsibilityPlatform?: NodeJS.Platform
+  /** Tests and the picture tool: a made-up Tailscale. */
+  tailscale?: TailscaleParts
   daemonService?: Pick<DaemonInstallOpts, 'platform' | 'home' | 'env' | 'exec'>
   create?: Partial<NewBotDeps>
   ready?: ReadyDeps
@@ -180,6 +184,7 @@ export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: B
     (await modelTierRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome })) ??
     (await runtimeRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome })) ??
     (await ownResponsibilityRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, platform: o.deps?.ownResponsibilityPlatform })) ??
+    (await keepTailscaleRoute(req, url, ctx, { home: homeOf(o), tailscale: o.deps?.tailscale })) ??
     (await providerRoutes(req, url, ctx, o)) ??
     (await telegramRoutes(req, url, ctx, o)) ??
     (await buzzRoutes(req, url, ctx, o)) ??

@@ -29,6 +29,7 @@ import { buzzCommands } from './buzz/commands.ts'
 import { planCommands } from './plan/commands.ts'
 import { machineCommands } from './cli/table/machine.ts'
 import { ownResponsibilityCommands } from './cli/table/own-responsibility-cli.ts'
+import { tailscaleCommands } from './cli/table/tailscale-cli.ts'
 import { pictureCommands } from './cli/table/picture-cli.ts'
 import { workerCommands } from './cli/table/workers.ts'
 import { memoryInboxCommands } from './cli/table/memory-inbox.ts'
@@ -72,6 +73,7 @@ export const COMMANDS: readonly Command[] = [
   ...planCommands,
   ...machineCommands,
   ...ownResponsibilityCommands,
+  ...tailscaleCommands,
   ...pictureCommands,
   ...workerCommands,
   ...memoryInboxCommands,
@@ -108,7 +110,7 @@ export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonl
   ['Apps', ['app', 'provision', 'buzz']],
   ['Worker computers and jobs', ['worker', 'job', 'brain', 'learn', 'queue', 'tier', 'instance']],
   ['Usage and plan', ['usage', 'limits']],
-  ['This machine', ['spawn-session', 'spawn-worktree', 'backup', 'index', 'runtime', 'responsibility', 'signing', 'credit-ai', 'tick', 'background', 'update', 'migrate', 'uninstall', 'version']],
+  ['This machine', ['spawn-session', 'spawn-worktree', 'backup', 'index', 'runtime', 'tailscale', 'responsibility', 'signing', 'credit-ai', 'tick', 'background', 'update', 'migrate', 'uninstall', 'version']],
 ]
 
 /** What the short help (`seeyourai --help`) lists: the first things a newcomer runs. The rest is in `--help all`. */

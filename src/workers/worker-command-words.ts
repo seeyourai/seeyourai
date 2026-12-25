@@ -19,6 +19,7 @@ export function commandErrorWords(error: string | undefined, worker: string, rea
     case 'command_cancelled': return `withdrawn before ${worker} took it`
     case 'claude_account_unknown': return `${worker} does not have that Claude account any more, or its folder is missing`
     case 'claude_account_signed_out': return `that Claude account is not signed in on ${worker}: sign it in there first`
+    case 'tailscale_missing': return `Tailscale is not on ${worker} any more`
     case 'terminal_off': return `the terminal is turned off on ${worker}. Turn it on there, at that computer: seeyourai worker terminal on`
     case 'terminal_untrusted': return `${worker} opens a terminal only while this computer marks it trusted. Mark it trusted, or allow it there: seeyourai worker terminal on`
     case 'terminal_busy': return `a terminal is already open on ${worker}: end it first`
@@ -36,5 +37,5 @@ export function commandErrorWords(error: string | undefined, worker: string, rea
 /** What the Update / Restart button says while the owner waits: the worker is not there yet, or it is working on it. */
 export function commandWaitWords(kind: string, status: string, connected: boolean | undefined, worker: string): string {
   if (status === 'queued' && connected === false) return `Waiting for ${worker} to connect…`
-  return kind === 'update' ? 'Updating…' : kind === 'restart' ? 'Restarting…' : kind === 'resume' ? 'Resuming…' : kind === 'inspect' ? 'Inspecting…' : kind === 'claude-account' ? 'Switching…' : 'Working…'
+  return kind === 'update' ? 'Updating…' : kind === 'restart' ? 'Restarting…' : kind === 'resume' ? 'Resuming…' : kind === 'inspect' ? 'Inspecting…' : kind === 'claude-account' ? 'Switching…' : kind === 'keep-tailscale' ? 'Changing…' : 'Working…'
 }

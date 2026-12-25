@@ -28,6 +28,7 @@ import { gapWithout, skippedGaps } from '../clock/app.ts'
 import { gapText } from '../clock/gap-text.ts'
 import { maintainerOf, readMaintainerRecord } from '../host/index.ts'
 import { stewardMadeText } from '../host/view.ts'
+import { reconnectedAt, RECONNECTED } from '../keep-tailscale/index.ts'
 import { scheduleLabel } from '../schedules/names.ts'
 
 /** Where an event came from. A new source adds its kind here, and its look in the dashboard's
@@ -352,6 +353,8 @@ export async function gatherActivity(opts: ActivityOpts): Promise<Activity> {
     ...bots.map(b => learningEvents(home, b.name)),
     // The computer's own long gaps (clock/gap-notice.ts): not any one agent's, so not in an agent's own list.
     opts.bot ? [] : skippedGaps(home).flatMap(g => gapWithout(g, a => a === opts.leaveOut) ?? []).map((g): ActivityEvent => ({ ts: new Date(g.to).toISOString(), bot: '', kind: 'system', text: gapText(g) })),
+    // The computer's own too: Tailscale came back switched off and was reconnected (keep-tailscale).
+    opts.bot ? [] : reconnectedAt(home).map((at): ActivityEvent => ({ ts: new Date(at).toISOString(), bot: '', kind: 'system', text: RECONNECTED })),
     toolFailureEvents(bots.map(b => ({ name: b.name, dir: b.dir })), now, opts.sinceHours ?? 24, opts.claudeProjectsDir),
   ])
   let events = parts.flat().filter(e => e.ts)

@@ -5,6 +5,7 @@ import type { GapRecord } from '../clock/gap-text.ts'
 import type { ExposureReport } from '../exposure/view.ts'
 export type { ExposureReport }
 import type { PackageView } from '../link/package-view-types.ts'
+import type { KeepTailscale, KeepTailscaleStatus } from '../keep-tailscale/view.ts'
 import type { AiSetup, ClaudeAccountsAnswer, ClaudeAccountView, LoginView, AuthInfo } from '../ai-setup/view.ts'
 import type { HarnessSwitchStatus, PreflightResult } from '../harness/view.ts'
 import { deadlineFor, fetchWithin, READ_DEADLINE_MS } from './fetch-deadline.ts'
@@ -1759,6 +1760,8 @@ export const api = {
   setStewardPrimary: (on: boolean) => postJSON<StewardPrimary>('/api/maintainer/primary', { on }),
   setHostSwitch: (on: boolean) => postJSON<{ ok: true; state: HostSwitchState['state']; lines: string[]; notStarted?: string }>('/api/maintainer/switch', { on }),
   ownResponsibility: () => getJSON<{ enabled: boolean; supported: boolean; isOwner: boolean }>('/api/own-responsibility'),
+  keepTailscale: () => getJSON<KeepTailscaleStatus & { isOwner: boolean }>('/api/keep-tailscale'),
+  setKeepTailscale: (keep: KeepTailscale) => postJSON<KeepTailscaleStatus & { isOwner: boolean }>('/api/keep-tailscale', { keep }),
   setOwnResponsibility: (enabled: boolean) => postJSON<{ enabled: boolean; supported: boolean; isOwner: boolean }>('/api/own-responsibility', { enabled }),
   installDaemonService: () => postJSON<{ installed: boolean }>('/api/daemon-service', {}),
   brainFolder: () => getJSON<BrainFolderInfo>('/api/brain-folder'),
@@ -2082,6 +2085,8 @@ export const api = {
     postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/agent`, { agent, action }),
   workerClaudeAccount: (name: string, account: string) =>
     postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/claude-account`, { account }),
+  workerKeepTailscale: (name: string, keep: KeepTailscale) =>
+    postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/keep-tailscale`, { keep }),
   workerCommand: (name: string, id: string, wait = 15) =>
     getJSON<{ command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/commands/${encodeURIComponent(id)}?wait=${wait}`),
   /** Add worker: a one-time join link (and the same as a terminal command) for the worker the owner names. */
@@ -2209,6 +2214,8 @@ export interface WorkerInstanceInfo {
   aiSetup?: AiSetup
   /** Its Claude accounts, by name; absent from an older worker. */
   claudeAccounts?: ClaudeAccountView[]
+  /** Its "Keep Tailscale connected" (null: not decided yet); absent without Tailscale and from an older worker. */
+  keepTailscale?: { setting: KeepTailscale | null }
   harnesses: { claude: boolean; antigravity: boolean; grok: boolean; codex: boolean; ollama: boolean }
   agents: { name: string; status: string }[]
   uptimeSec: number
@@ -2275,7 +2282,7 @@ export interface WorkerInspectResult {
 export interface WorkerManageCommand {
   id: string
   worker: string
-  kind: 'info' | 'update' | 'restart' | 'agent' | 'resume' | 'inspect' | 'claude-account'
+  kind: 'info' | 'update' | 'restart' | 'agent' | 'resume' | 'inspect' | 'claude-account' | 'keep-tailscale'
   agent?: string
   action?: 'start' | 'stop'
   status: 'queued' | 'running' | 'done' | 'failed'
