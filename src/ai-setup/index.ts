@@ -16,7 +16,7 @@ export { type AuthState, authWatchEnabled, statusFromTurn } from './answering.ts
 export { authOutageTold, readAuthState } from './auth-state.ts'
 export { readAuth } from './auth-read.ts'
 export { keptAccountMeter, sessionPlanLeft } from './claude-account-meter.ts'
-export { type AccountStatusOpts, chooseClaudeAccount, chosenWeekUsed, claudeAccountDetails, claudeAccountOnPlan, claudeAccountViews, claudeSignIn } from './claude-account-status.ts'
+export { ACCOUNT_READ_TTL_MS, type AccountStatusOpts, chooseClaudeAccount, chosenWeekUsed, claudeAccountDetails, claudeAccountOnPlan, claudeAccountViews, claudeSignIn } from './claude-account-status.ts'
 export { checkAccountFolder, type ClaudeAccount, ClaudeAccountError, claudeAccounts, claudeAccountsRoot, claudeEnvFor, primaryAccount } from './claude-accounts.ts'
 export { CREDIT_READING_MAX_AGE_MS, lowCreditReason, outOfCreditWindows } from './credit.ts'
 export { AI_TOOL_BINS, localAiSetupReader } from './local.ts'

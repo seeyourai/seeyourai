@@ -284,9 +284,9 @@ const switchedOff: Omit<Shot, 'size'> = {
 export const scenes: Scene[] = [
   shot('machines-switched-off-phone', 'Computers on a phone with some switched off for jobs: "Takes jobs" on every card, off reading "takes no jobs" and how many still run', 'switched-off', { ...switchedOff, size: [390, 844] }),
   shot('machines-switched-off-desktop', 'Computers on desktop with some switched off for jobs: "Takes jobs" on every card, off reading "takes no jobs" and how many still run', 'switched-off', { ...switchedOff, size: [1280, 880] }),
-  ...pair('machines-cloud', 'Computers: two Claude cloud accounts among the computers, one with two of five jobs running and sessions to clear, one with nothing running', 'claude-cloud', cloudCards),
+  ...pair('machines-cloud', 'Computers: two Claude cloud accounts among the computers, one with two of five jobs running and sessions to clear, one with nothing running and its plan used up, each with what is used of its plan', 'claude-cloud', cloudCards),
   ...pair('machines-cloud-add', 'Add a Claude cloud account: what to do on GitHub and claude.ai in numbered steps, then the fields', 'claude-cloud', cloudAdd),
-  ...pair('machines-cloud-account', 'A Claude cloud account\'s own page: its limit, the sessions to clear, what runs there now and its repos', 'claude-cloud', cloudPage),
+  ...pair('machines-cloud-account', 'A Claude cloud account\'s own page: what is used of its plan, its limit, the sessions to clear, what runs there now and its repos', 'claude-cloud', cloudPage),
   ...pair('machines-claude-accounts', 'Computers: the Claude accounts signed in on this computer, with what is left of each plan, which one new jobs and clones use, and "Use this one first"', 'ai-setup', claudeAccounts()),
   shot('machines-claude-account-sign-in-phone', 'Computers on a phone: a second Claude account being signed in, waiting for the code from Claude\'s own page', 'ai-setup', { ...claudeAccounts(true), size: [390, 844] }),
   ...pair('machines-computer-page', 'One computer\'s page: what runs there now (jobs and clones), its card with version, trust and harnesses, and its recent runs', 'worker-busy', computerPage),

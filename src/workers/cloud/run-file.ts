@@ -23,6 +23,8 @@ export interface Run {
   retryAt?: number
   /** Said once that a start waits for the repo to be switched on. */
   heldOff?: true
+  /** The same for a plan that is used up. */
+  heldSpent?: true
   session?: string
   /** A session of an earlier start call that claimed nothing. */
   before?: string

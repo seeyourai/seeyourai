@@ -635,7 +635,7 @@ seeyourai worker list                      # "Off: takes no jobs · 1 still runn
 
 A job can run in a Claude cloud session instead of on a computer of yours. It runs only when the job names the account
 (`--on cloud.main`): nothing is ever placed there by itself. **Work there uses that account's plan**, and with usage credits
-turned on it can spend money past it.
+turned on it can spend money past it while what is left of the plan is not known ([below](#cloud-credit)).
 
 Set up, once per account and repo (private GitHub repos only):
 
@@ -645,7 +645,7 @@ Set up, once per account and repo (private GitHub repos only):
    them all: they are included by default.
 3. Under "Trigger", add "API", and copy the "Fire URL" and the token ("token shown once").
 4. On the dashboard, signed in as the owner: **Computers**, "Add Claude cloud". The same steps are there, and the fields: the
-   email of the plan (with any other label no message can go to its jobs), a short name, the repo, the Fire URL, the token and
+   email of the plan (with any other label no message can go to its jobs, and its [credit](#cloud-credit) is not known), a short name, the repo, the Fire URL, the token and
    the model you chose. A repo whose default branch is not protected (or cannot be protected on your GitHub plan) is refused
    until you say you accept that: a session could then push to it. More repos are added on the account's page.
 
@@ -662,7 +662,8 @@ the limit and how many repos it has, never which. On its card and its page:
 - **How many jobs run**, and the most at once: 5 until you choose another number, from 1 to 20 (0, or **Takes jobs** off, [switches the account off](#switch-a-computer-off)). With a lower number, jobs that
   run go on, and no new one starts until there is room.
 - **Its repos**, each with the model you recorded and a switch. Off: no new jobs for that repo; the ones that run go on, and
-  ones that wait stay queued. A job that waits says for which limit: a free place, the repo's switch, or Claude's starts an hour.
+  ones that wait stay queued. A job that waits says for which limit: a free place, the repo's switch, the plan, or Claude's starts an hour.
+- **How much of the plan is used** and how old that reading is, or "Credit not known" (the owner only).
 - **Sessions to clear.** When a job has ended, its session is listed with a link. It keeps showing as active on claude.ai until
   you archive it there; nothing here does that for you. Archive it, then tap "Done" to take it off the list. One line says when
   the job's commits did not come back, with the branch they are on (look at it first), and when the session may still be running.
@@ -693,6 +694,17 @@ repo's old history. The copy of a repo is removed when its last job ends.
 
 What works now: one named job from start to finish, progress, messages, questions, the commits and the report, and a restart of
 the dashboard in the middle.
+
+<a id="cloud-credit"></a>**Credit.** While an account's plan is used up (its 5-hour or 7-day window), its jobs wait and say when it resets, and they
+start by themselves when a reading shows room or that time has passed. Sessions that run are left alone, a job stays with the
+account it names, and a switched-off account stays off. A queued job waits up to a day this way; then its usual queue time
+runs, and it can end before a later reset.
+
+- The plan is read every 5 minutes through this computer's Claude sign-in **with the same email** as the account's label. With
+  no email, no such sign-in or no reading for 15 minutes it is not known, and jobs start as usual.
+- A start that Claude refuses with words about the plan's usage limit counts as used up until the time Claude gives (at most 6
+  hours), or for 15 minutes. Claude does not document how it words this; any other refusal is read by its status.
+- With usage credits turned on, Claude would go on past the plan, and that setting cannot be seen from here: the jobs wait.
 
 **Messages.** `seeyourai job say <id> "..."` and the message box on the job's page write into the running session. An agent can
 write to its own jobs, you to any. The text passes the same check as a task (at most 8000 characters) and goes in with the job's

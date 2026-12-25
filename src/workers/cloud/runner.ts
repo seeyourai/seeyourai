@@ -26,7 +26,8 @@ import { validateRepoRef } from '../repo.ts'
 import { normalizeRepoUrl } from '../trusted-repos.ts'
 import { checkCloudRepo, cloudWorkerName, loadCloudAccounts, repoRefusal, type CloudAccount, type CloudFetch, type CloudRoutine } from './accounts.ts'
 import { checkObjects, cloudGit, ensureCopy, fetchBase, fetchStatus, fetchWork, isAncestor, oneLine, readStatus, remoteRefs, statusBranch, watchGrowth, workBranch, type Git, type Status } from './protocol.ts'
-import { recentStarts, type Start, startLimit, startsFile } from './limits.ts'
+import { createCloudCredit, type PlanReader } from './credit.ts'
+import { loadCredit, planSpent, recentStarts, type Start, startLimit, startsFile } from './limits.ts'
 import { ourNames } from './names.ts'
 import { type Ending, type Run, runFiles } from './run-file.ts'
 import { type CloudVoice, createCloudVoice } from './send.ts'
@@ -44,6 +45,8 @@ const QUIET_NOTE_MS = 20 * MIN
 const QUIET_MAIL_MS = 40 * MIN
 const QUIET_END_MS = 60 * MIN
 const END_RETRY_MS = 10 * MIN
+/** How long a start refused for the plan counts as used up, when Claude names no time. */
+export const PLAN_REFUSED_MS = 15 * MIN
 const FETCH_TRIES = 5
 /** The most one job's branches may add to the copy of its repo, past the commit it was given. */
 const MAX_BRING_BYTES = 200 * 1024 * 1024
@@ -60,6 +63,10 @@ export interface CloudRunnerOpts {
   remote?: (url: string) => string
   /** Writes into a session (tests: a fake `claude`). */
   voice?: CloudVoice
+  /** Reads what is left of the plan of the sign-in with this email (tests: a fake). */
+  readPlan?: PlanReader
+  /** Tests: how long a reading is waited for. */
+  readLimitMs?: number
   githubToken?: () => Promise<string | null>
   /** This computer's and its workers' names, which a task may not hold. */
   names?: () => Promise<string[]>
@@ -80,6 +87,7 @@ export function createCloudRunner(o: CloudRunnerOpts) {
   const root = join(o.home, 'cloud')
   const names = o.names ?? (() => ourNames(auth))
   const voice = o.voice ?? createCloudVoice({ home: o.home })
+  const credit = createCloudCredit({ home: o.home, now, log, ...(o.readPlan ? { read: o.readPlan } : {}), ...(o.readLimitMs ? { limitMs: o.readLimitMs } : {}) })
   const token = o.githubToken ?? (async () => (await githubToken())?.token ?? null)
   const maxBring = o.maxBringBytes ?? MAX_BRING_BYTES
   const tooBig = `its branches bring more than ${Math.round(maxBring / 1024 / 1024)} MB beyond the commit it was given (work that is not on top of that commit brings the whole history)`
@@ -292,11 +300,12 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     return hit ?? { fail: `the repo has no branch or tag ${ref ?? 'to start from'}` }
   }
 
-  /** The run's account and repo as they are saved now, and whether the owner switched one of them off. */
-  const rightNow = async (run: Run): Promise<{ routine?: CloudRoutine; off?: 'account' | 'repo' }> => {
+  /** The run's account and repo as they are saved now, whether the owner switched one of them off, and whether its plan is used up. */
+  const rightNow = async (run: Run): Promise<{ routine?: CloudRoutine; off?: 'account' | 'repo'; spent?: string }> => {
     const account = (await loadCloudAccounts(auth))?.find(a => a.name === run.account)
     const routine = account?.routines.find(r => r.repo === run.repo)
-    return { ...(routine ? { routine } : {}), ...(account?.off ? { off: 'account' as const } : routine?.off ? { off: 'repo' as const } : {}) }
+    const spent = account && planSpent(account, (await loadCredit(o.home))[account.name], now())
+    return { ...(routine ? { routine } : {}), ...(account?.off ? { off: 'account' as const } : routine?.off ? { off: 'repo' as const } : {}), ...(spent ? { spent } : {}) }
   }
 
   /** No start while its account or its repo is off: the run stays as it is, its time limit goes on, and the job's log says so, once. */
@@ -307,10 +316,19 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     await event(run, { type: 'progress', text: run.calls ? `No second session is started while ${off}.` : `Not started yet: ${off}. It starts when the owner switches it on again, if that is within its time limit of ${spanWords(job.timeoutSec * 1000)}.` })
   }
 
+  /** No start while the plan is used up: the run stays, and the job's log says so, once. */
+  const holdSpent = async (run: Run, job: Job, why: string): Promise<void> => {
+    if (run.heldSpent) return
+    run.heldSpent = true
+    const spent = `the plan of ${computerLabel(workerOf(run))} is used up (${why})`
+    await event(run, { type: 'progress', text: run.calls ? `No second session is started while ${spent}.` : `Not started yet: ${spent}. It starts when there is room again, if that is within its time limit of ${spanWords(job.timeoutSec * 1000)}.` })
+  }
+
   /** One start call. Written down first: a restart in the middle counts it as a session that may have started. */
   const fire = async (run: Run, job: Job, routine: CloudRoutine): Promise<void> => {
-    const offFirst = (await rightNow(run)).off
-    if (offFirst) return holdOff(run, job, offFirst)
+    const first = await rightNow(run)
+    if (first.off) return holdOff(run, job, first.off)
+    if (first.spent) return holdSpent(run, job, first.spent)
     const brief = job.prompt
     const text = cloudText({ job: job.id, start: run.start, base: run.base!, brief })
     const refused = textRefusal(text, { brief, names: await names(), token: routine.token })
@@ -320,9 +338,11 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     // Looked at again right before the start: GitHub can take a while to answer, and the owner may have switched the account or the repo off meanwhile.
     const latest = await rightNow(run)
     if (latest.off) return holdOff(run, job, latest.off)
+    if (latest.spent) return holdSpent(run, job, latest.spent)
     // Cancelled meanwhile: the next look ends it, and no session is left behind for it.
     if (!latest.routine || !goesOn(await o.jobs.get(run.job)) || stopped || !await takeStart(run.account, run.repo)) return
     delete run.heldOff
+    delete run.heldSpent
     const before = run.calls
     run.calls++
     run.quietMs = 0
@@ -334,6 +354,12 @@ export function createCloudRunner(o: CloudRunnerOpts) {
       if (run.session) run.before = run.session
       run.session = r.session
       await event(run, { type: 'link', url: sessionLink(r.session), label: 'Open the session' })
+    } else if (r.is === 'refused' && r.planSpent) {
+      // Nothing started: it is not counted, and the next start waits until the plan has room.
+      run.calls = before
+      run.heldSpent = true
+      await credit.refused(run.account, now() + (r.retryAfterMs ?? PLAN_REFUSED_MS))
+      await event(run, { type: 'progress', text: r.reason })
     } else if (r.is === 'refused') {
       // A second call that is refused starts nothing; the first may still have, so its claim is still waited for.
       run.calls = before
@@ -455,18 +481,20 @@ export function createCloudRunner(o: CloudRunnerOpts) {
 
   /** Take what may start now. */
   const claim = async (accounts: CloudAccount[], runs: Run[]): Promise<void> => {
+    const plans = await loadCredit(o.home)
     for (const account of accounts) {
       const worker = cloudWorkerName(account.name)
+      const spent = !!planSpent(account, plans[account.name], now())
       while (runs.filter(r => r.account === account.name).length < account.maxAtOnce) {
         const starts = await recentStarts(o.home, now())
         const unsent = runs.filter(r => r.account === account.name && r.calls === 0)
-        // Past the start limits, or for a repo the owner switched off, a job stays queued; one for a repo that is not there is taken, to end with that reason.
+        // Past the start limits, with its plan used up, or for a repo the owner switched off, a job stays queued; one for a repo that is not there is taken, to end with that reason.
         const got = await o.jobs.claimNext(worker, 0, account.maxAtOnce, {
           steer: true,
           eligible: j => {
             const repo = normalizeRepoUrl(j.repo)
             const routine = account.routines.find(r => r.repo === repo)
-            return !stepping.has(j.id) && (!repo || !routine || (!routine.off && roomFor(starts, account.name, repo, unsent.length)))
+            return !stepping.has(j.id) && (!repo || !routine || (!routine.off && !spent && roomFor(starts, account.name, repo, unsent.length)))
           },
         })
         if (!got) break
@@ -489,6 +517,8 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     unlock ??= tryMachineLock(join(root, 'runner.lock'))
     if (!unlock) return none
     await heartbeats(runs)
+    // Not waited for: a slow or silent reading holds nothing up.
+    credit.refresh(accounts ?? [])
     if (accounts) await claim(accounts, runs)
     return { ids: runs.map(r => r.job), accounts }
   }
@@ -512,6 +542,8 @@ export function createCloudRunner(o: CloudRunnerOpts) {
       const { ids, accounts } = await look().finally(() => { looking = false })
       await Promise.all(ids.map(id => stepOf(id, accounts)))
     },
+    /** Done when the readings under way are kept. */
+    readings: (): Promise<void> => credit.idle(),
     stop(): void { stopped = true; unlock?.(); unlock = null },
   }
 }
