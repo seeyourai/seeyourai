@@ -4,6 +4,7 @@
 // temp homes; no model, no network, no ports.
 
 import { beforeEach, describe, expect, test } from 'bun:test'
+import { randomBytes } from 'node:crypto'
 import { chmod, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
@@ -13,7 +14,7 @@ import type { GhRunner } from '../src/board/index.ts'
 import { prState } from '../src/board/pr-checks.ts'
 import { setBoardsRoot } from '../src/board/spaces.ts'
 import { changeBoard } from '../src/board/store.ts'
-import { bundleNeeds, jobBundlePath, startBundlePath } from '../src/workers/job-bundle.ts'
+import { bundleNeeds, jobBundlePath, makeJobBundle, startBundlePath } from '../src/workers/job-bundle.ts'
 import { landRefusal } from '../src/workers/job-landing.ts'
 import { runJobCli } from '../src/workers/job-cli.ts'
 import { BUNDLE_KEEP_MS, createJobService } from '../src/workers/job-files.ts'
@@ -575,6 +576,24 @@ describe('a bundle that left out what the remote had', () => {
     const t = await copiesWorld()
     const j = await merged(t, true)
     expect(await picked(t, j.id)).toMatchObject({ ref: t.base, start: { parent: j.id, base: t.base, commits: 3 } })
+  })
+  test('the worker says in the bundle where it began: it goes on from there without a reviewer having seen it', async () => {
+    const t = await copiesWorld()
+    await git(t.src, 'checkout', '-q', '-b', 'side', t.base)
+    await writeFile(join(t.src, 'r.bin'), randomBytes(6 * 1024 * 1024)); await git(t.src, 'add', '.'); await git(t.src, 'commit', '-q', '-m', 'side')
+    const side = await git(t.src, 'rev-parse', 'HEAD')
+    await git(t.src, 'checkout', '-q', '-')
+    const j = await t.start(mine)
+    const dir = join(t.home, 'packing')
+    await git(t.home, 'clone', '-q', '--no-hardlinks', t.src, dir)
+    await git(dir, 'checkout', '-q', '--detach', t.base)
+    await git(dir, 'merge', '-q', '--no-ff', '--no-edit', 'origin/side')
+    const file = join(t.home, 'made.bundle')
+    const made = await makeJobBundle({ jobDir: dir, jobId: j.id, baseSha: t.base, mainTip: side, outFile: file, git: gitHere })
+    expect(made).toMatchObject({ kind: 'ok', left: 1 })
+    expect(await t.jobs.putBundle(j.id, LOCAL_WORKER, j.key, { file }, 2)).toMatchObject({ ok: true })
+    await end(t, j, { none: true })
+    expect(await picked(t, j.id)).toMatchObject({ ref: t.base, start: { parent: j.id, base: t.base, commits: 2 } })
   })
   test('where it began is not known: none are put in place, and it says how to get them', async () => {
     const t = await copiesWorld()

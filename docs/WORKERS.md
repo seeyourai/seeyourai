@@ -447,7 +447,7 @@ on from it, and prints the new id and what it starts from. Whoever may steer the
 - **Merged:** a fresh checkout of the default branch, without the old commits. The landing, the pull requests the job linked and those on
   its card are asked (GitHub through `gh`). A pull request counts only when it ended at the job's own last commit.
 - **Not known, or the commits are gone:** none are put in place, and the brief says why and to look at the repo first. So it is when
-  GitHub cannot be asked, when a linked pull request was merged with other commits than these, when the card is Done, or when the first job was started `--with-main`, or sent [only its own commits](#commits-that-are-too-big-to-send), and was never packed for a reviewer.
+  GitHub cannot be asked, when a linked pull request was merged with other commits than these, when the card is Done, or when the first job was started `--with-main` and was never packed for a reviewer.
 - **Ended less than a minute ago:** nothing is started, because the message may have been meant for the running job. Add `--again`.
 - **Refused:** a job on input from outside, of a restricted agent or of an agent made again under the same name, a reviewer, and a live
   copy. A worker too old to put the commits in place ends the new job with that reason.
@@ -545,7 +545,10 @@ job that [landed its change](#jobs-that-land-their-own-work). The worker never t
 
 ### Commits that are too big to send
 
-A job sends everything after its starting commit, so it needs only that commit where it is fetched. When that is over 50 MB, as after merging a long release branch, the worker packs again and leaves out what the repo's remote already had:
+A job sends everything after its starting commit, so it needs only that commit where it is fetched. Some of it stays behind only for size, as after merging a long branch:
+
+- **Over 5 MB,** the worker also leaves out what the remote's default branch held when it made the job's checkout, when that at least halves what is sent. Other branches travel, because a branch may be deleted while the commits are still kept.
+- **Over 50 MB,** it leaves out what any branch of the remote held then.
 
 - **Which commits those are** is the worker's own list: what the remote's branches were at when it made the job's checkout. The job's own `refs/remotes/*` are never believed, so a job cannot have work left out by calling it a remote branch. What the job fetched itself later is not on the list, so it is sent.
 - **The counts do not change.** The commit count, the files and what a reviewer reads still cover everything after the starting commit. The result says how many of the commits did not travel.
