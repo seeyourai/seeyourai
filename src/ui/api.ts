@@ -2006,6 +2006,8 @@ export const api = {
   hideComputer: (name: string, hidden: boolean) =>
     postJSON<{ ok: true; name: string; hidden: boolean }>(hidden ? '/api/peers/hide' : '/api/peers/unhide', { name }),
   /** What this computer watches for going quiet, and whether it can reach the owner (owner only; others are refused). */
+  computerNames: () => getJSON<{ names: Record<string, string> }>('/api/computer-names'),
+  renameComputer: (computer: string, name: string) => postJSON<{ ok: true; name: string }>('/api/computer-names', { computer, name }),
   quietWatch: () => getJSON<QuietWatchInfo>('/api/peers/watch'),
   setQuietWatch: (name: string, on: boolean) => postJSON<{ ok: true; name: string; on: boolean }>('/api/peers/watch', { name, on }),
   workers: () => getJSON<WorkersResponse>('/api/workers').then(r => { if (r.cloud) setCloudLabels(Object.fromEntries(r.cloud.map(c => [c.name, c.label]))); return r }),

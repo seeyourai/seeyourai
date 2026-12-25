@@ -5,11 +5,11 @@
 // (AgentSettingsView.tsx), About you to its own page; the panels about one computer are on its page.
 // Read-only renderings of endpoints that already existed; the "last 7 days" line is totalled by the jobs route.
 
-import { useState, type ReactNode } from 'react'
+import { useState, type ReactNode, useSyncExternalStore } from 'react'
 import { jobsHref } from '../activity-view.ts'
 import { Link } from '../components/bot-parts.tsx'
 import { computerHref, computerStatus } from '../computer-page.ts'
-import { LOCAL_WORKER, MAX_LOCAL_AT_ONCE } from '../../lib/core/local-worker.ts'
+import { cloudLabelsKey, computerLabel, hostLabel, LOCAL_WORKER, MAX_LOCAL_AT_ONCE, onCloudLabels } from '../../lib/core/local-worker.ts'
 import { workerAlias } from '../computer-merge.ts'
 import { api, computerState, relative, type HiddenComputer, type Peer, type RefusedMailSender, type WorkerCapacitySetting, type WorkerInspectResult, type WorkerInstance, type WorkerJoinRequest } from '../api.ts'
 import { comparable, newestKnown, workerUpdateHiddenReason, workerUpdateLine, workerUpdateResult, workersToUpdateAll } from '../update-home.ts'
@@ -93,7 +93,8 @@ export function ComputerCard({ peer, localSetup, onChanged, worker, isOwner = fa
         <div className="row between">
           <div className="row gap-2">
             <span className={`st ${peer.reachable ? 'ok' : worker?.connected ? 'warn' : 'err'}`} />
-            <NameLink to={computerHref(peer.self ? LOCAL_WORKER : peer.name)} here={here}>{peer.name}</NameLink>
+            <NameLink to={computerHref(peer.self ? LOCAL_WORKER : peer.name)} here={here}>{hostLabel(peer.name)}</NameLink>
+            {hostLabel(peer.name) !== peer.name && <span className="text-xs text-faint" data-testid="computer-host">{peer.name}</span>}
             {peer.self && peer.name !== THIS_COMPUTER && <span className="text-xs text-faint">this computer</span>}
           </div>
           {peer.os && <span className="text-xs text-faint">{peer.os}</span>}
@@ -322,7 +323,8 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2 wrap-anywhere">
             {!embedded && <span className={`st ${worker.connected ? 'ok' : 'err'}`} />}
-            {embedded ? <b>Worker</b> : <NameLink to={computerHref(worker.name)} here={here}>{worker.name}</NameLink>}
+            {embedded ? <b>Worker</b> : <NameLink to={computerHref(worker.name)} here={here}>{computerLabel(worker.name)}</NameLink>}
+            {!embedded && computerLabel(worker.name) !== worker.name && <span className="text-xs text-faint">worker name: {worker.name}</span>}
             {embedded && alias && <span className="text-xs text-faint" data-testid="worker-alias">worker name: {alias}</span>}
             {info && !embedded && <span className="text-xs text-faint tabular-nums">v{info.version}</span>}
           </div>
@@ -821,6 +823,7 @@ export function SummaryCard({ row, newest, trusted, onChanged, selfUpdate, selfN
     disk ? `disk ${bytes(disk.freeBytes)} free` : null,
   ].filter(Boolean).join(' · ')
   const peer = row.peer
+  const shown = peer ? hostLabel(row.name) : computerLabel(row.name)
   const needs = metNeeds(factsOfInfo(row.worker?.info))
   // Its dashboard does not answer but its worker is connected: not off, and the worker knows the version.
   const workerOnly = !peer?.reachable && !!row.worker?.connected
@@ -835,7 +838,8 @@ export function SummaryCard({ row, newest, trusted, onChanged, selfUpdate, selfN
           <div className="row between">
             <div className="row gap-x-2 gap-y-1 min-w-0 flex-wrap">
               <span className={`st ${row.online ? 'ok' : 'err'}`} />
-              <b className="whitespace-nowrap">{row.name}</b>
+              <b className="whitespace-nowrap">{shown}</b>
+              {shown !== row.name && <span className="text-xs text-faint" data-testid="computer-host">{row.name}</span>}
               {row.self && row.name !== THIS_COMPUTER && <span className="text-xs text-faint">this computer</span>}
               {trusted && <Badge variant="ok" data-testid="computer-trusted">trusted</Badge>}
             </div>
@@ -876,6 +880,7 @@ export function SummaryCard({ row, newest, trusted, onChanged, selfUpdate, selfN
 }
 
 export function MachinesView() {
+  useSyncExternalStore(onCloudLabels, cloudLabelsKey, cloudLabelsKey)
   const peers = usePoll(api.peers, 60_000)
   const workers = usePoll(api.workers, 15_000)
   const jobs = usePoll(() => api.jobs({ limit: '0' }), 30_000) // running jobs and the week's totals, never the history

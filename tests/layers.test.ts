@@ -211,7 +211,7 @@ describe('layers', () => {
     buzz: { wiring: ['src/cli/internal.ts'], doors: ['commands.ts'] },
     board: { wiring: ['src/commands/daemon.ts', 'src/commands/mcp.ts', 'src/computers/services.ts', 'src/commands/web-routes.ts', 'src/migrations/005-card-usage-backfill.ts'], doors: ['view.ts', 'commands.ts'] },
     permissions: { wiring: ['src/commands/web-routes.ts'], doors: ['log.ts'] },
-    computers: { wiring: ['src/commands/daemon.ts', 'src/commands/web-routes.ts'], doors: ['address.ts'] },
+    computers: { wiring: ['src/commands/daemon.ts', 'src/commands/web-routes.ts'], doors: ['address.ts', 'view.ts'] },
     notifications: { wiring: ['src/commands/daemon.ts', 'src/commands/web-routes.ts'], doors: ['view.ts'] },
     voice: { wiring: ['src/cli/setup.ts', 'src/commands/daemon.ts', 'src/commands/machine-check.ts', 'src/commands/web-routes.ts'] },
     channels: { wiring: ['src/cli/setup.ts', 'src/commands/bot-admin-routes.ts'], doors: ['command.ts', 'view.ts', 'launch.ts'] },

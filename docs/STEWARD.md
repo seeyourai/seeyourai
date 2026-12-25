@@ -167,7 +167,8 @@ In a plain brain its memory stays on its computer: it does not commit or push it
 ## From your primary
 
 On your primary's dashboard, each [worker](WORKERS.md) you marked **trusted** shows its Steward, `steward@<worker>`, under
-the worker's name, with whether it is online. Open it and chat: its answers arrive live, and its Yes/No cards can be
+the worker's name, with whether it is online (for a computer whose agents are already listed here, it stands with them,
+once). Open it and chat: its answers arrive live, and its Yes/No cards can be
 answered there. It travels over the connection the worker already keeps to its primary, so it also works for a computer
 on another person's Tailscale account.
 

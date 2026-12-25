@@ -53,7 +53,7 @@ import { insightRoutes } from './insight-routes.ts'
 import { historyRoutes } from '../history/app.ts'
 import { reportsRoutes } from '../reports/app.ts'
 import { mailRoutes } from '../mail/app.ts'
-import { quietWatchRoutes, createRemoteServices, refuseHiddenCaller } from '../computers/app.ts'
+import { computerNameRoutes, quietWatchRoutes, createRemoteServices, refuseHiddenCaller } from '../computers/app.ts'
 import { homeOf, knownBots } from './route-kit.ts'
 import { NO_STORE, nostore } from '../lib/core/refusal.ts'
 import { setupRoutes, type SetupDeps } from './setup-routes.ts'
@@ -368,6 +368,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await historyRoutes(req, url, ctx, opts)) ??
       (await reportsRoutes(req, url, ctx, opts)) ??
       (await quietWatchRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, botsDir: opts.botsDir, remote, ...(opts.push ? { push: opts.push } : {}) })) ??
+      (await computerNameRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, remote, workers: async () => (await loadWorkers(authDir(opts.seeyouraiHome))).workers })) ??
       (await mailRoutes(req, url, ctx, { ...opts, remote })) ??
       (await permissionRoutes(req, url, ctx)) ??
       (await boardRoutes(req, url, ctx, { ...opts, remote })) ??

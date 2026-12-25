@@ -65,7 +65,7 @@ const HARMLESS: Record<string, string[]> = {
     '/api/worker/*', '/api/worker/commands/*', '/api/worker/commands/*/finish', ...['bundle', 'events', 'file', 'finish', 'inbox', 'pack', 'package', 'start', 'terminal', 'tool'].map(v => `/api/worker/jobs/*/${v}`),
   ],
   'about this computer or the whole install, not about one agent': [
-    '/api/about-you', '/api/ai-setup', '/api/android/apk', '/api/android/latest', '/api/applog', '/api/avatar/eyebot-stills.webp', '/api/avatar/eyebot.vrm', '/api/background', '/api/capacity/plan', '/api/channels-check',
+    '/api/about-you', '/api/ai-setup', '/api/android/apk', '/api/android/latest', '/api/applog', '/api/avatar/eyebot-stills.webp', '/api/avatar/eyebot.vrm', '/api/background', '/api/capacity/plan', '/api/channels-check', '/api/computer-names',
     '/api/computer/insights/refresh', '/api/gap-notice/dismiss', '/api/harness/releases', '/api/model-tiers', '/api/new-bot', '/api/new-bot/models', '/api/new-bot/plan', '/api/runtime/old-builds', '/api/schedules/preview',
     ...['login', 'login/cancel', 'login/clear', 'login/code', 'model', 'ollama', 'pull', 'pull/cancel', 'pull/clear'].map(v => `/api/setup/${v}`),
     '/api/speech', '/api/speech/cancel', '/api/speech/setup', '/api/voice', '/api/voice/*', '/api/voice/speak', '/api/peers', '/api/peers/forget', '/api/peers/hide', '/api/peers/unhide', '/api/peers/watch',

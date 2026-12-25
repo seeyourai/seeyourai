@@ -24,7 +24,7 @@ import { badgeText, menuItems, type MenuItem, type PageId } from '../../lib/core
 import { NavIcon } from '../nav-icons.tsx'
 import { useBotList } from '../useBotList.ts'
 import { useSharedPoll } from '../shared-poll.ts'
-import { computerLabel } from '../../lib/core/local-worker.ts'
+import { computerLabel, hostLabel } from '../../lib/core/local-worker.ts'
 import { useAllClones } from '../useClones.ts'
 import { CLONES_RETRYING, cloneHref, cloneLine, cloneName, cloneStatus, groupClones } from '../clones.ts'
 import { jobListOf, jobsSummaryText, jobWhereLine, jobsByAgent, type AgentJob } from '../agent-jobs.ts'
@@ -142,7 +142,7 @@ function BotItem({ b, f, route, seenTs, cloneUnread = {}, onPick, groups, clones
   const word = rowWord(f)
   const unread = agentUnread(b.lastChat, seenTs, b.bot, cloneUnread)
   // Its group's heading shows the computer; said here for a screen reader and the tooltip, unless the name ends with it (a Steward's).
-  const host = b.remote && !name.endsWith(`@${b.remote.host}`) ? b.remote.host : null
+  const host = b.remote && !name.endsWith(`@${hostLabel(b.remote.host)}`) ? hostLabel(b.remote.host) : null
   const href = switchHref(b, route)
   // A live call with this bot: a green handset on its row, wherever the page is; on Talk, its row is the open one.
   const callBot = useLiveCallBot()
@@ -216,7 +216,7 @@ function Fold({ part, label, open, shown, onToggle, host, children }: { part: 's
       </div>
       {shown && (
         <div data-testid={`sidebar-${part}-list`}>
-          <SidebarMenu aria-label={`${part === 'sleeping' ? 'Sleeping' : 'Stopped'} agents${host ? ` on ${host}` : ''}`}>{children}</SidebarMenu>
+          <SidebarMenu aria-label={`${part === 'sleeping' ? 'Sleeping' : 'Stopped'} agents${host ? ` on ${hostLabel(host)}` : ''}`}>{children}</SidebarMenu>
         </div>
       )}
     </SidebarGroup>
@@ -243,19 +243,20 @@ function NewAgentRow({ onPick, current }: { onPick: () => void; current: boolean
 /** Another computer's agents under its name, with an arrow to its page (`onOpen`: may be seen by this visitor). Closed, the heading counts what it hides: how many need you, and unread replies. */
 export function ComputerGroup<B>({ c, iconsOnly = false, onToggle, onOpen, row, folds }: { c: ComputerPart<B>; iconsOnly?: boolean; onToggle: () => void; onOpen?: () => void; row: (b: B) => ReactNode; /** Its Sleeping and Stopped folds. */ folds: ReactNode }) {
   const need = needYouText(c.needs)
+  const host = hostLabel(c.host)
   const agents = `${c.count} agent${c.count === 1 ? '' : 's'}`
-  const said = [c.host, c.trouble, agents, ...(c.open ? [] : [need, c.unread ? `${c.unread} unread` : ''])].filter(Boolean).join(', ')
+  const said = [host, c.trouble, agents, ...(c.open ? [] : [need, c.unread ? `${c.unread} unread` : ''])].filter(Boolean).join(', ')
   const all = c.open || iconsOnly
   return (
     <SidebarGroup className="border-t border-sidebar-border py-1 lg:last:mb-2 lg:last:border-b" data-testid="sidebar-computer" data-host={c.host}>
       <div className="flex items-center group-data-[collapsible=icon]:hidden">
         <SidebarGroupLabel asChild className={`${FOLD} min-w-0 flex-1`}>
-          <button type="button" aria-expanded={c.open} aria-label={said} title={c.host} onClick={onToggle} data-testid="sidebar-computer-toggle">
+          <button type="button" aria-expanded={c.open} aria-label={said} title={host} onClick={onToggle} data-testid="sidebar-computer-toggle">
             <Chevron open={c.open} />
             <LaptopIcon aria-hidden className="size-4" />
             {/* Two lines, so a long name keeps its room beside the notice and the counts. */}
             <span className="flex min-w-0 flex-col">
-              <span className="truncate text-sm leading-snug font-semibold text-fg">{c.host}</span>
+              <span className="truncate text-sm leading-snug font-semibold text-fg">{host}</span>
               {c.trouble && <span className="truncate leading-snug font-normal text-warn" data-testid="sidebar-computer-trouble">{c.trouble}</span>}
             </span>
             {!c.open && (
@@ -268,13 +269,13 @@ export function ComputerGroup<B>({ c, iconsOnly = false, onToggle, onOpen, row, 
           </button>
         </SidebarGroupLabel>
         {onOpen && (
-          <Link to={computerHref(c.host)} onClick={onOpen} aria-label={`Open ${c.host}'s page`} title={`Open ${c.host}'s page`} data-testid="sidebar-computer-open"
+          <Link to={computerHref(c.host)} onClick={onOpen} aria-label={`Open ${host}'s page`} title={`Open ${host}'s page`} data-testid="sidebar-computer-open"
             className="flex size-11 flex-none items-center justify-center rounded-md text-dim hover:bg-sidebar-accent hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
             <ArrowUpRightIcon aria-hidden className="size-4" />
           </Link>
         )}
       </div>
-      {(all || c.kept.length > 0) && <SidebarMenu aria-label={`Agents on ${c.host}`}>{(all ? [...c.stewards, ...c.awake] : c.kept).map(row)}</SidebarMenu>}
+      {(all || c.kept.length > 0) && <SidebarMenu aria-label={`Agents on ${host}`}>{(all ? [...c.stewards, ...c.awake] : c.kept).map(row)}</SidebarMenu>}
       {all && folds}
     </SidebarGroup>
   )
@@ -395,7 +396,7 @@ export function BotSidebar({ route: page }: { route: SidebarRoute }) {
             factsOf, unreadOf, now,
             isOpen: b => isOpenBot(b, route),
             hasClones: b => !b.remote && (clonesOf.get(b.bot)?.length ?? 0) > 0,
-            chosen: host => foldOf(`computer:${host}`),
+            chosen: id => foldOf(`computer:${id}`),
           })
           // Folded to pictures, every agent shows (a hidden group would hide its pictures).
           const iconsOnly = !isMobile && !open
@@ -451,7 +452,7 @@ export function BotSidebar({ route: page }: { route: SidebarRoute }) {
                 )
               })}
               {folds(here)}
-              {others.map(c => <ComputerGroup key={c.host} c={c} iconsOnly={iconsOnly} onToggle={() => setFold(`computer:${c.host}`, !c.open)} onOpen={canSeeNavItem('machines', scope) ? close : undefined} row={row} folds={folds(c, c.host)} />)}
+              {others.map(c => <ComputerGroup key={c.id} c={c} iconsOnly={iconsOnly} onToggle={() => setFold(`computer:${c.id}`, !c.open)} onOpen={canSeeNavItem('machines', scope) ? close : undefined} row={row} folds={folds(c, c.id)} />)}
             </div>
           )
         })()}

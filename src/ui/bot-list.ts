@@ -10,7 +10,9 @@
 import { botChat } from './bot-chat.ts'
 import { BOT_STATUS, statusOf, type BotStatusKind, type Verdict } from './bot-status.ts'
 import { botTabHref, type BotTab } from '../lib/core/bot-tabs.ts'
-import { homeGroups, lastOf, type HomeBot, type HomeGroup, type HomeLast, type HomeList, type HomePeer } from './home-list.ts'
+import { groupId, homeGroups, lastOf, type GroupPeer, type HomeBot, type HomeGroup, type HomeLast, type HomeList, type HomeWorker } from './home-list.ts'
+import { hostLabel } from '../lib/core/local-worker.ts'
+import { MAINTAINER_USERNAME } from '../host/view.ts'
 
 /** What is read of a bot (api.ts BotBrief). */
 export interface ListBot extends HomeBot {
@@ -23,6 +25,10 @@ export interface ListBot extends HomeBot {
   lastActivity?: HomeLast
   /** A trusted worker's Steward (api.ts FleetBot.workerSteward). */
   workerSteward?: 'ready' | 'off' | 'offline' | 'update'
+  /** Its computer is on (the worker is connected) but the dashboard it is read from does not answer (computerGroups). */
+  computerUp?: boolean
+  /** The other address of the same Steward, not listed beside it (computerGroups). */
+  also?: string[]
 }
 /** What is read of one bot's work (api.ts BotWork): the cards it is on now, and how many are queued. */
 export interface WorkRef { bot: string; host?: string; now: readonly { title: string }[]; counts?: { now: number; queue: number } }
@@ -76,6 +82,8 @@ export interface RowFacts {
   nowTitle: string | null
   /** The active plan limit takes the place of the last-message preview. */
   limitDetail?: string
+  /** It cannot be reached, though its computer is on. */
+  computerUp?: boolean
 }
 
 /** What is known of each bot, from the four reads. A read not back yet counts as nothing. */
@@ -94,19 +102,21 @@ export function rowFacts(b: ListBot, state: Verdict | null | undefined, work: re
     asking,
     waiting: cards,
     nowTitle: w.nowTitle,
+    ...(b.computerUp ? { computerUp: true } : {}),
     ...(kind === 'limited' && state ? { limitDetail: state.detail } : {}),
   }
 }
 
 /** The line under a bot's name when there is no card to name: its newest message on any channel. */
-export function lastLine(b: Pick<ListBot, 'lastChat' | 'lastActivity' | 'remote' | 'workerSteward'> & { running?: boolean }): string {
+export function lastLine(b: Pick<ListBot, 'lastChat' | 'lastActivity' | 'remote' | 'workerSteward' | 'computerUp'> & { running?: boolean }): string {
   if (b.workerSteward === 'update') return 'Update this worker to talk to it'
   if (b.workerSteward === 'off') return 'Talking to it from here is turned off there'
   const last = lastOf(b)
   if (last) return last.line
   if (b.workerSteward === 'offline') return 'Offline'
   if (b.workerSteward) return b.running ? 'No messages yet. Say hello.' : 'Your first message starts it.'
-  if (b.remote) return b.remote.reachable ? `On ${b.remote.host}. Tap to chat.` : `On ${b.remote.host}, which is not answering.`
+  if (b.computerUp) return 'Can’t be reached right now'
+  if (b.remote) return b.remote.reachable ? `On ${hostLabel(b.remote.host)}. Tap to chat.` : `On ${hostLabel(b.remote.host)}, which is not answering.`
   return 'No messages yet. Say hello.'
 }
 
@@ -115,7 +125,7 @@ export const rowLine = (b: ListBot, f: Pick<RowFacts, 'nowTitle' | 'asking' | 'l
   f.asking ? (f.asking > 1 ? `Asks to use a tool (${f.asking}): open its chat to answer` : 'Asks to use a tool: open its chat to answer') : f.limitDetail ?? f.nowTitle ?? lastLine(b)
 
 /** The status word beside the name, or '' when there is nothing to say (online), or the needs-you badge says it. */
-export const rowWord = (f: Pick<RowFacts, 'kind' | 'needsYou'>): string => (f.kind === 'online' || f.needsYou ? '' : BOT_STATUS[f.kind].word)
+export const rowWord = (f: Pick<RowFacts, 'kind' | 'needsYou' | 'computerUp'>): string => (f.kind === 'online' || f.needsYou ? '' : f.kind === 'offline' && f.computerUp ? 'not reachable' : BOT_STATUS[f.kind].word)
 
 const rank = (f: RowFacts): number => (f.needsYou ? 0 : f.working ? 1 : 2)
 
@@ -160,19 +170,36 @@ export function switchHref(b: Pick<ListBot, 'bot' | 'remote' | 'workerSteward'>,
 }
 
 /** This bot's page (or one of its cards) is the page shown. */
-export const isOpenBot = (b: Pick<ListBot, 'bot' | 'remote' | 'workerSteward'>, route: ListRoute): boolean =>
-  ((route.kind === 'bot' || route.kind === 'task') && route.bot === b.bot) || (!!b.remote && route.talk === b.bot)
+export const isOpenBot = (b: Pick<ListBot, 'bot' | 'remote' | 'workerSteward' | 'also'>, route: ListRoute): boolean =>
+  [b.bot, ...(b.also ?? [])].some(bot => ((route.kind === 'bot' || route.kind === 'task') && route.bot === bot) || (!!b.remote && route.talk === bot))
 
 /**
- * The agents by computer, in the ONE order Home and the list share: this computer first, then the others that answer, then those
- * that do not, each by name (home-list.ts homeGroups); in each, needs you, then working, then the newest conversation. Two computers
+ * A computer's Steward is one agent, though it can be known twice: as the computer's own, and through its worker. One row is
+ * kept, and it answers to both addresses. This computer's own always wins. Elsewhere: the one that can be talked to now, and of
+ * two that can, the one with the newer conversation (so nothing new is hidden), the worker's when neither is newer.
+ */
+function oneSteward<B extends ListBot>(bots: readonly B[]): B[] {
+  const worker = bots.find(b => b.workerSteward)
+  const own = worker && bots.find(b => !b.workerSteward && (b.maintainer || b.remote?.bot === MAINTAINER_USERNAME))
+  if (!worker || !own) return [...bots]
+  const usable = worker.workerSteward === 'ready'
+  const ts = (b: B) => Date.parse(lastOf(b)?.ts ?? '') || 0
+  const keepOwn = !own.remote || (own.remote.reachable && (!usable || ts(own) > ts(worker)))
+  const [kept, dropped] = keepOwn ? [own, worker] : [worker, own]
+  return bots.filter(b => b !== dropped).map(b => (b === kept ? { ...b, also: [dropped.bot] } : b))
+}
+
+/**
+ * The agents by computer, in the ONE order Home and the list share: this computer first, then the others that are on, then those
+ * that are not, each by name (home-list.ts homeGroups); in each, needs you, then working, then the newest conversation. Two computers
  * that go by one name share one group, because `agent@name` is all that tells their agents apart: an address is listed once.
  */
-export function computerGroups<B extends HomeBot>(list: HomeList<B>, peers: readonly Pick<HomePeer, 'name' | 'self'>[] | null | undefined, factsOf: (b: B) => RowFacts): HomeGroup<B>[] {
-  return homeGroups(list, peers).map(g => {
+export function computerGroups<B extends ListBot>(list: HomeList<B>, peers: readonly GroupPeer[] | null | undefined, factsOf: (b: B) => RowFacts, workers: readonly HomeWorker[] = []): HomeGroup<B>[] {
+  return homeGroups(list, peers, workers).map(g => {
     const once = new Map<string, B>()
     for (const b of g.bots) if (!once.has(b.bot) || (b.remote?.reachable && !once.get(b.bot)!.remote?.reachable)) once.set(b.bot, b)
-    return { ...g, bots: listOrder([...once.values()], factsOf) }
+    const bots = oneSteward([...once.values()]).map(b => (g.answering === false && !b.workerSteward && b.remote ? { ...b, computerUp: true } : b))
+    return { ...g, bots: listOrder(bots, factsOf) }
   })
 }
 
@@ -272,6 +299,8 @@ export interface ListParts<B> { awake: B[]; sleeping: B[]; stopped: B[] }
 /** Another computer's group in the list. */
 export interface ComputerPart<B> extends ListParts<B> {
   host: string
+  /** What tells it from the others (home-list.ts groupId): the key of its row and of what is remembered of it. */
+  id: string
   open: boolean
   /** Said in the heading when it, or its agents, cannot be reached; '' when all is well. */
   trouble: '' | 'offline' | 'agents not answering'
@@ -295,7 +324,7 @@ export interface ListLayout<B> { here: ListParts<B>; others: ComputerPart<B>[]; 
  */
 export function listLayout<B extends ListBot>(groups: readonly HomeGroup<B>[], o: {
   factsOf: (b: B) => RowFacts; unreadOf: (b: B) => number; now: number
-  isOpen?: (b: B) => boolean; hasClones?: (b: B) => boolean; chosen?: (host: string) => boolean | null
+  isOpen?: (b: B) => boolean; hasClones?: (b: B) => boolean; chosen?: (id: string) => boolean | null
 }): ListLayout<B> {
   const isOpen = o.isOpen ?? (() => false)
   const split = (bots: readonly B[]): ListParts<B> => splitSleeping(bots, o.factsOf, o.unreadOf, o.now, isOpen, o.hasClones)
@@ -306,16 +335,19 @@ export function listLayout<B extends ListBot>(groups: readonly HomeGroup<B>[], o
     const { agents, stewards } = splitStewards(g.bots)
     const kept = g.bots.filter(isOpen)
     const hidden = g.bots.filter(b => !kept.includes(b))
+    // Folded while it stood under its worker's name: still folded, until chosen again.
+    const worker = g.workerName && g.workerName.toLowerCase() !== g.host.toLowerCase() ? g.workerName : undefined
     return {
       host: g.host,
-      open: o.chosen?.(g.host) ?? (!newHere && (g.reachable || !agents.length || stewards.some(b => b.workerSteward !== 'offline'))),
-      trouble: g.reachable ? '' : stewards.some(b => b.workerSteward !== 'offline') ? 'agents not answering' : 'offline',
+      id: groupId(g),
+      open: o.chosen?.(groupId(g)) ?? (worker ? o.chosen?.(worker) : null) ?? (!newHere && (g.reachable || !agents.length || stewards.some(b => b.workerSteward !== 'offline'))),
+      trouble: g.reachable ? (g.answering === false ? 'agents not answering' : '') : stewards.some(b => b.workerSteward !== 'offline') ? 'agents not answering' : 'offline',
       count: g.bots.length,
       stewards, kept,
       needs: needYouCount(hidden.map(o.factsOf)),
       unread: hidden.reduce((n, b) => n + o.unreadOf(b), 0),
       // Not reached is not stopped: nothing is known of them, so they are not sorted into folds.
-      ...(g.reachable ? split(agents) : { awake: agents, sleeping: [], stopped: [] }),
+      ...(g.reachable && g.answering !== false ? split(agents) : { awake: agents, sleeping: [], stopped: [] }),
     }
   })
   // On a new computer the Steward is where to start: it never folds away, even before anyone has written to it.

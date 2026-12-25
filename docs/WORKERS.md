@@ -51,7 +51,7 @@ Each entry is what you see, why, and what to do. `seeyourai job status <id>` and
 
 **The worker is asleep or off, and the job stays queued** ("Waiting for demo-linux to connect"). The worker dials out, so a computer that is asleep, offline or has its worker service stopped never asks for work. Wake it, or start the service; check with `seeyourai worker list`. A worker that goes quiet while it runs a job has ten minutes to come back (up to five more if it is there but says nothing of the job); then the job starts again by itself, once, see [A lost connection](#a-lost-connection). To stop waiting, `seeyourai job cancel <id>`.
 
-**Home says "demo-mac is offline".** A worker has been silent for five minutes or more and has work stuck on it: jobs that run there, or jobs that wait for it and cannot go elsewhere. The line says since when and what is stuck, and, when this computer's tailnet knows, whether that computer is off (or has no network) or on the network and not answering. Only the owner sees it, and nothing is sent anywhere; it goes away when the worker is back or nothing is stuck.
+**Home says "demo-mac is offline".** A worker has been silent for five minutes or more and has work stuck on it: jobs that run there, or jobs that wait for it and cannot go elsewhere. The line says since when and what is stuck, and, when this computer's tailnet knows, whether that computer is off (or has no network) or on the network and not answering. Only the owner sees it, and nothing is sent anywhere; it goes away when the worker is back or nothing is stuck. When that computer's own dashboard still answers, the line says "its worker is not connected" instead.
 
 ### A lost connection
 

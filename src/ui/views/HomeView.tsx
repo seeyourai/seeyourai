@@ -57,8 +57,9 @@ import { botTabHref } from '../../lib/core/bot-tabs.ts'
 import { BOT_STATUS, needsYouItems, type NeedsYouItem } from '../bot-status.ts'
 import { isLead, rowFacts, rowHref, rowLine, rowMark, rowWord, type RowFacts } from '../bot-list.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
-import { askingItems, chatWhen, groupWaiting, lastTs, isFirstRun, isNewBesideOthers, stewardHere, helloSteward, WELCOME_CLOSED_KEY, needsSetup, offlineItems, permissionItems, phoneLink, HTTPS_SETUP_PATH, workingText, welcomeSteps, type HomeGroup } from '../home-list.ts'
+import { askingItems, chatWhen, groupWaiting, lastTs, isFirstRun, isNewBesideOthers, stewardHere, helloSteward, WELCOME_CLOSED_KEY, needsSetup, groupId, offlineItems, permissionItems, phoneLink, HTTPS_SETUP_PATH, workingText, welcomeSteps, type HomeGroup } from '../home-list.ts'
 import { computerHref } from '../computer-page.ts'
+import { hostLabel } from '../../lib/core/local-worker.ts'
 import { useAllClones } from '../useClones.ts'
 import { clonesNeedingYou, cloneHref, cloneLine, cloneName } from '../clones.ts'
 import { useBoardWaiting, useBotList } from '../useBotList.ts'
@@ -118,12 +119,12 @@ export function HostHead({ g, peer, now }: { g: HomeGroup; peer?: Peer; now: Dat
   return (
     <div className="hosthead">
       <span className={`st ${g.reachable ? 'ok' : 'off'}`} />
-      <b>{g.host}</b>
+      <b>{hostLabel(g.host)}</b>
       {note && <span>{note}</span>}
       <span className="sp" />
       {workingText(g.bots) && <span className="botrow-working" data-testid="host-working">{workingText(g.bots)}</span>}
       <span className={g.reachable ? 'faint' : 'warn-t'}>
-        {computerState({ reachable: g.reachable, lastSeen: peer?.lastSeen ?? g.seenAt ?? undefined }, now.getTime())}
+        {computerState({ reachable: g.reachable, lastSeen: peer?.lastSeen ?? g.seenAt ?? undefined }, now.getTime())}{g.answering === false ? ' · agents not answering' : ''}
       </span>
     </div>
   )
@@ -376,9 +377,9 @@ export function HomeView() {
           </>
         )}
         {(view !== 'feed' || feedBare) && groups.filter(g => !(newHere && g.self)).map(g => (
-          <section key={g.host} data-testid={`host-${g.self ? 'self' : g.host}`}>
+          <section key={groupId(g)} data-testid={`host-${g.self ? 'self' : g.host}`}>
             <HostHead g={g} peer={peerOf.get(g.host)} now={now} />
-            {g.self ? <SelfUpdate u={selfUpdate} /> : workerOf.has(g.host) ? <WorkerUpdate worker={workerOf.get(g.host)!} newest={newest} isOwner={workers.data?.isOwner === true} onChanged={workers.reload} /> : peerOf.has(g.host) && <PeerUpdate peer={peerOf.get(g.host)!} newest={newest} peers={peers.data?.peers} />}
+            {g.self ? <SelfUpdate u={selfUpdate} /> : workerOf.has(g.workerName ?? g.host) ? <WorkerUpdate worker={workerOf.get(g.workerName ?? g.host)!} newest={newest} isOwner={workers.data?.isOwner === true} onChanged={workers.reload} /> : peerOf.has(g.host) && <PeerUpdate peer={peerOf.get(g.host)!} newest={newest} peers={peers.data?.peers} />}
             {/* A computer not answering: its last-known bots, greyed. */}
             <div className={g.reachable ? 'botlist' : 'botlist opacity-55'}>
               {g.bots.length

@@ -4,6 +4,7 @@
 // never by display name: two different computers may share a name.
 
 import type { Peer, WorkerInstance } from './api.ts'
+import { type GivenNames, type MachinePeer, type MachineWorker, machines, mergeWorkers as join } from '../computers/view.ts'
 
 export interface MergedComputers {
   /** Each computer with the worker enrolled from it, if any. */
@@ -12,14 +13,21 @@ export interface MergedComputers {
   loose: WorkerInstance[]
 }
 
-export function mergeWorkers(peers: readonly Peer[], workers: readonly WorkerInstance[]): MergedComputers {
-  const taken = new Set<WorkerInstance>()
-  const computers = peers.map(peer => {
-    const worker = peer.nodeId ? workers.find(w => w.nodeId === peer.nodeId && !taken.has(w)) : undefined
-    if (worker) taken.add(worker)
-    return worker ? { peer, worker } : { peer }
-  })
-  return { computers, loose: workers.filter(w => !taken.has(w)) }
+export const mergeWorkers = (peers: readonly Peer[], workers: readonly WorkerInstance[]): MergedComputers => join(peers, workers)
+
+/**
+ * What computerLabel and hostLabel look names up in (lib/core/local-worker.ts): every name a computer goes by, lower-cased, to the
+ * one shown. A job names a worker by its worker name and an agent's `@host` is the computer's own, so where two unrelated computers
+ * share one, each lookup has its own.
+ */
+export function shownNames(peers: readonly MachinePeer[], workers: readonly MachineWorker[], given: GivenNames = {}): { byWorker: Record<string, string>; byHost: Record<string, string> } {
+  const all = machines(peers, workers, given)
+  const hosts: [string, string][] = all.flatMap(m => (m.peer ? [[m.peer.name.toLowerCase(), m.shown] as [string, string]] : []))
+  const named: [string, string][] = all.flatMap(m => (m.worker ? [[m.worker.name.toLowerCase(), m.shown] as [string, string]] : []))
+  return {
+    byWorker: Object.fromEntries([...hosts, ...named]),
+    byHost: Object.fromEntries([...named, ...hosts]),
+  }
 }
 
 /** The worker's name when it is not the computer's own. */
