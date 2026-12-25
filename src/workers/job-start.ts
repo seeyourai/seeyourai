@@ -17,6 +17,8 @@ import { kindOfLabels, normalizeKind, WORK_KINDS } from '../lib/bot/work-kind.ts
 import { cardBrief } from './job-card.ts'
 import { cardBuild } from './card-build.ts'
 import { cardTier, cardWorker, inProgressLane } from './card-where.ts'
+import { isCloudWorker } from '../lib/core/local-worker.ts'
+import { cloudStartCheck, cloudWorkerName, loadCloudAccounts } from './cloud/accounts.ts'
 import { relatedCardsOf } from './package-cards.ts'
 import { gatherRecentMessages } from './recent-messages.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES, PackageError, parseMemoryList } from '../link/agent-package.ts'
@@ -33,7 +35,7 @@ import { HARNESS_NAMES, notWords, placedNote, ruledOut, type Placement } from '.
 import { missingNeeds, NEED_FIX, NEED_WORDS } from './needs.ts'
 import { answerHoldsSecret, SECRET_NOT_SENT } from './secret-ask.ts'
 import { newJobId, type JobService } from './job-files.ts'
-import { DEFAULT_TIMEOUT_S, JOB_BILLINGS, JOB_HARNESSES, namedComputer, queueWaitMs, type Job, type JobBilling, type GoesOnFrom, type HelperOf, type JobHarness, type JobNeed, type LocalOk } from './job-store.ts'
+import { DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S, JOB_BILLINGS, JOB_HARNESSES, namedComputer, queueWaitMs, type Job, type JobBilling, type GoesOnFrom, type HelperOf, type JobHarness, type JobNeed, type LocalOk } from './job-store.ts'
 import { validateRepoRef, validateRepoUrl } from './repo.ts'
 import { sendPlanNotices } from '../plan/app.ts'
 import type { CloneCaller } from './job-caller.ts'
@@ -293,7 +295,7 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
     if (attempt >= 4) return no('the placement kept changing while the job was prepared: try again', 409, { reason: 'no-placement' })
     const start = await prepareJobStart(req, ctx, o, {
       b, parsed, grant, clone, worker: placed?.computer ?? worker, placed, needs, askedBy, startedBy,
-      startedByOwner, label, outside, prompt, timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, labelRepo, labelModel, agentDecl, mayMove: !!placed || !!helperOf,
+      startedByOwner, label, outside, prompt, timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, labelRepo, labelModel, agentDecl, mayMove: !!placed || !!helperOf, helper: !!helperOf, goesOn: !!pickUp,
     })
     if (start instanceof Response) return start
     if (grant?.planFull && (start.harness ?? 'claude') === 'claude' && start.runner !== 'agent-sdk') {
@@ -379,12 +381,16 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
   agentDecl: Record<string, string> | undefined
   /** Nobody named its computer, so its package names none. */
   mayMove: boolean
+  helper: boolean
+  goesOn: boolean
 }): Promise<JobStart | Response> {
   const { b, parsed, grant, clone, placed, needs, askedBy, startedBy, startedByOwner, label, outside, prompt,
     timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, labelRepo, labelModel, agentDecl } = p
   let { worker } = p
   if (worker === 'local' || worker === 'this') worker = LOCAL_WORKER
-  if (!WORKER_NAME_RE.test(worker)) return no('which worker? send {on: <name>}, or leave it out and the dashboard picks one', 400)
+  const cloud = isCloudWorker(worker) ? (await loadCloudAccounts(authDir(o.seeyouraiHome))).find(a => cloudWorkerName(a.name) === worker) : undefined
+  if (isCloudWorker(worker) && !cloud) return no(`no Claude cloud account is called '${worker.slice(0, 60)}' (seeyourai worker cloud list)`, 404)
+  if (!cloud && !WORKER_NAME_RE.test(worker)) return no('which worker? send {on: <name>}, or leave it out and the dashboard picks one', 400)
   // A computer named outright must still have what the job needs (the placement only ever picks one that has it).
   if (needs.length && !placed) {
     const c = (await placementCandidates(o)).find(x => x.computer === worker)
@@ -526,11 +532,24 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
     if (typeof b.billing !== 'string' || !(JOB_BILLINGS as readonly string[]).includes(b.billing)) return no(`billing must be one of ${JOB_BILLINGS.join(', ')}`, 400)
     billing = b.billing as JobBilling
   }
+  let routineModel: string | undefined
+  if (cloud) {
+    const got = cloudStartCheck(cloud, {
+      repo, harness, model: b.model !== undefined && !labelModel ? model : undefined, tierModel: b.tier !== undefined && !cardTierOnly ? model ?? tier : undefined,
+      setup: setupRun !== undefined, web, hosts: allowHosts.length > 0, withMain: b.withMain === true, memory: memory.length > 0,
+      apiKey: pick.runner === 'agent-sdk' || billing === 'api-key', outside: onOutsideInput(outside), helper: p.helper, goesOn: p.goesOn,
+    })
+    if (!got.ok) return no(got.error, 400, { reason: 'cloud' })
+    routineModel = got.routine.model
+    harness = undefined
+    model = routineModel
+    tier = undefined
+  }
   // The agent package: instructions, skills, card, MCP list and chosen notes of the asking bot. A job
   // with a repo gets it too (read-only, outside the checkout: nothing of it can be committed). One run
   // by another harness than Claude Code or Ollama goes without one; asking for notes for such a job
   // is refused rather than dropped.
-  const packable = !harness || harness === 'claude' || harness === 'ollama'
+  const packable = !cloud && (!harness || harness === 'claude' || harness === 'ollama')
   if (!packable && memory.length) return no('--memory needs a job run by Claude Code or Ollama', 400)
   const agentRef = askedBy && packable ? await resolveBotRef(askedBy, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) })) : null
   if (!agentRef && memory.length) return no('--memory needs the asking agent: send {bot}', 400)
@@ -547,7 +566,9 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
     return no(`its API-key cap ($${limits.maxBudgetUsd.toFixed(2)}) does not fit in what is left of the queue's budget ($${grant.remainingUsd.toFixed(2)})`, 409)
   }
   return {
-    worker, prompt, timeoutSec,
+    worker, prompt,
+    // A cloud session is slow to start and may wait at a start limit: the longest time, unless one was asked.
+    timeoutSec: cloud && typeof b.timeoutSec !== 'number' ? MAX_TIMEOUT_S : timeoutSec,
     ...(queueTimeoutSec !== undefined ? { queueTimeoutSec } : {}),
     ...(buildPackage ? { buildPackage } : {}),
     ...(placed?.runner === 'agent-sdk' ? { billing: 'api-key' as const } : billing ? { billing } : {}),

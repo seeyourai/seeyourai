@@ -24,8 +24,9 @@ import { notTakenWords, waitingWords, type WaitState } from './job-wait-words.ts
 import { ANOTHER_AGENT, copyRefusal, HELPER_LIMITS, helperRefusal, helperResultText, helpersOf, helperTime, helperVerdict, jobEnding, ofThisRun, parentLeft, reviewsOf, VERDICT_WORDS, type CopyHooks } from './job-helper.ts'
 import { firstOutputsDir, jobOutputPath, jobOutputsDir, OUTPUT_LIMITS, outputType, sameName, sizeWords } from './job-outputs.ts'
 import { loadWorkers } from './worker-tokens.ts'
-import { computerLabel } from '../lib/core/local-worker.ts'
+import { computerLabel, isCloudWorker } from '../lib/core/local-worker.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
+import { cloudWorkerName, loadCloudAccounts } from './cloud/accounts.ts'
 import { KEEP_MS } from './workspace.ts'
 import { createTerminalStore, terminalFile, type TerminalRead } from './terminal-store.ts'
 import { JobEventReader } from './job-events-read.ts'
@@ -168,7 +169,7 @@ export interface JobService {
   /** Stop it. A job that waits for its end after a lost connection (`job.lost`) declines that end instead. `by`: who, for its log. */
   cancel(id: string, reason?: string, by?: string): Promise<Job | null>
   /** The worker asks for work, waiting up to `waitMs`. `instance`: it runs live copies of an agent (an older worker does not say so, and is never given one). */
-  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean; pickUp?: boolean; terminal?: boolean; takeOver?: boolean; withMain?: boolean; /** Its CPU share is used up: it takes nothing but the reviewer of a job that waits for it there. */ reviewerOnly?: boolean; /** It has no kept end to send: a job it lost may be given to it at once. */ nothingLate?: boolean; /** It ends a first run of a job that still goes on there before it starts the second (job-lost.ts). */ secondStart?: boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string, /** Asked right before a job is given: is whoever asked still there? A job given to a process that is gone would only be lost. */ there?: () => Promise<boolean>): Promise<{ job: Job; jobKey: string } | null>
+  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean; pickUp?: boolean; terminal?: boolean; takeOver?: boolean; withMain?: boolean; /** Its CPU share is used up: it takes nothing but the reviewer of a job that waits for it there. */ reviewerOnly?: boolean; /** It has no kept end to send: a job it lost may be given to it at once. */ nothingLate?: boolean; /** It ends a first run of a job that still goes on there before it starts the second (job-lost.ts). */ secondStart?: boolean; /** Of its queued jobs, only those this says yes to (workers/cloud: its start limits). */ eligible?: (job: Job) => boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string, /** Asked right before a job is given: is whoever asked still there? A job given to a process that is gone would only be lost. */ there?: () => Promise<boolean>): Promise<{ job: Job; jobKey: string } | null>
   /** The worker asked for something to do on its other poll (its commands): it is there, also while it has no slot free to ask for a job. */
   polled(worker: string): void
   /**
@@ -815,6 +816,8 @@ export function createJobService(o: JobServiceOpts): JobService {
   }
   const enrolledNow = async () => {
     const names = new Set((await loadWorkers(o.authDirPath)).workers.map(w => w.name))
+    for (const a of await loadCloudAccounts(o.authDirPath)) names.add(cloudWorkerName(a.name))
+    // Last, with nothing waited for after it: the runner of this computer may start meanwhile, and an old "off" would fail the job it just put back in the queue.
     if (await o.localEnabled?.().catch(() => false)) names.add(LOCAL_WORKER)
     return names
   }
@@ -1427,6 +1430,7 @@ export function createJobService(o: JobServiceOpts): JobService {
         if (open) return { ok: false, error: `${c.card.id} already has a job (${open.id}, ${open.status} on ${open.worker}): wait for it, or cancel it first`, status: 409 }
       }
       if (c.instance) {
+        if (isCloudWorker(c.worker)) return { ok: false, error: 'an instance cannot run on Claude cloud', status: 400 }
         if (c.worker === LOCAL_WORKER) return { ok: false, error: 'an instance runs on a worker computer, not as a job on this one (start it here with seeyourai instance start)', status: 400 }
         if (lastFeatures.get(c.worker)?.instance === false) return { ok: false, error: `'${c.worker}' is too old to run instances: update it (seeyourai update) and start the instance again`, status: 409 }
       }
@@ -1557,7 +1561,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       else if (features.nothingLate !== true) for (const j of still) if (maySendFirst(j, worker, enrollment, thereSince.get(worker) ?? now(), now())) tooSoon.add(j.id)
       // The commits a reviewer reads go only to a computer the owner trusts now, however long ago it was chosen.
       const noReviewer = still.some(j => j.status === 'queued' && j.helper) && !(await computerTrustedFor(o.home, worker, enrollment).catch(() => false))
-      const mayTake = (j: Job) => j.helper ? !noReviewer && (!features.reviewerOnly || still.some(p => p.id === j.parent && takesSlot(p))) : !features.reviewerOnly
+      const mayTake = (j: Job) => features.eligible && !features.eligible(j) ? false : j.helper ? !noReviewer && (!features.reviewerOnly || still.some(p => p.id === j.parent && takesSlot(p))) : !features.reviewerOnly
       const held = !jobsFull && still.some(j => j.status === 'queued' && waitsForUpdate(j)) && !!await updateOf(worker).catch(() => null)
       const next = still.filter(j => j.status === 'queued' && mayTake(j) && (j.instance ? !instancesFull : !jobsFull) && !(held && waitsForUpdate(j)) && !tooSoon.has(j.id) && !planHolds(j, worker, now()))
       // A reviewer first: the job it is for holds a place until it answers.
@@ -1667,7 +1671,8 @@ export function createJobService(o: JobServiceOpts): JobService {
     message: (id, text, files, how) => serial(async () => {
       if (!how?.cleared && answerHoldsSecret(text)) throw new SecretTextError()
       const job = await read(id)
-      if (!job || !(job.instance || job.steerable || job.status === 'queued') || isFinal(job.status) || job.cancelRequested || job.turnDone) return false
+      // Nothing sends a message into a cloud session yet (workers/cloud/start.ts sendToSession).
+      if (!job || isCloudWorker(job.worker) || !(job.instance || job.steerable || job.status === 'queued') || isFinal(job.status) || job.cancelRequested || job.turnDone) return false
       const raw = text.replace(/\0/g, '')
       const clean = raw.length > INBOX_LIMITS.chars ? `${raw.slice(0, INBOX_LIMITS.chars - 20)} [cut: too long]` : raw
       const sent = (files ?? []).filter(f => f.data)

@@ -1,5 +1,6 @@
 // Which computer a job runs on: what it needs, the computers that could take it, and the plan and sign-in facts placement reads.
-import { computerLabel } from '../lib/core/local-worker.ts'
+import { computerLabel, isCloudWorker } from '../lib/core/local-worker.ts'
+import { cloudWorkerName, loadCloudAccounts } from './cloud/accounts.ts'
 import { workerBehind, workerUnfit } from './worker-fit.ts'
 import { localVersionOf, workerUpdateOf } from './worker-updating.ts'
 import { authDir } from '../access/index.ts'
@@ -54,10 +55,11 @@ export async function notOnOf(o: JobRouteOpts, raw: unknown): Promise<{ ok: true
   if (raw === undefined) return { ok: true, not: [] }
   const list = typeof raw === 'string' ? raw.split(',') : Array.isArray(raw) && raw.every(x => typeof x === 'string') ? (raw as string[]).flatMap(x => x.split(',')) : null
   if (!list) return { ok: false, error: `--not takes computer names: ${LOCAL_WORKER}, or a worker's` }
-  const known = [LOCAL_WORKER, ...(await loadWorkers(authDir(o.seeyouraiHome))).workers.filter(w => !o.hidden?.({ name: w.name })).map(w => w.name)]
+  const known = [LOCAL_WORKER, ...(await loadWorkers(authDir(o.seeyouraiHome))).workers.filter(w => !o.hidden?.({ name: w.name })).map(w => w.name),
+    ...(await loadCloudAccounts(authDir(o.seeyouraiHome))).map(a => cloudWorkerName(a.name))]
   const not: string[] = []
   for (const said of list) {
-    const name = normalizeComputerName(said)
+    const name = isCloudWorker(said.trim().toLowerCase()) ? said.trim().toLowerCase() : normalizeComputerName(said)
     if (!name || !known.includes(name)) return { ok: false, error: `--not: no computer called '${said.trim().slice(0, 80)}'. Known: ${known.join(', ')}` }
     if (!not.includes(name)) not.push(name)
   }

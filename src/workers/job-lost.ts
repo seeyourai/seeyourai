@@ -10,11 +10,11 @@
 // that it is only commits, kept as those of an earlier run. A run that is heard to be still going there loses this use: it is told to stop.
 //
 // What may go on is job-restart.ts goOnRefusal, the same rule as for a job this computer's own restart interrupted. This computer's
-// own jobs and live copies are not decided here: job-store.ts sweep ends them as before.
+// own jobs, live copies and cloud jobs (a second session could start) are not decided here: job-store.ts sweep ends them as before.
 
 import { localTime } from '../lib/core/dates.ts'
 import { beforeLine, goOnRefusal, queueAgain } from './job-restart.ts'
-import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
+import { isCloudWorker, LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { dialsOf, isFinal, KEPT_DAYS, MAX_QUEUE_TTL_MS, namedComputer, queueWaitMs, spanWords, workerSilent, type EarlierCommits, type FirstRun, type Job } from './job-store.ts'
 
 /** How long a worker that went quiet may come back before its job is given away. Counted while this computer was awake to hear it. */
@@ -72,7 +72,7 @@ export type LostLook =
  * `polled`: when its worker last asked for work, or when this dashboard started, if that is later: it cannot have heard an earlier one.
  */
 export function lookForWorker(job: Job, now: number, c: { aliveSince: number; wokeAt: number; loop: boolean; polled?: number }): LostLook {
-  if (isFinal(job.status) || job.status === 'queued' || job.worker === LOCAL_WORKER || job.clone || dialsOf(job).lifetime === 'open') return { do: 'nothing' }
+  if (isFinal(job.status) || job.status === 'queued' || job.worker === LOCAL_WORKER || isCloudWorker(job.worker) || job.clone || dialsOf(job).lifetime === 'open') return { do: 'nothing' }
   const away = job.away
   if (!away) {
     if (!workerSilent(job, now, c.aliveSince)) return { do: 'nothing' }
