@@ -10,7 +10,7 @@
 
 import { boardOf, checkCardPrs, type PrCheckOpts } from '../board/index.ts'
 import { createReadStream } from 'node:fs'
-import { appendFile, copyFile, cp, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { appendFile, copyFile, cp, lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { BUNDLE_MAX_BYTES, bundleLostWhy, commitsWords, dropJobBranch, dropLooks, earlierBundlePath, fetchJobBundle, fetchMissing, firstBundlePath, inspectBundle, isAncestor, type KeptCheckout, mainTouched, remoteDefaultTip, type RemoteFetch, type RemoteTip, jobBundlePath, packBundlePath, startBundlePath } from './job-bundle.ts'
@@ -50,6 +50,7 @@ import { inQuietHours, LAND_UNKNOWN, noticeKind, noticeText, summaryText } from 
 import type { BuiltPackage } from '../link/agent-package.ts'
 import { jobManifestOf } from './package-manifest.ts'
 import { notWords, ruledOut, updatingWords, type WorkerUpdate } from './placement.ts'
+import { jobRecordIds, jobRecordWritten } from './job-ids.ts'
 import { claim, dialsOf, finish, finishLate, heldOffAt, isFinal, movable, moveJob, moveUnreached, reachMovable, requeueJob, waitingMovable, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, planHolds, requestCancel, type SessionMessage, startsOver, sweep, takeEvents, takesSlot, withRunRecord, type GoesOnFrom, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type LocalOk, type Step, queueWaitMs } from './job-store.ts'
 import { checkLandingFile, endLandProcess, LAND_LIMITS, landDir, type LandingEntry, landingFor, landRefusal, landRunnerAlive, landText, loadLandings, runLanding, writeLandInputs, type LandResult, type StartOf } from './job-landing.ts'
 import { hasNews, lateAnswers, NEWS_LIMITS, newComments, newsLine, newsText, type LandNews, type LandSeen } from './land-news.ts'
@@ -469,6 +470,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     await writeFileAtomic(file(job.id), `${JSON.stringify(job, null, 2)}\n`, { mode: 0o600 })
     // Again: a read during the write may have remembered the record as it was.
     records.delete(file(job.id))
+    jobRecordWritten(dir, job.id)
     written?.add(job.id)
     // The package lives as long as the job is open; the record keeps only its hash.
     if (isFinal(job.status)) { await rm(pkgFile(job.id), { force: true }).catch(() => {}); await rm(inboxFile(job.id), { force: true }).catch(() => {}); for (const f of [packBundlePath, startBundlePath]) await rm(f(o.home, job.id), { force: true }).catch(() => {}) }
@@ -485,19 +487,17 @@ export function createJobService(o: JobServiceOpts): JobService {
     }
     return out
   }
-  const recordIds = async (): Promise<string[]> =>
-    (await readdir(dir).catch(() => [] as string[])).map(n => /^(j-[a-z0-9]+)\.json$/.exec(n)?.[1]).filter((id): id is string => !!id && JOB_ID_RE.test(id))
   /** These records as they are now, oldest first. Looked at together (a stat each, most answered from the records above), never one after another. */
-  const readAll = async (ids: string[]): Promise<Job[]> =>
+  const readAll = async (ids: readonly string[]): Promise<Job[]> =>
     (await Promise.all(ids.map(id => readRecord(file(id))))).filter((j): j is Job => !!j).sort((a, b) => a.createdAt - b.createdAt)
   /** Every kept job: a stat per record, thousands on a computer in use for weeks. Not for what runs at each event: that asks `unfinished`. */
-  const all = async (): Promise<Job[]> => readAll(await recordIds())
+  const all = async (): Promise<Job[]> => readAll(await jobRecordIds(dir))
   /**
    * The jobs that have not ended, without a look at the files of those known to have. An ended job stays ended here, and
-   * `save` forgets the record it writes; a change by anything else is seen by the next sweep.
+   * `save` forgets the record it writes; a change by anything else is seen by the next sweep. `since`: when it was asked for, by a caller that waited its turn (job-ids.ts).
    */
-  const unfinished = async (): Promise<Job[]> => {
-    const ids = (await recordIds()).filter(id => { const had = records.get(file(id))?.job; return !had || !isFinal(had.status) })
+  const unfinished = async (since?: number): Promise<Job[]> => {
+    const ids = (await jobRecordIds(dir, { ...(since !== undefined ? { since } : {}) })).filter(id => { const had = records.get(file(id))?.job; return !had || !isFinal(had.status) })
     return (await readAll(ids)).filter(j => !isFinal(j.status))
   }
   const keyOk = async (job: Job, key: string | null) => !!key && !!job.jobKeyHash && key.length < 200 && timingSafeEqual(await digest(key), job.jobKeyHash)
@@ -1595,14 +1595,14 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (next !== job) { await save(next); wake() }
       return planNotice(await toCard(next))
     }),
-    claimNext: (worker, waitMs = 0, cap = 1, features = {}, enrollment, there) => waitUntil<{ job: Job; jobKey: string } | 'gone'>(waitMs, () => serial(async () => {
+    claimNext: (worker, waitMs = 0, cap = 1, features = {}, enrollment, there) => waitUntil<{ job: Job; jobKey: string } | 'gone'>(waitMs, () => { const asked = performance.now(); return serial(async () => {
       const enrolled = await enrolledNow()
       if (!enrolled.has(worker) || enrolled.held(worker)) return null
       lastFeatures.set(worker, { instance: features.instance === true })
       lastPoll.set(worker, now())
       isThere(worker)
       // A clone on this computer is never handed to a runner and takes none of its slots: it runs in its own tmux session.
-      const open = (await unfinished()).filter(j => j.worker === worker && !j.clone)
+      const open = (await unfinished(asked)).filter(j => j.worker === worker && !j.clone)
       // One job at a time per worker (this computer's own runner may be allowed more); live instances are counted apart.
       for (const j of open) await settle(j, enrolled)
       const still = (await readAll(open.map(j => j.id))).filter(j => j.worker === worker && !isFinal(j.status) && !j.clone)
@@ -1726,7 +1726,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       await save(given)
       wake()
       return { job: await toCard(given), jobKey }
-    })).then(got => got === 'gone' ? null : got),
+    }) }).then(got => got === 'gone' ? null : got),
     polled: isThere,
     message: (id, text, files, how) => serial(async () => {
       if (!how?.cleared && answerHoldsSecret(text)) throw new SecretTextError()

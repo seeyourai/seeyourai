@@ -6,8 +6,9 @@
 // The job service (job-files.ts) never claims, times out or heartbeats a clone job: the instance tick
 // (instances/instances.ts) is what ends it. Old `<home>/instances/<id>.json` records are still read beside these.
 
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { jobRecordIds } from './job-ids.ts'
 import { isFinal, newJob, type Job, type JobClone, type JobStatus } from './job-store.ts'
 import type { Instance } from './instance.ts'
 import type { InstanceTool } from './instance-tool.ts'
@@ -96,24 +97,28 @@ export function cloneJobReader(home: string): () => Promise<Job[]> {
   const notClone = new Set<string>()
   // A finished clone's file no longer changes: it is kept as read.
   const finished = new Map<string, Job>()
+  // The folder's names as last seen, and those of them that may be a clone: while the names are the same, only these are gone through.
+  let seen: { ids: readonly string[]; maybe: string[] } | null = null
   return async () => {
     const out: Job[] = []
-    const names = await readdir(jobsFolder(home)).catch(() => [] as string[])
-    const present = new Set<string>()
-    for (const n of names) {
-      const m = /^(j-[a-z0-9]{6,32})\.json$/.exec(n)
-      if (!m) continue
-      present.add(m[1]!)
-      if (notClone.has(m[1]!)) continue
-      const fin = finished.get(m[1]!)
-      if (fin) { out.push(fin); continue }
-      const j = await readFile(join(jobsFolder(home), n), 'utf8').then(t => JSON.parse(t) as Job).catch(() => null)
-      if (!j) continue
-      if (j.clone && typeof j.clone.id === 'string') { out.push(j); if (isFinal(j.status)) finished.set(m[1]!, j) }
-      else notClone.add(m[1]!)
+    const ids = await jobRecordIds(jobsFolder(home))
+    if (seen?.ids !== ids) {
+      const present = new Set(ids)
+      for (const id of notClone) if (!present.has(id)) notClone.delete(id)
+      for (const id of finished.keys()) if (!present.has(id)) finished.delete(id)
+      seen = { ids, maybe: ids.filter(id => !notClone.has(id)) }
     }
-    for (const id of notClone) if (!present.has(id)) notClone.delete(id)
-    for (const id of finished.keys()) if (!present.has(id)) finished.delete(id)
+    const mine = seen
+    let others = false
+    for (const id of mine.maybe) {
+      const fin = finished.get(id)
+      if (fin) { out.push(fin); continue }
+      const j = await readFile(cloneJobFile(home, id), 'utf8').then(t => JSON.parse(t) as Job).catch(() => null)
+      if (!j) continue
+      if (j.clone && typeof j.clone.id === 'string') { out.push(j); if (isFinal(j.status)) finished.set(id, j) }
+      else { notClone.add(id); others = true }
+    }
+    if (others) mine.maybe = mine.maybe.filter(id => !notClone.has(id))
     return out
   }
 }
@@ -124,30 +129,27 @@ export function allJobsReader(home: string, o: { since?: number } = {}): () => P
   const finished = new Map<string, Job>()
   return async () => {
     const out: Job[] = []
-    const names = await readdir(jobsFolder(home)).catch(() => [] as string[])
-    const present = new Set<string>()
-    for (const n of names) {
-      const m = /^(j-[a-z0-9]{6,32})\.json$/.exec(n)
-      if (!m) continue
-      present.add(m[1]!)
-      const fin = finished.get(m[1]!)
+    const ids = await jobRecordIds(jobsFolder(home))
+    const present = new Set(ids)
+    for (const id of ids) {
+      const fin = finished.get(id)
       if (fin) { out.push(fin); continue }
-      if (o.since !== undefined && ((await stat(join(jobsFolder(home), n)).catch(() => null))?.mtimeMs ?? 0) < o.since) continue
-      const j = await readFile(join(jobsFolder(home), n), 'utf8').then(t => JSON.parse(t) as Job).catch(() => null)
+      if (o.since !== undefined && ((await stat(cloneJobFile(home, id)).catch(() => null))?.mtimeMs ?? 0) < o.since) continue
+      const j = await readFile(cloneJobFile(home, id), 'utf8').then(t => JSON.parse(t) as Job).catch(() => null)
       if (!j || typeof j.id !== 'string') continue
       out.push(j)
-      if (isFinal(j.status)) finished.set(m[1]!, j)
+      if (isFinal(j.status)) finished.set(id, j)
     }
     for (const id of finished.keys()) if (!present.has(id)) finished.delete(id)
     return out
   }
 }
 
-interface KeptNumbers { jobs: Map<string, { size: number; mtimeMs: number; job: Job }>; /** The look under way. */ turn: Promise<unknown> }
+interface KeptNumbers { jobs: Map<string, { ino: number; size: number; mtimeMs: number; job: Job }>; /** The look under way. */ turn: Promise<unknown> }
 const records = new Map<string, KeptNumbers>()
 /**
  * Every job record without its long parts (prompt, result, the done call's summary, the package's file list), for adding up what jobs
- * cost. Kept for the whole process and read again when a file's size or time changed (an end can still be delivered late), so a page
+ * cost or which are open. Kept for the whole process and read again when a file is another one or its size or time changed (an end can still be delivered late), so a page
  * that asks every minute costs a stat per job. In the folder's order. The objects are shared: never change one.
  */
 export function jobNumbers(home: string): Promise<Job[]> {
@@ -160,16 +162,17 @@ export function jobNumbers(home: string): Promise<Job[]> {
   return look
 }
 async function lookAtNumbers(folder: string, kept: KeptNumbers['jobs']): Promise<Job[]> {
-  const names = new Set((await readdir(folder).catch(() => [] as string[])).filter(n => /^j-[a-z0-9]{6,32}\.json$/.test(n)))
-  for (const n of kept.keys()) if (!names.has(n)) kept.delete(n)
-  for (const n of names) {
-    const st = await stat(join(folder, n)).catch(() => null)
-    const had = kept.get(n)
-    if (!st || (had && had.size === st.size && had.mtimeMs === st.mtimeMs)) continue
-    const j = await readFile(join(folder, n), 'utf8').then(t => JSON.parse(t) as Job).catch(() => null)
+  const ids = await jobRecordIds(folder)
+  const present = new Set(ids)
+  for (const id of kept.keys()) if (!present.has(id)) kept.delete(id)
+  for (const id of ids) {
+    const st = await stat(join(folder, `${id}.json`)).catch(() => null)
+    const had = kept.get(id)
+    if (!st || (had && had.ino === st.ino && had.size === st.size && had.mtimeMs === st.mtimeMs)) continue
+    const j = await readFile(join(folder, `${id}.json`), 'utf8').then(t => JSON.parse(t) as Job).catch(() => null)
     if (!j || typeof j.id !== 'string') continue
     const { result: _result, doneCall: _doneCall, package: _package, ...rest } = j
-    kept.set(n, { size: st.size, mtimeMs: st.mtimeMs, job: { ...rest, prompt: '' } })
+    kept.set(id, { ino: st.ino, size: st.size, mtimeMs: st.mtimeMs, job: { ...rest, prompt: '' } })
   }
-  return [...names].flatMap(n => kept.get(n)?.job ?? [])
+  return ids.flatMap(id => kept.get(id)?.job ?? [])
 }
