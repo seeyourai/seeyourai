@@ -16,7 +16,7 @@ import { WORKER_API } from './enrolled.ts'
 import { alertSelfCheckOnce } from './worker-self-check.ts'
 import { ownerHere } from '../owner/index.ts'
 import { planMeterAt } from '../plan/index.ts'
-import { COMMAND_NONCE_RE, commandProof, parseCommandClaim, WORKER_CMD_ID_RE, parseWorkerInfo } from './worker-commands.ts'
+import { commandOffer, COMMAND_NONCE_RE, commandProof, parseCommandClaim, WORKER_CMD_ID_RE, parseWorkerInfo } from './worker-commands.ts'
 import { capacityHeader, consumeInvite, consumeInviteByCode, loadWorkers, workerCapacity } from './worker-tokens.ts'
 import { BUNDLE_MAX_BYTES } from './job-bundle.ts'
 import { checkOutputName, OUTPUT_LIMITS, sizeWords } from './job-outputs.ts'
@@ -189,15 +189,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
       if (!cmd) return new Response(null, { status: 204, headers: told })
       return Response.json({
         deliveryNonce: cmd.deliveryNonce,
-        command: {
-          id: cmd.id,
-          kind: cmd.kind,
-          ...(cmd.agent ? { agent: cmd.agent } : {}),
-          ...(cmd.action ? { action: cmd.action } : {}),
-          ...(cmd.version ? { version: cmd.version } : {}),
-          ...(cmd.source ? { source: cmd.source } : {}),
-          ...(cmd.order ?? {}),
-        },
+        command: commandOffer(cmd),
       }, { headers: { ...nostore.headers, ...told } })
     } finally {
       o.workerCommands.pollerLeave(enrollment)

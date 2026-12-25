@@ -14,7 +14,7 @@ import { setupGrantOf } from './setup-phase.ts'
 import { INSTANCE_ID_RE } from './instance.ts'
 import { JOB_ID_RE } from './job-store.ts'
 import { ensureSelfCheck, readSelfCheck, type SelfCheckRun } from './worker-self-check.ts'
-import { COMMAND_NONCE_RE, parseCommandClaim } from './worker-commands.ts'
+import { COMMAND_NONCE_RE, parseCommandClaim, WORKER_CMD_ID_RE } from './worker-commands.ts'
 import { keptRoot, removeJobDir, workerJobsRoot } from './workspace.ts'
 import { asideLate, deliverLate, dropAllLate, LATE_FIRST_WAIT_MS, lateEnrollment, nothingLate } from './late-delivery.ts'
 import { autoRoom, MACHINE_HEADER, machineHeader, readMachine } from './local-jobs.ts'
@@ -482,6 +482,7 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
   }
 
   const commandLoop = async () => {
+    let unread = ''
     for (;;) {
       if (loopAc.signal.aborted) return
       if (!await stillPrimary()) return
@@ -515,6 +516,9 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
       const claim = parseCommandClaim(b?.command)
       const nonce = b?.deliveryNonce
       if (!res.ok || !claim || typeof nonce !== 'string' || !COMMAND_NONCE_RE.test(nonce)) {
+        // Said once per command: it is offered again until it expires, and those behind it wait.
+        const id = String((b?.command as { id?: unknown } | null)?.id ?? '')
+        if (res.ok && !claim && WORKER_CMD_ID_RE.test(id) && id !== unread) { unread = id; log(`id=${id} was not understood by this release and is not run`) }
         await retry(5_000, loopAc.signal, d.pause)
         continue
       }

@@ -285,6 +285,9 @@ export function parseCommandClaim(value: unknown): WorkerCommandClaim | null {
   return spec && typeof id === 'string' && WORKER_CMD_ID_RE.test(id) ? { id, ...spec } : null
 }
 
+/** The command as it goes to its worker: exactly the fields that the worker reads for this kind, so none can be left out of the offer. */
+export const commandOffer = (c: WorkerCommand): WorkerCommandClaim | null => parseCommandClaim({ ...c, ...c.order })
+
 /** What is signed and compared. A shell's is as it was before there was a word, so both sides may be of an older release. */
 const orderParts = (o: TerminalOrder) => [o.session, o.secret, o.cols, o.rows, o.trusted, o.by, ...(o.open ? [o.open] : [])]
 
