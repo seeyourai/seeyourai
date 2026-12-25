@@ -510,6 +510,9 @@ accepted, and **Restore** with it (a rule that took effect by itself keeps its r
 `memory/.flagged/`, inside the brain: they are not moved, and **Restore** puts them back from there. If one of
 those was meant to be ignored or encrypted, it may have been synced as plain text: check the brain's git history.
 
+`seeyourai learn list` prints an agent's rules in force that came from `learn` and the proposals that wait, one a line with
+its id. A rule is a sentence: a single word is refused, so a mistyped command never becomes a card.
+
 ### A rule the agent takes from your words
 
 Say "from now on, start with the short answer" in the chat, and the agent runs

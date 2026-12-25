@@ -16,6 +16,7 @@
 //   POST /api/brain-changes/<c-id>/replace {bot, text}    the AGENT's main session only (never a job, a clone or a browser): a new text for a proposal of its own that still waits, on the same card (brain/new-version.ts)
 //   GET  /api/brain-changes/held?bot=<agent>             the owner's session: the held (quarantined) changes, metadata only (canRead says if sign-in is on)
 //   GET  /api/brain-changes/held?bot=<agent>&id=<c-id>   the signed-in OWNER's session only: that one held text
+//   GET  /api/brain-changes/growth?bot=<agent>[&list=1]   the growth log; with list, instead: the rules in force from learn and the proposals that wait
 //   GET  /api/brain-changes/review?bot=<agent>           everything waiting on the owner (queued + held) with why and from, and what was learned (brain/learning-review.ts)
 //   GET  /api/brain-changes/feed[?days=7]                Home's feed: every agent's learning and started / finished cards, day by day (lib/bot/home-feed.ts).
 //                                                         The owner (or this computer) reads every agent; a member, only the agents they may reach.
@@ -38,7 +39,7 @@ import { markAnnounced, partOf, queueNotice, whoOf } from '../brain/brain-notice
 import { isNotePrivate } from '../brain/note-rules.ts'
 import { heldMarks } from '../brain/own-held.ts'
 import { dropChange, keepOwnHeld, promoteChange } from '../brain/quarantine.ts'
-import { acceptTaught, diffOf, logDeclined, logRefused, proposeRule, proposeUndo, readGrowth, settleTaught, sha256, withdrawTaught } from '../brain/teach.ts'
+import { acceptTaught, diffOf, learnedList, logDeclined, logRefused, proposeRule, proposeUndo, readGrowth, settleTaught, sha256, withdrawTaught } from '../brain/teach.ts'
 import { acceptChange, ChangeError, targetOf, CHANGE_ID_RE, declineChange, inTurn, listChanges, readChange, type ChangeRecord, type Git } from '../brain/brain-changes.ts'
 import { mailAt } from '../mail/index.ts'
 import { declaredHosts, fromThisComputer, isOwnerSession, isOwnOrigin, ownerSessionRefusal, requireOwnerSession, type RouteCtx } from '../access/index.ts'
@@ -194,7 +195,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     scanOwnEdits({ home, agent: ref.name, agentDir: ref.dir, now, framework: frameworkWrites(all) })
     return Response.json({ agent: ref.name, canReadHeld: owner, ownEdits: ownEditRows(home, ref.name), auto: await learnAutoFor(o.botsDir ?? botsDirOf(home), ref.name), review: reviewRows(all, owner, pendingNow, now), learned: learnedRows(all, await readGrowth(home, ref.name), pendingNow), digest: readDigest(home, ref.name, localDay(now)), digests: [localDay(now), localDay(new Date(new Date(now).setDate(new Date(now).getDate() - 1)).getTime())].map(d => readDigest(home, ref.name, d)).filter((d): d is NonNullable<typeof d> => !!d) }, nostore)
   }
-  if (id === 'growth') return Response.json({ agent: ref.name, growth: await readGrowth(home, ref.name) }, nostore)
+  if (id === 'growth') return Response.json(url.searchParams.has('list') ? { agent: ref.name, list: await learnedList(home, ref.name, ref.dir, now) } : { agent: ref.name, growth: await readGrowth(home, ref.name) }, nostore)
   if (id === 'learn') {
     // The agent proposes a rule (or the owner, from /learn in chat). A copy (instance) does not. `said`: the owner's words the agent names;
     // found in the owner's own message, the rule may take effect at once (learn-owner.ts). Without them it waits.

@@ -15,6 +15,7 @@ import { learnFromChat } from '../src/brain-care/learn-chat.ts'
 import { learningEvents, learningFeedEvents } from '../src/brain-care/learning-feed.ts'
 import { listChanges, readChange, saveChange, type ChangeRecord } from '../src/brain/brain-changes.ts'
 import { commandLike, readGrowth, sha256 } from '../src/brain/teach.ts'
+import { newVersion } from '../src/brain/new-version.ts'
 import { reviewRows } from '../src/brain/learning-review.ts'
 import { feedRows } from '../src/lib/bot/home-feed.ts'
 import { rowWords } from '../src/ui/home-feed.ts'
@@ -112,6 +113,85 @@ describe('a mistyped command is not a rule', () => {
     expect(made.card).toContain('/learn <rule>')
     expect(made.card).toContain('/learn undo <c-id>')
     expect(await t.queue()).toEqual([])
+  })
+})
+
+describe('a rule of one word', () => {
+  test('is refused by the CLI, with or without --said and --why, and says what to type', async () => {
+    const t = await setup()
+    for (const args of [['ls'], ['help'], ['concise'], ['- list.'], ['list', '--why', 'it helps'], ['list', '--said', 'list'], ['  careful  ']]) {
+      const r = await t.cli(args)
+      expect(r.code).toBe(1)
+      expect(r.out).toContain('one word, not a rule')
+      expect(r.out).toContain('seeyourai learn "always ..."')
+      expect(r.out).toContain('seeyourai learn list')
+    }
+    expect(await t.queue()).toEqual([])
+  })
+
+  test('is refused by the server, from /learn in chat and as a new version of a waiting rule', async () => {
+    const t = await setup()
+    const r = await t.call(AGENT, 'POST', '/api/brain-changes/learn', { bot: 'helperbot', rule: 'list' })
+    expect(r.status).toBe(400)
+    expect(r.body.error).toContain('one word, not a rule')
+    const chat = (await learnFromChat(t.home, 'helperbot', '/learn list', join(t.home, 'bots')))!
+    expect(chat.id).toBe('none')
+    expect(chat.card).toContain('one word, not a rule')
+    expect(await t.queue()).toEqual([])
+    const id = await t.propose('Always run the tests first')
+    const rec = (await readChange(t.home, 'helperbot', id))!
+    await expect(newVersion(rec, { home: t.home, agentDir: t.dirs.helperbot!, text: 'list', now: NOW })).rejects.toThrow('one word, not a rule')
+    expect((await t.queue()).map(c => c.content)).toEqual(['Always run the tests first'])
+  })
+
+  test('two words are a rule, and so is a sentence in a script without spaces', async () => {
+    const t = await setup()
+    for (const rule of ['Be brief', 'list risks', '回答は短くしてください']) await t.propose(rule)
+    expect((await t.queue()).map(c => c.content).sort()).toEqual(['Be brief', 'list risks', '回答は短くしてください'].sort())
+  })
+})
+
+describe('learn list', () => {
+  test('says when there is nothing, and files nothing', async () => {
+    const t = await setup()
+    const r = await t.cli(['list'])
+    expect(r).toEqual({ code: 0, out: 'helperbot has no rules from learn, and no proposals waiting\n' })
+    expect(await t.queue()).toEqual([])
+  })
+
+  test('prints the rules in force from learn and what waits, one line each with its id', async () => {
+    const t = await setup()
+    const file = join(t.dirs.helperbot!, 'CLAUDE.md')
+    await writeFile(file, '# helperbot\n\n## Taught\n\n- Written by hand\n')
+    const accept = async (id: string) => {
+      const rec = (await readChange(t.home, 'helperbot', id))!
+      const r = await t.call(OWNER, 'POST', `/api/brain-changes/${id}/accept`, { bot: 'helperbot', contentHash: sha256(rec.content), fileHash: rec.fileHash })
+      expect(r.status).toBe(200)
+    }
+    const kept = await t.propose('Always run the tests first')
+    await accept(kept)
+    const undone = await t.propose('Answer in one line')
+    await accept(undone)
+    const undo = await t.call(AGENT, 'POST', '/api/brain-changes/learn', { bot: 'helperbot', undo: undone })
+    await accept(undo.body.change.id as string)
+    const waits = await t.propose('Say what you did not check')
+    const gone = await t.propose('Never mind this one')
+    await t.call(AGENT, 'POST', `/api/brain-changes/${gone}/withdraw`, { bot: 'helperbot' })
+    const want = `${kept}  in force  Always run the tests first\n${waits}  waiting   Say what you did not check\n`
+    expect(await t.cli(['list'])).toEqual({ code: 0, out: want })
+    // Another agent's, named.
+    expect((await t.cli(['list', '--agent', 'helperbot'], 'otherbot')).out).toBe(want)
+    expect((await t.cli(['list'], 'otherbot')).out).toContain('otherbot has no rules')
+    // The accepted record is pruned after a while: the growth log still has its id.
+    await rm(join(t.home, 'data', 'helperbot', 'changes', `${kept}.json`), { force: true })
+    await listChanges(t.home, 'helperbot', NOW + 40 * 86_400_000)
+    expect((await t.cli(['list'])).out).toContain(`${kept}  in force`)
+  })
+
+  test('a rule that starts with the word list is still a rule', async () => {
+    const t = await setup()
+    expect((await t.cli(['list', 'the', 'risks', 'first'])).code).toBe(0)
+    expect((await t.queue()).map(c => c.content)).toEqual(['list the risks first'])
   })
 })
 

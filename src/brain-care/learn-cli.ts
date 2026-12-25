@@ -3,6 +3,7 @@
 // owner's own words (--said) is put in force by the daemon, when the daemon finds those words in the owner's own message.
 //
 //   learn <rule> [--agent X] [--said "..."] [--why "..."]   propose a rule for the agent's root instructions file (## Taught)
+//   learn list [--agent X]                   the rules in force that came from learn, and the proposals that wait
 //   learn undo <c-id> [--agent X]            propose the reverse of an accepted change, as a new card
 //   learn show <c-id> [--agent X]            one change in the agent's queue: state, text, why, who proposed it, when
 //   learn withdraw <c-id> [--agent X]        take back a proposal of the agent's own while it is still queued (kept as withdrawn)
@@ -15,7 +16,7 @@ import { thisBot } from '../agents/index.ts'
 import { client, flags, type JobCliDeps, Stop } from '../workers/index.ts'
 import { proposalHref } from '../lib/core/proposal-link.ts'
 import { botTabHref } from '../lib/core/bot-tabs.ts'
-import { commandLike, growthLine, visible, type GrowthEntry } from '../brain/teach.ts'
+import { commandLike, growthLine, visible, type GrowthEntry, type LearnedList } from '../brain/teach.ts'
 import type { ChangeRecord } from '../brain/brain-changes.ts'
 
 export interface LearnCliDeps extends JobCliDeps { /** What is piped in; null at a terminal. Absent: this program's own. */ stdin?: () => Promise<string | null> }
@@ -46,6 +47,7 @@ const inForce = (agent: string, c: ChangeRecord): string =>
 
 export const LEARN_USAGE = [
   'usage: seeyourai learn <rule> [--said "..."] [--why "..."]   propose a rule; --said is your owner\'s own words, exactly as they wrote them',
+  '       seeyourai learn list                    your rules in force from learn, and your proposals that wait',
   '       seeyourai learn show <c-id>             one change: state, text, why, who proposed it, when',
   '       seeyourai learn withdraw <c-id>         take back your own proposal while it is still queued',
   '       seeyourai learn replace <c-id> --file <path>   a new text for your own proposal while it waits (or pipe the text in)',
@@ -98,6 +100,17 @@ async function dispatch(args: string[], d: LearnCliDeps): Promise<number> {
     const all = (await api('GET', `/api/brain-changes/growth?bot=${encodeURIComponent(agent)}`)).growth as GrowthEntry[]
     const list = since === undefined ? all : all.filter(e => e.t >= since)
     d.write(list.length ? list.map(growthLine).join('\n') + '\n' : `no growth recorded for ${agent}\n`)
+    return 0
+  }
+  // Only the bare word: `learn list the risks first` is a rule, and with --said or --why it was meant as one (and is refused).
+  if (first === 'list' && !rest.length && f.v.said === undefined && f.v.why === undefined) {
+    const { list } = await api('GET', `/api/brain-changes/growth?bot=${encodeURIComponent(agent)}&list=1`) as { list?: LearnedList }
+    if (!list) throw new Stop('the service on this computer is older than this command: restart it and try again')
+    const lines = [
+      ...list.rules.map(r => `${r.id}  in force  ${visible(r.rule)}`),
+      ...list.waiting.map(r => `${r.id}  waiting   ${r.op === 'archive' ? 'remove: ' : ''}${visible(r.rule)}`),
+    ]
+    d.write(lines.length ? lines.join('\n') + '\n' : `${agent} has no rules from learn, and no proposals waiting\n`)
     return 0
   }
   if (first === 'show') {

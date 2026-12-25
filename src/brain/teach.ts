@@ -248,6 +248,32 @@ export const growthLine = (e: GrowthEntry): string => visible(
   `${new Date(e.t).toISOString().replace('T', ' ').slice(0, 16)}  ${e.change}  ${e.event.padEnd(8)} ${e.kind} ${e.file}  trigger ${e.trigger}${e.source ? `  source ${e.source}` : ''}${e.by ? `  by ${e.by}` : ''}${e.check ? `  loads at start: ${e.check.loads ? 'yes' : 'NO'}` : ''}${e.undoes ? `  undoes ${e.undoes}` : ''}`,
 )
 
+// ---------------------------------------------------------------- the list
+
+export interface LearnedList {
+  /** Written by an accepted learn change and still under `## Taught`. */
+  rules: { id: string; rule: string }[]
+  /** Proposals that wait for the owner. */
+  waiting: { id: string; op: ChangeRecord['op']; rule: string }[]
+}
+
+/** What `learn list` prints. The ids of the rules in force come from the growth log: decided records are pruned after a while. */
+export async function learnedList(home: string, agent: string, agentDir: string, now: number): Promise<LearnedList> {
+  const from = new Map<string, string>()
+  for (const e of await readGrowth(home, agent)) {
+    if (e.event !== 'accepted') continue
+    const before = rulesOf(e.before)
+    const after = rulesOf(e.after)
+    for (const r of before) if (!after.includes(r)) from.delete(r)
+    for (const r of after) if (!before.includes(r)) from.set(r, e.change)
+  }
+  const file = await rootInstructions(agentDir).then(f => f.text, (e: unknown) => { if (e instanceof ChangeError) return ''; throw e })
+  return {
+    rules: [...new Set(rulesOf(file))].flatMap(rule => { const id = from.get(rule); return id ? [{ id, rule }] : [] }),
+    waiting: (await listChanges(home, agent, now)).filter(r => r.kind === 'instructions' && r.state === 'queued' && !teachExpired(r, now)).map(r => ({ id: r.id, op: r.op, rule: r.content })),
+  }
+}
+
 // ---------------------------------------------------------------- propose
 
 export interface ProposeOpts { home: string; agent: string; agentDir: string; now: number; why?: string; trigger?: string; source?: string; /** Why it waits, as the owner reads it. */ waits?: string }
@@ -256,6 +282,10 @@ const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
 
 /** `@` then a path character: an import (`@memory/...`, `@./file`, `@~/file`, `@/abs`), not an email-shaped word with a space after the `@`. */
 const AT_PATH = /@[~./\w]/
+
+/** Scripts that write a sentence with no spaces in it. */
+const UNSPACED = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u
+const oneWord = (rule: string): boolean => !rule.includes(' ') && !UNSPACED.test(rule)
 
 const INVISIBLE = /[\p{Cc}\p{Cf}\p{Co}\u{E0000}-\u{E007F}]/u
 
@@ -274,6 +304,8 @@ export function checkRule(raw: string): string {
   if (/^#/.test(rule) || /^\s*#/m.test(rule)) throw new ChangeError('a rule cannot contain a line that starts with #: it would read as a heading')
   if (AT_PATH.test(rule) || rule.includes('```') || rule.includes('<!--')) throw new ChangeError('a rule cannot contain an @ path, a code fence or a comment')
   if (secretKinds(rule).length) throw new ChangeError('the rule looks like it holds a secret: say it without', 422)
+  // A lone word is a command typed at the wrong place (`learn list`), not a rule.
+  if (oneWord(rule)) throw new ChangeError(`"${rule}" is one word, not a rule: nothing was proposed. Say the whole rule in a sentence: seeyourai learn "always ..." (to see the rules there are: seeyourai learn list)`)
   return rule
 }
 
