@@ -612,6 +612,61 @@ A job there runs as the same user as the dashboard service, so its only walls ar
 - **A folder that cannot be moved** to `.kept` (a full disk, permissions) stays where it is, and no later start removes it. The job does not go on, and its result says where the folder is and why. If its record cannot be written either, that is tried again every 15 seconds; other jobs run meanwhile, and the dashboard says so beside the setting for jobs on this computer.
 - **A second dashboard** on the same home runs no jobs until the first one has stopped.
 
+## Claude cloud
+
+A job can run in a Claude cloud session instead of on a computer of yours. It runs only when the job names the account
+(`--on cloud.main`): nothing is ever placed there by itself. **Work there uses that account's plan**, and with usage credits
+turned on it can spend money past it.
+
+Set up, once per account and repo (private GitHub repos only):
+
+1. Install the Claude app on GitHub for that one repo, and protect its default branch.
+2. On claude.ai, choose "New task" and make it for the repo (the model and environment are chosen there). Under
+   "Instructions" write "Do what the text sent with this run says." Under "Advanced settings", open "Connectors" and remove
+   them all: they are included by default.
+3. Under "Trigger", add "API", and copy the "Fire URL" and the token ("token shown once").
+4. At a terminal, as the owner: `seeyourai worker cloud add main --repo https://github.com/example/shop --address <address>`.
+   It asks for the token. `--model <name>` records the model you chose there. A repo whose default branch is not protected (or
+   cannot be protected on your GitHub plan) is refused unless you pass `--main-not-protected`: a session could then push to it.
+
+Then: `seeyourai job run --on cloud.main --repo https://github.com/example/shop "<task>"`. `seeyourai worker cloud list` shows
+what is set up, and `seeyourai worker cloud remove main` takes an account away.
+
+A job's repo is given as `https://github.com/...` or `git@github.com:...`; plain `http` and other spellings are refused.
+
+A task is not sent when it, with the rules around it, holds a secret, a home folder path (other than a generic user such as
+`runner` or `<name>`), a Tailscale address or name, an email address (other than example, `.invalid`, `.test` and
+no-reply ones), one of your computers' names (one with a digit or a dash, or of 8 characters or more), or is over 65,536
+characters.
+
+A session that has not claimed its job after 15 minutes is started once more, and if that one claims nothing either the job
+fails. A claimed job ends as failed after an hour of quiet. At most 28 starts an hour go to one repo (95 to one account):
+past that, jobs stay queued.
+
+The session pushes to two branches of the repo, `claude/sya-<job>-1` (the work) and `claude/sya-<job>-1-status` (progress and
+the report). This computer reads them once a minute and brings the commits back like any job's (`seeyourai job fetch`). It
+needs git access to the repo, with the spelling of the URL the job was given. At most 5 jobs run at once per account.
+
+Only what is needed is fetched: the commit the job started from, without its history, and the work branch back to it. What
+one job may add beyond that commit is 200 MB; over it, the job fails. A fetch that fails 5 times in a row ends the job as
+failed, with the branch's name. git's object check runs over the status branch and the session's new commits, not over the
+repo's old history. The copy of a repo is removed when its last job ends.
+
+What works now: one named job from start to finish, progress, the commits and the report, a restart of the dashboard in the
+middle, and a question, which ends the job blocked with the question in its end.
+
+What does not yet:
+
+- **No stop.** Cancel and the time limit end the job here. The session may go on: stop it at claude.ai.
+- **No cost** is known.
+- **No messages in:** `job say` and answers do not reach a session.
+- No agent package and no notes: the task text must hold all the session needs.
+- No reviewer, no landing, no picking up, no web search, setup command or extra hosts.
+- The branches are not deleted afterwards.
+
+The routine's token is kept in `<home>/auth/cloud-accounts.json`, readable by your user only. Agents run as the same user, so
+one could read it; a stolen token can only start that routine.
+
 ## Trusted computers
 
 The rules above are written for code you have not read, on a computer that may not be yours. On your own computers, signed in to your own accounts, they mostly get in the way. You can mark a computer **trusted** once, and its jobs run with normal network:

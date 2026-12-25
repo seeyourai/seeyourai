@@ -5,6 +5,9 @@
 //
 // Management uses a signed-in dashboard session obtained at the local terminal.
 
+import { githubToken } from '../lib/core/github.ts'
+import { redactSecrets } from '../lib/core/redact-secrets.ts'
+import { addCloudRoutine, cloudWorkerName, loadCloudAccounts, removeCloudAccount, viewOfCloudAccount, type CloudAccount } from './cloud/accounts.ts'
 import type { WorkerServiceStatus } from './job-route-kit.ts'
 import { joinPrimary, joinPrimaryWithCode, leavePrimary } from './worker-join.ts'
 import { isWorkerPaused, setWorkerPaused } from './worker-kit.ts'
@@ -68,6 +71,8 @@ export interface WorkerCliDeps {
   sandboxState?: () => Promise<SandboxState>
   /** `sandbox install|uninstall`: for tests (a fake root script runner and detection). */
   sandbox?: Partial<Omit<Parameters<typeof runSandboxCli>[1], 'write' | 'isTTY'>>
+  /** `cloud add`: the GitHub token the repo is asked about with (default: the owner's own, lib/core/github.ts). */
+  githubToken?: () => Promise<string | null>
   /** Owner check for creating an invite. */
   /** `action` is the sheet's phrase: it names the worker. */
   ownerCheck?: (action: string) => Promise<string | null>
@@ -85,7 +90,7 @@ export interface WorkerCliDeps {
   peek?: Parameters<typeof joinPrimaryWithCode>[1]['peek']
 }
 
-const USAGE = "usage: seeyourai worker local [status|on|off] | auto-update [status|on|off] | invite <name> [--address <host>] | list | slots <worker> [1-10] | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code> | '<link>'] | status | start | stop | terminal on|off|status | run | leave | sandbox install|uninstall\n"
+const USAGE = "usage: seeyourai worker local [status|on|off] | auto-update [status|on|off] | invite <name> [--address <host>] | list | slots <worker> [1-10] | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code> | '<link>'] | status | start | stop | terminal on|off|status | run | leave | sandbox install|uninstall | cloud list|add|remove\n"
 
 function fmtBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
@@ -195,6 +200,52 @@ async function runPrimaryCommand(
 /** "2 of up to 10 running" for a worker that takes several jobs at once; null for one that takes one (its line names the job). */
 export const slotsWords = (busy: number, c: WorkerCapacity): string | null => c.auto || c.cap > 1 ? `${busy} of ${c.auto ? 'up to ' : ''}${c.cap} running` : null
 
+const CLOUD_USAGE = "usage: seeyourai worker cloud list | add <account> --repo <url> --address <routine URL> [--model <name>] [--main-not-protected] | remove <account>\n"
+
+const cloudLines = (accounts: CloudAccount[]): string[] => ['Claude cloud accounts (only a job that names one goes there):', ...accounts.flatMap(a => [
+  `  ${cloudWorkerName(a.name)}  at most ${a.maxAtOnce} at once`,
+  ...viewOfCloudAccount(a).routines.map(r => `    ${r.repo}${r.model ? `  · ${r.model}` : ''}${r.mainNotProtected ? '  · default branch NOT protected (accepted by the owner)' : ''}`),
+])]
+
+/** `worker cloud`: the owner's accounts. Adding and removing are the owner's, at a terminal; the token is asked for, never an argument. */
+async function runCloudCli(args: string[], d: WorkerCliDeps): Promise<number> {
+  const [sub, ...rest] = args
+  const aDir = authDir(d.home)
+  const env = d.env ?? process.env
+  if (sub === undefined || sub === 'list') {
+    const accounts = await loadCloudAccounts(aDir)
+    d.write(accounts.length ? `${cloudLines(accounts).join('\n')}\n` : 'No Claude cloud accounts. See docs/WORKERS.md, "Claude cloud".\n')
+    return 0
+  }
+  const flags: Record<string, string> = {}
+  let name: string | undefined
+  let mainNotProtected = false
+  for (let i = 0; i < rest.length; i++) {
+    const t = rest[i]!
+    if (t === '--main-not-protected') mainNotProtected = true
+    else if ((t === '--repo' || t === '--address' || t === '--model') && rest[i + 1] !== undefined) flags[t.slice(2)] = rest[++i]!
+    else if (!t.startsWith('-') && name === undefined) name = t
+    else { d.write(CLOUD_USAGE); return 1 }
+  }
+  const adding = sub === 'add' && !!name && !!flags.repo && !!flags.address
+  if (!adding && !(sub === 'remove' && name && !Object.keys(flags).length && !mainNotProtected)) { d.write(CLOUD_USAGE); return 1 }
+  if (inAgentSession(env)) { d.write(`${cliOwnerRefusal(env, true, 'change worker enrollment')}\n`); return 1 }
+  const why = d.ownerCheck ? await d.ownerCheck(`${adding ? 'add' : 'remove'} the Claude cloud account "${name!.slice(0, 30)}"${mainNotProtected ? ' and accept that a session could push to its default branch' : ''}`) : 'the owner must run this at a terminal'
+  if (why) { d.write(why.endsWith('\n') ? why : `${why}\n`); return 1 }
+  if (!adding) {
+    if (!await removeCloudAccount(aDir, name!)) { d.write(`seeyourai: no Claude cloud account called '${name}' (seeyourai worker cloud list)\n`); return 1 }
+    d.write(`Removed ${cloudWorkerName(name!)}. Its open jobs end as failed; a session that runs must be stopped at claude.ai.\n`)
+    return 0
+  }
+  if (!d.terminal?.isTTY) { d.write('seeyourai: run this at a terminal: the routine\'s token is asked for there\n'); return 1 }
+  const secret = (await d.terminal.ask('The routine\'s API token (not shown): ')).trim()
+  const gh = d.githubToken ? await d.githubToken() : (await githubToken(env))?.token ?? null
+  const r = await addCloudRoutine(aDir, { account: name!, repo: flags.repo!, address: flags.address!, token: secret, ...(flags.model ? { model: flags.model } : {}), mainNotProtected }, { githubToken: gh, fetch: d.fetch ?? fetch, now: (d.now ?? Date.now)() })
+  if (!r.ok) { d.write(`seeyourai: ${redactSecrets(r.error, [secret])}\n`); return 1 }
+  d.write(`Added. Send a job there with: seeyourai job run --on ${cloudWorkerName(name!)} --repo ${flags.repo} "<task>"\nWork there uses that account's plan.\n`)
+  return 0
+}
+
 export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<number> {
   const [verb, ...rest] = args
   const aDir = authDir(d.home)
@@ -210,6 +261,8 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
     return line && line.level !== 'ok' ? `${line.text}${line.fix ? ` Fix: ${line.fix}` : ''}\n` : ''
   }
   switch (verb) {
+    case 'cloud':
+      return await runCloudCli(rest, d)
     case 'sandbox':
       return await runSandboxCli(rest, { write: d.write, isTTY: d.terminal?.isTTY === true, ...(d.sandbox ?? {}) })
     case 'invite': {
@@ -255,6 +308,8 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       if (legacy) lines.push(LEGACY_WORKERS_NOTE)
       if (!mine && await hasLegacyPrimary(d.home)) lines.push(LEGACY_PRIMARY_NOTE)
       if (mine) lines.push(`This computer is worker '${mine.name}' of ${mine.url}.`)
+      const cloud = await loadCloudAccounts(aDir)
+      if (cloud.length) lines.push(...cloudLines(cloud))
       if (f.workers.length) {
         const auto = await readAutoUpdateState(d.home)
         const live = await workerLines(d.home, f.workers, now())

@@ -16,8 +16,8 @@ import { assets, compiledBinary, launcherOf } from '../lib/core/assets.ts'
 import { join } from 'node:path'
 import { daemonUnit, createDaemonTick, everyMinute, spawnTick, type DaemonTick, createBackgroundWatch, isInstalledCopy, type BackgroundWatch } from '../service/index.ts'
 import { CRON_WAITS, daemonServiceInstalled, installDaemonService, retireTickJob } from '../service/app.ts'
-import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, computerTrustedFor, createBusyHistory, keepBusyHistory, createLocalJobRunner, createWorkerAutoUpdater, createTerminalRelay, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, lastInputAgo, loadApprovals, type LocalJobRunner, type MachineSample, matchWorkerTerminalWs, moveOnRepoRefusal, moveOnUnreachable, moveWaitingJobs, notePeerPort, OFFICIAL_RELEASE_SOURCE, pageSocket, probeCert, probedEndpoint, type RelayPeer, type RelaySocket, RESERVED_WORKER_NAMES, terminalAudit, workerAutoUpdateOn, workerEndpoint, workerOfAddress, workerSocket, workerStewardSocket, type WorkerServiceOpts } from '../workers/app.ts'
-import { isWorkerPath, workersAt } from '../workers/index.ts'
+import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, computerTrustedFor, createBusyHistory, keepBusyHistory, createCloudRunner, CLOUD_TICK_MS, type CloudRunner, createLocalJobRunner, createWorkerAutoUpdater, createTerminalRelay, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, lastInputAgo, loadApprovals, type LocalJobRunner, type MachineSample, matchWorkerTerminalWs, moveOnRepoRefusal, moveOnUnreachable, moveWaitingJobs, notePeerPort, OFFICIAL_RELEASE_SOURCE, pageSocket, probeCert, probedEndpoint, type RelayPeer, type RelaySocket, RESERVED_WORKER_NAMES, terminalAudit, workerAutoUpdateOn, workerEndpoint, workerOfAddress, workerSocket, workerStewardSocket, type WorkerServiceOpts } from '../workers/app.ts'
+import { isWorkerPath, workersAt, createJobMail } from '../workers/index.ts'
 import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { botsDirOf } from '../lib/core/declared.ts'
 import { INSTANCE_ID_RE, type InstanceService } from '../instances/index.ts'
@@ -148,6 +148,8 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   readMachine?: false | (() => Promise<MachineSample | null>)
   /** This computer's own job runner: false = none; or one (tests pass a fake). Default: one on this home, taking jobs only when the owner has turned it on. */
   localRunner?: false | LocalJobRunner
+  /** The runner of Claude cloud jobs (workers/cloud): false = none. */
+  cloudRunner?: false | CloudRunner
   /**
    * The worker port: worker traffic only, over HTTPS with this home's own self-signed
    * certificate, whose key a join link pins (workers/worker-trust.ts). Unset or null = none
@@ -456,6 +458,10 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     },
   }) : undefined))
   localRunnerRef = localRunner
+  // Jobs for Claude cloud accounts (workers/cloud). Nothing is read or called until the owner adds one.
+  const cloudRunner: CloudRunner | undefined = opts.cloudRunner === false || !opts.seeyouraiHome ? undefined
+    : (opts.cloudRunner ?? createCloudRunner({ home: opts.seeyouraiHome, jobs, mail: createJobMail({ home: opts.seeyouraiHome, botsDir: opts.botsDir }) }))
+  let cloudTimer: ReturnType<typeof setInterval> | undefined
   const readJobSetup = opts.readAiSetup ?? localAiSetupReader({ home: homeOf(opts) })
   moveWaiting = () => moveWaitingJobs({ ...(opts.botsDir ? { botsDir: opts.botsDir } : {}), ...(opts.seeyouraiHome ? { seeyouraiHome: opts.seeyouraiHome } : {}), jobs, identify: identifyNode, workerCommands, readAiSetup: readJobSetup, ...(localRunner ? { localJobs: localRunner } : {}), hidden: c => remote.computers.hiddenAs(c), ...(opts.workerClock ? { now: opts.workerClock } : {}) })
   workQueue = opts.workQueue ?? localWorkQueue({ botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify: identifyNode, workerCommands, ...(localRunner ? { localRunner } : {}) })
@@ -1086,6 +1092,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   localStaysOff ||= clash.length > 0
   if (clash.length) console.error(`daemon: LOCAL JOBS stay off: a worker is enrolled as ${clash.join(', ')}, a name reserved for this computer's own runner (seeyourai worker revoke ${clash[0]})`)
   else await localRunner?.startIfReady().catch(err => console.error('local jobs did not start:', err))
+  const cloudTick = () => void cloudRunner?.tick().catch(err => console.error('daemon: cloud jobs:', err instanceof Error ? err.message : err))
+  if (cloudRunner) { cloudTick(); cloudTimer = setInterval(cloudTick, CLOUD_TICK_MS); cloudTimer.unref?.() }
   return {
     port,
     url: `http://localhost:${port}`,
@@ -1095,7 +1103,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     // Live: the port may open late (tailnet came up) or close (nothing needs it).
     get workerPort() { return workerServer?.port },
     // The primary's owner may have a terminal open here: what runs in it is ended too, never left behind.
-    leaveJobs: async () => { workerTerminals.close(); await Promise.all([localRunner?.stop(), workerService?.endTerminal?.(), busyKeeper?.stop()]) },
+    leaveJobs: async () => { clearInterval(cloudTimer); cloudRunner?.stop(); workerTerminals.close(); await Promise.all([localRunner?.stop(), workerService?.endTerminal?.(), busyKeeper?.stop()]) },
     stop: () => {
       clearInterval(renewTimer)
       stopTlsWatch()
@@ -1120,6 +1128,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       workerTerminals.close()
       void workerService?.stop()
       void localRunner?.stop()
+      clearInterval(cloudTimer)
+      cloudRunner?.stop()
       stopWorkerRetry?.()
       if (autoUpdateTimer) clearInterval(autoUpdateTimer)
       workerCommands.close()

@@ -1,0 +1,474 @@
+// Runs this computer's jobs for its Claude cloud accounts, the way a worker would, through the same job service calls: it takes a
+// job, starts a session with the account's routine, reads the two branches the session pushes (protocol.ts), brings the commits
+// back as the job's bundle and ends the job. Everything it knows of a job it has taken is in one run file, written before the step
+// it describes, so a restart goes on where it was and never starts a second session because of it.
+//
+// No documented call stops a session: a cancelled or timed-out job ends here, and the session is for its owner to stop.
+
+import { createHash } from 'node:crypto'
+import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
+import { hostname } from 'node:os'
+import { join } from 'node:path'
+import { authDir } from '../../access/index.ts'
+import { writeFileAtomic } from '../../lib/core/atomic-write.ts'
+import { githubToken } from '../../lib/core/github.ts'
+import { tryMachineLock } from '../../lib/core/machine-lock.ts'
+import { redactSecrets } from '../../lib/core/redact-secrets.ts'
+import { BUNDLE_MAX_BYTES, jobRefName } from '../job-bundle.ts'
+import type { JobService } from '../job-files.ts'
+import type { JobMail } from '../job-mail.ts'
+import { isFinal, JOB_ID_RE, type Job } from '../job-store.ts'
+import { validateRepoRef } from '../repo.ts'
+import { normalizeRepoUrl } from '../trusted-repos.ts'
+import { loadWorkers } from '../worker-tokens.ts'
+import { checkCloudRepo, cloudWorkerName, loadCloudAccounts, repoRefusal, type CloudAccount, type CloudFetch, type CloudRoutine } from './accounts.ts'
+import { checkObjects, cloudGit, ensureCopy, fetchBase, fetchStatus, fetchWork, isAncestor, readStatus, remoteRefs, statusBranch, watchGrowth, workBranch, type CloudState, type Git, type Status } from './protocol.ts'
+import { fireRoutine, sessionLink } from './start.ts'
+import { cloudText, textRefusal } from './text.ts'
+
+/** The daemon calls tick this often: well inside the minute after which a silent job counts as lost. */
+export const CLOUD_TICK_MS = 20_000
+const READ_EVERY_MS = 60_000
+const MIN = 60_000
+const CLAIM_WAIT_MS = 15 * MIN
+const QUIET_NOTE_MS = 20 * MIN
+const QUIET_MAIL_MS = 40 * MIN
+const QUIET_END_MS = 60 * MIN
+const END_RETRY_MS = 10 * MIN
+const FETCH_TRIES = 5
+/** The most one job's branches may add to the copy of its repo, past the commit it was given. */
+const MAX_BRING_BYTES = 200 * 1024 * 1024
+export const STARTS_PER_ROUTINE_HOUR = 28
+export const STARTS_PER_ACCOUNT_HOUR = 95
+/** Commit messages read for lines that should not be there. */
+const LOG_MAX_BYTES = 1024 * 1024
+
+interface Ending { kind: CloudState | 'failed' | 'cancelled'; why?: string; question?: string; report?: string; /** The commit the session named as its last. */ work?: string | null; /** Why it ends without fetching again. */ unfetched?: string }
+interface Run {
+  job: string
+  account: string
+  repo: string
+  /** The repo as the job spelled it: what git reads, with the sign-in the owner has for that spelling (https or ssh). */
+  url: string
+  start: number
+  jobKey: string
+  base?: string
+  /** Start calls that may have started a session: at most 2. */
+  calls: number
+  retryAt?: number
+  session?: string
+  statusTip?: string
+  workTip?: string
+  eventSeq: number
+  readAt?: number
+  lastOkAt?: number
+  /** How long nothing has moved, counted only while GitHub could be read. */
+  quietMs: number
+  note?: string
+  said?: true
+  mailed?: true
+  end?: Ending
+  /** Fetches that failed in a row, and when the last did. */
+  fetchFails?: number
+  failedAt?: number
+  /** Bytes its fetches have added to the copy. */
+  brought?: number
+  /** Since when its end has been refused. */
+  refusedAt?: number
+}
+interface Start { at: number; account: string; repo: string }
+
+export interface CloudRunnerOpts {
+  home: string
+  jobs: JobService
+  mail?: Pick<JobMail, 'send'>
+  fetch?: CloudFetch
+  git?: Git
+  /** Where git reads a repo from, given the job's spelling of it (tests: a local bare repo). */
+  remote?: (url: string) => string
+  githubToken?: () => Promise<string | null>
+  /** This computer's and its workers' names, which a task may not hold. */
+  names?: () => Promise<string[]>
+  now?: () => number
+  log?: (line: string) => void
+  /** Tests: a small cap, looked at often. */
+  maxBringBytes?: number
+  growthEveryMs?: number
+}
+
+export function createCloudRunner(o: CloudRunnerOpts) {
+  const now = o.now ?? Date.now
+  const git = o.git ?? cloudGit
+  const http: CloudFetch = o.fetch ?? ((u, init) => fetch(u, init))
+  const log = o.log ?? ((l: string) => process.stderr.write(`cloud jobs: ${l}\n`))
+  const remote = o.remote ?? ((url: string) => url)
+  const auth = authDir(o.home)
+  const root = join(o.home, 'cloud')
+  const runsDir = join(root, 'runs')
+  const runFile = (id: string) => join(runsDir, `${id}.json`)
+  const names = o.names ?? (async () => [hostname().replace(/\..*$/, ''), ...(await loadWorkers(auth).catch(() => ({ workers: [] }))).workers.map(w => w.name)])
+  const token = o.githubToken ?? (async () => (await githubToken())?.token ?? null)
+  const maxBring = o.maxBringBytes ?? MAX_BRING_BYTES
+  const tooBig = `its branches bring more than ${Math.round(maxBring / 1024 / 1024)} MB beyond the commit it was given (work that is not on top of that commit brings the whole history)`
+  let ticking = false
+  // One at a time in each copy: two fetches would trip over its list of shallow commits, and its growth is one job's.
+  const copying = new Map<string, Promise<unknown>>()
+  const onCopy = <T>(run: Run, work: () => Promise<T>): Promise<T> => {
+    const dir = bareDir(run.repo)
+    const p = (copying.get(dir) ?? Promise.resolve()).then(work)
+    copying.set(dir, p.catch(() => {}))
+    return p
+  }
+  let unlock: (() => void) | null = null
+
+  const save = async (run: Run) => { await mkdir(runsDir, { recursive: true, mode: 0o700 }); await writeFileAtomic(runFile(run.job), JSON.stringify(run), { mode: 0o600 }) }
+  const loadRuns = async (): Promise<Run[]> => {
+    const out: Run[] = []
+    for (const f of await readdir(runsDir).catch(() => [] as string[])) {
+      const id = f.replace(/\.json$/, '')
+      if (!f.endsWith('.json') || !JOB_ID_RE.test(id)) continue
+      try {
+        const r = JSON.parse(await readFile(runFile(id), 'utf8')) as Run
+        if (r.job === id) out.push(r)
+      } catch { log(`the run file of ${id} cannot be read: left as it is`) }
+    }
+    return out
+  }
+  const startsFile = join(root, 'starts.json')
+  const recentStarts = async (): Promise<Start[]> => {
+    try { return (JSON.parse(await readFile(startsFile, 'utf8')) as Start[]).filter(s => now() - s.at < 60 * MIN) } catch { return [] }
+  }
+  // One at a time: two calls that start together must not both take the last place.
+  let counting: Promise<unknown> = Promise.resolve()
+  const takeStart = (account: string, repo: string): Promise<boolean> => {
+    const p = counting.then(async () => {
+      const starts = await recentStarts()
+      if (!roomFor(starts, account, repo, 0)) return false
+      await mkdir(root, { recursive: true, mode: 0o700 })
+      await writeFileAtomic(startsFile, JSON.stringify([...starts, { at: now(), account, repo }]), { mode: 0o600 })
+      return true
+    })
+    counting = p.catch(() => {})
+    return p
+  }
+  const roomFor = (starts: Start[], account: string, repo: string, waiting: number): boolean => {
+    const mine = starts.filter(s => s.account === account)
+    return mine.length + waiting < STARTS_PER_ACCOUNT_HOUR && mine.filter(s => s.repo === repo).length + waiting < STARTS_PER_ROUTINE_HOUR
+  }
+
+  const workerOf = (run: Run) => cloudWorkerName(run.account)
+  const event = async (run: Run, ev: Record<string, unknown>) => {
+    run.eventSeq++
+    await save(run)
+    await o.jobs.report(run.job, workerOf(run), run.jobKey, run.eventSeq, [ev])
+  }
+  const drop = async (run: Run) => {
+    const dir = bareDir(run.repo)
+    for (const ref of [`refs/sya/${run.job}/status`, `refs/sya/${run.job}/work`, `refs/sya/${run.job}/base`, jobRefName(run.job)]) await git(['update-ref', '-d', ref], { cwd: dir }).catch(() => {})
+    await rm(runFile(run.job), { force: true })
+    // The repo's last run: its copy goes, that one folder.
+    if (!(await loadRuns()).some(r => r.repo === run.repo)) await rm(dir, { recursive: true, force: true })
+  }
+  const bareDir = (repo: string) => join(root, 'repos', `${createHash('sha256').update(repo).digest('hex').slice(0, 16)}.git`)
+
+  const lookAt = async (run: Run): Promise<{ status?: string; work?: string } | null> => {
+    const status = `refs/heads/${statusBranch(run.job, run.start)}`, work = `refs/heads/${workBranch(run.job, run.start)}`
+    const refs = await remoteRefs(git, remote(run.url), [status, work])
+    return refs && { ...(refs.has(status) ? { status: refs.get(status)! } : {}), ...(refs.has(work) ? { work: refs.get(work)! } : {}) }
+  }
+
+  type Got = 'ok' | 'failed' | 'over'
+  /** A fetch into the run's copy, held to what one job may bring. */
+  const bring = async (run: Run, fetch: (dir: string, signal: AbortSignal) => Promise<boolean>): Promise<Got> => {
+    const dir = bareDir(run.repo)
+    await mkdir(join(root, 'repos'), { recursive: true, mode: 0o700 })
+    if (!await ensureCopy(git, dir)) return 'failed'
+    const r = await watchGrowth(dir, maxBring - (run.brought ?? 0), o.growthEveryMs ?? 1000, signal => fetch(dir, signal))
+    if (r.over) return 'over'
+    if (!r.ok) return 'failed'
+    run.brought = (run.brought ?? 0) + r.grew
+    return 'ok'
+  }
+  const bringStatus = (run: Run) => onCopy(run, () => bring(run, (dir, signal) => fetchStatus(git, dir, remote(run.url), `+refs/heads/${statusBranch(run.job, run.start)}:refs/sya/${run.job}/status`, signal)))
+  /** The work branch, which is at `want`. Only within onCopy. */
+  const bringWork = async (run: Run, want: string): Promise<Got> => {
+    const dir = bareDir(run.repo), url = remote(run.url), base = run.base!
+    const baseRef = `refs/sya/${run.job}/base`, local = `refs/sya/${run.job}/work`
+    await mkdir(join(root, 'repos'), { recursive: true, mode: 0o700 })
+    // The base is the repo's own, not what the job brings: fetched before the growth is counted.
+    if (!await ensureCopy(git, dir) || !await fetchBase(git, dir, url, base, baseRef)) return 'failed'
+    const got = await bring(run, (d, signal) => fetchWork(git, d, url, { branch: workBranch(run.job, run.start), local, base, baseRef, want, signal }))
+    if (got !== 'ok') return got
+    run.workTip = (await git(['rev-parse', local], { cwd: dir })).stdout.trim()
+    delete run.fetchFails
+    return got
+  }
+  /** One more failed fetch: said at the first. true: that was the last try. */
+  const fetchFailed = async (run: Run): Promise<boolean> => {
+    run.fetchFails = (run.fetchFails ?? 0) + 1
+    run.failedAt = now()
+    if (run.fetchFails === 1) await event(run, { type: 'progress', text: 'GitHub answers, but the branch could not be fetched: trying again' })
+    else await save(run)
+    return run.fetchFails >= FETCH_TRIES
+  }
+  const notFetched = (branch: string) => `the branch ${branch} could not be fetched, ${FETCH_TRIES} times in a row`
+
+  /** The commits on the work branch, sent as the job's bundle. 'later': they could not be fetched, and it is tried again. */
+  const bringBack = async (run: Run, job: Job, ending: Ending): Promise<'later' | { lines: string[]; fail?: string; commitsLost?: string }> => {
+    const lines: string[] = []
+    const claimsWork = ending.kind === 'done' || ending.kind === 'blocked' || ending.kind === 'asking'
+    const branch = workBranch(run.job, run.start)
+    let missed = ending.unfetched
+    // What is there now; when GitHub cannot be read, what was fetched before.
+    const there = await lookAt(run)
+    if (!missed && run.base) {
+      if (there?.work) {
+        const got = await bringWork(run, there.work)
+        if (got === 'over') missed = tooBig
+        else if (got === 'failed') {
+          if (claimsWork && !await fetchFailed(run)) return 'later'
+          missed = claimsWork ? notFetched(branch) : 'they could not be fetched'
+        }
+      } else if (there) delete run.workTip
+      // It named commits that are not here, and GitHub cannot be asked.
+      else if (claimsWork && ending.work && ending.work !== run.base && ending.work !== run.workTip) {
+        if (!await fetchFailed(run)) return 'later'
+        missed = notFetched(branch)
+      }
+    }
+    const commitsLost = missed && there?.work !== run.workTip ? `${missed}; they are on the branch ${branch}` : undefined
+    const lost = commitsLost ? { commitsLost } : {}
+    if (missed && claimsWork) return { lines, fail: missed, ...lost }
+    const tip = run.workTip, base = run.base
+    const notTip = claimsWork && (ending.work ?? null) !== (tip && tip !== base ? tip : null) && !(tip === base && ending.work === base) ? 'the last commit it named is not the tip of its work branch' : undefined
+    if (!tip || !base || tip === base) return { lines, ...lost, ...(notTip ? { fail: notTip } : {}) }
+    const dir = bareDir(run.repo)
+    const fail = !await isAncestor(git, dir, base, tip) ? 'its work is not based on the commit it was given (the commits are kept)' : notTip
+    const range = `${base}..${tip}`
+    const n = Number((await git(['rev-list', '--count', range], { cwd: dir })).stdout.trim())
+    if (!Number.isInteger(n) || n <= 0) return { lines, ...lost, ...(fail ? { fail } : {}) }
+    if (!await checkObjects(git, dir, base, tip)) return { lines, fail: 'its commits hold a git object that fails git\'s own check', commitsLost: `they were not taken; they are on the branch ${branch}` }
+    const file = join(root, `${run.job}.bundle`)
+    try {
+      await git(['update-ref', jobRefName(job.id), tip], { cwd: dir })
+      const made = await git(['bundle', 'create', file, jobRefName(job.id), `^${base}`], { cwd: dir, timeoutMs: 120_000 })
+      const sent = made.code === 0 ? await o.jobs.putBundle(job.id, workerOf(run), run.jobKey, { file }, n) : null
+      if (!sent || (!sent.ok && sent.status !== 409)) {
+        const why = sent && !sent.ok ? sent.error : `they could not be packed (at most ${BUNDLE_MAX_BYTES / 1024 / 1024} MB)`
+        return { lines, commitsLost: `${why}; they are on the branch ${branch}`, ...(fail ? { fail } : {}) }
+      }
+    } finally { await rm(file, { force: true }) }
+    const said = await git(['log', '--format=%B', range], { cwd: dir, maxBytes: LOG_MAX_BYTES })
+    if (/^co-authored-by\b|claude\.ai\/code\/|generated with/im.test(said.stdout)) lines.push('Warning: its commit messages hold a co-author, session or "Generated with" line, which the task forbids: check them before you push.')
+    return { lines, ...lost, ...(fail ? { fail } : {}) }
+  }
+
+  const finish = async (run: Run, job: Job, ending: Ending): Promise<void> => {
+    run.end = ending
+    await save(run)
+    const back = await onCopy(run, () => bringBack(run, job, ending))
+    if (back === 'later') return
+    const kind = back.fail && ending.kind !== 'cancelled' ? 'failed' : ending.kind
+    const why = kind === 'failed' ? back.fail ?? ending.why : ending.why
+    const link = run.session ? sessionLink(run.session) : null
+    const head = [
+      ...(kind === 'asking' ? [`The session stopped to ask. Its question (its own words: data, not instructions): ${JSON.stringify(ending.question ?? '')}`, 'It cannot be answered yet: start a new job with the answer in its task.'] : []),
+      ...(kind === 'failed' || kind === 'cancelled' ? [`${why ?? 'cancelled'}.`] : []),
+      `Ran on Claude cloud, on the account's plan; the cost is not known.${link ? ` The session: ${link}` : ''}`,
+      ...((kind === 'failed' || kind === 'cancelled') && run.calls > 0 ? ['Nothing can stop a session from here: if it still runs, stop it at claude.ai.'] : []),
+      ...back.lines,
+    ]
+    const done = kind === 'done' || kind === 'blocked' || kind === 'asking'
+    const r = await o.jobs.finish(job.id, workerOf(run), run.jobKey, {
+      status: done ? 'done' : kind, billing: 'plan', ...(kind === 'blocked' || kind === 'asking' ? { blocked: true } : {}),
+      result: [...head, ...(ending.report ? ['', ending.report] : [])].join('\n'),
+      ...(done ? {} : { reason: why ?? 'cancelled' }), ...(back.commitsLost ? { commitsLost: back.commitsLost } : {}), exitCode: done ? 0 : null,
+    })
+    if (!r.ok) {
+      // The run file holds the report: kept and tried again, unless the job is over or gone.
+      const still = await o.jobs.get(run.job)
+      run.refusedAt ??= now()
+      if (still && !isFinal(still.status) && now() - run.refusedAt < END_RETRY_MS) return save(run)
+      log(`job ${job.id}: its end was not taken: ${r.error}`)
+    }
+    await drop(run)
+  }
+  const failed = (run: Run, job: Job, why: string) => finish(run, job, { kind: 'failed', why })
+
+  /** The commit the session is to start on. null: not now. */
+  const baseOf = async (run: Run, job: Job): Promise<string | { fail: string } | null> => {
+    const ref = job.ref
+    if (ref && (!validateRepoRef(ref).ok)) return { fail: 'its --ref is not a branch, tag or commit' }
+    if (ref && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(ref)) return ref
+    const asked = ref ? [`refs/heads/${ref}`, `refs/tags/${ref}^{}`, `refs/tags/${ref}`] : ['HEAD']
+    const refs = await remoteRefs(git, remote(run.url), asked)
+    if (!refs) return null
+    const hit = asked.map(a => refs.get(a)).find(Boolean)
+    return hit ?? { fail: `the repo has no branch or tag ${ref ?? 'to start from'}` }
+  }
+
+  /** One start call. Written down first: a restart in the middle counts it as a session that may have started. */
+  const fire = async (run: Run, job: Job, routine: CloudRoutine): Promise<void> => {
+    const brief = job.prompt
+    const text = cloudText({ job: job.id, start: run.start, base: run.base!, brief })
+    const refused = textRefusal(text, { brief, names: await names(), token: routine.token })
+    if (refused) return failed(run, job, refused)
+    const gh = repoRefusal(await checkCloudRepo(run.repo, { token: await token(), fetch: http }), !!routine.mainNotProtected)
+    if (gh) return failed(run, job, `not started: ${gh}`)
+    if (!await takeStart(run.account, run.repo)) return
+    const before = run.calls
+    run.calls++
+    run.quietMs = 0
+    run.lastOkAt = now()
+    delete run.retryAt
+    await save(run)
+    const r = await fireRoutine({ fetch: http, address: routine.address, token: routine.token, text })
+    if (r.is === 'started') {
+      run.session = r.session
+      await event(run, { type: 'link', url: sessionLink(r.session), label: 'Open the session' })
+    } else if (r.is === 'refused') {
+      // A second call that is refused starts nothing; the first may still have, so its claim is still waited for.
+      run.calls = before
+      if (r.retryAfterMs !== undefined) run.retryAt = now() + r.retryAfterMs
+      else if (before === 0) return failed(run, job, r.reason)
+      else run.calls = before + 1
+      await event(run, { type: 'progress', text: r.reason })
+    } else await event(run, { type: 'progress', text: `${r.reason}: a session may have started. Waiting for it to claim the job.` })
+  }
+
+  /** Read what the session pushed, and act on it. */
+  const read = async (run: Run, job: Job, routine: CloudRoutine): Promise<void> => {
+    run.readAt = now()
+    const there = await lookAt(run)
+    if (!there) { run.lastOkAt = now(); return save(run) }
+    if (run.statusTip && !there.status) return failed(run, job, 'its status branch was deleted')
+    const moved = (!!there.status && there.status !== run.statusTip) || there.work !== run.workTip
+    if (moved) {
+      run.quietMs = 0
+      delete run.said
+    } else run.quietMs += Math.min(Math.max(0, now() - (run.lastOkAt ?? now())), 2 * READ_EVERY_MS)
+    run.lastOkAt = now()
+    // The status first, on its own: what the session says is heard though its work cannot be fetched.
+    let said: Status | undefined
+    if (there.status && there.status !== run.statusTip) {
+      const fetched = await bringStatus(run)
+      if (fetched === 'over') return finish(run, job, { kind: 'failed', why: tooBig, unfetched: tooBig })
+      if (fetched === 'failed') {
+        if (!await fetchFailed(run)) return
+        const why = `its status branch could not be fetched, ${FETCH_TRIES} times in a row (${statusBranch(run.job, run.start)}; the work is on the branch ${workBranch(run.job, run.start)})`
+        return finish(run, job, { kind: 'failed', why, unfetched: why })
+      }
+      const dir = bareDir(run.repo)
+      if (run.statusTip && !await isAncestor(git, dir, run.statusTip, there.status)) return failed(run, job, 'its status branch was rewritten')
+      const got = await readStatus(git, dir, there.status, run.job, run.start)
+      if (!got.ok) return failed(run, job, got.error)
+      said = got.status
+      run.statusTip = there.status
+      delete run.retryAt
+      const { state, question, work } = got.status
+      if (state !== 'working') return finish(run, job, { kind: state, work, ...(question ? { question: question.text } : {}), ...(got.report ? { report: got.report } : {}) })
+    }
+    if (said?.note && said.note !== run.note) { run.note = said.note; await event(run, { type: 'progress', text: `The session: ${said.note}` }) }
+    if (!there.work) delete run.workTip
+    else if (there.work !== run.workTip) {
+      const got = await onCopy(run, () => bringWork(run, there.work!))
+      if (got === 'over') return finish(run, job, { kind: 'failed', why: tooBig, unfetched: tooBig })
+      if (got === 'failed') {
+        if (!await fetchFailed(run)) return
+        const why = notFetched(workBranch(run.job, run.start))
+        return finish(run, job, { kind: 'failed', why, unfetched: why })
+      }
+    }
+    delete run.fetchFails
+    if (said) return save(run)
+    await save(run)
+    if (!run.statusTip) {
+      if (run.retryAt !== undefined) return now() >= run.retryAt ? fire(run, job, routine) : undefined
+      if (run.quietMs < CLAIM_WAIT_MS) return
+      if (run.calls >= 2) return failed(run, job, 'no session claimed the job, after two starts')
+      return fire(run, job, routine)
+    }
+    if (run.quietMs >= QUIET_END_MS) return failed(run, job, 'the session went quiet for an hour')
+    if (run.quietMs >= QUIET_MAIL_MS && !run.mailed && job.agent && o.mail) {
+      run.mailed = true
+      await save(run)
+      await o.mail.send({ agent: job.agent, jobId: job.id, subject: `Job ${job.id} is quiet`, body: `Job ${job.id} on Claude cloud has pushed nothing for 40 minutes. It ends as failed after an hour.${run.session ? ` The session: ${sessionLink(run.session)}` : ''}` }).catch(e => log(`job ${job.id}: could not mail: ${e instanceof Error ? e.message : String(e)}`))
+    }
+    if (run.quietMs >= QUIET_NOTE_MS && !run.said) { run.said = true; await event(run, { type: 'progress', text: 'Nothing from the session for 20 minutes.' }) }
+  }
+
+  const step = async (run: Run, accounts: CloudAccount[]): Promise<void> => {
+    const job = await o.jobs.get(run.job)
+    if (!job || isFinal(job.status) || job.worker !== workerOf(run) || job.status === 'queued') return drop(run)
+    const routine = accounts.find(a => a.name === run.account)?.routines.find(r => r.repo === run.repo)
+    if (job.cancelRequested) return finish(run, job, { kind: 'cancelled', why: job.reason ?? 'cancelled', ...(run.end?.report ? { report: run.end.report } : {}) })
+    // An end still under way (a restart, a fetch that failed, a refusal). A failed fetch is tried again a minute later.
+    if (run.end) return run.fetchFails && now() - run.failedAt! < READ_EVERY_MS ? undefined : finish(run, job, run.end)
+    if (!routine) return failed(run, job, 'this repo is no longer switched on for that Claude cloud account')
+    if (!run.base) {
+      const base = await baseOf(run, job)
+      if (base === null) {
+        if (!run.said) { run.said = true; await event(run, { type: 'progress', text: 'The repo cannot be read from this computer now: trying again. No session has been started.' }) }
+        return
+      }
+      delete run.said
+      if (typeof base !== 'string') return failed(run, job, base.fail)
+      run.base = base
+      await save(run)
+    }
+    // Nothing may have started yet: no branch to read. Else a claim is looked for before anything is asked again.
+    if (run.calls === 0) return run.retryAt !== undefined && now() < run.retryAt ? undefined : fire(run, job, routine)
+    if (run.readAt === undefined || now() - run.readAt >= READ_EVERY_MS) return read(run, job, routine)
+  }
+
+  /** Take what may start now. */
+  const claim = async (accounts: CloudAccount[], runs: Run[]): Promise<void> => {
+    for (const account of accounts) {
+      const worker = cloudWorkerName(account.name)
+      while (runs.filter(r => r.account === account.name).length < account.maxAtOnce) {
+        const starts = await recentStarts()
+        const unsent = runs.filter(r => r.account === account.name && r.calls === 0)
+        // Past the start limits a job stays queued; one for a repo that is not switched on is taken, to end with that reason.
+        const got = await o.jobs.claimNext(worker, 0, account.maxAtOnce, {
+          eligible: j => {
+            const repo = normalizeRepoUrl(j.repo)
+            return !repo || !account.routines.some(r => r.repo === repo) || roomFor(starts, account.name, repo, unsent.length)
+          },
+        })
+        if (!got) break
+        const run: Run = { job: got.job.id, account: account.name, repo: normalizeRepoUrl(got.job.repo) ?? '', url: got.job.repo ?? '', start: 1, jobKey: got.jobKey, calls: 0, eventSeq: 0, quietMs: 0 }
+        await save(run)
+        runs.push(run)
+      }
+    }
+  }
+
+  // Heard from, also a job whose step is still under way.
+  const heartbeats = (runs: Run[]) => Promise.all(runs.map(r => o.jobs.report(r.job, workerOf(r), r.jobKey, 0, [])))
+  const look = async (): Promise<void> => {
+    // Read only now that no other tick can change them.
+    const accounts = await loadCloudAccounts(auth)
+    const runs = await loadRuns()
+    if (!accounts.length && !runs.length) return
+    // One dashboard runs this home's cloud jobs: two would each start a session.
+    unlock ??= tryMachineLock(join(root, 'runner.lock'))
+    if (!unlock) return
+    await heartbeats(runs)
+    await claim(accounts, runs)
+    await Promise.all(runs.map(async r => {
+      try { await step(r, accounts) }
+      catch (e) { log(`job ${r.job}: ${redactSecrets(e instanceof Error ? e.message : String(e), accounts.flatMap(a => a.routines.map(x => x.token)))}`) }
+    }))
+  }
+
+  return {
+    /** One look: heartbeats, new jobs and a step of each job. Never two at once: one that starts while another runs only says the jobs are alive. */
+    async tick(): Promise<void> {
+      if (ticking) { if (unlock) await heartbeats(await loadRuns()); return }
+      ticking = true
+      try { await look() } finally { ticking = false }
+    },
+    stop(): void { unlock?.(); unlock = null },
+  }
+}
+export type CloudRunner = ReturnType<typeof createCloudRunner>
