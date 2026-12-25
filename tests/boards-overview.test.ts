@@ -21,6 +21,12 @@ describe('boardCounts', () => {
     ], STATUSES)
     expect(c).toEqual({ todo: 3, doing: 2, needsYou: 3 })
   })
+  test('a column named Later, in any case, is counted by itself; other columns of its own stay to do; a card there still waits on the person', () => {
+    const statuses = ['To Do', 'In Progress', 'Review', 'Later', 'Done']
+    const c = boardCounts([task('To Do'), task('Review'), task('Later'), task('LATER', ['@human']), task(' later ', [], ['needs-you']), task('Done')], statuses)
+    expect(c).toEqual({ todo: 2, later: 3, doing: 0, needsYou: 2 })
+    expect(boardCounts([task('To Do')], statuses)).not.toHaveProperty('later')
+  })
   test('an empty board is all zero', () => expect(boardCounts([], STATUSES)).toEqual({ todo: 0, doing: 0, needsYou: 0 }))
 })
 
@@ -52,6 +58,13 @@ describe('the overview', () => {
     expect(countsText({ todo: 3, doing: 1, needsYou: 2 })).toBe('3 to do · 1 in progress · 2 waiting on you')
     expect(countsText({ todo: 0, doing: 0, needsYou: 1 })).toBe('1 waiting on you')
     expect(countsText({ todo: 0, doing: 0, needsYou: 0 })).toBe('Nothing to do')
+  })
+  test('later cards read beside the ones to do, on a board and on a bot not moved yet; an older computer sends no number', () => {
+    expect(countsText({ todo: 43, later: 61, doing: 0, needsYou: 0 })).toBe('43 to do · 61 later')
+    expect(countsText({ todo: 0, later: 2, doing: 1, needsYou: 0 })).toBe('2 later · 1 in progress')
+    expect(countsText({ todo: 3, later: 0, doing: 0, needsYou: 0 })).toBe('3 to do')
+    const rows = boardRows({ spaces: [{ ...data.spaces[0]!, later: 5 }, data.spaces[1]!], old: [{ ...data.old[0]!, later: 4 }] })
+    expect(rows.map(r => countsText({ ...r, needsYou: 0 }))).toEqual(['3 to do · 5 later · 1 in progress', '1 to do', '2 to do · 4 later · 1 in progress'])
   })
   test('draws 2 boards and 1 old bot board with counts and bots; Manage holds the forms', () => {
     const html = renderToStaticMarkup(createElement(BoardsPanel, { data, onMake: async () => {}, onUse: async () => {}, onAgents: async () => {} }))

@@ -1141,9 +1141,9 @@ export type BotBoard = Board & { bot: string }
 export interface BoardWaiting { bot: string; id: string; title: string; status: string; priority: Priority; blocks: number; updated: string }
 
 /** One board of the install (GET /api/boards, board/manage.ts): its prefix, card counts and the bots on it. */
-export interface BoardSpace { space: string; prefix: string; open: number; done: number; ideas: number; todo: number; doing: number; needsYou: number; bots: string[]; /** The agents it is restricted to; empty (or absent from an older computer): open to every agent. */ agents?: string[]; exists: boolean }
+export interface BoardSpace { space: string; prefix: string; open: number; done: number; ideas: number; todo: number; doing: number; needsYou: number; /** Cards in a Later column, not counted in todo; absent: none, or an older computer. */ later?: number; bots: string[]; /** The agents it is restricted to; empty (or absent from an older computer): open to every agent. */ agents?: string[]; exists: boolean }
 /** A bot still on its own old backlog/ folder, shown as a board of its own. */
-export interface OldBoard { bot: string; prefix: string; cards?: number; todo: number; doing: number; needsYou: number }
+export interface OldBoard { bot: string; prefix: string; cards?: number; todo: number; doing: number; needsYou: number; later?: number }
 export interface BoardSpaces { spaces: BoardSpace[]; old?: OldBoard[]; unmoved: string[] }
 /** One board with its tasks (GET /api/boards/<space>/board). */
 export interface SpaceBoard { space: string; bots: string[]; agents?: string[]; board: Board }

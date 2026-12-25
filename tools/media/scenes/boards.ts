@@ -7,7 +7,7 @@ const overview = `!!document.querySelector('[data-testid=boards-view]') && !!doc
 const kanban = `!!document.querySelector('[data-testid=board-lanes]') && document.querySelectorAll('[data-task]').length >= 6`
 
 export const scenes: Scene[] = [
-  shot('boards-phone', 'The Boards overview on a phone: the shared board and the code board with prefixes, tasks to do, in progress and needing you, and the agents on each, and researchbot (still on its own list) as a board of its own', 'boards', {
+  shot('boards-phone', 'The Boards overview on a phone: the shared board and the code board with prefixes, tasks to do, later (the code board has a Later column), in progress and needing you, and the agents on each, and researchbot (still on its own list) as a board of its own', 'boards', {
     path: '/boards', size: [390, 760], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000, ready: overview, trim: true,
   }),
   shot('board-warnings-phone', 'An agent\'s Board with a notice above the lanes naming the two card files it cannot show (one not a card, one over 256 KB) (phone)', 'boards', {
