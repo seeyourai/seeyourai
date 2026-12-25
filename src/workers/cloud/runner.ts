@@ -292,28 +292,36 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     return hit ?? { fail: `the repo has no branch or tag ${ref ?? 'to start from'}` }
   }
 
-  /** No start while its repo is off: the run stays as it is, its time limit goes on, and the job's log says so, once. */
-  const holdOff = async (run: Run, job: Job): Promise<void> => {
+  /** The run's account and repo as they are saved now, and whether the owner switched one of them off. */
+  const rightNow = async (run: Run): Promise<{ routine?: CloudRoutine; off?: 'account' | 'repo' }> => {
+    const account = (await loadCloudAccounts(auth))?.find(a => a.name === run.account)
+    const routine = account?.routines.find(r => r.repo === run.repo)
+    return { ...(routine ? { routine } : {}), ...(account?.off ? { off: 'account' as const } : routine?.off ? { off: 'repo' as const } : {}) }
+  }
+
+  /** No start while its account or its repo is off: the run stays as it is, its time limit goes on, and the job's log says so, once. */
+  const holdOff = async (run: Run, job: Job, what: 'account' | 'repo'): Promise<void> => {
     if (run.heldOff) return
     run.heldOff = true
-    const on = computerLabel(workerOf(run))
-    await event(run, { type: 'progress', text: run.calls ? `No second session is started while its repo is switched off on ${on}.` : `Not started yet: its repo is switched off on ${on}. It starts when the owner switches it on again, if that is within its time limit of ${spanWords(job.timeoutSec * 1000)}.` })
+    const on = computerLabel(workerOf(run)), off = what === 'account' ? `${on} is switched off` : `its repo is switched off on ${on}`
+    await event(run, { type: 'progress', text: run.calls ? `No second session is started while ${off}.` : `Not started yet: ${off}. It starts when the owner switches it on again, if that is within its time limit of ${spanWords(job.timeoutSec * 1000)}.` })
   }
 
   /** One start call. Written down first: a restart in the middle counts it as a session that may have started. */
   const fire = async (run: Run, job: Job, routine: CloudRoutine): Promise<void> => {
-    if (routine.off) return holdOff(run, job)
+    const offFirst = (await rightNow(run)).off
+    if (offFirst) return holdOff(run, job, offFirst)
     const brief = job.prompt
     const text = cloudText({ job: job.id, start: run.start, base: run.base!, brief })
     const refused = textRefusal(text, { brief, names: await names(), token: routine.token })
     if (refused) return failed(run, job, refused)
     const gh = repoRefusal(await checkCloudRepo(run.repo, { token: await token(), fetch: http }), !!routine.mainNotProtected)
     if (gh) return failed(run, job, `not started: ${gh}`)
-    // Looked at again right before the start: GitHub can take a while to answer, and the owner may have switched the repo off meanwhile.
-    const latest = (await loadCloudAccounts(auth))?.find(a => a.name === run.account)?.routines.find(r => r.repo === run.repo)
-    if (latest?.off) return holdOff(run, job)
+    // Looked at again right before the start: GitHub can take a while to answer, and the owner may have switched the account or the repo off meanwhile.
+    const latest = await rightNow(run)
+    if (latest.off) return holdOff(run, job, latest.off)
     // Cancelled meanwhile: the next look ends it, and no session is left behind for it.
-    if (!latest || !goesOn(await o.jobs.get(run.job)) || stopped || !await takeStart(run.account, run.repo)) return
+    if (!latest.routine || !goesOn(await o.jobs.get(run.job)) || stopped || !await takeStart(run.account, run.repo)) return
     delete run.heldOff
     const before = run.calls
     run.calls++

@@ -22,6 +22,8 @@ const worker: Command = {
     "  seeyourai worker join 'LINK'   the same from a link (pinned https; quote it)",
     '  seeyourai worker slots NAME [N]   (owner) how many jobs a worker runs at once,',
     '     1-10 (default: Auto, by memory, CPU and free disk, up to 10)',
+    '     0 switches it off for jobs, a number or auto on again; also for',
+    '     this-computer and cloud.ACCOUNT',
     '     --in-use N|off   the most while someone is using that computer (default 3)',
     '  seeyourai worker auto-route NAME|--this-computer [yes|no]   (owner) use it for',
     '     jobs nobody placed (default yes); with no, only a job --on it goes there',

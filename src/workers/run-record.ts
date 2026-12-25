@@ -124,6 +124,8 @@ export interface RunRecordJob {
   updating?: string
   /** Queued for a Claude cloud account: which of its limits it waits for, one line (derived when listed). */
   waitsFor?: string
+  /** It waits on a computer the owner switched off: `waitsFor` says so. */
+  switchedOff?: true
 }
 
 /** A job as GET /api/jobs/<id> sends it: the run record and what the detail view shows (workers/job-store.ts has the whole record). */

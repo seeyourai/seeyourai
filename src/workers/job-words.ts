@@ -171,6 +171,8 @@ export const detachedLine = (id: string): string => `detached; the job is still 
 export function awayWarning(job: Job, now: number): string | null {
   const away = (job as Job & { workerAway?: { lastSeen: number | null } }).workerAway
   const updating = (job as Job & { updating?: string }).updating
+  const off = job as Job & { switchedOff?: true; waitsFor?: string }
+  if (job.status === 'queued' && off.switchedOff) return `${job.id} waits: ${off.waitsFor}`
   if (job.status === 'queued' && updating) return `${job.id} is ${updating}`
   if (job.status !== 'queued' || !away) return null
   const seen = away.lastSeen === null ? `${job.worker} not seen since this computer started` : `${job.worker} last seen ${seenWords(now - away.lastSeen)}`

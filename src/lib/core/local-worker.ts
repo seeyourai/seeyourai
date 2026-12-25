@@ -28,3 +28,17 @@ export const MAX_LOCAL_AT_ONCE = 16
 /** The setting in words, for the page and the CLI. The count is said only when the owner lowered it. */
 export const localShareWords = (s: { memoryPct: number; cpuPct: number; maxAtOnce?: number }): string =>
   `Auto: ${s.maxAtOnce !== undefined && s.maxAtOnce < MAX_LOCAL_AT_ONCE ? `at most ${s.maxAtOnce} at once, ` : ''}up to ${s.memoryPct}% memory, ${s.cpuPct}% CPU`
+
+// Switched off for jobs (workers/switched-off.ts): the words, for the server, the terminal and the pages.
+
+/** Why a waiting job that names a switched-off computer has not started. */
+export const switchedOffWords = (worker: string): string => `${computerLabel(worker)} is switched off. It starts when the owner switches it on again`
+/** The same for one the router placed: it may move. */
+export const switchedOffMovableWords = (worker: string): string => `${computerLabel(worker)} is switched off. It goes to another computer when one has room`
+/** Why no clone starts there. */
+export const switchedOffCloneWords = (worker: string): string => `${computerLabel(worker)} is switched off: no clone starts there until the owner switches it on again`
+
+/** "Off: takes no jobs · 2 still running". `clones`: this computer's own, where off says clones too (a worker and an account have no other kind of off). */
+export const offWords = (running: number, clones = false): string => `Off: takes no jobs${clones ? ' or clones' : ''}${running ? ` · ${running} still running` : ''}`
+/** This computer with jobs off, but never switched off in full: clones start here as before. */
+export const JOBS_OFF_CLONES_WORDS = 'Takes no jobs; clones can start here'

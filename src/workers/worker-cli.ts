@@ -7,7 +7,7 @@
 
 import { githubToken } from '../lib/core/github.ts'
 import { redactSecrets } from '../lib/core/redact-secrets.ts'
-import { addCloudRoutine, CLOUD_REFUSAL, CLOUD_UNREADABLE, CLOUD_UNREADABLE_HELP, clearWarnings, type CloudAccountRow, cloudJobsWords, cloudRows, cloudWorkerName, loadCloudAccounts, removeCloudAccount, toClearWords, unusableWords } from './cloud/index.ts'
+import { addCloudRoutine, changeCloudAccount, CLOUD_REFUSAL, CLOUD_UNREADABLE, CLOUD_UNREADABLE_HELP, clearWarnings, type CloudAccountRow, cloudJobsWords, cloudRows, CLOUD_LIMIT_MAX, cloudWorkerName, loadCloudAccounts, removeCloudAccount, toClearWords, unusableWords } from './cloud/index.ts'
 import { plain } from '../lib/core/plain.ts'
 import { allJobsReader } from './clone-jobs.ts'
 import type { WorkerServiceStatus } from './job-route-kit.ts'
@@ -24,11 +24,12 @@ import { inviteWorker, INVITE_MINUTES, probedEndpoint, workerEndpoint } from './
 import { probeCert, workerPortFromEnv } from './worker-trust.ts'
 import { planMeterAt } from '../plan/index.ts'
 import {
-  countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, capacityWords, MAX_WORKER_SLOTS, revokeWorker, setWorkerCapacity, WORKER_NAME_RE, workerCapacity,
+  countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, capacityWords, MAX_WORKER_SLOTS, revokeWorker, setWorkerCapacity, setWorkerTakesJobs, WORKER_NAME_RE, workerCapacity,
   type WorkerCapacity,
 } from './worker-tokens.ts'
 import { LOCAL_WORKER, MAX_LOCAL_AT_ONCE, MAX_SHARE_PCT, MIN_SHARE_PCT, loadLocalJobs } from './local-jobs.ts'
-import { localShareWords } from '../lib/core/local-worker.ts'
+import { CLOUD_PREFIX, JOBS_OFF_CLONES_WORDS, localShareWords, offWords } from '../lib/core/local-worker.ts'
+import { runningOn } from './switched-off.ts'
 import { forgetWorkerSteward } from './steward-hub.ts'
 import { forgetBusyHistory } from './busy-history.ts'
 import { forgetTrustedComputer, normalizeComputerName, trustedComputersNow } from './trusted-computers.ts'
@@ -92,7 +93,7 @@ export interface WorkerCliDeps {
   peek?: Parameters<typeof joinPrimaryWithCode>[1]['peek']
 }
 
-const USAGE = "usage: seeyourai worker local [status|on|off] | auto-update [status|on|off] | invite <name> [--address <host>] | list | slots <worker> [1-10] | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code> | '<link>'] | status | start | stop | terminal on|off|status | run | leave | sandbox install|uninstall | cloud list|add|remove\n"
+const USAGE = "usage: seeyourai worker local [status|on|off] | auto-update [status|on|off] | invite <name> [--address <host>] | list | slots <computer> [0-10 | auto] | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code> | '<link>'] | status | start | stop | terminal on|off|status | run | leave | sandbox install|uninstall | cloud list|add|remove\n"
 
 function fmtBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
@@ -222,6 +223,55 @@ async function cloudLines(d: WorkerCliDeps): Promise<string[]> {
   return [...lines, ...(list.cloudUnusable ? [unusableWords(list.cloudUnusable)] : [])].map(plain)
 }
 
+const SLOTS_USAGE = `usage: seeyourai worker slots <worker> [N | 0 | auto] [--cap 1-${MAX_WORKER_SLOTS}] [--memory PCT] [--cpu PCT] [--disk GB] [--in-use 1-${MAX_WORKER_SLOTS} | off]\n` +
+  `       seeyourai worker slots this-computer [0-${MAX_LOCAL_AT_ONCE} | auto]   |   seeyourai worker slots ${CLOUD_PREFIX}<account> [0-${CLOUD_LIMIT_MAX} | auto]\n` +
+  '       0 switches it off for jobs; a number or auto switches it on again.\n'
+
+/** How many jobs still run on a computer that was switched off. */
+const stillRunning = async (d: WorkerCliDeps, computer: string): Promise<number> => runningOn(await allJobsReader(d.home)(), computer)
+
+/** `slots this-computer` and `slots cloud.<account>`: 0 is off, a number or auto is on. No value: show it. */
+async function runOwnSlots(name: string, rest: string[], d: WorkerCliDeps): Promise<number> {
+  const local = name === LOCAL_WORKER
+  const max = local ? MAX_LOCAL_AT_ONCE : CLOUD_LIMIT_MAX
+  const say = rest[0]?.toLowerCase()
+  const n = say !== undefined && /^\d{1,3}$/.test(say) ? Number(say) : null
+  if (rest.length > 1 || (say !== undefined && say !== 'auto' && (n === null || n > max))) { d.write(SLOTS_USAGE); return 1 }
+  const aDir = authDir(d.home)
+  if (local) {
+    if (say === undefined) {
+      const c = await loadLocalJobs(d.home)
+      d.write(c.off ? `This computer: ${offWords(await stillRunning(d, name), true)}. Turn it on: seeyourai worker slots this-computer auto\n`
+        : c.enabled ? `This computer takes jobs: ${localShareWords(c)}.\n` : `This computer: ${JOBS_OFF_CLONES_WORDS}.\n`)
+      return 0
+    }
+    const r = await asOwner(d, aDir, 'change jobs on this computer', async call => {
+      const reply = await call('/api/local-jobs', n === 0 ? { enabled: false } : { enabled: true, ...(n ? { maxAtOnce: n } : {}) })
+      const b = await reply.json().catch(() => null) as { enabled?: boolean; maxAtOnce?: number; stillRunning?: number | unknown[]; error?: string } | null
+      return reply.ok && b ? { ok: true as const } : { ok: false as const, error: b?.error ?? `the dashboard answered ${reply.status}` }
+    })
+    const res = r.ok ? r.value : r
+    if (!res.ok) { d.write(`seeyourai: ${res.error}\n`); return 1 }
+    d.write(n === 0 ? `This computer: ${offWords(await stillRunning(d, name), true)}.\n` : `This computer takes jobs${n ? `: at most ${n} at once` : ''}.\n`)
+    return 0
+  }
+  const account = name.slice(CLOUD_PREFIX.length)
+  const found = (await loadCloudAccounts(aDir))?.find(a => a.name === account)
+  if (!found) { d.write(await loadCloudAccounts(aDir) === null ? `seeyourai: ${CLOUD_REFUSAL}\n` : `seeyourai: no Claude cloud account called '${account}' (seeyourai worker cloud list)\n`); return 1 }
+  if (say === undefined) {
+    d.write(found.off ? `${name}: ${offWords(await stillRunning(d, name))}. It keeps at most ${found.maxAtOnce} at once. Turn it on: seeyourai worker slots ${name} auto\n` : `${name} takes jobs: at most ${found.maxAtOnce} at once.\n`)
+    return 0
+  }
+  const why = d.ownerCheck ? await d.ownerCheck(`change how many jobs ${name.slice(0, 60)} runs at once`) : 'the owner must run this at a terminal'
+  if (why) { d.write(why.endsWith('\n') ? why : `${why}\n`); return 1 }
+  // The number first: an account that is off does not start anything between the two writes.
+  let changed = n ? await changeCloudAccount(aDir, account, { maxAtOnce: n }) : null
+  if (!changed || changed.ok) changed = await changeCloudAccount(aDir, account, n === 0 ? { maxAtOnce: 0 } : { takesJobs: true })
+  if (!changed.ok) { d.write(`seeyourai: ${changed.error}\n`); return 1 }
+  d.write(n === 0 ? `${name}: ${offWords(await stillRunning(d, name))}.\n` : `${name} takes jobs: at most ${changed.account.maxAtOnce} at once.\n`)
+  return 0
+}
+
 /** `worker cloud`: the owner's accounts. Adding and removing are the owner's, at a terminal; the token is asked for, never an argument. */
 async function runCloudCli(args: string[], d: WorkerCliDeps): Promise<number> {
   const [sub, ...rest] = args
@@ -327,6 +377,9 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       if (!mine && await hasLegacyPrimary(d.home)) lines.push(LEGACY_PRIMARY_NOTE)
       if (mine) lines.push(`This computer is worker '${mine.name}' of ${mine.url}.`)
       lines.push(...await cloudLines(d))
+      // This computer is listed only when it was switched off: otherwise `worker local` says how it stands.
+      if ((await loadLocalJobs(d.home)).off) lines.push(`This computer  ${offWords(await stillRunning(d, LOCAL_WORKER), true)}`)
+      const jobs = f.workers.some(w => w.off) ? await allJobsReader(d.home)() : []
       if (f.workers.length) {
         const auto = await readAutoUpdateState(d.home)
         const live = await workerLines(d.home, f.workers, now())
@@ -335,7 +388,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
           const state = !l || l.lastSeen === null ? 'not heard from yet' : l.connected ? 'connected' : `last seen ${ago(now() - l.lastSeen)}`
           const slots = slotsWords(l?.busy ?? 0, workerCapacity(w))
           const held = l?.connected ? heldInUse(workerCapacity(w), l) : null
-          const bits = [state, held !== null ? `in use, so ${noNewJobWords(held)}` : null, unreachableWords(l?.unreachable, now()), slots ? (l?.jobId ? `${slots} (job ${l.jobId})` : slots) : (l?.jobId ? `job ${l.jobId}` : 'no job'), l?.usage ?? null, l?.version ? `v${l.version}` : null, l?.harnesses.length ? `harnesses: ${l.harnesses.join(', ')}` : null, l?.needs.length ? `can: ${l.needs.join(', ')}` : null, w.autoRoute === false ? 'only jobs that name it' : null].filter(Boolean)
+          const bits = [w.off ? offWords(runningOn(jobs, w.name)) : null, state, held !== null && !w.off ? `in use, so ${noNewJobWords(held)}` : null, unreachableWords(l?.unreachable, now()), w.off ? (l?.jobId ? `job ${l.jobId}` : null) : slots ? (l?.jobId ? `${slots} (job ${l.jobId})` : slots) : (l?.jobId ? `job ${l.jobId}` : 'no job'), l?.usage ?? null, l?.version ? `v${l.version}` : null, l?.harnesses.length ? `harnesses: ${l.harnesses.join(', ')}` : null, l?.needs.length ? `can: ${l.needs.join(', ')}` : null, w.autoRoute === false ? 'only jobs that name it' : null].filter(Boolean)
           const a = auto[w.name]?.enrollment === w.tokenHash ? autoUpdateWords(auto[w.name], (e, detail) => commandErrorWords(e, w.name, detail)) : null
           return `  ${w.name}  ${bits.join(' · ')}  · since ${new Date(w.createdAt).toISOString().slice(0, 16).replace('T', ' ')}${a ? `  · auto-update: ${a}` : ''}${l?.selfCheck ? `  · ${l.selfCheck}` : ''}`
         }))
@@ -398,12 +451,16 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
     case 'slots': {
       // How a worker takes jobs: Auto (by memory, CPU and free disk, up to a cap) or a fixed number, 1 to MAX_WORKER_SLOTS; and the most while someone is using it.
       // No setting given: show it. A setting: the owner, at a terminal.
-      const name = rest[0]?.trim().toLowerCase()
-      const bad = () => { d.write(`usage: seeyourai worker slots <worker> [N | auto] [--cap 1-${MAX_WORKER_SLOTS}] [--memory PCT] [--cpu PCT] [--disk GB] [--in-use 1-${MAX_WORKER_SLOTS} | off]\n`); return 1 }
+      const name = rest[0] === '--this-computer' ? LOCAL_WORKER : rest[0]?.trim().toLowerCase()
+      const bad = () => { d.write(SLOTS_USAGE); return 1 }
       if (!name) return bad()
+      if (name === LOCAL_WORKER || name.startsWith(CLOUD_PREFIX)) return await runOwnSlots(name, rest.slice(1), d)
+      // 0 is the switch, not a number of jobs: the number it had is kept for when it is on again.
+      const off = rest[1] === '0'
+      if (off && rest.length > 2) return bad()
       const patch: Partial<WorkerCapacity> = {}
       const flags: Record<string, keyof WorkerCapacity> = { '--cap': 'cap', '--memory': 'memoryPct', '--cpu': 'cpuPct', '--disk': 'minFreeDiskGb' }
-      for (let i = 1; i < rest.length; i++) {
+      for (let i = off ? 2 : 1; i < rest.length; i++) {
         const t = rest[i]!
         if (t === 'auto') patch.auto = true
         else if (/^\d{1,3}$/.test(t) && i === 1) { patch.auto = false; patch.cap = Number(t) }
@@ -413,12 +470,22 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       }
       const w = (await loadWorkers(aDir)).workers.find(x => x.name === name)
       if (!w) { d.write(`seeyourai: no worker called '${name}' (seeyourai worker list)\n`); return 1 }
-      if (!Object.keys(patch).length) { d.write(`${name} takes jobs: ${capacityWords(workerCapacity(w))}.\n`); return 0 }
+      if (!off && !Object.keys(patch).length) {
+        d.write(w.off ? `${name}: ${offWords(await stillRunning(d, name))}. It keeps ${capacityWords(workerCapacity(w))}. Turn it on: seeyourai worker slots ${name} auto (or a number)\n` : `${name} takes jobs: ${capacityWords(workerCapacity(w))}.\n`)
+        return 0
+      }
       const why = d.ownerCheck ? await d.ownerCheck(`change how many jobs ${name.slice(0, 60)} runs at once`) : 'the owner must run this at a terminal'
       if (why) { d.write(why.endsWith('\n') ? why : `${why}\n`); return 1 }
+      if (off) {
+        if (!await setWorkerTakesJobs(aDir, name, false)) { d.write(`seeyourai: no worker called '${name}' (seeyourai worker list)\n`); return 1 }
+        d.write(`${name}: ${offWords(await stillRunning(d, name))}. Turn it on: seeyourai worker slots ${name} auto (or a number)\n`)
+        return 0
+      }
       const kept = await setWorkerCapacity(aDir, name, patch)
+      // A number or auto switches it on; a change to the other limits leaves the switch as it is.
+      const on = patch.auto !== undefined ? await setWorkerTakesJobs(aDir, name, true) : !w.off
       if (!kept) { d.write(`seeyourai: no worker called '${name}' (seeyourai worker list)\n`); return 1 }
-      d.write(`${name} takes jobs: ${capacityWords(kept)}. It takes effect on the worker's next poll.\n`)
+      d.write(`${name} takes jobs: ${capacityWords(kept)}. It takes effect on the worker's next poll.${on ? '' : ' It is still switched off.'}\n`)
       return 0
     }
     case 'auto-route': {
@@ -495,7 +562,8 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
         const cfg = await loadLocalJobs(d.home)
         d.write(cfg.enabled
           ? `Jobs on this computer: ON, ${autoWords(cfg)}. Hand one over: seeyourai job run --on ${LOCAL_WORKER} "<prompt>"\n`
-          : 'Jobs on this computer: OFF. Turn them on (the owner, at the terminal): seeyourai worker local on\n')
+          : cfg.off ? `Jobs on this computer: OFF. ${offWords(await stillRunning(d, LOCAL_WORKER), true)}. Turn them on (the owner, at the terminal): seeyourai worker local on\n`
+            : `Jobs on this computer: OFF. ${JOBS_OFF_CLONES_WORDS}. Turn them on (the owner, at the terminal): seeyourai worker local on\n`)
         return 0
       }
       const r = await asOwner(d, aDir, 'change jobs on this computer', async call => {
@@ -508,7 +576,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       const b = res.b
       d.write(b.enabled
         ? `Jobs on this computer: ON, ${autoWords({ memoryPct: b.memoryPct ?? 80, cpuPct: b.cpuPct ?? 80, maxAtOnce: b.maxAtOnce, room: b.room ?? null })} (${b.running?.length ? `running ${b.running.join(', ')}` : 'none running'}). Hand one over: seeyourai job run --on ${LOCAL_WORKER} "<prompt>"\n`
-        : 'Jobs on this computer: OFF. Turn them on: seeyourai worker local on\n')
+        : `Jobs on this computer: OFF. ${offWords(await stillRunning(d, LOCAL_WORKER), true)}. Turn them on: seeyourai worker local on\n`)
       return 0
     }
     case 'claude':
