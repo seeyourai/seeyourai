@@ -19,7 +19,7 @@ import { boardDir } from './spaces.ts'
 import type { FeedEvent } from './feed-event.ts'
 import { appendUsageBatch, jobUsageLine, readUsageLines, readUsageParts, USAGE_LEDGER, type UsageLine } from './usage.ts'
 import { parseSubagentTag, type WorkKind } from '../lib/bot/work-kind.ts'
-import { isFinal, jobsAt } from '../workers/index.ts'
+import { isFinal, type Job, jobsAt } from '../workers/index.ts'
 
 export interface Interval { card: string; start: number; end: number }
 /** One transcript's per-bucket tokens, with the model that answered. */
@@ -201,13 +201,16 @@ let shared: ScanCache | null = null
 /** One cache for the daemon's process, so a poll reads only what was appended. */
 export const sharedScanCache = (): ScanCache => (shared ??= createScanCache())
 
+/** The clones' records among the jobs of this home. A caller that goes through many agents reads the jobs once and gives them. */
+const cloneRecords = async (home: string, jobs?: readonly Job[]): Promise<Job[]> => (jobs ?? await jobsAt(home).numbers()).filter(j => typeof j.clone?.id === 'string')
+
 /**
  * The agent's local clones whose Claude Code session is known (the clone's Stop hook reports it with its first reply),
  * from the job records under `<home>/jobs`. A clone with no card counts for the agent only.
  */
-export async function cloneSessionsOf(home: string, agent: string): Promise<CloneSession[]> {
+export async function cloneSessionsOf(home: string, agent: string, jobs?: readonly Job[]): Promise<CloneSession[]> {
   const out: CloneSession[] = []
-  for (const j of await jobsAt(home).clones()()) {
+  for (const j of await cloneRecords(home, jobs)) {
     const c = j.clone
     if (!c?.sessionId || (j.agent ?? '').toLowerCase() !== agent.toLowerCase()) continue
     out.push({ sessionId: c.sessionId, card: c.card?.id ?? '', since: j.createdAt, id: c.id, ...((c.workKind ?? j.workKind) ? { kind: (c.workKind ?? j.workKind)! } : {}) })
@@ -216,9 +219,9 @@ export async function cloneSessionsOf(home: string, agent: string): Promise<Clon
 }
 
 /** The ledger lines of the agent's finished clones that ran on a worker: the cost the job record says, or none (n/a). Idempotent by key. */
-export async function remoteCloneLines(home: string, agent: string): Promise<UsageLine[]> {
+export async function remoteCloneLines(home: string, agent: string, jobs?: readonly Job[]): Promise<UsageLine[]> {
   const out: UsageLine[] = []
-  for (const j of await jobsAt(home).clones()()) {
+  for (const j of await cloneRecords(home, jobs)) {
     if (!isFinal(j.status) || (j.agent ?? '').toLowerCase() !== agent.toLowerCase()) continue
     const l = jobUsageLine(j)
     if (l) out.push(l)
@@ -226,7 +229,7 @@ export async function remoteCloneLines(home: string, agent: string): Promise<Usa
   return out
 }
 
-export interface RecordTurnsOpts { now?: Date; root?: string; cache?: ScanCache; /** The seeyourai home, where the clones' job records are; without it no clone is told apart. */ home?: string; /** The agent's local clone sessions (tests); read from `home` when absent. */ clones?: CloneSession[]; /** The feed's lines; read from the agent's own feed when absent. */ events?: FeedEvent[] }
+export interface RecordTurnsOpts { now?: Date; root?: string; cache?: ScanCache; /** The seeyourai home, where the clones' job records are; without it no clone is told apart. */ home?: string; /** The job records of `home`, when the caller has them; read when absent. */ jobs?: readonly Job[]; /** The agent's local clone sessions (tests); read from `home` when absent. */ clones?: CloneSession[]; /** The feed's lines; read from the agent's own feed when absent. */ events?: FeedEvent[] }
 
 /** The session id and bucket start in a turn line's key, `turns:<agent>:<sessionId>:<bucketStart>:<card>`. */
 const turnSession = (key: string): string => key.split(':')[2] ?? ''
@@ -241,11 +244,11 @@ export async function recordTurnUsage(botDir: string, agent: string, o: RecordTu
   const events = o.events ?? await feedHistory(botDir, agent, now)
   if (!events.length) return 0
   const since = Math.min(...events.map(e => Date.parse(e.ts)).filter(Number.isFinite))
-  const clones = o.clones ?? (o.home ? await cloneSessionsOf(o.home, agent).catch(() => []) : [])
+  const clones = o.clones ?? (o.home ? await cloneSessionsOf(o.home, agent, o.jobs).catch(() => []) : [])
   const board = await loadBoard(botDir, agent)
   const view = boardView(board)
   const sessions = await readSessions(botDir, o.cache ?? sharedScanCache(), o.root, clones, view)
-  const remote = o.home ? await remoteCloneLines(o.home, agent).catch(() => []) : []
+  const remote = o.home ? await remoteCloneLines(o.home, agent, o.jobs).catch(() => []) : []
   // A bucket already in the ledger is left as it is, whatever its key: lines written before turns stopped being split across cards
   // have one line per card, and a new whole line beside them would count the bucket twice.
   const written = new Set((await readUsageLines(botDir)).filter(l => l.kind === 'turns' && l.agent === agent).map(l => turnSlot(l.key)))
@@ -286,7 +289,7 @@ export async function rebuildTurnUsage(botDir: string, agent: string, o: RecordT
   let fresh: UsageLine[] = []
   if (events.length) {
     const since = Math.min(...events.map(e => Date.parse(e.ts)).filter(Number.isFinite))
-    const clones = o.clones ?? (o.home ? await cloneSessionsOf(o.home, agent).catch(() => []) : [])
+    const clones = o.clones ?? (o.home ? await cloneSessionsOf(o.home, agent, o.jobs).catch(() => []) : [])
     const board = await loadBoard(botDir, agent)
     const view = boardView(board)
     const sessions = await readSessions(botDir, o.cache ?? createScanCache(), o.root, clones, view)

@@ -469,6 +469,8 @@ export function createJobService(o: JobServiceOpts): JobService {
     if (isFinal(job.status)) { await rm(pkgFile(job.id), { force: true }).catch(() => {}); await rm(inboxFile(job.id), { force: true }).catch(() => {}); for (const f of [packBundlePath, startBundlePath]) await rm(f(o.home, job.id), { force: true }).catch(() => {}) }
   }
   const eventReader = new JobEventReader(o.eventFs)
+  /** For the cards: a job's events from the first one its card does not have yet. */
+  const cardReader = new JobEventReader(o.eventFs, 'from')
   const allEvents = async (id: string): Promise<JobEvent[]> => {
     const text = await readFile(evFile(id), 'utf8').catch(() => '')
     const out: JobEvent[] = []
@@ -551,7 +553,10 @@ export function createJobService(o: JobServiceOpts): JobService {
       }
       return job
     }
-    const plan = planCard(job, await allEvents(job.id), now())
+    // Each event of a job and each sweep comes here: only what the card does not have yet is read, and the whole log once, at the end.
+    const from = isFinal(job.status) ? 0 : job.card.written
+    if (isFinal(job.status)) cardReader.forget(evFile(job.id))
+    const plan = planCard(job, from ? await cardReader.from(evFile(job.id), 0, from).catch(() => []) : await allEvents(job.id), now(), from)
     if (!plan) return job
     const botDir = await o.botDir(job.card.bot)
     if (!botDir) {

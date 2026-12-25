@@ -291,7 +291,11 @@ export async function gatherReport(o: GatherOpts, boardAgents: (ref: BotDirRef) 
     const d = boardDir(r.dir)
     if (!seen.has(d)) { seen.add(d); refs.push(r) }
   }
-  if (o.refresh !== false) for (const r of scopeRefs(o, boardAgents)) await recordTurnUsage(r.dir, r.name, { now, ...o.turns }).catch(() => 0)
+  if (o.refresh !== false) {
+    // Read once for all the agents: there can be thousands of records.
+    const jobs = await o.jobs?.().catch(() => undefined)
+    for (const r of scopeRefs(o, boardAgents)) await recordTurnUsage(r.dir, r.name, { now, ...(jobs ? { jobs } : {}), ...o.turns }).catch(() => 0)
+  }
   if (o.id) {
     for (const r of refs) {
       const b = await loadBoard(r.dir, r.name)

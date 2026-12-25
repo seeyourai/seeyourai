@@ -33,6 +33,6 @@ export async function runUsage(a: UsageAsk): Promise<unknown> {
   if (a.by !== undefined && !(USAGE_BYS as readonly string[]).includes(a.by)) throw new Error(`by is one of ${USAGE_BYS.join(', ')} (got '${a.by}')`)
   let refs = await botRefs({ seeyouraiHome: a.home, includeDeclared: true, ...(a.leaveOut ? { leaveOut: a.leaveOut } : {}) })
   if (a.bot) refs = refs.filter(r => r.name.toLowerCase() === a.bot!.toLowerCase())
-  const r = await gatherReport({ refs, asAgent: a.asAgent, steward: a.steward, by: a.by as UsageBy | undefined, since: a.since, now: a.now, id: a.id, turns: { home: a.home, ...a.turns }, jobs: jobsAt(a.home).reader() }, ref => agentsOfDir(boardDir(ref.dir)))
+  const r = await gatherReport({ refs, asAgent: a.asAgent, steward: a.steward, by: a.by as UsageBy | undefined, since: a.since, now: a.now, id: a.id, turns: { home: a.home, ...a.turns }, jobs: jobsAt(a.home).numbers }, ref => agentsOfDir(boardDir(ref.dir)))
   return 'usage' in r ? usageJson(r.id, r.usage) : r
 }
