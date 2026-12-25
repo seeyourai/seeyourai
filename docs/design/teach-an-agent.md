@@ -223,6 +223,8 @@ the fresh-context question, `skill-trigger`, the Taught list with undo, the Grow
   depend on git. `seeyourai learn history [--agent X] [--since DATE]` prints it.
 - **Undo:** `seeyourai learn undo <c-id>`, `/learn undo <c-id>` or the card's Undo propose the reverse as a new card
   (accepted the same way; refused when the rule is no longer there).
+- **List:** `seeyourai learn list [--agent X]` prints the rules in force that came from learn and the proposals that wait,
+  one a line with its id. A rule of a single word is refused: it is a command typed in the wrong place.
 - **Show and withdraw:** `seeyourai learn show <c-id>` prints one change (state, text, why, who proposed it, when).
   `seeyourai learn withdraw <c-id>` takes back a proposal while it is still queued: only the agent that proposed it (as the
   route knows the caller, `bot` at this computer) or the owner; the record stays as `withdrawn` and the growth log says so.
