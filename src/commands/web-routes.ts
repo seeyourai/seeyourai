@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { assets } from '../lib/core/assets.ts'
 import {
   accessRoutes, anySession, authRoutes, checkSession, createDeviceRequestStore, createPasswordGuard, createPinGuard, createPollLimiter, createThrottle, createTlsSetupCheck, deviceKeyRoutes,
-  type DeviceNotifier, deviceRoutes, forwardedHttps, loginPage, memberRoutes, notifierFromEnv, type PasswordGuard, type PeerAccessOpts, peopleRoutes, type PinGuard,
+  type DeviceNotifier, deviceRoutes, forwardedHttps, isNearCaller, loginPage, memberRoutes, notifierFromEnv, type PasswordGuard, type PeerAccessOpts, peopleRoutes, type PinGuard, someoneCanApprove,
   safeNext, sanitizeOwnerName, type SeenTracker, type Throttle, type TlsSetupCheck,
 } from '../access/app.ts'
 import {
@@ -45,6 +45,7 @@ import { botAdminRoutes, type BotAdminDeps } from './bot-admin-routes.ts'
 import type { ChatFeed } from '../chat/index.ts'
 import { chatFeedFor, chatRoutes } from '../chat/app.ts'
 import { hostDoor } from '../host/index.ts'
+import { readBotNames } from '../agents/names.ts'
 import { notifyRoutes, pushRoutes } from '../notifications/app.ts'
 import { createPush, type PushDeps, type PushService, readMarksOf } from '../notifications/index.ts'
 import { botEnvPath, botsDirOf } from '../lib/core/declared.ts'
@@ -53,7 +54,7 @@ import { insightRoutes } from './insight-routes.ts'
 import { historyRoutes } from '../history/app.ts'
 import { reportsRoutes } from '../reports/app.ts'
 import { mailRoutes } from '../mail/app.ts'
-import { computerNameRoutes, quietWatchRoutes, createRemoteServices, refuseHiddenCaller } from '../computers/app.ts'
+import { computerNameRoutes, quietWatchRoutes, createRemoteServices, peerPortFor, refuseHiddenCaller } from '../computers/app.ts'
 import { homeOf, knownBots } from './route-kit.ts'
 import { NO_STORE, nostore } from '../lib/core/refusal.ts'
 import { setupRoutes, type SetupDeps } from './setup-routes.ts'
@@ -64,10 +65,10 @@ import { releaseNotesRoutes, type ReleaseNotesDeps } from './release-notes-route
 import { queueRoutes } from './queue-routes.ts'
 import { createWorkQueue, type WorkQueue } from './work-queue.ts'
 import {
-  type BusyHistory, claudeAccountUsers, copyHooks, createJobService, createWorkerCommandService, createWorkerStewards, jobNotifier, type JobRouteOpts, jobRoutes, loadLocalJobs, type LocalJobRunner, startQueuedJob, listWaitWords, waitStateOf, weekUsedOf, workerUpdate, type WorkerCommandService,
-  type TerminalRelay, type WorkerEndpoint, type WorkerServiceControl, type WorkerStewards, withWorkerStewards, workerStewardChat,
+  type BusyHistory, claudeAccountUsers, copyHooks, createJobService, createMainDashboard, type MainDashboardDeps, createWorkerCommandService, createWorkerStewards, jobNotifier, type JobRouteOpts, jobRoutes, loadLocalJobs, type LocalJobRunner, startQueuedJob, listWaitWords, waitStateOf, weekUsedOf, workerUpdate, type WorkerCommandService,
+  TELL_MAIN_ADDRESS, type TerminalRelay, type WorkerEndpoint, type WorkerServiceControl, type WorkerStewards, withWorkerStewards, WORKER_WORDS, workerStewardChat,
 } from '../workers/app.ts'
-import { createJobMail, type JobService, loadWorkers, LOCAL_WORKER, readOwnerLimits } from '../workers/index.ts'
+import { createJobMail, type JobService, loadWorkers, LOCAL_WORKER, readOwnerLimits, workersAt } from '../workers/index.ts'
 import { createInstanceService, instanceRoutes } from '../instances/app.ts'
 import type { InstanceService } from '../instances/index.ts'
 import { backgroundRoutes } from '../service/app.ts'
@@ -111,6 +112,8 @@ export interface DashboardOpts {
   resolveHostname?: (ip: string) => Promise<string | null>
   /** Shown on the login page ("Ask <name> for access"); default SEEYOURAI_OWNER_NAME. */
   ownerName?: string | null
+  /** How a worker finds its main dashboard's name (workers/main-dashboard.ts); injectable so tests never touch the tailnet. */
+  mainDashboard?: Pick<MainDashboardDeps, 'nameAt' | 'answers'>
   /** Port other computers' daemons are probed on; default SEEYOURAI_PEER_PORT, else `port`. */
   peerPort?: number
   /** Remote bots, prebuilt (the daemon shares one with its chat socket); default built from the options below. */
@@ -211,6 +214,19 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   const tlsSetup = opts.tlsSetup ?? createTlsSetupCheck()
   const deviceNotifier = opts.deviceNotifier ?? notifierFromEnv(process.env, { seeyouraiHome: homeOf(opts), port: opts.port })
   const ownerName = sanitizeOwnerName(opts.ownerName === undefined ? process.env.SEEYOURAI_OWNER_NAME : opts.ownerName)
+  const mainDashboard = createMainDashboard({ home: homeOf(opts), port: peerPortFor(opts), tlsPort: Number(process.env.SEEYOURAI_TLS_PORT) || 4301, ...opts.mainDashboard })
+  // What the sign-in page says besides the ways to sign in, to somebody close by only (access/near-caller). It is seen before
+  // any sign-in: that this computer is a worker, the way to its main dashboard, and nothing else (tests/worker-login-page.test.ts).
+  const signInExtras = async (req: Request, ctx: RouteCtx): Promise<Pick<NonNullable<Parameters<typeof loginPage>[0]>, 'worker' | 'noApprover'>> => {
+    if (!isNearCaller(req, ctx.peerIp)) return {}
+    const home = homeOf(opts)
+    const noApprover = !someoneCanApprove(await loadAuth(authDir(opts.seeyouraiHome)))
+    const href = await mainDashboard.at()
+    if (!href) return { noApprover }
+    // Its own agents (the Steward is every computer's), or workers of its own, make it more than a worker: then its sign-in comes first.
+    const more = ctx.via === 'session' || readBotNames(home).some(b => !b.maintainer) || (await workersAt(home).list()).length > 0
+    return { noApprover, worker: { words: WORKER_WORDS, href: TELL_MAIN_ADDRESS ? href : null, first: !more } }
+  }
   const extraHosts = (process.env.SEEYOURAI_DASHBOARD_HOSTS ?? '').split(',').map(h => h.trim()).filter(Boolean)
   // Created once per server: the whisper serializer has to be shared by every
   // request, or "one transcription at a time" would hold per-request only.
@@ -270,7 +286,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       // The page checks it too; a link that names another site does not even get that far.
       const next = url.searchParams.get('next')
       if (next && safeNext(next, url.origin) === '/') return new Response(null, { status: 302, headers: { location: '/login', ...NO_STORE } })
-      return new Response(loginPage({ ownerName, brand: await getBrand() }), { headers: { 'content-type': 'text/html; charset=utf-8', ...NO_STORE } })
+      return new Response(loginPage({ ownerName, brand: await getBrand(), ...await signInExtras(req, ctx) }), { headers: { 'content-type': 'text/html; charset=utf-8', ...NO_STORE } })
     }
     const authState = await loadAuth(aDir)
     // Once there is a PIN or sign-in is required, a proxy here must not make every

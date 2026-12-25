@@ -38,7 +38,7 @@ export const scenes: Scene[] = [
     clip: { js: `[...document.querySelectorAll('[data-device-id]')][0].closest('[data-slot=card]') ?? document.querySelector('[data-device-id]').parentElement` },
     pad: [34, 0, 16],
   }),
-  shot('login-qr-desktop', 'Locked sign-in page on a laptop with the Approve from your phone QR code and short code', 'computers', {
+  shot('login-qr-desktop', 'Locked sign-in page on a laptop with the Approve from your phone QR code and short code', 'signin-main', {
     path: '/login', size: [1280, 800], motion: 'reduce',
     answer: {
       '**/auth/state': { authenticated: false, configured: true, hasPin: true, hasPassword: true, passkeyCapable: false, passkeys: 0 },

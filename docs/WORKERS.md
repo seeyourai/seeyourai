@@ -263,6 +263,21 @@ seeyourai worker stop | start                          # pause or resume taking 
 seeyourai worker run                                   # foreground loop, for debugging
 ```
 
+Opening a worker's own dashboard address leads to the main one: its sign-in page says "This computer is a worker. Everything is
+managed on your main dashboard", with a button to this worker's page there. Signing in to the worker itself stays possible
+below it, and comes first on a worker that has agents of its own. `seeyourai worker status` prints the same address.
+
+<img src="media/worker-signin-phone.webp" alt="A worker's sign-in page, with a button to the main dashboard" width="260">
+
+The page says this before any sign-in, so it tells that it is a worker, the main dashboard's address and this worker's name
+in the link, and nothing else. The address comes from the one saved at the join (with the name Tailscale gives that computer, when it
+gives one), never from the request. Only this computer, tailnet and private-network addresses are told; whoever comes in through a public front door
+(Tailscale Funnel, a tunnel, a proxy that says who it passes on) sees the ordinary sign-in page. A proxy of your own that adds no such
+header cannot be told apart from this computer.
+
+The button uses this worker's own dashboard port. When the main computer's dashboard is on another one, set `SEEYOURAI_PEER_PORT` on the
+worker to that port.
+
 ### How the worker and the primary trust each other
 
 - The primary serves worker traffic on its own **worker port** (4303, `SEEYOURAI_WORKER_PORT`),

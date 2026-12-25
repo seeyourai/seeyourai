@@ -15,6 +15,8 @@ is on the short sign-in list (below). The owner can revoke it from the Sign-in &
 address may have one waiting request and 3 per hour, with 10 per hour in total.
 Nothing about who is trusted changes, and the feature only works where a PIN,
 password or passkey is configured, because that is when `/login` is offered.
+While nobody is signed in here who could approve, the page does not offer "Approve from your phone": it still takes the request, and shows the
+command that approves it in a terminal on that computer.
 Approving, denying and revoking are the owner's: a **signed-in** browser on the
 Sign-in & devices page, or `seeyourai auth devices` in a terminal on the machine, which asks
 for the PIN or password. A program on this machine (an agent) cannot do it. Set `SEEYOURAI_OWNER_NAME=Pat` to show "Ask

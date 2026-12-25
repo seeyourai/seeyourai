@@ -13,6 +13,7 @@ import { allJobsReader } from './clone-jobs.ts'
 import type { WorkerServiceStatus } from './job-route-kit.ts'
 import { joinPrimary, joinPrimaryWithCode, leavePrimary } from './worker-join.ts'
 import { isWorkerPaused, setWorkerPaused } from './worker-kit.ts'
+import { createMainDashboard, WORKER_WORDS } from './main-dashboard.ts'
 import { hasLegacyPrimary, LEGACY_PRIMARY_NOTE, loadPrimary } from './worker-primary.ts'
 import { authDir, busyDaemon, type DaemonOwner, daemonOwner, loadAuth, SESSION_COOKIE, type Tailnet } from '../access/index.ts'
 import { autoUpdateWords, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from './worker-auto-update.ts'
@@ -727,6 +728,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
         d.write(`Not joined to a primary.${await hasLegacyPrimary(d.home) ? ` ${LEGACY_PRIMARY_NOTE}` : ''} Join one: seeyourai worker join '<link>'\n`)
         return 0
       }
+      const main = await createMainDashboard({ home: d.home, port: Number(env.SEEYOURAI_PEER_PORT) || (d.port ?? 4300), tlsPort: Number(env.SEEYOURAI_TLS_PORT) || 4301 }).at()
       const paused = await isWorkerPaused(d.home)
       const svc = d.service ? await d.service.status() : null
       const state = svc
@@ -739,6 +741,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
         : []
       d.write([
         `Joined to: ${primary.url} as '${primary.name}'`,
+        ...(main ? [`${WORKER_WORDS} Open it: ${main}`] : []),
         `Service: ${svc?.stuck ? `STUCK, NOT taking jobs (${svc.stuck}; it restarts itself)` : state}`,
         ...lastPoll,
         `${svc?.currentJobs && svc.currentJobs.length > 1 ? `Current jobs: ${svc.currentJobs.join(', ')}` : `Current job: ${svc?.currentJob ?? 'none'}`}${svc?.instances ? ` (and ${svc.instances} live instance${svc.instances === 1 ? '' : 's'})` : ''}`,
