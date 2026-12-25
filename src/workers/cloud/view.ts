@@ -1,0 +1,73 @@
+// What a page may show of the Claude cloud accounts: shapes, limits and words, with no files and no Node.
+
+/** The most an owner may set as an account's jobs at once. */
+export const CLOUD_LIMIT_MAX = 20
+export const CLOUD_LABEL_MAX = 80
+
+/** The accounts file is there and cannot be read: said wherever the accounts would be. The file is named, never its full path. */
+export const CLOUD_UNREADABLE = 'The list of Claude cloud accounts cannot be read'
+export const CLOUD_UNREADABLE_HELP = 'Nothing in it is changed, and cloud jobs wait. On the computer that runs this dashboard, mend cloud-accounts.json in its auth folder, or make it readable again.'
+/** Entries of the file that are not understood. */
+export const unusableWords = (entries: readonly string[]): string => `Cannot be used, and kept as written in cloud-accounts.json: ${entries.join(', ')}.`
+
+/** A session whose job has ended: the owner archives it on claude.ai, then takes it off the list. */
+export interface CloudSessionToClear {
+  /** The session's id; `url` opens it. */
+  session: string
+  url: string
+  job: string
+  /** The first line of what the job was asked. */
+  title: string
+  endedAt: number
+  /** The job was cancelled or failed: nothing can stop a session from here, so it may still be working. */
+  mayRun?: true
+  /** Its commits did not come back, as far as is known: the branch they are on. */
+  notBack?: { repo: string; branch: string }
+}
+
+/** What to do before one is archived, in words; [] when nothing. The branch is named beside it. */
+export const clearWarnings = (s: Pick<CloudSessionToClear, 'mayRun' | 'notBack'>): string[] => [
+  ...(s.notBack ? ['Its commits did not come back: look at the branch first.'] : []),
+  ...(s.mayRun ? ['It may still be running: stop it there first.'] : []),
+]
+
+/** A repo of an account, for the owner only. Never its routine's address or token. */
+export interface CloudRepoRow { repo: string; model?: string; on: boolean; mainNotProtected?: true }
+
+/** One account as a computer, in GET /api/workers. */
+export interface CloudAccountRow {
+  /** What a job's --on takes: `cloud.<account>`. */
+  name: string
+  /** The email of its plan, or what the owner calls it; the account's own name when they gave none. */
+  label: string
+  /** Its jobs that run now, and that wait for it. */
+  running: number
+  waiting: number
+  maxAtOnce: number
+  /** How many repos are set up, for a caller that may not see which. */
+  repoCount: number
+  toClearCount: number
+  /** Owner only. */
+  repos?: CloudRepoRow[]
+  /** Owner only: repos of this account whose entry cannot be used. */
+  unusableRepos?: string[]
+  toClear?: CloudSessionToClear[]
+}
+
+/** What the text of the routine is to say. */
+export const ROUTINE_TEXT = 'Do what the text sent with this run says.'
+/** What the owner does on GitHub and claude.ai before an account or a repo is added: the words of docs/WORKERS.md, "Claude cloud" (tests/cloud-accounts.test.ts compares them). */
+export const CLOUD_SET_UP: readonly string[] = [
+  'Install the Claude app on GitHub for that one repo, and protect its default branch.',
+  `On claude.ai, choose "New task" and make it for the repo (the model and environment are chosen there). Under "Instructions" write "${ROUTINE_TEXT}" Under "Advanced settings", open "Connectors" and remove them all: they are included by default.`,
+  'Under "Trigger", add "API", and copy the "Fire URL" and the token ("token shown once").',
+]
+
+/** "2 of 5 jobs · 1 waiting", or "Nothing running". */
+export const cloudJobsWords = (a: Pick<CloudAccountRow, 'running' | 'waiting' | 'maxAtOnce'>): string =>
+  [a.running ? `${a.running} of ${a.maxAtOnce} jobs` : 'Nothing running', ...(a.waiting ? [`${a.waiting} waiting`] : [])].join(' · ')
+
+export const toClearWords = (n: number): string => `${n} ${n === 1 ? 'session' : 'sessions'} to clear`
+
+/** `https://github.com/example/shop` as `example/shop`. */
+export const repoName = (repo: string): string => repo.replace(/^https:\/\/github\.com\//, '')

@@ -12,14 +12,15 @@ import { cloneHref, cloneLine, cloneName } from '../clones.ts'
 import { newestKnown } from '../update-home.ts'
 import { awayDetail } from '../worker-away.ts'
 import { chatWhen } from '../home-list.ts'
-import { runsOf } from '../run-rows.ts'
+import { awayLine, runsOf } from '../run-rows.ts'
 import { openWork } from '../../workers/view.ts'
-import { LOCAL_WORKER } from '../../lib/core/local-worker.ts'
+import { isCloudWorker, LOCAL_WORKER } from '../../lib/core/local-worker.ts'
 import { withThisComputer } from '../computer-overview.ts'
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { ClaudeAccounts, WorkerClaudeAccounts } from '../components/ClaudeAccounts.tsx'
 import { jobHref } from '../job-detail.ts'
 import { Link } from '../components/bot-parts.tsx'
+import { CloudAccountPage } from '../components/CloudAccounts.tsx'
 import { ComputerBusy } from '../components/ComputerBusy.tsx'
 import { ComputerTerminal } from '../components/ComputerTerminal.tsx'
 import { Section, SectionStack } from '../components/Section.tsx'
@@ -38,14 +39,14 @@ function Now({ jobWorker, names }: { jobWorker: string; names: string[] }) {
   if (listed.length === 0 && here.length === 0) return null
   const now = Date.now()
   return (
-    <Section title="Running here now" note={`${open.running.length} ${open.running.length === 1 ? 'job' : 'jobs'}${open.waiting.length ? `, ${open.waiting.length} waiting` : ''}, ${here.length} ${here.length === 1 ? 'clone' : 'clones'}`} testid="computer-now">
+    <Section title="Running here now" note={`${open.running.length} ${open.running.length === 1 ? 'job' : 'jobs'}${open.waiting.length ? `, ${open.waiting.length} waiting` : ''}${isCloudWorker(jobWorker) ? '' : `, ${here.length} ${here.length === 1 ? 'clone' : 'clones'}`}`} testid="computer-now">
       <ItemGroup className="gap-1.5">
         {listed.map(j => (
           <Item key={j.id} role="listitem" variant="muted" size="sm" data-testid={`now-job-${j.id}`} className="min-h-11 cursor-pointer hover:bg-muted/70" tabIndex={0}
             onClick={() => navigate(jobHref(j.id))} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(jobHref(j.id)) } }}>
             <ItemContent>
               <ItemTitle className="min-w-0 [overflow-wrap:anywhere]">{runningJobWords(j, now)}</ItemTitle>
-              {j.status === 'queued' && <ItemDescription className="text-xs text-faint">Waiting to start</ItemDescription>}
+              {j.status === 'queued' && <ItemDescription className="line-clamp-none text-xs text-faint">{awayLine(j, now) ?? 'Waiting to start'}</ItemDescription>}
             </ItemContent>
           </Item>
         ))}
@@ -79,6 +80,10 @@ export function DashboardLine({ offer }: { offer: ReturnType<typeof dashboardOff
 }
 
 export function ComputerPage({ name }: { name: string }) {
+  return isCloudWorker(name) ? <CloudAccountPage name={name} now={<Now jobWorker={name} names={[]} />} /> : <OneComputer name={name} />
+}
+
+function OneComputer({ name }: { name: string }) {
   const peers = usePoll(api.peers, 60_000)
   const workers = usePoll(api.workers, 15_000)
   const localSetup = usePoll(signal => api.aiSetup(undefined, signal), 60_000)

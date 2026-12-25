@@ -625,12 +625,32 @@ Set up, once per account and repo (private GitHub repos only):
    "Instructions" write "Do what the text sent with this run says." Under "Advanced settings", open "Connectors" and remove
    them all: they are included by default.
 3. Under "Trigger", add "API", and copy the "Fire URL" and the token ("token shown once").
-4. At a terminal, as the owner: `seeyourai worker cloud add main --repo https://github.com/example/shop --address <address>`.
-   It asks for the token. `--model <name>` records the model you chose there. A repo whose default branch is not protected (or
-   cannot be protected on your GitHub plan) is refused unless you pass `--main-not-protected`: a session could then push to it.
+4. On the dashboard, signed in as the owner: **Computers**, "Add Claude cloud". The same steps are there, and the fields: the
+   email of the plan (or any label), a short name, the repo, the Fire URL, the token and the model you chose. A repo whose
+   default branch is not protected (or cannot be protected on your GitHub plan) is refused until you say you accept that: a
+   session could then push to it. More repos are added on the account's page.
 
-Then: `seeyourai job run --on cloud.main --repo https://github.com/example/shop "<task>"`. `seeyourai worker cloud list` shows
-what is set up, and `seeyourai worker cloud remove main` takes an account away.
+Or at a terminal: `seeyourai worker cloud add main --repo https://github.com/example/shop --address <Fire URL>`. It asks for the
+token. `--label you@example.com` is the email or label, `--model <name>` records the model, and `--main-not-protected` accepts a
+default branch that is not protected.
+
+Then: `seeyourai job run --on cloud.main --repo https://github.com/example/shop "<task>"`.
+
+**On the Computers page** each account is listed like a computer, "Claude cloud · you@example.com" (its short name when you gave
+no email), and wherever a job says where it runs it says the same. What an agent, or anyone but you, reads of an account is that name, the jobs,
+the limit and how many repos it has, never which. On its card and its page:
+
+- **How many jobs run**, and the most at once: 5 until you choose another number, from 1 to 20. With a lower number, jobs that
+  run go on, and no new one starts until there is room.
+- **Its repos**, each with the model you recorded and a switch. Off: no new jobs for that repo; the ones that run go on, and
+  ones that wait stay queued. A job that waits says for which limit: a free place, the repo's switch, or Claude's starts an hour.
+- **Sessions to clear.** When a job has ended, its session is listed with a link. It keeps showing as active on claude.ai until
+  you archive it there; nothing here does that for you. Archive it, then tap "Done" to take it off the list. One line says when
+  the job's commits did not come back, with the branch they are on (look at it first), and when the session may still be running.
+- **Remove.** The repos and their tokens are forgotten here. Jobs that run or wait there end as failed, and what a running one
+  pushed is not brought back: it stays on its branch on GitHub. To let them finish, switch the repos off first.
+
+`seeyourai worker cloud list` shows the same at a terminal, and `seeyourai worker cloud remove main` takes an account away.
 
 A job's repo is given as `https://github.com/...` or `git@github.com:...`; plain `http` and other spellings are refused.
 
@@ -645,7 +665,7 @@ past that, jobs stay queued.
 
 The session pushes to two branches of the repo, `claude/sya-<job>-1` (the work) and `claude/sya-<job>-1-status` (progress and
 the report). This computer reads them once a minute and brings the commits back like any job's (`seeyourai job fetch`). It
-needs git access to the repo, with the spelling of the URL the job was given. At most 5 jobs run at once per account.
+needs git access to the repo, with the spelling of the URL the job was given.
 
 Only what is needed is fetched: the commit the job started from, without its history, and the work branch back to it. What
 one job may add beyond that commit is 200 MB; over it, the job fails. A fetch that fails 5 times in a row ends the job as
@@ -662,10 +682,12 @@ What does not yet:
 - **No messages in:** `job say` and answers do not reach a session.
 - No agent package and no notes: the task text must hold all the session needs.
 - No reviewer, no landing, no picking up, no web search, setup command or extra hosts.
-- The branches are not deleted afterwards.
+- The branches are not deleted afterwards, and a finished session is not archived: see "Sessions to clear".
 
 The routine's token is kept in `<home>/auth/cloud-accounts.json`, readable by your user only. Agents run as the same user, so
-one could read it; a stolen token can only start that routine.
+one could read it; a stolen token can only start that routine. A token is shown once, so the file is never rewritten from
+a guess: while it is there and cannot be read, every change is refused, the page and `worker cloud list` say so, and cloud
+jobs wait. An entry in it that cannot be used is kept as written and shown as such.
 
 ## Trusted computers
 

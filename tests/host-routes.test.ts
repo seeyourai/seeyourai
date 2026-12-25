@@ -59,7 +59,7 @@ const HARMLESS: Record<string, string[]> = {
   'workers and jobs in general: computers, hosts and repos, no agent of this one': [
     '/api/jobs/allowed-hosts', '/api/jobs/credit', '/api/jobs/trusted-computers', '/api/jobs/trusted-repos', '/api/local-jobs', '/api/queue/*', '/api/queue/stop',
     '/api/worker-service', '/api/worker-service/*', '/api/worker-service/join', '/api/worker-service/start', '/api/worker-service/stop', '/api/workers', '/api/workers/*', '/api/workers/*/commands/*',
-    ...['agent', 'approve', 'auto-route', 'busy', 'cancel-invite', 'claude-account', 'decline', 'info', 'inspect', 'restart', 'resume', 'revoke', 'slots', 'update'].map(v => `/api/workers/*/${v}`), '/api/workers/auto-update', '/api/workers/candidates', '/api/workers/invite',
+    ...['agent', 'approve', 'auto-route', 'busy', 'cancel-invite', 'claude-account', 'decline', 'info', 'inspect', 'restart', 'resume', 'revoke', 'slots', 'update'].map(v => `/api/workers/*/${v}`), ...['routine', 'settings', 'repo', 'cleared', 'remove'].map(v => `/api/workers/cloud.*/${v}`), '/api/workers/auto-update', '/api/workers/candidates', '/api/workers/invite',
   ],
   'a worker\'s own routes, which need its token': [
     '/api/worker/*', '/api/worker/commands/*', '/api/worker/commands/*/finish', ...['bundle', 'events', 'file', 'finish', 'inbox', 'pack', 'package', 'start', 'terminal', 'tool'].map(v => `/api/worker/jobs/*/${v}`),

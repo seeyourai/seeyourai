@@ -16,9 +16,9 @@ const FLAGS = ['--mute-audio', '--use-angle=swiftshader', '--enable-unsafe-swift
 
 /** chrome-headless-shell, never Google Chrome.app: SEEYOURAI_MEDIA_CHROME (a path to one), then the shared finder. */
 export function findChrome(env = process.env): string {
-  const given = env.SEEYOURAI_MEDIA_CHROME
+  const given = env.SEEYOURAI_MEDIA_CHROME || env.CHECK_BROWSER
   if (given) {
-    if (!existsSync(given)) throw new Error(`SEEYOURAI_MEDIA_CHROME=${given}: no such file`)
+    if (!existsSync(given)) throw new Error(`${given}: no such browser (SEEYOURAI_MEDIA_CHROME, CHECK_BROWSER)`)
     return given
   }
   return findHeadlessShell(env)

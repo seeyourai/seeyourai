@@ -4,11 +4,13 @@
 
 import { authDir, isOwnerSession, type RouteCtx } from '../access/index.ts'
 import { homeOf } from '../commands/route-kit.ts'
+import { isCloudWorker } from '../lib/core/local-worker.ts'
 import { nostore } from '../lib/core/refusal.ts'
 import type { JobService } from './job-files.ts'
+import { cloudWorkerName, loadCloudAccounts } from './cloud/index.ts'
 import { isCloneJob } from './job-lines.ts'
 import { jobsOverview, type OverviewComputer, type OverviewJob } from './job-overview.ts'
-import { jobView, withWorkerAway, type JobRouteOpts } from './job-route-kit.ts'
+import { cloudLabelsPart, jobView, withWorkerAway, type JobRouteOpts } from './job-route-kit.ts'
 import { isFinal, type Job } from './job-store.ts'
 import { LOCAL_WORKER, loadLocalJobs } from './local-jobs.ts'
 import { usageWords } from './worker-commands.ts'
@@ -19,9 +21,12 @@ async function computersOf(live: readonly Job[], owner: boolean, o: JobRouteOpts
   // As claimNext counts them: a clone or a live copy takes no job's place.
   const busy = Map.groupBy(live.filter(j => j.status !== 'queued' && !isCloneJob(j)), j => j.worker)
   const enrolled = [...busy.keys()].some(n => n !== LOCAL_WORKER) ? (await loadWorkers(authDir(homeOf(o)))).workers : []
+  const cloud = ([...busy.keys()].some(isCloudWorker) ? await loadCloudAccounts(authDir(homeOf(o))) : null) ?? []
   return Promise.all([...busy].map(async ([name, jobs]): Promise<OverviewComputer> => {
     const at = { name, busy: jobs.length }
     if (name === LOCAL_WORKER) return { ...at, slots: (await loadLocalJobs(homeOf(o))).maxAtOnce, auto: true }
+    const account = cloud.find(a => cloudWorkerName(a.name) === name)
+    if (account) return { ...at, slots: account.maxAtOnce }
     const w = enrolled.find(x => x.name === name)
     if (!w) return at
     const c = workerCapacity(w)
@@ -65,5 +70,5 @@ export async function overviewRoute(url: URL, ctx: RouteCtx, o: JobRouteOpts, vi
     since: num('since') ?? new Date(now).setHours(0, 0, 0, 0), ...(agent ? { agent } : {}), ...(computer ? { computer } : {}), ...(finished ? { finished } : {}),
   })
   await withSteps(page.running.flatMap(g => g.jobs), live, o.jobs)
-  return Response.json(page, nostore)
+  return Response.json({ ...page, ...(await cloudLabelsPart(o)) }, nostore)
 }

@@ -57,7 +57,9 @@ import { inviteWorker } from './worker-invite.ts'
 import { brainChangeRoutes } from '../brain-care/app.ts'
 import { isBrainChangePath } from '../brain-care/index.ts'
 import { homeOf, knownBots } from '../commands/route-kit.ts'
-import { JobRouteOpts, body, configOf, jobView, primaryName, requireOwnerTerminal, steerer, waitOf, withWorkerAway } from './job-route-kit.ts'
+import { cloudRows } from './cloud/index.ts'
+import { cloudRoutes } from './cloud/routes.ts'
+import { cloudLabelsPart, JobRouteOpts, body, configOf, jobView, primaryName, requireOwnerTerminal, steerer, waitOf, withWorkerAway } from './job-route-kit.ts'
 import { pickable, pickUpCommand } from './job-lines.ts'
 import { pickUp } from './job-pick-up-start.ts'
 import { allowsApiKeyPlacement, createJob, jobAgentDecl, localJobsRefusedWords, memoryOf } from './job-start.ts'
@@ -140,11 +142,15 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
       autoUpdate: workerAutoUpdateOn(loadGlobalConfig(homeOf(o))),
       legacyWorkers: await countLegacyWorkers(aDir),
       workers,
+      // The Claude cloud accounts, as computers: how many jobs run and the limit for everyone, the repos and the sessions to clear for the owner.
+      ...await cloudRows({ home: homeOf(o), authFolder: aDir }, open, isOwnerSession(ctx)),
       invites: f.invites.filter(i => i.expiresAt > (o.now ?? Date.now)()).map(i => ({ name: i.name, expiresAt: i.expiresAt })),
       // Owner only: computers on another person's Tailscale account waiting for the owner's approval to join.
       ...(isOwnerSession(ctx) ? { requests: openRequests(approvals, (o.now ?? Date.now)()).map(r => ({ name: r.name, nodeId: r.identity.nodeId, machine: r.machine, login: r.login, requestedAt: r.requestedAt })) } : {}),
     }, nostore)
   }
+  const cloud = await cloudRoutes(req, url, ctx, { home: homeOf(o), authFolder: aDir, ...o.cloud, now: (o.now ?? Date.now)(), log: o.log ?? ((l: string) => console.error(l)), sweep: () => o.jobs.sweepAll() })
+  if (cloud) return cloud
   if (p === '/api/workers/candidates') {
     // The owner's own tailnet computers that are not workers yet, by the name Tailscale gives them: what Add worker offers as the name.
     if (req.method !== 'GET') return no('GET only', 405)
@@ -480,10 +486,10 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
       // limit=N: the newest N, plus every job not ended. `total` and `week` still count every match, so a page can say them without the list.
       const asked = url.searchParams.get('limit')
       const limit = asked && /^\d+$/.test(asked) ? Number(asked) : null
-      if (limit === null) return Response.json({ jobs: await withWorkerAway(wanted.map(jobView), o) }, nostore)
+      if (limit === null) return Response.json({ jobs: await withWorkerAway(wanted.map(jobView), o), ...(await cloudLabelsPart(o)) }, nostore)
       const newest = new Set([...wanted].sort((a, b) => b.createdAt - a.createdAt).slice(0, limit))
       const sent = wanted.filter(j => newest.has(j) || !isFinal(j.status))
-      return Response.json({ jobs: await withWorkerAway(sent.map(jobView), o), total: wanted.length, week: weekByWorker(jobs, o.now?.() ?? Date.now()) }, nostore)
+      return Response.json({ jobs: await withWorkerAway(sent.map(jobView), o), total: wanted.length, week: weekByWorker(jobs, o.now?.() ?? Date.now()), ...(await cloudLabelsPart(o)) }, nostore)
     }
     if (req.method !== 'POST') return no('GET or POST', 405)
     return createJob(req, ctx, o, { clone })
@@ -647,7 +653,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
   if (m[2] === 'events') {
     if (req.method !== 'GET') return no('GET only', 405)
     const r = await o.jobs.events(id, Number(url.searchParams.get('after')) || 0, waitOf(url))
-    return r ? Response.json({ job: (await withWorkerAway([jobView(r.job)], o))[0], events: r.events, next: r.next }, nostore) : no('no such job', 404)
+    return r ? Response.json({ job: (await withWorkerAway([jobView(r.job)], o))[0], events: r.events, next: r.next, ...(await cloudLabelsPart(o)) }, nostore) : no('no such job', 404)
   }
   if (m[2] === 'terminal') {
     // The same reach as its log, above: read only, text only.

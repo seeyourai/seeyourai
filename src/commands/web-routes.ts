@@ -163,6 +163,8 @@ export interface DashboardOpts {
   workerService?: WorkerServiceControl
   /** This computer's own job runner (workers/local-jobs-service.ts); the daemon passes its own so it can start and stop it. */
   localRunner?: LocalJobRunner
+  /** Whom a Claude cloud account's repo is asked about, and with which sign-in; tests pass a stand-in for GitHub. */
+  cloud?: JobRouteOpts['cloud']
   /** Where workers reach this computer, for a join link (commands/daemon.ts: the worker port). */
   workerEndpoint?: WorkerEndpoint
   /** Management commands for enrolled workers (daemon passes its own so it can close its watcher). */
@@ -237,11 +239,11 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)
   const stewards = opts.stewards ?? localWorkerStewards(opts, workerCommands)
   const identify = opts.identifyNode ?? createNodeIdentifier()
-  const jobOpts: JobRouteOpts = { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, ...(opts.identifyOtherAccount ? { identifyOtherAccount: opts.identifyOtherAccount } : {}), hidden: remote.computers.hiddenAs, tailnetOnline: id => remote.computers.onTailnet(id), workerService: opts.workerService, readAiSetup, localJobs: opts.localRunner, ...(instances ? { instances } : {}), workerCommands, stewards, ...(opts.busyHistory ? { busy: opts.busyHistory } : {}), ...(opts.workerTerminals ? { terminals: opts.workerTerminals } : {}), workerEndpoint: opts.workerEndpoint, ...(opts.workerClock ? { now: opts.workerClock } : {}) }
+  const jobOpts: JobRouteOpts = { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, ...(opts.identifyOtherAccount ? { identifyOtherAccount: opts.identifyOtherAccount } : {}), hidden: remote.computers.hiddenAs, tailnetOnline: id => remote.computers.onTailnet(id), workerService: opts.workerService, readAiSetup, localJobs: opts.localRunner, ...(instances ? { instances } : {}), workerCommands, stewards, ...(opts.busyHistory ? { busy: opts.busyHistory } : {}), ...(opts.workerTerminals ? { terminals: opts.workerTerminals } : {}), workerEndpoint: opts.workerEndpoint, ...(opts.workerClock ? { now: opts.workerClock } : {}), ...(opts.cloud ? { cloud: opts.cloud } : {}) }
   // A running job's reviewer starts through these same routes' checks (workers/job-helper-start.ts).
   jobs.bindCopies?.(copyHooks(jobOpts))
   jobs.bindUpdates?.(worker => workerUpdate(jobOpts, worker))
-  jobs.bindWaits?.((computer, busy) => waitStateOf(jobOpts, computer, busy))
+  jobs.bindWaits?.((computer, busy, repo) => waitStateOf(jobOpts, computer, busy, repo))
   return async (req, ctx = {}) => {
     const url = new URL(req.url)
 

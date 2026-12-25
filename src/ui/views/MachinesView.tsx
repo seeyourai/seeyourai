@@ -15,6 +15,7 @@ import { api, computerState, relative, type HiddenComputer, type Peer, type Refu
 import { comparable, newestKnown, workerUpdateHiddenReason, workerUpdateLine, workerUpdateResult, workersToUpdateAll } from '../update-home.ts'
 import { SelfUpdate, useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { AddWorkerDialog, untilTime } from '../components/AddWorker.tsx'
+import { AddCloudDialog, CloudCard, CloudNotes } from '../components/CloudAccounts.tsx'
 import { WhatsNew } from '../components/WhatsNew.tsx'
 import { InsightsSection } from '../components/InsightsSection.tsx'
 import { AiSetupSection, PeerAiSetup } from '../components/AiSetupSection.tsx'
@@ -885,9 +886,14 @@ export function MachinesView() {
   const invites = workers.data?.invites ?? []
   const requests = workers.data?.requests ?? []
   const isOwner = workers.data?.isOwner === true
+  const cloud = workers.data?.cloud ?? []
   const [adding, setAdding] = useState(false)
+  const [addingCloud, setAddingCloud] = useState(false)
   const rows = summarize(peerList, workerList, runsOf(jobs.data?.jobs ?? []), clones.data?.instances ?? [], Date.now(), jobs.data?.week, workers.data?.busyHere)
-  const sum = totals(rows)
+  // A cloud account's jobs run too; it is never "online", so the computers' count leaves it out.
+  const inCloud = (of: 'running' | 'waiting') => cloud.reduce((n, c) => n + c[of], 0)
+  const all = totals(rows)
+  const sum = { ...all, jobs: all.jobs + inCloud('running'), waiting: all.waiting + inCloud('waiting') }
   const trustedNames = trusted.data?.computers ?? []
   const known = !!(peers.data || workers.data)
 
@@ -902,6 +908,7 @@ export function MachinesView() {
       <Section
         title="Computers"
         note={known ? `${sum.online} / ${sum.of} online` : undefined}
+        action={isOwner && workers.data?.cloud ? <Button variant="outline" size="sm" onClick={() => setAddingCloud(true)} data-testid="add-cloud">Add Claude cloud</Button> : undefined}
         testid="computers"
       >
         {rows.length > 1 && (
@@ -909,6 +916,7 @@ export function MachinesView() {
             Open a computer to see its specs, AI setup, jobs and settings. Forget a computer that is gone for good: it is listed again if it is ever seen. Hide one this dashboard should leave alone: it is not contacted until you unhide it.
           </div>
         )}
+        <CloudNotes unreadable={workers.data?.cloudUnreadable} unusable={workers.data?.cloudUnusable} />
         <Panel state={peers} what="Looking for computers">
           {p => (
             <>
@@ -920,6 +928,7 @@ export function MachinesView() {
                     <SummaryCard key={`${r.name}-${r.peer?.ip ?? 'worker'}`} row={r} newest={newest} onChanged={peers.reload} selfUpdate={selfUpdate} selfName={rows.find(x => x.self)?.name}
                       trusted={trustedNames.includes(r.self ? LOCAL_WORKER : r.worker?.name ?? r.name)} />
                   ))}
+                  {cloud.map(c => <CloudCard key={c.name} account={c} isOwner={isOwner} onChanged={workers.reload} />)}
                 </div>
               )}
               {!!p.mailRefused?.length && <RefusedMail senders={p.mailRefused} />}
@@ -936,6 +945,7 @@ export function MachinesView() {
             </>
           )}
         </Panel>
+        {isOwner && <AddCloudDialog open={addingCloud} onOpenChange={setAddingCloud} names={cloud.map(c => c.name)} />}
       </Section>
 
       {(workerList.length > 0 || invites.length > 0 || workers.data !== null) && (

@@ -16,7 +16,7 @@ import { findHeadlessShell } from '../../src/browser/agent-browser.ts'
  */
 function headlessShell(): string {
   try {
-    return findHeadlessShell()
+    return process.env.CHECK_BROWSER || findHeadlessShell()
   } catch {
     return ''
   }
@@ -81,6 +81,7 @@ export const STAGES = {
   'worker-management': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'workers', host: 'demo-host', port: 4392, about: 'the Computers page with an enrolled worker instance' },
   'overview': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'overview', host: 'demo-host', port: 4385, about: 'the Computers overview: this computer and two workers (one busy with a job, one idle), each with a week of jobs' },
   'computers-busy': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'busy', host: 'demo-host', port: 4385, about: 'the overview with how busy each computer is: demo-linux full with six jobs, demo-laptop off for a night, demo-new joined 25 minutes ago' },
+  'claude-cloud': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'claude-cloud', host: 'demo-host', port: 4385, about: 'the overview with two Claude cloud accounts: one with two jobs running and three sessions to clear, one with nothing running' },
   'one-machine': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'one-machine', host: 'demo-host', port: 4392, about: 'a computer that is also a worker (named laptop-worker): one card, the machine known by its node id' },
   'two-cards': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'two-cards', host: 'demo-host', port: 4392, about: 'the same machine from a computer that gives no machine id: a computer card and a worker card apart' },
   'worker-busy': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'worker-busy', host: 'demo-host', port: 4392, about: 'an example worker refusing maintenance while running a job' },

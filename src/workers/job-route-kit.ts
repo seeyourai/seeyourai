@@ -20,6 +20,8 @@ import type { TerminalSwitch } from './terminal-switch.ts'
 import type { WorkerStewards } from './steward-hub.ts'
 import type { InstanceCallerDeps } from './job-caller.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
+import { isCloudWorker } from '../lib/core/local-worker.ts'
+import { type CloudFetch, cloudLabelsOf, cloudWaitState, loadCloudAccounts, withCloudWaits } from './cloud/index.ts'
 import { viewOf } from './take-over-record.ts'
 import type { TakeOverView } from './take-over-view.ts'
 import type { LocalJobRunner } from './local-jobs-service.ts'
@@ -90,6 +92,8 @@ export interface JobRouteOpts {
   ownerAlert?: (message: string) => Promise<boolean>
   /** Where workers reach this computer and the certificate pin, for a join link; absent = no worker port here. */
   workerEndpoint?: WorkerEndpoint
+  /** How a repo of a Claude cloud account is asked about at GitHub (cloud/routes.ts); tests pass fakes. */
+  cloud?: { fetch?: CloudFetch; githubToken?: () => Promise<string | null> }
   /** Tailscale, for the names Add worker suggests; tests pass a fake. */
   tailnet?: Tailnet
   /** Does the tailnet list this machine online, as computer discovery last read it (computers/services.ts)? Undefined = not known. */
@@ -143,7 +147,7 @@ export function jobView(j: Job): Omit<Job, 'jobKeyHash' | 'setupRun' | 'setupAll
  * that does not ask (Auto: its memory or load is over the owner's share) says that, never "behind" a job. One whose update is
  * on its way takes no job before it (worker-updating.ts): the job says so.
  */
-export async function withWorkerAway<T extends ReturnType<typeof jobView>>(jobs: T[], o: Pick<JobRouteOpts, 'workerCommands' | 'seeyouraiHome' | 'localJobs' | 'jobs' | 'now' | 'localVersion'>): Promise<(T & { workerAway?: { lastSeen: number | null }; waiting?: string; updating?: string })[]> {
+export async function withWorkerAway<T extends ReturnType<typeof jobView>>(jobs: T[], o: Pick<JobRouteOpts, 'workerCommands' | 'seeyouraiHome' | 'localJobs' | 'jobs' | 'now' | 'localVersion'>): Promise<(T & { workerAway?: { lastSeen: number | null }; waiting?: string; updating?: string; waitsFor?: string })[]> {
   // One that waits for a plan (job-limit.ts) says that, not that its computer is away or has not asked.
   const nowMs = (o.now ?? Date.now)()
   const waits = (j: T) => j.status === 'queued' && !planHolds(j as unknown as Job, j.worker, nowMs)
@@ -152,7 +156,11 @@ export async function withWorkerAway<T extends ReturnType<typeof jobView>>(jobs:
     const why = (await o.localJobs.status().catch(() => null))?.waiting
     if (why) jobs = jobs.map(j => (waits(j) && j.worker === LOCAL_WORKER ? { ...j, waiting: why } : j))
   }
-  const queued = new Set(jobs.filter(j => waits(j) && j.worker !== LOCAL_WORKER).map(j => j.worker))
+  // One for a Claude cloud account says which of its limits it waits for.
+  if (jobs.some(j => waits(j) && isCloudWorker(j.worker))) {
+    jobs = await withCloudWaits({ home: homeOf(o), authFolder: authDir(homeOf(o)) }, jobs, async w => (await o.jobs.list({ worker: w })).filter(takesSlot).length, nowMs)
+  }
+  const queued = new Set(jobs.filter(j => waits(j) && j.worker !== LOCAL_WORKER && !isCloudWorker(j.worker)).map(j => j.worker))
   if (!queued.size || !o.workerCommands) return jobs
   const enrolled = (await loadWorkers(authDir(homeOf(o)))).workers
   const away = new Map<string, { lastSeen: number | null }>()
@@ -174,7 +182,8 @@ export async function withWorkerAway<T extends ReturnType<typeof jobView>>(jobs:
 }
 
 /** Why a queued job has not started on that computer, for its words (job-wait-words.ts). `busy`: the jobs that hold a place on it now, as the job service counts them. It never calls that service, which asks this. */
-export async function waitStateOf(o: Pick<JobRouteOpts, 'seeyouraiHome' | 'workerCommands' | 'localJobs'>, computer: string, busy: number): Promise<WaitState | null> {
+export async function waitStateOf(o: Pick<JobRouteOpts, 'seeyouraiHome' | 'workerCommands' | 'localJobs' | 'now'>, computer: string, busy: number, repo?: string): Promise<WaitState | null> {
+  if (isCloudWorker(computer)) return cloudWaitState({ home: homeOf(o), authFolder: authDir(homeOf(o)) }, computer, repo, busy, (o.now ?? Date.now)())
   if (computer === LOCAL_WORKER) {
     const st = await o.localJobs?.status().catch(() => null)
     if (!st) return null
@@ -189,6 +198,12 @@ export async function waitStateOf(o: Pick<JobRouteOpts, 'seeyouraiHome' | 'worke
   if (held !== null && busy >= held) return { is: 'in-use', most: held }
   if (busy >= capacity.cap) return { is: 'full', running: busy }
   return workerHasRoom({ busy, capacity, info: seen.info }) ? { is: 'free' } : { is: 'busy', usage: usageWords(seen.info) }
+}
+
+/** What the owner calls their Claude cloud accounts, for a page that names a job's computer (lib/core/local-worker.ts computerLabel); nothing without one. */
+export async function cloudLabelsPart(o: Pick<JobRouteOpts, 'seeyouraiHome'>): Promise<{ cloudLabels?: Record<string, string> }> {
+  const accounts = await loadCloudAccounts(authDir(homeOf(o)))
+  return accounts?.length ? { cloudLabels: cloudLabelsOf(accounts) } : {}
 }
 
 export async function body(req: Request): Promise<Record<string, unknown> | null> {

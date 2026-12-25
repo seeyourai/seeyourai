@@ -55,12 +55,14 @@ export async function notOnOf(o: JobRouteOpts, raw: unknown): Promise<{ ok: true
   if (raw === undefined) return { ok: true, not: [] }
   const list = typeof raw === 'string' ? raw.split(',') : Array.isArray(raw) && raw.every(x => typeof x === 'string') ? (raw as string[]).flatMap(x => x.split(',')) : null
   if (!list) return { ok: false, error: `--not takes computer names: ${LOCAL_WORKER}, or a worker's` }
+  const accounts = await loadCloudAccounts(authDir(o.seeyouraiHome))
   const known = [LOCAL_WORKER, ...(await loadWorkers(authDir(o.seeyouraiHome))).workers.filter(w => !o.hidden?.({ name: w.name })).map(w => w.name),
-    ...(await loadCloudAccounts(authDir(o.seeyouraiHome))).map(a => cloudWorkerName(a.name))]
+    ...(accounts ?? []).map(a => cloudWorkerName(a.name))]
   const not: string[] = []
   for (const said of list) {
     const name = isCloudWorker(said.trim().toLowerCase()) ? said.trim().toLowerCase() : normalizeComputerName(said)
-    if (!name || !known.includes(name)) return { ok: false, error: `--not: no computer called '${said.trim().slice(0, 80)}'. Known: ${known.join(', ')}` }
+    // While the accounts cannot be read, any of their names may be one: ruling it out does no harm.
+    if (!name || (!known.includes(name) && !(!accounts && isCloudWorker(name)))) return { ok: false, error: `--not: no computer called '${said.trim().slice(0, 80)}'. Known: ${known.join(', ')}` }
     if (!not.includes(name)) not.push(name)
   }
   return { ok: true, not }

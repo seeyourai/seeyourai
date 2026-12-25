@@ -5,8 +5,19 @@ export const LOCAL_WORKER = 'this-computer'
 /** A Claude cloud account as a computer (workers/cloud): `cloud.<account>`. An enrolled worker's name can hold no dot, so they never clash. */
 export const CLOUD_PREFIX = 'cloud.'
 export const isCloudWorker = (worker: string): boolean => worker.startsWith(CLOUD_PREFIX)
+/** What the owner calls their cloud accounts (the plan's email, say), by worker name. Whoever reads the accounts sets it: cloud/accounts.ts here, a page from the answers that carry it (ui/api.ts). */
+let cloudLabels = new Map<string, string>()
+const labelWatchers = new Set<() => void>()
+export const setCloudLabels = (labels: Readonly<Record<string, string>>): void => {
+  const before = cloudLabelsKey()
+  cloudLabels = new Map(Object.entries(labels))
+  if (cloudLabelsKey() !== before) for (const tell of labelWatchers) tell()
+}
+/** The labels as one string, and a call when they change: for what is drawn before the answer that carries them. */
+export const cloudLabelsKey = (): string => JSON.stringify([...cloudLabels])
+export const onCloudLabels = (tell: () => void): (() => void) => { labelWatchers.add(tell); return () => { labelWatchers.delete(tell) } }
 /** What a page calls the computer a job ran on. */
-export const computerLabel = (worker: string): string => (worker === LOCAL_WORKER ? 'this computer' : isCloudWorker(worker) ? `Claude cloud (${worker.slice(CLOUD_PREFIX.length)})` : worker)
+export const computerLabel = (worker: string): string => (worker === LOCAL_WORKER ? 'this computer' : isCloudWorker(worker) ? `Claude cloud · ${cloudLabels.get(worker) ?? worker.slice(CLOUD_PREFIX.length)}` : worker)
 
 /** Names no enrolled worker may take: the runner's own, and the words the CLI takes for it. */
 export const RESERVED_WORKER_NAMES: readonly string[] = [LOCAL_WORKER, 'local', 'this']

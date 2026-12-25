@@ -10,10 +10,12 @@ import { authDir } from '../src/access/auth-store.ts'
 import { createJobService } from '../src/workers/job-files.ts'
 import { jobRoutes } from '../src/workers/job-routes.ts'
 import { computerLabel } from '../src/lib/core/local-worker.ts'
-import { addCloudRoutine, cloudStartCheck, loadCloudAccounts, type CloudAsk } from '../src/workers/cloud/accounts.ts'
-import { createCloudRunner, STARTS_PER_ROUTINE_HOUR } from '../src/workers/cloud/runner.ts'
+import { addCloudRoutine, cloudStartCheck, loadCloudAccounts, removeCloudAccount, type CloudAsk } from '../src/workers/cloud/accounts.ts'
+import { STARTS_PER_ROUTINE_HOUR } from '../src/workers/cloud/limits.ts'
+import { createCloudRunner } from '../src/workers/cloud/runner.ts'
 import { cloudGit, parseState, type Git } from '../src/workers/cloud/protocol.ts'
 import { sessionLink } from '../src/workers/cloud/start.ts'
+import { loadToClear } from '../src/workers/cloud/to-clear.ts'
 import { textRefusal, TEXT_MAX_CHARS } from '../src/workers/cloud/text.ts'
 import { execCapture, execGroup, type ExecResult } from '../src/lib/core/proc.ts'
 import { runWorkerCli } from '../src/workers/worker-cli.ts'
@@ -188,6 +190,8 @@ describe('one job from start to finish', () => {
     expect(job.result).toContain('Warning: its commit messages')
     expect(job.bundle).toMatchObject({ commits: 1, branches: [`job/${id}`] })
     expect(await readdir(join(t.home, 'cloud', 'runs'))).toEqual([])
+    // Its work is here: the session is on the owner's list to clear.
+    expect(await loadToClear(t.home)).toEqual([{ session: 'session_EXAMPLE1', account: 'main', job: id, title: 'Fix the cart total', endedAt: job.endedAt! }])
     // The token is in its own file and nowhere else: no record, event, run file or log.
     const rest = (await allText(t.home)).replace(await readFile(join(authDir(t.home), 'cloud-accounts.json'), 'utf8'), '')
     expect(rest).not.toContain(TOKEN)
@@ -486,7 +490,7 @@ describe('the accounts', () => {
     expect(await loadCloudAccounts(authDir(home))).toEqual([])
     expect(await add(home, cloud, { mainNotProtected: true })).toMatchObject({ ok: true })
     expect(await add(home, fakeCloud(), { address: 'https://evil.example.com/v1/claude_code/routines/x/fire' })).toMatchObject({ ok: false })
-    expect((await loadCloudAccounts(authDir(home)))[0]).toMatchObject({ name: 'main', maxAtOnce: 5, routines: [{ repo: REPO, mainNotProtected: true }] })
+    expect((await loadCloudAccounts(authDir(home)))![0]).toMatchObject({ name: 'main', maxAtOnce: 5, routines: [{ repo: REPO, mainNotProtected: true }] })
   })
 
   test('the command: an agent cannot add; the owner can; the list shows the flag and never the token', async () => {
@@ -513,13 +517,13 @@ describe('the accounts', () => {
   test('what a cloud job cannot have is refused when it is made', async () => {
     const home = await temp('check')
     await add(home)
-    const account = (await loadCloudAccounts(authDir(home)))[0]!
+    const account = (await loadCloudAccounts(authDir(home)))![0]!
     const ask: CloudAsk = { repo: `${REPO}.git`, setup: false, web: false, hosts: false, withMain: false, memory: false, apiKey: false, outside: false, helper: false, goesOn: false }
     expect(cloudStartCheck(account, ask)).toMatchObject({ ok: true })
     for (const more of [{ repo: undefined }, { repo: 'https://github.com/example/other' }, { harness: 'codex' }, { model: 'opus' }, { tierModel: 'sonnet' }, { setup: true }, { web: true }, { hosts: true }, { withMain: true }, { memory: true }, { apiKey: true }, { outside: true }, { helper: true }, { goesOn: true }]) {
       expect(cloudStartCheck(account, { ...ask, ...more })).toMatchObject({ ok: false })
     }
-    expect(computerLabel('cloud.main')).toBe('Claude cloud (main)')
+    expect(computerLabel('cloud.main')).toBe('Claude cloud · main')
   })
 })
 
@@ -612,6 +616,38 @@ describe('only what is needed is fetched', () => {
     const job = await t.get(id)
     expect(job).toMatchObject({ status: 'failed', reason: expect.stringContaining(`${s.branch} could not be fetched, 5 times`) })
     expect(job.result).toContain('All tests pass.')
+    // Its session is on the owner's list all the same, with the branch; it said it was finished, so it does not run on.
+    const listed = await loadToClear(t.home)
+    expect(listed).toMatchObject([{ session: 'session_EXAMPLE1', job: id, notBack: { repo: REPO, branch: s.branch } }])
+    expect(listed[0]!.mayRun).toBeUndefined()
+  })
+
+  test('the commits did not come back, whatever ended the job: the session is listed with its branch', async () => {
+    const listed = async (t: { home: string }) => (await loadToClear(t.home)).map(x => [x.notBack?.branch, x.mayRun])
+    // Cancelled while GitHub cannot be read.
+    const a = await working()
+    await a.s.commit('a.ts')
+    a.t.cut(true)
+    await a.t.jobs.cancel(a.id)
+    await a.t.pass(1)
+    expect((await a.t.get(a.id)).status).toBe('cancelled')
+    expect(await listed(a.t)).toEqual([[a.s.branch, true]])
+    // It says done and names its commit, and from then on GitHub cannot be read.
+    const b = await working()
+    await b.s.commit('a.ts')
+    await b.s.status('done', 'finished')
+    b.t.fault.git = args => { if (args.includes('fetch')) b.t.cut(true); return null }
+    await b.t.pass(6)
+    expect(await b.t.get(b.id)).toMatchObject({ status: 'failed', commitsLost: expect.stringContaining(b.s.branch) })
+    expect(await listed(b.t)).toEqual([[b.s.branch, undefined]])
+    // The account was taken away under it.
+    const c = await working()
+    await c.s.commit('a.ts')
+    await removeCloudAccount(authDir(c.t.home), 'main')
+    await c.t.jobs.sweepAll()
+    await c.t.pass(1)
+    expect((await c.t.get(c.id)).status).toBe('failed')
+    expect(await listed(c.t)).toEqual([[c.s.branch, true]])
   })
 
   test('a fetch that works again within the 5 brings the job home', async () => {
@@ -886,7 +922,7 @@ describe('the small ones', () => {
   test('only the https and git@ spellings of a repo are taken', async () => {
     const home = await temp('spell')
     await addCloudRoutine(authDir(home), { account: 'main', repo: REPO, address: ADDRESS, token: TOKEN }, { githubToken: null, fetch: fakeCloud().fetch, now: 1 })
-    const account = (await loadCloudAccounts(authDir(home)))[0]!
+    const account = (await loadCloudAccounts(authDir(home)))![0]!
     const takes = (repo: string) => cloudStartCheck(account, { repo, setup: false, web: false, hosts: false, withMain: false, memory: false, apiKey: false, outside: false, helper: false, goesOn: false }).ok
     const ssh = `${'git'}${'@'}github.com`
     expect([REPO, `${ssh}:example/shop.git`].map(takes)).toEqual([true, true])

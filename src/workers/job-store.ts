@@ -223,6 +223,8 @@ export interface Job {
   asked?: string[]
   status: JobStatus
   createdAt: number
+  /** Until when nothing could take it, because the list of Claude cloud accounts could not be read: its wait counts from then. */
+  waitFrom?: number
   claimedAt?: number
   startedAt?: number
   endedAt?: number
@@ -400,7 +402,7 @@ export const startsOver = (job: Pick<Job, 'interrupted'>): boolean => !!(job.int
 export function queuedUntil(job: Job): number {
   const wait = queueWaitMs(job)
   // Counted anew when it was moved for the network; not for a reviewer, whose wait is cut to the time its parent has.
-  const from = Math.max(job.interrupted?.at ?? job.createdAt, job.helper ? 0 : job.unreached?.at ?? 0)
+  const from = Math.max(job.interrupted?.at ?? job.createdAt, job.waitFrom ?? 0, job.helper ? 0 : job.unreached?.at ?? 0)
   const limit = job.interrupted?.limit
   if (!limit) return from + wait
   if (limit.holds.some(h => h.until === undefined)) return limit.most
