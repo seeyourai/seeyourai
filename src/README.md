@@ -48,6 +48,8 @@ How a message reaches a running agent is in [`../channels`](../channels).
 - [`agents/`](agents) (what an agent is: its declaration, context, roster, names, groups, lead),
   [`agent-settings/`](agent-settings) (changing one: permissions, billing, what it runs on, install defaults) and
   [`new-agent/`](new-agent) (making one): modules, each used through its `index.ts` and the doors its header names.
+- [`keep-tailscale/`](keep-tailscale): keeps this computer reachable: reconnects Tailscale when it comes back switched off. A module, used
+  through its `index.ts`.
 - [`ui/`](ui): the dashboard, in React. [`main.tsx`](ui/main.tsx) is the browser entry;
   the dashboard bundles it with `Bun.build` the first time a page is asked for, and
   [`App.tsx`](ui/App.tsx) picks the page.

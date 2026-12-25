@@ -472,6 +472,17 @@ describe('prompt notices go only to a session that may answer, checked when they
     push.stop()
   })
 
+  test('a notice counts only what a push service took: offline is nobody, so the sender tries again', async () => {
+    let answer = async (_: PushSubscription): Promise<{ status: number }> => { throw new Error('offline') }
+    const push = createPush({ dir: fresh(), feed: { page: async () => ({ items: [], cursor: '' }) } as never, send: s => answer(s), makeKeys: () => webpush.generateVAPIDKeys(), log: () => {}, later: () => {} })
+    for (const n of ['a', 'b', 'c']) push.subscribe(sub(n), 'h1')
+    const tell = () => push.notifyHandles(['h1'], { title: 't', body: 'b', url: '/' })
+    expect(await tell()).toBe(0)
+    answer = async s => ({ status: s.endpoint === sub('a').endpoint ? 201 : s.endpoint === sub('b').endpoint ? 500 : 410 })
+    expect(await tell()).toBe(1)
+    push.stop()
+  })
+
   test('the session is stored with the subscription and read back, never taken from the browser', () => {
     const t = rig({})
     t.push.subscribe({ ...sub('a'), session: 'forged' } as never, null, 'real')

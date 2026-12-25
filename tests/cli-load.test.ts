@@ -67,9 +67,9 @@ describe('what a command loads before it runs', () => {
       // An agent's watchdog, for its whole life.
       watchdog: loads('src/cli.ts', 'src/cli/internal.ts', 'src/agents/index.ts', 'src/agent-settings/index.ts', 'src/host/launch-file.ts', 'src/session/app.ts'), // 478 (606)
     }
-    expect(runs.tick).toBeLessThan(695) // 682 with a job that waits for its AI plan (workers/job-limit.ts, plan-limit.ts); 690 with workers/switched-off.ts
+    expect(runs.tick).toBeLessThan(710) // 682 with a job that waits for its AI plan (workers/job-limit.ts, plan-limit.ts); 690 with workers/switched-off.ts; 695 with the words of "Keep Tailscale connected" (keep-tailscale/view.ts)
     expect(runs.replyFallback).toBeLessThan(140)
-    expect(runs.mail).toBeLessThan(405) // 400 with the prompt that stayed in the input box (screen/unsent.ts, unsent-record.ts)
+    expect(runs.mail).toBeLessThan(415) // 400 with the prompt that stayed in the input box (screen/unsent.ts, unsent-record.ts); 405 with the words of the tailscale command (cli/table/tailscale-cli.ts)
     expect(runs.watchdog).toBeLessThan(510) // 500 with the drop-in for running out of memory (service/oom-policy.ts)
   })
 

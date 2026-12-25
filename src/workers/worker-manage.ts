@@ -15,6 +15,7 @@ import { findJobApiKey } from './job-key.ts'
 import { hasUsableBrowser } from './browser-check.ts'
 import { hasGpu } from './gpu-check.ts'
 import { readSelfCheck } from './worker-self-check.ts'
+import { chooseKeep, keepSetting, tailscaleHere } from '../keep-tailscale/index.ts'
 import { commandProof, describeCommand, OFFICIAL_RELEASE_SOURCE, WORKER_BUSY, WORKER_EXTRA_COMMANDS, type WorkerCommandClaim, type WorkerInfo } from './worker-commands.ts'
 import { failureReason } from './worker-update-failure.ts'
 import { terminalSwitch } from './terminal-switch.ts'
@@ -184,6 +185,7 @@ async function computerInfo(d: RunDeps): Promise<WorkerInfo> {
     ...await readSelfCheck(d.home).then(r => r ? { selfCheck: { status: r.status, version: r.version, ...(r.reason ? { reason: r.reason } : {}) } } : {}),
     commands: [...WORKER_EXTRA_COMMANDS],
     ...workerTerminalInfo(d.home),
+    ...(tailscaleHere(d.manage?.tailscale) ? { keepTailscale: { setting: keepSetting(d.home) } } : {}),
     browser: await hasUsableBrowser({ env: d.env, userHome: d.userHome, platform: platform() }),
     gpu: await hasGpu({ platform: platform(), arch: arch() }),
     ...await findJobApiKey({ home: d.home }).then(key => key ? { jobsApiKey: true } : {}, () => ({})),
@@ -407,6 +409,13 @@ export async function runManagementCommand(
         if (!r.ok) return finish({ ok: false, error: r.why === 'signed-out' ? 'claude_account_signed_out' : 'claude_account_unknown' })
         await reportWorkerInfo(primary, d)
         return finish({ ok: true, result: { account: cmd.account } })
+      }
+      case 'keep-tailscale': {
+        // The primary's owner asked, over the signed command path. Off acts at once and disconnects nothing.
+        if (!tailscaleHere(d.manage?.tailscale)) return finish({ ok: false, error: 'tailscale_missing' })
+        chooseKeep(d.home, cmd.keep)
+        await reportWorkerInfo(primary, d)
+        return finish({ ok: true, result: { keep: cmd.keep } })
       }
       case 'agent': {
         const { agent, action } = cmd

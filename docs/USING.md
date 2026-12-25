@@ -377,6 +377,27 @@ To move the second limit, put the number of GB in `~/.seeyourai/disk-notice.json
 { "almostFullGb": 20 }
 ```
 
+### Keep Tailscale connected
+
+After a power cut or an update, Tailscale's app can come back switched off: signed in and running, but nothing reaches the computer. The dashboard service looks once a minute and switches it on again. Each computer has its own setting, on its page under **Computers** (for this computer in **Settings** there), which only the Owner can change:
+
+- **After a restart:** only in the first 15 minutes after Tailscale starts, at most 3 tries. If you switch it off yourself, it stays off, also after later restarts, until you connect it again. (Three exceptions: switched off less than about 3 minutes before a restart, or within about 2 minutes after Tailscale starts, it cannot be told from the start, and is undone once; and while it was switched on but never got a connection, your Off may be undone within those 15 minutes.)
+- **Always:** within about a minute, whenever it is signed in and switched off. If that fails it tries again after 1, 2, 5 and 15 minutes, then every 15. To keep Tailscale off, choose Off here first.
+- **Off:** leaves Tailscale as it is.
+
+Until you choose, it is set once from how the computer is used: **After a restart** when Tailscale is connected at the first look, **Off** when it is switched off (decided only after Tailscale has run for 15 minutes). While it is signed out, nothing is decided. Your own choice is never changed.
+
+![The setting on this computer's page](media/keep-tailscale-desktop.webp)
+
+```sh
+seeyourai tailscale                  # the setting, Tailscale's state, and the last time it had to act
+seeyourai tailscale after-restart    # or always, or off (asks for the owner, at a terminal)
+```
+
+When it reconnects, that is one line in Activity. When it can't (no permission, signed out, no connection within a minute), you get one message, the same way as the Owner notices, which needs no Tailscale. With **Always**, you get one more when it is back. If neither Telegram nor notifications are set up on that computer, it is only in the service's log.
+
+It runs `tailscale up` with no options, which changes no other Tailscale setting. It never signs in and never uses `sudo`. On Linux, Tailscale lets another user than root do this only after `sudo tailscale set --operator=$USER`, run once as the user seeyourai runs as.
+
 ## When your organization turns channels off
 
 Messages reach an agent over Claude Code's *channels*: the web Talk tab, mail, Telegram. An organization can turn channels off for its members (managed settings, `channelsEnabled`). Claude Code then still starts the channel servers, but drops every message they push: the agent is up and hears nothing.

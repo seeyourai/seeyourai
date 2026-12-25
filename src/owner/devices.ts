@@ -52,12 +52,12 @@ export function ownerNoticeSender(o: TellDeps): OwnerNoticeSend {
   return n => tellOwner(o, 'owner notice', { title: 'New Owner device', text: n.text, url: '/access', recipients: n.recipients })
 }
 
-/** For the quiet watch: every Owner device of this computer, and the alert channel. */
-export function ownerAlertSender(o: TellDeps & { title: string; url: string }): (text: string) => Promise<boolean> {
+/** Every Owner device of this computer, and the alert channel. `what` names the sender in the log (default: the quiet watch). */
+export function ownerAlertSender(o: TellDeps & { title: string; url: string; what?: string }): (text: string) => Promise<boolean> {
   return async text => {
     // No sign-in set up (or unreadable): no Owner devices to push to, and the alert channel still goes.
     const recipients = await loadAuth(authDir(o.seeyouraiHome)).then(a => ownerHandles(a), () => [])
-    return tellOwner(o, 'quiet watch', { title: o.title, text, url: o.url, recipients })
+    return tellOwner(o, o.what ?? 'quiet watch', { title: o.title, text, url: o.url, recipients })
   }
 }
 

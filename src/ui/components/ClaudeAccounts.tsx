@@ -4,11 +4,11 @@
 
 import { Fragment, type ReactNode, useState } from 'react'
 import type { ClaudeAccountView } from '../../ai-setup/view.ts'
-import { COMMAND_TIMEOUT_MS, commandErrorWords, commandWaitWords } from '../../workers/view.ts'
 import { api, type WorkerInstance } from '../api.ts'
 import { accountState } from '../claude-account-words.ts'
 import { useAccess, usePoll } from '../hooks.ts'
 import { mayCall } from '../may-call.ts'
+import { runWorkerCommand } from '../worker-command-wait.ts'
 import { usageRows } from '../ai-setup-rows.ts'
 import { ErrorBox } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
@@ -143,20 +143,10 @@ export function WorkerClaudeAccounts({ worker, isOwner, onChanged }: { worker: W
   const accounts = worker.info?.claudeAccounts
   if (!accounts) return null
   const choose = async (a: ClaudeAccountView) => {
-    const words = (status: string, connected?: boolean) => commandWaitWords('claude-account', status, connected, worker.name)
     setNote(null); setWaiting({ id: a.id, words: 'Switching…' })
     try {
-      const start = await api.workerClaudeAccount(worker.name, a.id)
-      let cmd = start.command
-      setWaiting({ id: a.id, words: words(cmd.status, start.connected) })
-      const giveUpAt = Date.now() + COMMAND_TIMEOUT_MS + 60_000
-      while (cmd.status !== 'done' && cmd.status !== 'failed' && Date.now() < giveUpAt) {
-        const r = await api.workerCommand(worker.name, cmd.id, 15)
-        cmd = r.command
-        setWaiting({ id: a.id, words: words(cmd.status, r.connected) })
-      }
-      setNote(cmd.status === 'done' ? { ok: true, text: `New jobs and clones on ${worker.name} use ${a.name} now.` }
-        : { ok: false, text: cmd.status === 'failed' ? commandErrorWords(cmd.error, worker.name) : `${worker.name} did not finish in time` })
+      const r = await runWorkerCommand(worker.name, () => api.workerClaudeAccount(worker.name, a.id), words => setWaiting({ id: a.id, words }))
+      setNote(r.ok ? { ok: true, text: `New jobs and clones on ${worker.name} use ${a.name} now.` } : r)
     } catch (e) { setNote({ ok: false, text: e instanceof Error ? e.message : String(e) }) } finally { setWaiting(null); onChanged() }
   }
   return (

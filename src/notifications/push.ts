@@ -233,7 +233,7 @@ export interface PushService {
   count(): number
   /** Drop every subscription made by these sessions (their keys), from the live list at once. Returns how many. */
   dropSessions(keys: readonly string[]): number
-  /** Send a notice to the subscriptions made by these sessions (and no one else's). Returns how many were sent to. */
+  /** Send a notice to the subscriptions made by these sessions (and no one else's). Returns how many the push services took. */
   notifyHandles(handles: readonly string[], msg: { title: string; body: string; url: string }): Promise<number>
   /** How many subscriptions notifyHandles would send to for these handles (nothing is sent). */
   countHandles(handles: readonly string[]): number
@@ -415,13 +415,15 @@ export function createPush(d: PushDeps): PushService {
     async notifyHandles(handles, msg) {
       const subs = subsOf(handles)
       const payload = JSON.stringify({ ...msg, bot: '', thread: '', id: `notice-${Date.now()}` })
+      let taken = 0
       await Promise.all(subs.map(async sub => {
         let status = 0
         try { status = (await send(sub, payload, { urgency: 'high' })).status } catch { status = 0 }
         if (status === 404 || status === 410) { store.remove(sub.endpoint); log('push: dropped a subscription the push service no longer knows') }
         else if (status < 200 || status >= 300) log(`push: a notice answered ${status || 'no reply'}`)
+        else taken++
       }))
-      return subs.length
+      return taken
     },
     subscribe(sub, handle, session, personId) {
       // Whose it is is decided here, from the caller: a member's is bound to the person, an owner's carries none.

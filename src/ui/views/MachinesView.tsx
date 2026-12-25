@@ -45,6 +45,7 @@ import { ComputerTakesJobs, LocalTakesJobs } from '../components/TakesJobsSwitch
 import { QuietWatchSwitch } from '../components/QuietWatchSwitch.tsx'
 import { atOnceOf, autoWords, shareOf } from '../local-jobs-words.ts'
 import { Input } from '@/components/ui/input'
+import { KeepTailscaleRow } from '../components/KeepTailscale.tsx'
 import { OwnResponsibilityRow } from '../components/OwnResponsibilityRow.tsx'
 import { runsOf, durationWords } from '../run-rows.ts'
 import { bytes } from '../format.ts'
@@ -805,6 +806,7 @@ export function ThisComputerPanels({ isOwner, part }: { isOwner: boolean; part: 
       <HarnessPanel />
       <DashboardService />
       <BuzzPanel isOwner={isOwner} />
+      <KeepTailscaleRow />
       <OwnResponsibilityRow />
       <OldBuildsRow />
     </>

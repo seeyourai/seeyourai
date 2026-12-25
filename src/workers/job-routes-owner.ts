@@ -1,5 +1,6 @@
 // This computer's side of the job routes, /api/jobs and /api/workers: what the owner and this computer's own agents call.
 
+import { isKeepTailscale } from '../keep-tailscale/view.ts'
 import { weekByWorker } from './job-week.ts'
 import { hasLegacyPrimary } from './worker-primary.ts'
 import { authDir, fromThisComputer, isFullSession, isOwnerSession, localTailnet, ownerSessionRefusal, requireFreshProof, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from '../access/index.ts'
@@ -386,6 +387,22 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     const account = (await body(req))?.account
     if (typeof account !== 'string') return no('send {account}', 400)
     const enq = await o.workerCommands.enqueue({ worker: name, kind: 'claude-account', account })
+    if (!enq.ok) return no(enq.error, enq.status)
+    const { connected } = await o.workerCommands.cachedInfo(name, enq.command.enrollment)
+    return Response.json({ ok: true, command: publicWorkerCommand(enq.command), connected }, { status: 202, ...nostore })
+  }
+  const kt = /^\/api\/workers\/([^/]+)\/keep-tailscale$/.exec(p)
+  if (kt) {
+    // As `claude-account`: the owner's own signed-in session here, and nobody else.
+    const owner = requireOwnerSession(ctx)
+    if (owner) return owner
+    if (req.method !== 'POST') return no('POST only', 405)
+    if (!o.workerCommands) return no('worker management is not available', 404)
+    const name = decodeURIComponent(kt[1]!).trim().toLowerCase()
+    if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
+    const keep = (await body(req))?.keep
+    if (!isKeepTailscale(keep)) return no('send {keep: "always", "after-restart" or "off"}', 400)
+    const enq = await o.workerCommands.enqueue({ worker: name, kind: 'keep-tailscale', keep })
     if (!enq.ok) return no(enq.error, enq.status)
     const { connected } = await o.workerCommands.cachedInfo(name, enq.command.enrollment)
     return Response.json({ ok: true, command: publicWorkerCommand(enq.command), connected }, { status: 202, ...nostore })

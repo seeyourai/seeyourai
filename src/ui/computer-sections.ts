@@ -14,7 +14,7 @@ export const COMPUTER_SECTIONS: readonly { id: ComputerSection; label: string }[
 const ANCHORS: Record<string, ComputerSection> = {
   'computer-now': 'computer', 'local-computer-card': 'computer', 'computer-insights': 'computer', 'ai-setup': 'computer',
   'local-jobs': 'jobs', 'local-runs': 'jobs', 'allowed-hosts': 'jobs', 'trusted-repos': 'jobs',
-  'harness-update': 'settings', 'own-responsibility': 'settings', 'old-builds': 'settings', 'dashboard-service': 'settings',
+  'harness-update': 'settings', 'own-responsibility': 'settings', 'keep-tailscale': 'settings', 'old-builds': 'settings', 'dashboard-service': 'settings',
 }
 
 const isSection = (s: string | null): s is ComputerSection => COMPUTER_SECTIONS.some(c => c.id === s)

@@ -45,7 +45,7 @@ const HARMLESS: Record<string, string[]> = {
   'it does something only for the owner, signed in, or a program on this computer': [
     '/api/reports', '/api/reports/*/*', '/api/jobs/landing',
     '/api/instances/*', ...['continue', 'end', 'interrupt', 'rename', 'restart', 'say', 'terminal', 'wake'].map(v => `/api/instances/*/${v}`),
-    '/api/people', '/api/people/*', '/api/people/*/remove', '/api/fleet/requests/fr-*', '/api/own-responsibility', '/api/daemon-service', '/api/harness/update', '/api/background/fix',
+    '/api/people', '/api/people/*', '/api/people/*/remove', '/api/fleet/requests/fr-*', '/api/own-responsibility', '/api/keep-tailscale', '/api/daemon-service', '/api/harness/update', '/api/background/fix',
     '/api/push/*', '/api/push/key', '/api/push/subscribe', '/api/push/unsubscribe', '/api/notify/read',
     // The owner alone, and the Steward only for whoever it answers (tests/brain-view.test.ts).
     '/api/brain-view/*',
@@ -59,7 +59,7 @@ const HARMLESS: Record<string, string[]> = {
   'workers and jobs in general: computers, hosts and repos, no agent of this one': [
     '/api/jobs/allowed-hosts', '/api/jobs/credit', '/api/jobs/trusted-computers', '/api/jobs/trusted-repos', '/api/local-jobs', '/api/queue/*', '/api/queue/stop',
     '/api/worker-service', '/api/worker-service/*', '/api/worker-service/join', '/api/worker-service/start', '/api/worker-service/stop', '/api/workers', '/api/workers/*', '/api/workers/*/commands/*',
-    ...['agent', 'approve', 'auto-route', 'busy', 'cancel-invite', 'claude-account', 'decline', 'info', 'inspect', 'restart', 'resume', 'revoke', 'slots', 'update'].map(v => `/api/workers/*/${v}`), ...['routine', 'settings', 'repo', 'cleared', 'remove'].map(v => `/api/workers/cloud.*/${v}`), '/api/workers/auto-update', '/api/workers/candidates', '/api/workers/invite',
+    ...['agent', 'approve', 'auto-route', 'busy', 'cancel-invite', 'claude-account', 'keep-tailscale', 'decline', 'info', 'inspect', 'restart', 'resume', 'revoke', 'slots', 'update'].map(v => `/api/workers/*/${v}`), ...['routine', 'settings', 'repo', 'cleared', 'remove'].map(v => `/api/workers/cloud.*/${v}`), '/api/workers/auto-update', '/api/workers/candidates', '/api/workers/invite',
   ],
   'a worker\'s own routes, which need its token': [
     '/api/worker/*', '/api/worker/commands/*', '/api/worker/commands/*/finish', ...['bundle', 'events', 'file', 'finish', 'inbox', 'pack', 'package', 'start', 'terminal', 'tool'].map(v => `/api/worker/jobs/*/${v}`),

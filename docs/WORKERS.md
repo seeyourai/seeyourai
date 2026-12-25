@@ -1136,6 +1136,10 @@ A worker takes at most 3 jobs while a person is using its computer, so that it s
 
 This is for workers. Jobs on the primary itself (`this-computer`) go by their own settings. A worker or a primary on an older release works as before.
 
+### Keep a worker's Tailscale connected
+
+A worker whose Tailscale comes back switched off after a restart can't reach the primary. Its own service switches it on again, by the setting on that worker. Change it on the worker's page on the main computer (**Computers**, then the worker: **Keep Tailscale connected**; the owner's signed-in session only), or at the worker's own terminal with `seeyourai tailscale after-restart`, `always` or `off`. The rules are the same as on the main computer: [Keep Tailscale connected](USING.md#keep-tailscale-connected). A worker without Tailscale, or on a release that does not know the setting, shows no choice. On a Linux worker, run `sudo tailscale set --operator=$USER` once, or it may not switch Tailscale on.
+
 ### How jobs share the computer
 
 A job, its setup step and everything they start run at a lower priority than the computer's own use (`nice` 10 on macOS and Linux), so the apps of the person using it come first. Where there is no `nice`, jobs run at normal priority. Agents' own sessions and the dashboard are not lowered. On macOS the dashboard's background service also asks for `ProcessType` Interactive; without it macOS treats the service as a daemon and holds back everything it starts, jobs included, even when the CPU is idle. A dashboard installed before that gets the setting the next time `seeyourai update` restarts it (the service is loaded again once, your edits to its file are kept).

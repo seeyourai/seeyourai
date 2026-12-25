@@ -154,15 +154,16 @@ describe('what a worker is offered', () => {
     agent: [{ agent: 'helperbot', action: 'stop' }],
     update: [{}, { version: '2026.12.2', source: 'example/repo' }],
     'claude-account': [{ account: 'a-0123abcd' }],
+    'keep-tailscale': [{ keep: 'always' }, { keep: 'after-restart' }, { keep: 'off' }],
     terminal: [{ session: 't-0123456789abcdef', secret: 's'.repeat(43), cols: 80, rows: 24, trusted: true, by: 'owner' }],
   }
   for (const [kind, specs] of Object.entries(SPECS)) {
-    for (const spec of specs) test(`${kind}${Object.keys(spec).length ? ` with ${Object.keys(spec).join(', ')}` : ''}: every field arrives, and the worker can read it`, async () => {
+    for (const spec of specs) test(`${kind}${Object.keys(spec).length ? ` with ${Object.keys(spec).join(', ')}` : ''}${'keep' in spec ? ` ${spec.keep}` : ''}: every field arrives, and the worker can read it`, async () => {
       const r = await rig()
       try {
         const asked = parseCommandSpec({ kind, ...spec })
         if (!asked) throw new Error('the example is not a valid command')
-        await r.workerCommands.reportInfo('demo-linux', info({ commands: ['inspect', 'claude-account', 'terminal', 'terminal-steward'] }), r.worker.tokenHash)
+        await r.workerCommands.reportInfo('demo-linux', info({ commands: ['inspect', 'claude-account', 'keep-tailscale', 'terminal', 'terminal-steward'] }), r.worker.tokenHash)
         const sent = await r.workerCommands.enqueue({ worker: 'demo-linux', ...asked })
         if (!sent.ok) throw new Error(sent.error)
         const offer = await r.fakeWorker('ignore')

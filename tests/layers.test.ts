@@ -188,6 +188,7 @@ describe('layers', () => {
     journal: { wiring: ['src/cli/bot-config.ts', 'src/cli/dashboard.ts', 'src/cli/journal-cli.ts', 'src/new-agent/provision.ts'], doors: ['run.ts'] },
     exposure: { wiring: ['src/commands/bot-admin-routes.ts', 'src/commands/tick.ts'], doors: ['view.ts'] },
     portal: { wiring: ['src/cli/dashboard.ts', 'src/cli/portal.ts'] },
+    'keep-tailscale': { wiring: ['src/commands/bot-admin-routes.ts'], doors: ['view.ts'] },
     insights: { wiring: ['src/commands/daemon.ts', 'src/commands/web-routes.ts'], doors: ['view.ts'] },
     backup: { wiring: [] },
     pictures: { wiring: ['src/cli/picture-cli.ts', 'src/commands/web-routes.ts'], doors: ['view.ts'] },
