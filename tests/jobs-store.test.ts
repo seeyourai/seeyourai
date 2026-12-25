@@ -244,6 +244,16 @@ describe('the card', () => {
     expect(planCard(r.job, ev, T0 + 10 * NOTE_EVERY_MS)).toBeNull()
     for (const a of r.actions) expect(['note', 'link']).toContain(a.action)
   })
+  test('given only the events its card does not have yet, the plan is the same', () => {
+    const kinds: JobEvent[] = [{ type: 'note', text: 'A note' }, { type: 'progress', text: 'Reading' }, { type: 'link', url: 'https://example.com/pr/9' }]
+    const events = Array.from({ length: 12 }, (_, i) => kinds[(i * 7) % 3]!)
+    for (const status of ['running', 'done'] as const) for (let written = 0; written <= 13; written++) for (const wait of [10, 2 * NOTE_EVERY_MS]) {
+      const j = { ...withCard(claimed()), status, card: { ...withCard(claimed()).card!, started: true, written, noteAt: T0 } } as Job
+      const whole = planCard(j, events, T0 + wait)
+      expect(planCard(j, events.slice(written), T0 + wait, written)?.actions).toEqual(whole?.actions)
+      if (written <= events.length) expect(planCard(j, events.slice(written), T0 + wait, written)).toEqual(whole)
+    }
+  })
   test('progress-only events put nothing on the card', () => {
     const j = { ...withCard(claimed()), card: { ...withCard(claimed()).card!, started: true } }
     const ev: JobEvent[] = [{ type: 'progress', text: 'Unpacked the agent package' }, { type: 'progress', text: 'Let me read.' }]

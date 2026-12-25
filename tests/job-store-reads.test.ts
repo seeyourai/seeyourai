@@ -10,6 +10,9 @@ import { authDir } from '../src/access/auth-store.ts'
 import { ARCHIVE_AFTER_MS, createJobService, jobsArchiveDir, jobsDir, LIST_SWEEP_FRESH_MS } from '../src/workers/job-files.ts'
 import { newWorkerKeys } from '../src/workers/worker-trust.ts'
 import { consumeInvite, createInvite } from '../src/workers/worker-tokens.ts'
+import { changeBoard, loadBoard } from '../src/board/store.ts'
+import { nodeTranscriptFs } from '../src/lib/claude/transcript-cache.ts'
+import { digest } from '../src/lib/core/secrets.ts'
 import { mkdtemp } from './tmp.ts'
 
 async function home() {
@@ -149,5 +152,38 @@ describe('the work does not grow with the jobs kept', () => {
     const j = await svc.get('j-dddddddddd')
     expect([j?.bundle, j?.bundleExpired, j?.files, j?.filesExpired, j?.lost]).toEqual([undefined, true, undefined, true, undefined])
     expect((await svc.list()).some(x => x.id === 'j-dddddddddd')).toBe(false)
+  })
+})
+
+describe("a card's job that talks a lot", () => {
+  test('each report reads only what its card does not have yet, and the card gets every note', async () => {
+    const h = await home()
+    const inv = await createInvite(authDir(h), 'demo-host')
+    if (!inv.ok) throw new Error(inv.error)
+    const joined = await consumeInvite(authDir(h), inv.token, { nodeId: 'nDEMO1', publicKey: newWorkerKeys().publicKey })
+    if (!joined.ok) throw new Error(joined.error)
+    const bot = join(h, 'helperbot')
+    await changeBoard(bot, { action: 'add', title: 'Example' }, new Date())
+    const card = (await loadBoard(bot, 'helperbot')).tasks[0]!.id
+    let now = Date.now()
+    const id = 'j-aaaaaaaaaa'
+    await put(h, id, { status: 'running', endedAt: undefined, createdAt: now, claimedAt: now, startedAt: now, beatAt: now, timeoutSec: 36_000, jobKeyHash: await digest('an-invented-key'), agent: 'helperbot', card: { bot: 'helperbot', id: card, written: 0, noteAt: 0, started: true, closed: false } })
+    let read = 0
+    const eventFs = { ...nodeTranscriptFs, open: async (p: string) => { const f = await nodeTranscriptFs.open(p); return { read: async (b: Uint8Array, at: number) => { const n = await f.read(b, at); read += n; return n }, close: () => f.close() } } }
+    const svc = createJobService({ home: h, authDirPath: authDir(h), botDir: async () => bot, now: () => now, log: () => {}, eventFs })
+    let seq = 0
+    const report = async (...events: unknown[]) => { now += 1000; const r = await svc.report(id, 'demo-host', 'an-invented-key', ++seq, events); if (!r.ok) throw new Error(r.error) }
+    await report(...Array.from({ length: 200 }, (_, i) => ({ type: 'tool', text: `Step ${i} ${'x'.repeat(1000)}` })))
+    await report({ type: 'progress', text: 'Reading.' })
+    read = 0
+    // A note goes on at once; the next ones wait their minute, asked for again at every report meanwhile.
+    for (let i = 0; i < 20; i++) await report({ type: 'note', text: `Example note ${i}.` })
+    expect(read).toBeGreaterThan(0)
+    expect(read).toBeLessThan(60_000)
+    now += 61_000
+    await svc.sweepAll()
+    const notes = JSON.stringify((await loadBoard(bot, 'helperbot')).tasks[0])
+    for (let i = 0; i < 20; i++) expect(notes).toContain(`Example note ${i}.`)
+    expect((await svc.get(id))?.card?.written).toBe(221)
   })
 })

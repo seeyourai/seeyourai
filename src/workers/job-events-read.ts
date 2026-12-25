@@ -15,7 +15,8 @@ const CHUNK = 256 * 1024
 
 export class JobEventReader {
   private readonly spots = new Map<string, Spot>()
-  constructor(private readonly fs: TranscriptFs = nodeTranscriptFs) {}
+  /** `remember`: what the next read begins at. `end` for a poll that asks for what came after its last answer; `from` for a caller that may ask for the same events again. */
+  constructor(private readonly fs: TranscriptFs = nodeTranscriptFs, private readonly remember: 'end' | 'from' = 'end') {}
 
   /** Events numbered `from` and after (`base` = the job's eventBase), oldest first. */
   async from(path: string, base: number, from: number): Promise<JobEvent[]> {
@@ -41,7 +42,7 @@ export class JobEventReader {
             n++
           }
         }
-        if (complete) committed = { n, off: end }
+        if (complete && (this.remember === 'end' || n <= from)) committed = { n, off: end }
       }
       for (let pos = off; pos < id.size; ) {
         const got = await fh.read(buf.subarray(0, Math.min(buf.length, id.size - pos)), pos)

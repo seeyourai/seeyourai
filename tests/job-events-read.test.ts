@@ -36,6 +36,23 @@ describe('JobEventReader', () => {
     expect(ids(await r.from('f', 0, 4999)).slice(0, 2)).toEqual([4999, 5000])
   })
 
+  test("remember 'from': the same events can be asked for again and again, and only they are read", async () => {
+    const m = memFs()
+    m.append(Array.from({ length: 5000 }, (_, i) => ev(i)).join(''))
+    const r = new JobEventReader(m.fs, 'from')
+    expect(ids(await r.from('f', 0, 4998))).toEqual([4998, 4999])
+    m.stats.bytes = 0
+    for (let i = 5000; i < 5003; i++) {
+      m.append(ev(i))
+      expect(ids(await r.from('f', 0, 4998)).at(-1)).toBe(i)
+    }
+    expect(ids(await r.from('f', 0, 5002))).toEqual([5002])
+    expect(ids(await r.from('f', 0, 5003))).toEqual([])
+    expect(m.stats.bytes).toBeLessThan(12_000)
+    // Asked for something before that: the whole file, and the right answer.
+    expect(ids(await r.from('f', 0, 4000)).length).toBe(1003)
+  })
+
   test('a torn line is skipped, an unterminated one waits for its newline, a prune base shifts numbers', async () => {
     const m = memFs()
     m.append(ev(0) + 'garbage\n' + ev(1) + '{"at":2')

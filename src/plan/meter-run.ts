@@ -23,7 +23,7 @@ export async function gatherPlanMeter(o: { home: string; bots?: Parameters<typeo
   const samples = readSamples(o.home).filter(s => !o.account || s.account === o.account)
   // One-shot jobs leave no transcript: their recorded cost is spread over their run time and added (plan/job-costs.ts).
   const from = now - COST_BUCKET_DAYS * 86_400_000
-  const jobs = await (o.jobs ?? jobsAt(o.home).reader({ since: from }))().catch(() => [])
+  const jobs = await (o.jobs ?? jobsAt(o.home).numbers)().catch(() => [])
   const costs = mergeJobBuckets({ ...readRemoteBuckets(o.home, now), [computer]: usage.buckets }, jobCostBuckets(jobs, { computer, from }))
   const accounts = reportAccounts(samples, costs, now)
   return {

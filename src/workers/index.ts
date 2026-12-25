@@ -30,7 +30,7 @@ export function jobsAt(home: string) {
     reader: (o: { since?: number } = {}) => allJobsReader(home, o),
     /** A reader of the clones' job records only. */
     clones: () => cloneJobReader(home),
-    /** Every job record without its prompt and result, for adding up costs; only what changed is read again. */
+    /** Every job record without its long parts (prompt, result, done call, package), for adding up costs; only what changed is read again. */
     numbers: () => jobNumbers(home),
   }
 }

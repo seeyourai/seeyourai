@@ -143,15 +143,23 @@ export function allJobsReader(home: string, o: { since?: number } = {}): () => P
   }
 }
 
-const records = new Map<string, Map<string, { size: number; mtimeMs: number; job: Job }>>()
+interface KeptNumbers { jobs: Map<string, { size: number; mtimeMs: number; job: Job }>; /** The look under way. */ turn: Promise<unknown> }
+const records = new Map<string, KeptNumbers>()
 /**
- * Every job record without its words (prompt and result), for adding up what jobs cost. Kept for the whole process and read again when a
- * file's size or time changed (an end can still be delivered late), so a page that asks every minute costs a stat per job.
+ * Every job record without its long parts (prompt, result, the done call's summary, the package's file list), for adding up what jobs
+ * cost. Kept for the whole process and read again when a file's size or time changed (an end can still be delivered late), so a page
+ * that asks every minute costs a stat per job. In the folder's order. The objects are shared: never change one.
  */
-export async function jobNumbers(home: string): Promise<Job[]> {
+export function jobNumbers(home: string): Promise<Job[]> {
   const folder = jobsFolder(home)
-  const kept = records.get(folder) ?? new Map<string, { size: number; mtimeMs: number; job: Job }>()
-  records.set(folder, kept)
+  const k: KeptNumbers = records.get(folder) ?? { jobs: new Map(), turn: Promise.resolve() }
+  records.set(folder, k)
+  // One look at a time: a page asks for several reports at once, and each would read every record the first time.
+  const look = k.turn.then(() => lookAtNumbers(folder, k.jobs))
+  k.turn = look.catch(() => {})
+  return look
+}
+async function lookAtNumbers(folder: string, kept: KeptNumbers['jobs']): Promise<Job[]> {
   const names = new Set((await readdir(folder).catch(() => [] as string[])).filter(n => /^j-[a-z0-9]{6,32}\.json$/.test(n)))
   for (const n of kept.keys()) if (!names.has(n)) kept.delete(n)
   for (const n of names) {
@@ -160,8 +168,8 @@ export async function jobNumbers(home: string): Promise<Job[]> {
     if (!st || (had && had.size === st.size && had.mtimeMs === st.mtimeMs)) continue
     const j = await readFile(join(folder, n), 'utf8').then(t => JSON.parse(t) as Job).catch(() => null)
     if (!j || typeof j.id !== 'string') continue
-    const { result: _result, ...rest } = j
+    const { result: _result, doneCall: _doneCall, package: _package, ...rest } = j
     kept.set(n, { size: st.size, mtimeMs: st.mtimeMs, job: { ...rest, prompt: '' } })
   }
-  return [...kept.values()].map(k => k.job)
+  return [...names].flatMap(n => kept.get(n)?.job ?? [])
 }

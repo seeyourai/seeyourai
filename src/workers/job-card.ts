@@ -56,11 +56,11 @@ export const mayFinishCard = (t: Pick<BoardTask, 'status' | 'assignee' | 'labels
   t.status === inProgressLane(statuses) && !t.assignee.some(isHuman) && !isWaitingOnYou(t) && !isStoppedByYou(t) && !t.labels.some(l => /^(blocked|on[ -]?hold|hold)$/i.test(l.trim()))
 
 /**
- * What to write on the card now. `events` are all of the job's events (index = number);
+ * What to write on the card now. `events` are the job's events from number `from` on (all of them when it is 0);
  * `job.card.written` says how many are on already. A rate-limited note waits (written stays
  * where it is) until a minute has passed, or the job ends, and then goes on joined.
  */
-export function planCard(job: Job, events: readonly JobEvent[], now: number): CardPlan | null {
+export function planCard(job: Job, events: readonly JobEvent[], now: number, from = 0): CardPlan | null {
   const card = job.card
   if (!card || card.closed) return null
   const actions: BoardAction[] = []
@@ -75,7 +75,7 @@ export function planCard(job: Job, events: readonly JobEvent[], now: number): Ca
   }
 
   const final = isFinal(job.status)
-  const pending = events.slice(card.written)
+  const pending = events.slice(Math.max(0, card.written - from))
   // Only the job's own deliberate notes go on the card. Progress chatter stays in the job log
   // (`seeyourai job logs <id>`); a note the closing note already says is dropped.
   const closingText = final && job.result ? oneLine(job.result) : ''
@@ -88,7 +88,7 @@ export function planCard(job: Job, events: readonly JobEvent[], now: number): Ca
       next.noteAt = now
     }
     for (const e of pending) if (e.type === 'link') actions.push({ action: 'link', id, url: e.url, label: e.label ?? `job ${job.id}` })
-    next.written = events.length
+    next.written = from + events.length
   }
 
   if (final) {
@@ -107,7 +107,7 @@ export function planCard(job: Job, events: readonly JobEvent[], now: number): Ca
     const left = job.filesLeft?.length ? `\n\nFiles left out: ${job.filesLeft.map(l => `${l.name} (${l.why})`).join('; ')}` : ''
     actions.push({ action: 'note', id, text: `${head} (${harnessBillingLabel(job)})${late}${next.started ? '' : starter}${result}${changed}${files}${left}\n\nFull log: seeyourai job logs ${job.id}` })
     next.closed = true
-    next.written = events.length
+    next.written = from + events.length
   }
   return actions.length || next.written !== card.written || next.closed !== card.closed ? { actions, card: next } : null
 }
