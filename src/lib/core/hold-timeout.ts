@@ -30,6 +30,8 @@ const REMOTE_WRITE_HOLD_S = 70
 export const JOB_STORE_HOLD_S = 60
 /** `seeyourai learn --said`: one model call (90 s at most, claude-oneshot.ts), and maybe one before it for the same agent. */
 const LEARN_HOLD_S = 200
+/** The first usage read after a start goes through every transcript, 8 to 20 s with a long history; later ones take under a second. */
+export const USAGE_HOLD_S = 60
 const jobStorePath = (p: string) => /^\/api\/(jobs|worker\/jobs)(\/|$)/.test(p)
 
 /** Seconds this request may sit without a byte moving, or null for the server default. */
@@ -49,6 +51,7 @@ export function holdSeconds(method: string, url: URL): number | null {
     return null
   }
   if (m === 'POST' && p === '/api/brain-changes/learn') return LEARN_HOLD_S
+  if (m === 'GET' && (p === '/api/usage' || p === '/api/usage/window' || p === '/api/board/usage')) return USAGE_HOLD_S
   // A cold AI inventory can wait for a local CLI or another computer.
   if (m === 'GET' && p === '/api/ai-setup') return cap(30 + HOLD_MARGIN_S)
   // A worker waiting for work, and `job run` waiting for a job's events (workers/job-routes.ts, at most 25 s).
