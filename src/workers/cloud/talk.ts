@@ -45,6 +45,8 @@ export function createTalk(o: {
   /** A line in the job's log; saves the run too. */
   event: (run: Run, ev: Record<string, unknown>) => Promise<void>
   workerOf: (run: Run) => string
+  /** This dashboard is on its way out: nothing new goes into a session. */
+  stopped: () => boolean
 }) {
   const { jobs, voice, save, workerOf } = o
 
@@ -75,7 +77,7 @@ export function createTalk(o: {
     await whileItGoesOn(run.job, async gone => {
       const as = await orGone(voice.signIn(account), gone)
       // Looked at right before it goes: asking for the sign-in can take seconds.
-      if (!as || !goesOn(await jobs.get(run.job))) return
+      if (!as || !goesOn(await jobs.get(run.job)) || o.stopped()) return
       if (!as.ok) return mark('refused', as.error)
       await mark('sending')
       const r = await voice.send(as.as, to.session, messageText({ job: run.job, n: m.n, words: m.text, ...(question === undefined ? {} : { question }) }), { signal: gone })

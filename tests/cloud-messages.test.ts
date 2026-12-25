@@ -282,6 +282,22 @@ describe('a command that hangs, and a job that ends', () => {
     expect(claude.calls().length).toBe(3)
   })
 
+  test('a dashboard on its way out sends nothing more: the new one does, once', async () => {
+    let answer = () => {}, asked = 0
+    const slow = new Promise<void>(r => { answer = r })
+    const { t, claude, say, messages } = await talking({ wrap: v => ({ ...v, signIn: async x => { if (!asked++) await slow; return v.signIn(x) } }) })
+    await say('Use euro')
+    const old = t.tick(1)
+    while (!asked) await Bun.sleep(10)
+    const next = t.restart()
+    await t.tick(2, next.runner)
+    answer()
+    await old
+    await t.tick(2, next.runner)
+    expect(claude.calls().length).toBe(1)
+    expect(await messages()).toEqual(['1 sent'])
+  })
+
   test('a sign-in check that hangs does not keep a cancelled job from its end', async () => {
     let hang = false
     const { t, id, s, claude, say } = await talking({ wrap: v => ({ ...v, signIn: x => hang ? new Promise(() => {}) : v.signIn(x) }) })

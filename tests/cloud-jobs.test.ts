@@ -704,6 +704,29 @@ describe('ticks and ends', () => {
     expect(t.cloud.fired.length).toBe(1)
   })
 
+  for (const what of ['cancelled', 'handed over to a new dashboard'] as const) {
+    test(`a job ${what} while GitHub is asked about its repo leaves no extra session`, async () => {
+      const t = await setup()
+      const id = await t.create()
+      let answer = () => {}, asked = 0
+      const slow = new Promise<void>(r => { answer = r })
+      const real = t.cloud.fetch
+      t.cloud.fetch = async (url, init) => { if (url.startsWith('https://api.github.com') && !asked++) await slow; return real(url, init) }
+      const old = t.newRunner()
+      const one = old.tick()
+      await until(() => asked)
+      const next = what === 'cancelled' ? old : t.restart().runner
+      if (what === 'cancelled') await t.jobs.cancel(id)
+      else { old.stop(); await t.tick(1, next) }
+      answer()
+      await one
+      await t.tick(2, next)
+      expect(t.cloud.fired.length).toBe(what === 'cancelled' ? 0 : 1)
+      expect((await t.get(id)).status).toBe(what === 'cancelled' ? 'cancelled' : 'running')
+      if (what === 'cancelled') expect(await loadToClear(t.home)).toEqual([])
+    })
+  }
+
   test('an end that is refused is tried again for 10 minutes', async () => {
     for (const passing of [true, false]) {
       const t = await setup()
