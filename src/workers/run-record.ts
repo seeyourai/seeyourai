@@ -35,6 +35,21 @@ export interface JobQuestion {
   trusted?: true
 }
 
+/**
+ * A message for the session of a Claude cloud job (workers/cloud), kept with the job. `waiting`: not tried yet. `sent`: Claude took
+ * it. `read`: the session says so. `refused`: it did not go. `unsure`: nobody can say, and it is not sent again.
+ */
+export interface SessionMessage {
+  n: number
+  text: string
+  at: number
+  by: string
+  /** The question it answers. */
+  question?: string
+  state: 'waiting' | 'sent' | 'read' | 'unsure' | 'refused'
+  why?: string
+}
+
 /** What a job proposed to its agent (the content went by mail; only this stays on the job). */
 export interface JobProposal {
   kind: 'skill' | 'note'
@@ -91,6 +106,8 @@ export interface RunRecordJob {
   package?: JobPackage
   /** Questions the job asked, in order (job-tools.ts). */
   questions?: JobQuestion[]
+  /** What was said to its Claude cloud session. */
+  toSession?: SessionMessage[]
   proposals?: JobProposal[]
   /** Waiting on an answer right now (derived: an open question and the job still open). */
   blocked?: boolean

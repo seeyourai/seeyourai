@@ -7,6 +7,7 @@ import { resolve } from 'node:path'
 import { cleanText, isFinal, planHolds, queueWaitMs, seenWords, spanWords, type Job, type JobEvent } from './job-store.ts'
 import { displayStatus, placedWords, resultWithoutCommitsNote, statusWords } from './run-record.ts'
 import { lostLine } from './lost-words.ts'
+import { sessionMessageWords } from './cloud/view.ts'
 import { goesOnLines } from './job-lines.ts'
 import { notWords } from './placement.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
@@ -158,6 +159,10 @@ export function questionLines(job: Pick<Job, 'status' | 'questions'>): string[] 
   }
   return out
 }
+
+/** What was said to a Claude cloud job's session, and how far each message got. */
+export const sessionMessageLines = (job: Pick<Job, 'status' | 'toSession' | 'questions'>): string[] =>
+  (job.toSession ?? []).map(m => `  message ${m.n} from ${m.by}${m.question ? `, the answer to ${m.question}` : ''}: ${m.text.replace(/\s+/g, ' ').slice(0, 120)} (${sessionMessageWords(m, isFinal(job.status), job.questions?.some(q => q.answer === undefined))})`)
 
 /** What Ctrl-C on an attached run says: the job goes on; here is how to look at it or stop it. */
 export const detachedLine = (id: string): string => `detached; the job is still running: seeyourai job status ${id} · seeyourai job cancel ${id}`

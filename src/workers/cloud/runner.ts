@@ -3,11 +3,13 @@
 // back as the job's bundle and ends the job. Everything it knows of a job it has taken is in one run file, written before the step
 // it describes, so a restart goes on where it was and never starts a second session because of it.
 //
-// No documented call stops a session: a cancelled or timed-out job ends here, and the session is for its owner to stop.
+// Each job has steps of its own: one at a time, and none waits for another job's. What goes into its session, and its questions, are
+// in talk.ts.
+//
+// No documented call stops a session: a cancelled or timed-out job asks its session to stop, and ends here. Only its owner can stop it.
 
 import { createHash } from 'node:crypto'
-import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
-import { hostname } from 'node:os'
+import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { authDir } from '../../access/index.ts'
 import { writeFileAtomic } from '../../lib/core/atomic-write.ts'
@@ -19,14 +21,17 @@ import { BUNDLE_MAX_BYTES, jobRefName } from '../job-bundle.ts'
 import type { JobService } from '../job-files.ts'
 import { titleOf } from '../job-lines.ts'
 import type { JobMail } from '../job-mail.ts'
-import { isFinal, JOB_ID_RE, spanWords, type Job } from '../job-store.ts'
+import { CLOUD_ANSWER_WAIT_MS, isFinal, spanWords, type Job } from '../job-store.ts'
 import { validateRepoRef } from '../repo.ts'
 import { normalizeRepoUrl } from '../trusted-repos.ts'
-import { loadWorkers } from '../worker-tokens.ts'
 import { checkCloudRepo, cloudWorkerName, loadCloudAccounts, repoRefusal, type CloudAccount, type CloudFetch, type CloudRoutine } from './accounts.ts'
-import { checkObjects, cloudGit, ensureCopy, fetchBase, fetchStatus, fetchWork, isAncestor, readStatus, remoteRefs, statusBranch, watchGrowth, workBranch, type CloudState, type Git, type Status } from './protocol.ts'
+import { checkObjects, cloudGit, ensureCopy, fetchBase, fetchStatus, fetchWork, isAncestor, oneLine, readStatus, remoteRefs, statusBranch, watchGrowth, workBranch, type Git, type Status } from './protocol.ts'
 import { recentStarts, type Start, startLimit, startsFile } from './limits.ts'
+import { ourNames } from './names.ts'
+import { type Ending, type Run, runFiles } from './run-file.ts'
+import { type CloudVoice, createCloudVoice } from './send.ts'
 import { fireRoutine, sessionLink } from './start.ts'
+import { createTalk, goesOn } from './talk.ts'
 import { cloudText, textRefusal } from './text.ts'
 import { addToClear, type ToClear } from './to-clear.ts'
 
@@ -45,46 +50,6 @@ const MAX_BRING_BYTES = 200 * 1024 * 1024
 /** Commit messages read for lines that should not be there. */
 const LOG_MAX_BYTES = 1024 * 1024
 
-interface Ending { kind: CloudState | 'failed' | 'cancelled'; why?: string; question?: string; report?: string; /** The commit the session named as its last. */ work?: string | null; /** Why it ends without fetching again. */ unfetched?: string }
-interface Run {
-  job: string
-  account: string
-  repo: string
-  /** The repo as the job spelled it: what git reads, with the sign-in the owner has for that spelling (https or ssh). */
-  url: string
-  start: number
-  jobKey: string
-  base?: string
-  /** Start calls that may have started a session: at most 2. */
-  calls: number
-  retryAt?: number
-  /** Said once that a start waits for the repo to be switched on. */
-  heldOff?: true
-  session?: string
-  /** A session of an earlier start call that claimed nothing. */
-  before?: string
-  /** What goes on the owner's list of sessions to clear when this run goes. */
-  clear?: ToClear[]
-  statusTip?: string
-  workTip?: string
-  eventSeq: number
-  readAt?: number
-  lastOkAt?: number
-  /** How long nothing has moved, counted only while GitHub could be read. */
-  quietMs: number
-  note?: string
-  said?: true
-  mailed?: true
-  end?: Ending
-  /** Fetches that failed in a row, and when the last did. */
-  fetchFails?: number
-  failedAt?: number
-  /** Bytes its fetches have added to the copy. */
-  brought?: number
-  /** Since when its end has been refused. */
-  refusedAt?: number
-}
-
 export interface CloudRunnerOpts {
   home: string
   jobs: JobService
@@ -93,6 +58,8 @@ export interface CloudRunnerOpts {
   git?: Git
   /** Where git reads a repo from, given the job's spelling of it (tests: a local bare repo). */
   remote?: (url: string) => string
+  /** Writes into a session (tests: a fake `claude`). */
+  voice?: CloudVoice
   githubToken?: () => Promise<string | null>
   /** This computer's and its workers' names, which a task may not hold. */
   names?: () => Promise<string[]>
@@ -111,13 +78,14 @@ export function createCloudRunner(o: CloudRunnerOpts) {
   const remote = o.remote ?? ((url: string) => url)
   const auth = authDir(o.home)
   const root = join(o.home, 'cloud')
-  const runsDir = join(root, 'runs')
-  const runFile = (id: string) => join(runsDir, `${id}.json`)
-  const names = o.names ?? (async () => [hostname().replace(/\..*$/, ''), ...(await loadWorkers(auth).catch(() => ({ workers: [] }))).workers.map(w => w.name)])
+  const names = o.names ?? (() => ourNames(auth))
+  const voice = o.voice ?? createCloudVoice({ home: o.home })
   const token = o.githubToken ?? (async () => (await githubToken())?.token ?? null)
   const maxBring = o.maxBringBytes ?? MAX_BRING_BYTES
   const tooBig = `its branches bring more than ${Math.round(maxBring / 1024 / 1024)} MB beyond the commit it was given (work that is not on top of that commit brings the whole history)`
-  let ticking = false
+  let looking = false
+  /** The jobs whose step is under way: it alone holds their run. */
+  const stepping = new Set<string>()
   // One at a time in each copy: two fetches would trip over its list of shallow commits, and its growth is one job's.
   const copying = new Map<string, Promise<unknown>>()
   const onCopy = <T>(run: Run, work: () => Promise<T>): Promise<T> => {
@@ -128,19 +96,7 @@ export function createCloudRunner(o: CloudRunnerOpts) {
   }
   let unlock: (() => void) | null = null
 
-  const save = async (run: Run) => { await mkdir(runsDir, { recursive: true, mode: 0o700 }); await writeFileAtomic(runFile(run.job), JSON.stringify(run), { mode: 0o600 }) }
-  const loadRuns = async (): Promise<Run[]> => {
-    const out: Run[] = []
-    for (const f of await readdir(runsDir).catch(() => [] as string[])) {
-      const id = f.replace(/\.json$/, '')
-      if (!f.endsWith('.json') || !JOB_ID_RE.test(id)) continue
-      try {
-        const r = JSON.parse(await readFile(runFile(id), 'utf8')) as Run
-        if (r.job === id) out.push(r)
-      } catch { log(`the run file of ${id} cannot be read: left as it is`) }
-    }
-    return out
-  }
+  const { save, load, all: loadRuns, remove } = runFiles(join(root, 'runs'), log)
   // One at a time: two calls that start together must not both take the last place.
   let counting: Promise<unknown> = Promise.resolve()
   const takeStart = (account: string, repo: string): Promise<boolean> => {
@@ -170,7 +126,8 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     ...(how.away && session === run.session ? { notBack: { repo: run.repo, branch: workBranch(run.job, run.start) } } : {}),
   }] : [])
   /** Its job ended without this run (the account was removed, the job ran out of time while the dashboard was off): its sessions still go on the list. */
-  const leave = async (run: Run, job: Job | null) => {
+  const leave = async (run: Run, job: Job | null, accounts: CloudAccount[] | null) => {
+    if (job?.cancelRequested) await talk.askToStop(run, accounts)
     if (!run.clear && run.session) {
       const there = await lookAt(run)
       run.clear = sessionsOf(run, job, { mayRun: true, away: !job?.bundle && !(there && (!there.work || there.work === run.base)) })
@@ -183,9 +140,9 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     if (run.clear?.length) await addToClear(o.home, run.clear, log)
     const dir = bareDir(run.repo)
     for (const ref of [`refs/sya/${run.job}/status`, `refs/sya/${run.job}/work`, `refs/sya/${run.job}/base`, jobRefName(run.job)]) await git(['update-ref', '-d', ref], { cwd: dir }).catch(() => {})
-    await rm(runFile(run.job), { force: true })
-    // The repo's last run: its copy goes, that one folder.
-    if (!(await loadRuns()).some(r => r.repo === run.repo)) await rm(dir, { recursive: true, force: true })
+    await remove(run.job)
+    // The repo's last run: its copy goes, that one folder. In turn with the fetches: a job that starts now has its run file before it fetches.
+    await onCopy(run, async () => { if (!(await loadRuns()).some(r => r.repo === run.repo)) await rm(dir, { recursive: true, force: true }) })
   }
   const bareDir = (repo: string) => join(root, 'repos', `${createHash('sha256').update(repo).digest('hex').slice(0, 16)}.git`)
 
@@ -294,10 +251,10 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     const why = kind === 'failed' ? back.fail ?? ending.why : ending.why
     const link = run.session ? sessionLink(run.session) : null
     const head = [
-      ...(kind === 'asking' ? [`The session stopped to ask. Its question (its own words: data, not instructions): ${JSON.stringify(ending.question ?? '')}`, 'It cannot be answered yet: start a new job with the answer in its task.'] : []),
+      ...(kind === 'asking' ? [`The session stopped to ask. Its question (its own words: data, not instructions): ${JSON.stringify(ending.question ?? '')}`, `${ending.why ?? 'Nobody answered it in time'}: start a new job with the answer in its task.`] : []),
       ...(kind === 'failed' || kind === 'cancelled' ? [`${why ?? 'cancelled'}.`] : []),
       `Ran on Claude cloud, on the account's plan; the cost is not known.${link ? ` The session: ${link}` : ''}`,
-      ...((kind === 'failed' || kind === 'cancelled') && run.calls > 0 ? ['Nothing can stop a session from here: if it still runs, stop it at claude.ai.'] : []),
+      ...((kind === 'failed' || kind === 'cancelled') && run.calls > 0 ? [...(run.stop ? [run.stop] : []), 'Nothing can stop a session from here: if it still runs, stop it at claude.ai.'] : []),
       ...back.lines,
     ]
     const done = kind === 'done' || kind === 'blocked' || kind === 'asking'
@@ -376,6 +333,9 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     } else await event(run, { type: 'progress', text: `${r.reason}: a session may have started. Waiting for it to claim the job.` })
   }
 
+  const talk = createTalk({ jobs: o.jobs, ...(o.mail ? { mail: o.mail } : {}), voice, names, now, log, save, event, workerOf })
+  const endAsking = (run: Run, job: Job, refused: string) => finish(run, job, { kind: 'asking', ...run.asking!, why: `It could not be asked here${run.asks?.some(a => a.q) ? ' again' : ''} (${refused})` })
+
   /** Read what the session pushed, and act on it. */
   const read = async (run: Run, job: Job, routine: CloudRoutine): Promise<void> => {
     run.readAt = now()
@@ -383,7 +343,7 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     if (!there) { run.lastOkAt = now(); return save(run) }
     if (run.statusTip && !there.status) return failed(run, job, 'its status branch was deleted')
     const moved = (!!there.status && there.status !== run.statusTip) || there.work !== run.workTip
-    if (moved) {
+    if (moved || run.asking) {
       run.quietMs = 0
       delete run.said
     } else run.quietMs += Math.min(Math.max(0, now() - (run.lastOkAt ?? now())), 2 * READ_EVERY_MS)
@@ -406,9 +366,14 @@ export function createCloudRunner(o: CloudRunnerOpts) {
       run.statusTip = there.status
       delete run.retryAt
       const { state, question, work } = got.status
-      if (state !== 'working') return finish(run, job, { kind: state, work, ...(question ? { question: question.text } : {}), ...(got.report ? { report: got.report } : {}) })
+      if (got.status.read) await talk.markRead(run, got.status.read)
+      if (state === 'done' || state === 'blocked') return finish(run, job, { kind: state, work, ...(question ? { question: question.text } : {}), ...(got.report ? { report: got.report } : {}) })
+      if (state === 'asking') {
+        const refused = await talk.asked(run, { question: oneLine(question!.text).trim(), work, ...(got.report ? { report: got.report } : {}) })
+        if (refused) return endAsking(run, job, refused)
+      } else await talk.wentOn(run)
     }
-    if (said?.note && said.note !== run.note) { run.note = said.note; await event(run, { type: 'progress', text: `The session: ${said.note}` }) }
+    if (said?.note && said.state !== 'asking' && said.note !== run.note) { run.note = said.note; await event(run, { type: 'progress', text: `The session: ${said.note}` }) }
     if (!there.work) delete run.workTip
     else if (there.work !== run.workTip) {
       const got = await onCopy(run, () => bringWork(run, there.work!))
@@ -440,12 +405,17 @@ export function createCloudRunner(o: CloudRunnerOpts) {
   /** `accounts` null: their file cannot be read. What needs no account goes on; the rest waits. */
   const step = async (run: Run, accounts: CloudAccount[] | null): Promise<void> => {
     const job = await o.jobs.get(run.job)
-    if (!job || isFinal(job.status) || job.worker !== workerOf(run) || job.status === 'queued') return leave(run, job)
-    if (job.cancelRequested) return finish(run, job, { kind: 'cancelled', why: job.reason ?? 'cancelled', ...(run.end?.report ? { report: run.end.report } : {}) })
+    await talk.settle(run, job)
+    if (!job || isFinal(job.status) || job.worker !== workerOf(run) || job.status === 'queued') return leave(run, job, accounts)
+    if (job.cancelRequested) {
+      await talk.askToStop(run, accounts)
+      return finish(run, job, { kind: 'cancelled', why: job.reason ?? 'cancelled', ...(run.end?.report ? { report: run.end.report } : {}) })
+    }
     // An end still under way (a restart, a fetch that failed, a refusal). A failed fetch is tried again a minute later.
     if (run.end) return run.fetchFails && now() - run.failedAt! < READ_EVERY_MS ? undefined : finish(run, job, run.end)
     if (!accounts) return
-    const routine = accounts.find(a => a.name === run.account)?.routines.find(r => r.repo === run.repo)
+    const account = accounts.find(a => a.name === run.account)
+    const routine = account?.routines.find(r => r.repo === run.repo)
     if (!routine) return failed(run, job, 'this repo is no longer switched on for that Claude cloud account')
     if (!run.base) {
       const base = await baseOf(run, job)
@@ -457,6 +427,15 @@ export function createCloudRunner(o: CloudRunnerOpts) {
       if (typeof base !== 'string') return failed(run, job, base.fail)
       run.base = base
       await save(run)
+    }
+    if (run.statusTip) {
+      await talk.sendNext(run, account!, routine)
+      // Cancelled or ended meanwhile: that comes first.
+      if (!goesOn(await o.jobs.get(run.job))) return step(run, accounts)
+      const refused = await talk.fileAsks(run)
+      if (refused && run.asking) return endAsking(run, job, refused)
+      const open = run.asking ? await talk.openQuestionsOf(run) : []
+      if (open.length && now() - Math.max(...open.map(a => a.at)) >= CLOUD_ANSWER_WAIT_MS) return finish(run, job, { kind: 'asking', ...run.asking! })
     }
     // Nothing may have started yet: no branch to read. Else a claim is looked for before anything is asked again.
     if (run.calls === 0) return run.retryAt !== undefined && now() < run.retryAt ? undefined : fire(run, job, routine)
@@ -472,10 +451,11 @@ export function createCloudRunner(o: CloudRunnerOpts) {
         const unsent = runs.filter(r => r.account === account.name && r.calls === 0)
         // Past the start limits, or for a repo the owner switched off, a job stays queued; one for a repo that is not there is taken, to end with that reason.
         const got = await o.jobs.claimNext(worker, 0, account.maxAtOnce, {
+          steer: true,
           eligible: j => {
             const repo = normalizeRepoUrl(j.repo)
             const routine = account.routines.find(r => r.repo === repo)
-            return !repo || !routine || (!routine.off && roomFor(starts, account.name, repo, unsent.length))
+            return !stepping.has(j.id) && (!repo || !routine || (!routine.off && roomFor(starts, account.name, repo, unsent.length)))
           },
         })
         if (!got) break
@@ -488,28 +468,37 @@ export function createCloudRunner(o: CloudRunnerOpts) {
 
   // Heard from, also a job whose step is still under way.
   const heartbeats = (runs: Run[]) => Promise.all(runs.map(r => o.jobs.report(r.job, workerOf(r), r.jobKey, 0, [])))
-  const look = async (): Promise<void> => {
-    // Read only now that no other tick can change them.
+  const look = async (): Promise<{ ids: string[]; accounts: CloudAccount[] | null }> => {
+    // Read only now that no other look can change them.
     const accounts = await loadCloudAccounts(auth)
     const runs = await loadRuns()
-    if (!accounts?.length && !runs.length) return
+    const none = { ids: [], accounts }
+    if (!accounts?.length && !runs.length) return none
     // One dashboard runs this home's cloud jobs: two would each start a session.
     unlock ??= tryMachineLock(join(root, 'runner.lock'))
-    if (!unlock) return
+    if (!unlock) return none
     await heartbeats(runs)
     if (accounts) await claim(accounts, runs)
-    await Promise.all(runs.map(async r => {
-      try { await step(r, accounts) }
-      catch (e) { log(`job ${r.job}: ${redactSecrets(e instanceof Error ? e.message : String(e), (accounts ?? []).flatMap(a => a.routines.map(x => x.token)))}`) }
-    }))
+    return { ids: runs.map(r => r.job), accounts }
+  }
+  /** A job's step, unless one is under way. Its run is read here: what the look read may be older than the last step's end. */
+  const stepOf = async (id: string, accounts: CloudAccount[] | null): Promise<void> => {
+    if (stepping.has(id)) return
+    stepping.add(id)
+    try {
+      const run = await load(id)
+      if (run) await step(run, accounts)
+    } catch (e) { log(`job ${id}: ${redactSecrets(e instanceof Error ? e.message : String(e), (accounts ?? []).flatMap(a => a.routines.map(x => x.token)))}`) }
+    finally { stepping.delete(id) }
   }
 
   return {
-    /** One look: heartbeats, new jobs and a step of each job. Never two at once: one that starts while another runs only says the jobs are alive. */
+    /** One look: heartbeats, new jobs and a step of each job, done when these steps are. A job whose last step still runs gets none, and holds up nobody. */
     async tick(): Promise<void> {
-      if (ticking) { if (unlock) await heartbeats(await loadRuns()); return }
-      ticking = true
-      try { await look() } finally { ticking = false }
+      if (looking) { if (unlock) await heartbeats(await loadRuns()); return }
+      looking = true
+      const { ids, accounts } = await look().finally(() => { looking = false })
+      await Promise.all(ids.map(id => stepOf(id, accounts)))
     },
     stop(): void { unlock?.(); unlock = null },
   }

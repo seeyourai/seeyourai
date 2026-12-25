@@ -4,8 +4,8 @@ import { planLeft, type PlanLimits } from '../plan/index.ts'
 import type { ProviderLimitWindow } from '../plan/view.ts'
 import { scrubUsageEnv } from '../harness/index.ts'
 import { claudeAccountMeter, keepAccountMeter } from './claude-account-meter.ts'
-import { type ClaudeAccount, ClaudeAccountError, claudeAccounts, claudeEnvFor, primaryAccount, setPrimaryAccount } from './claude-accounts.ts'
-import { ClaudeLogin } from './claude-login.ts'
+import { checkAccountFolder, type ClaudeAccount, ClaudeAccountError, claudeAccounts, claudeEnvFor, primaryAccount, setPrimaryAccount } from './claude-accounts.ts'
+import { type AuthStatus, ClaudeLogin } from './claude-login.ts'
 import type { ClaudeAccountView, ToolSetup } from './types.ts'
 
 type Details = Pick<ToolSetup, 'signedIn' | 'usage'>
@@ -44,6 +44,12 @@ const loginOf = (o: AccountStatusOpts, a: ClaudeAccount) => new ClaudeLogin({
   botsEnv: async () => scrubUsageEnv(o.env),
   ...(a.dir ? { configDir: a.dir } : {}),
 })
+
+/** Who this account is signed in as, asked of Claude Code now, in `o.env` (the caller's to clean). null: it could not be asked. The email is for a comparison: never pass it on. */
+export async function claudeSignIn(o: AccountStatusOpts, a: ClaudeAccount): Promise<AuthStatus | null> {
+  try { checkAccountFolder(a) } catch { return null }
+  return loginOf(o, a).status(true).catch(() => null)
+}
 
 /** This computer's own sign-in, with its own meter (plan/limits.ts). */
 async function readFirst(o: AccountStatusOpts, a: ClaudeAccount): Promise<Details> {

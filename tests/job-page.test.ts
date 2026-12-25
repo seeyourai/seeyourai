@@ -62,6 +62,12 @@ describe('a job as a conversation', () => {
       ['out', 'Looking.', undefined], ['out', 'Which branch?', undefined], ['in', 'main', 'helperbot'], ['out', 'On main then.', undefined], ['in', 'be quick', 'you'], ['out', 'Done.', undefined], ['out', 'Ship it?', undefined],
     ])
   })
+  test('what went into a cloud session comes from the record, with how far it got; an answer stands once', () => {
+    const questions = [{ id: 'q1', text: 'Euro or dollar?', askedAt: T + 3 * min, answer: 'Euro', answeredAt: T + 4 * min, answeredBy: 'helperbot' }]
+    const toSession = [{ n: 1, text: 'Use the new API', at: T + 2 * min, by: 'the owner', state: 'read' as const }, { n: 2, text: 'Euro', at: T + 4 * min, by: 'helperbot', question: 'q1', state: 'sent' as const }]
+    const lines = jobLines({ ...job, worker: 'cloud.main', questions, toSession }, [])
+    expect(lines.slice(1).map(l => [l.text, l.who, l.message?.state])).toEqual([['Use the new API', 'you', 'read'], ['Euro or dollar?', undefined, undefined], ['Euro', 'helperbot', 'sent']])
+  })
   test('output that comes after it said more stays with its command, and silence is no fold', () => {
     const lines = jobLines(job, [cmd(1, 'a'), say(2, 'Meanwhile.'), done(3, 'a'), { k: 'done', at: T + 3 * min, id: 'zz' }])
     expect(lines[0]!.after!.entries.map(e => e.k)).toEqual(['cmd', 'done'])

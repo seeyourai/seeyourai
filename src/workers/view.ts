@@ -2,7 +2,7 @@
 
 export { BUSY_SLOT_MS, busySentence, type BusyAnswer, type BusyDays, type BusyNow, type BusyPoint, COLLECTING, cpuFull, memoryFull } from './busy-view.ts'
 export { heldInUse, inUseWords, limitsInUse } from './in-use.ts'
-export { CLOUD_LABEL_MAX, CLOUD_LIMIT_MAX, CLOUD_SET_UP, CLOUD_UNREADABLE, CLOUD_UNREADABLE_HELP, unusableWords, clearWarnings, type CloudAccountRow, cloudJobsWords, type CloudSessionToClear, repoName, ROUTINE_TEXT, toClearWords } from './cloud/view.ts'
+export { CLOUD_LABEL_MAX, CLOUD_LIMIT_MAX, CLOUD_SET_UP, CLOUD_UNREADABLE, CLOUD_UNREADABLE_HELP, unusableWords, clearWarnings, type CloudAccountRow, cloudJobsWords, type CloudSessionToClear, repoName, ROUTINE_TEXT, sessionMessageWords, toClearWords } from './cloud/view.ts'
 export { cardWorker } from './card-where.ts'
 export { cloneStartedLine, cloneTitle, nameClone, isCloneStartedText } from './instance-title.ts'
 export { diffStatSummary } from './diff-stat.ts'
@@ -15,7 +15,7 @@ export { WEEK_MS, type WeekByWorker, type WeekTrend, weekByWorker } from './job-
 export { MAX_TIER_NOTE, TIERS, TIER_NAMES, type Tier, type TierInfo, routesText } from './model-tiers.ts'
 export { lostLine, type Unreachable, unreachableWords } from './lost-words.ts'
 export { manifestView } from './package-manifest.ts'
-export { BILLING_NAMES, type JobEventView, type JobFull, type JobOutcome, type JobQuestion, RUNNER_NAMES, type RunRecordJob, displayStatus, placedWords, resultWithoutCommitsNote, UNFINISHED_WORDS, withRunRecord } from './run-record.ts'
+export { BILLING_NAMES, type JobEventView, type JobFull, type JobOutcome, type JobQuestion, RUNNER_NAMES, type RunRecordJob, type SessionMessage, displayStatus, placedWords, resultWithoutCommitsNote, UNFINISHED_WORDS, withRunRecord } from './run-record.ts'
 export { DAY_FROM, DEFAULT_MAX_JOBS, DEFAULT_MAX_USD, DEFAULT_SLOTS, DEFAULT_STOP_AT_PLAN, OVERNIGHT, type QueueRun, type QueueStatus } from './work-queue-defaults.ts'
 export { COMMAND_TIMEOUT_MS, commandErrorWords, commandWaitWords } from './worker-command-words.ts'
 export type { QueueAccess } from './work-queue-defaults.ts'

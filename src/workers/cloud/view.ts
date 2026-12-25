@@ -1,5 +1,7 @@
 // What a page may show of the Claude cloud accounts: shapes, limits and words, with no files and no Node.
 
+import type { SessionMessage } from '../run-record.ts'
+
 /** The most an owner may set as an account's jobs at once. */
 export const CLOUD_LIMIT_MAX = 20
 export const CLOUD_LABEL_MAX = 80
@@ -52,6 +54,17 @@ export interface CloudAccountRow {
   /** Owner only: repos of this account whose entry cannot be used. */
   unusableRepos?: string[]
   toClear?: CloudSessionToClear[]
+}
+
+/** How far a message to a session got, for the line under it. `ended`: its job is over. `asks`: a question of the job is open, which holds what is no answer (talk.ts). */
+export function sessionMessageWords(m: Pick<SessionMessage, 'state' | 'why' | 'question'>, ended: boolean, asks = false): string {
+  switch (m.state) {
+    case 'waiting': return ended ? 'Not sent: the job ended first.' : asks && !m.question ? 'Not sent yet: it goes in once the open question is answered.' : 'Not sent yet.'
+    case 'sent': return ended ? 'Sent.' : 'Sent. The session reads it between two steps.'
+    case 'read': return 'Read by the session.'
+    case 'refused': return `Not sent: ${m.why ?? 'no reason is known'}`
+    case 'unsure': return `It may not have arrived${m.why ? `: ${m.why}` : ''}. ${ended ? 'Look at claude.ai.' : 'It is not sent again by itself: look at claude.ai, or send it again.'}`
+  }
 }
 
 /** What the text of the routine is to say. */

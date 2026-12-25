@@ -3,8 +3,11 @@
 import { normalizeRepoUrl } from '../trusted-repos.ts'
 import { takesSlot, type Job } from '../job-store.ts'
 import type { WaitState } from '../job-wait-words.ts'
-import { cloudWorkerName, loadCloudAccounts, readCloudFile } from './accounts.ts'
+import { CLOUD_REFUSAL, cloudWorkerName, loadCloudAccounts, readCloudFile } from './accounts.ts'
 import { cloudHold, cloudHoldWords, recentStarts, STARTS_PER_ACCOUNT_HOUR, STARTS_PER_ROUTINE_HOUR } from './limits.ts'
+import { ourNames } from './names.ts'
+import { type CloudVoice, createCloudVoice } from './send.ts'
+import { messageRefusal } from './text.ts'
 import { loadToClear, toClearView } from './to-clear.ts'
 import { CLOUD_UNREADABLE, type CloudAccountRow } from './view.ts'
 import { isCloudWorker } from '../../lib/core/local-worker.ts'
@@ -39,6 +42,19 @@ export async function cloudRows(at: CloudPlace, jobs: readonly Job[], owner: boo
     }
   })
   return { cloud, ...unusable }
+}
+
+/** Why these words cannot go into this job's session now, for whoever sends them; null when they can be tried. The runner looks at all of it again before it sends. */
+export async function sessionRefusal(at: CloudPlace, job: Pick<Job, 'worker' | 'repo'>, words: string, o: { voice?: CloudVoice; names?: () => Promise<string[]> } = {}): Promise<string | null> {
+  const accounts = await loadCloudAccounts(at.authFolder)
+  if (!accounts) return CLOUD_REFUSAL
+  const account = accounts.find(a => cloudWorkerName(a.name) === job.worker)
+  if (!account) return 'its Claude cloud account is not set up here any more'
+  const token = account.routines.find(r => r.repo === normalizeRepoUrl(job.repo))?.token ?? ''
+  const refused = messageRefusal(words, { names: await (o.names ?? (() => ourNames(at.authFolder)))(), token })
+  if (refused) return refused
+  const as = await (o.voice ?? createCloudVoice({ home: at.home })).signIn(account)
+  return as.ok ? null : as.error
 }
 
 /** Each queued cloud job with the limit it waits for, in words (`waitsFor`). `running`: how many jobs hold a place on that account. */

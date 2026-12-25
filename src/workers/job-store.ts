@@ -16,14 +16,14 @@ import { billingOfRunner, cleanTokens } from './job-runner.ts'
 import type { WorkKind } from '../lib/bot/work-kind.ts'
 import { cleanDiffStat, type DiffStat } from './diff-stat.ts'
 import { cleanLeftOut, type JobOutput, type OutputLeftOut } from './job-output-words.ts'
-import { endsWithQuestion, runnerOf, type JobBilling, type JobOutcome, type JobProposal, type JobQuestion, type JobRunner, type JobTokens } from './run-record.ts'
+import { endsWithQuestion, runnerOf, type JobBilling, type JobOutcome, type JobProposal, type JobQuestion, type JobRunner, type JobTokens, type SessionMessage } from './run-record.ts'
 import { type JobPackage } from '../link/package-view-types.ts'
 import { pausedMs, type TakeOver } from './take-over-record.ts'
 import { PACKAGE_TTL_MS } from '../link/package-names.ts'
-import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
+import { isCloudWorker, LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { namedComputer, planHolds } from './lost-words.ts'
 export { namedComputer, planHolds } from './lost-words.ts'
-export { runnerOf, withRunRecord, JOB_BILLINGS, JOB_OUTCOMES, JOB_RUNNERS, type JobBilling, type JobOutcome, type JobProposal, type JobQuestion, type JobRunner, type JobTokens } from './run-record.ts'
+export { runnerOf, withRunRecord, type SessionMessage, JOB_BILLINGS, JOB_OUTCOMES, JOB_RUNNERS, type JobBilling, type JobOutcome, type JobProposal, type JobQuestion, type JobRunner, type JobTokens } from './run-record.ts'
 export { type JobPackage } from '../link/package-view-types.ts'
 
 export type JobStatus = 'queued' | 'claimed' | 'running' | 'done' | 'failed' | 'cancelled'
@@ -327,6 +327,8 @@ export interface Job {
   package?: JobPackage
   /** What the job asked and proposed through its tools (job-tools.ts); counts are the limits' memory. */
   questions?: JobQuestion[]
+  /** What was said to its Claude cloud session, answers too, in order (workers/cloud/talk.ts sends them). */
+  toSession?: SessionMessage[]
   proposals?: JobProposal[]
   /** The agent's brain git HEAD when the job was made; absent = not known (a change then has base 'unknown'). */
   brainBase?: string
@@ -836,6 +838,20 @@ export function finishLate(job: Job, worker: string, body: Parameters<typeof fin
   return step.ok ? { ok: true, job: { ...step.job, deliveredLate: now } } : step
 }
 
+/** How long a question of a Claude cloud job waits for its answer before the job ends. */
+export const CLOUD_ANSWER_WAIT_MS = 24 * 60 * 60_000
+
+/** How long a Claude cloud job has waited for answers by now: its session had ended its turn, so its time limit stands still. Two questions open at once count once. */
+export function askedMs(job: Pick<Job, 'worker' | 'questions'>, now: number): number {
+  if (!isCloudWorker(job.worker)) return 0
+  let total = 0, upTo = 0
+  for (const q of [...(job.questions ?? [])].sort((a, b) => a.askedAt - b.askedAt)) {
+    const from = Math.max(q.askedAt, upTo), to = Math.min(q.answeredAt ?? now, q.askedAt + CLOUD_ANSWER_WAIT_MS)
+    if (to > from) { total += to - from; upTo = to }
+  }
+  return total
+}
+
 /** Is a late end from this worker still possible for this job (its record only; the key, enrollment and trust are checked by the caller)? */
 export const lateOpen = (job: Job, worker: string, now: number): boolean =>
   !!job.lost && isFinal(job.status) && job.worker === worker && now - job.lost.at <= LATE_DELIVERY_MS
@@ -894,7 +910,7 @@ function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?:
   if (dialsOf(job).lifetime === 'open') return job
   // This computer is back from a stall and has not heard the worker since: no timeout until it does, or until the lost check
   // above ends it, so finished work is never lost to this computer's own sleep. Never longer than HELD_MAX_MS.
-  const over = now - started - pausedMs(job, now) > job.timeoutSec * 1000
+  const over = now - started - pausedMs(job, now) - askedMs(job, now) > job.timeoutSec * 1000
   if (silent) return over && job.heldAt === undefined ? { ...job, heldAt: now } : job
   if (over) return requestCancel(job, now, `timed out after ${job.timeoutSec}s`, { timedOut: true })
   return job

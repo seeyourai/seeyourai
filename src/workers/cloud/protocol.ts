@@ -19,10 +19,11 @@ export const QUESTION_MAX_BYTES = 2000
 const NOTE_MAX_CHARS = 300
 
 export type CloudState = 'working' | 'asking' | 'done' | 'blocked'
-export interface Status { seq: number; state: CloudState; note: string; question: { id: string; text: string } | null; work: string | null }
+export interface Status { seq: number; state: CloudState; note: string; question: { id: string; text: string } | null; work: string | null; /** The number of the last message the session says it has read; absent from a session started before there were messages. */ read?: number }
 
 const SHA_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/
-const oneLine = (s: string): string => s.replace(/[\r\n\u2028\u2029]+/g, ' ').replace(/[\x00-\x1f\x7f-\x9f]/g, '')
+/** Words from a session on one line, without control characters. */
+export const oneLine = (s: string): string => s.replace(/[\r\n\u2028\u2029]+/g, ' ').replace(/[\x00-\x1f\x7f-\x9f]/g, '')
 
 /** `state.json` of this job and start, or why it is not one. */
 export function parseState(text: string, job: string, start: number): { ok: true; status: Status } | { ok: false; error: string } {
@@ -36,6 +37,7 @@ export function parseState(text: string, job: string, start: number): { ok: true
   if (v.state !== 'working' && v.state !== 'asking' && v.state !== 'done' && v.state !== 'blocked') return bad('state.json has an unknown state')
   if (v.note !== undefined && v.note !== null && typeof v.note !== 'string') return bad('state.json has a bad note')
   if (v.work !== undefined && v.work !== null && !(typeof v.work === 'string' && SHA_RE.test(v.work))) return bad('state.json has a bad work commit')
+  if (v.read !== undefined && v.read !== null && !(Number.isSafeInteger(v.read) && (v.read as number) >= 0)) return bad('state.json has a bad read number')
   let question: Status['question'] = null
   if (v.question !== undefined && v.question !== null) {
     const q = v.question as { id?: unknown; text?: unknown }
@@ -43,7 +45,7 @@ export function parseState(text: string, job: string, start: number): { ok: true
     question = { id: q.id, text: q.text }
   }
   if (v.state === 'asking' && !question) return bad('state.json asks without a question')
-  return { ok: true, status: { seq: v.seq as number, state: v.state, note: oneLine((v.note as string | undefined) ?? '').slice(0, NOTE_MAX_CHARS), question, work: (v.work as string | undefined) ?? null } }
+  return { ok: true, status: { seq: v.seq as number, state: v.state, note: oneLine((v.note as string | undefined) ?? '').slice(0, NOTE_MAX_CHARS), question, work: (v.work as string | undefined) ?? null, ...(typeof v.read === 'number' ? { read: v.read } : {}) } }
 }
 
 export type Git = (args: string[], o?: { cwd?: string; timeoutMs?: number; maxBytes?: number; env?: Record<string, string>; stdin?: string; /** Ends git and all it started. */ signal?: AbortSignal }) => Promise<ExecResult>

@@ -46,7 +46,7 @@ import { isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, publicWork
 import type { CloneCaller } from './job-caller.ts'
 import { loadLocalJobs, LOCAL_WORKER, MAX_LOCAL_AT_ONCE, MAX_SHARE_PCT, MIN_SHARE_PCT, saveLocalJobs } from './local-jobs.ts'
 import type { LocalJobsStatus } from './local-jobs-service.ts'
-import { localShareWords } from '../lib/core/local-worker.ts'
+import { isCloudWorker, localShareWords } from '../lib/core/local-worker.ts'
 import {
   capacityWords, cancelInvite, countLegacyWorkers, loadWorkers, MAX_WORKER_SLOTS, revokeWorker, setWorkerAutoRoute, setWorkerCapacity, WORKER_NAME_RE, workerCapacity, workerSlots,
 } from './worker-tokens.ts'
@@ -57,7 +57,7 @@ import { inviteWorker } from './worker-invite.ts'
 import { brainChangeRoutes } from '../brain-care/app.ts'
 import { isBrainChangePath } from '../brain-care/index.ts'
 import { homeOf, knownBots } from '../commands/route-kit.ts'
-import { cloudRows } from './cloud/index.ts'
+import { cloudRows, sessionRefusal } from './cloud/index.ts'
 import { cloudRoutes } from './cloud/routes.ts'
 import { cloudLabelsPart, JobRouteOpts, body, configOf, jobView, primaryName, requireOwnerTerminal, steerer, waitOf, withWorkerAway } from './job-route-kit.ts'
 import { pickable, pickUpCommand } from './job-lines.ts'
@@ -69,6 +69,8 @@ import { unreachableFrom } from './repo-access.ts'
 import { workerAway } from './worker-away.ts'
 import { terminalDoor, terminalState } from './terminal-door.ts'
 import { aboutOf } from '../harness/which.ts'
+
+const cloudPlace = (o: JobRouteOpts) => ({ home: homeOf(o), authFolder: authDir(o.seeyouraiHome) })
 
 export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts, clone?: CloneCaller): Promise<Response | null> {
   const denied = requireFull(ctx.access)
@@ -143,7 +145,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
       legacyWorkers: await countLegacyWorkers(aDir),
       workers,
       // The Claude cloud accounts, as computers: how many jobs run and the limit for everyone, the repos and the sessions to clear for the owner.
-      ...await cloudRows({ home: homeOf(o), authFolder: aDir }, open, isOwnerSession(ctx)),
+      ...await cloudRows(cloudPlace(o), open, isOwnerSession(ctx)),
       invites: f.invites.filter(i => i.expiresAt > (o.now ?? Date.now)()).map(i => ({ name: i.name, expiresAt: i.expiresAt })),
       // Owner only: computers on another person's Tailscale account waiting for the owner's approval to join.
       ...(isOwnerSession(ctx) ? { requests: openRequests(approvals, (o.now ?? Date.now)()).map(r => ({ name: r.name, nodeId: r.identity.nodeId, machine: r.machine, login: r.login, requestedAt: r.requestedAt })) } : {}),
@@ -727,7 +729,14 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
         const sent = await o.instances.say(job.clone.id, who.by, text, undefined, { typed })
         return sent ? Response.json({ job: jobView(job), delivered: true }, nostore) : no('the clone is not running or its terminal could not be typed into: try again in a moment', 409)
       }
-      const canTake = job.instance || job.steerable || (job.status === 'queued' && job.worker !== LOCAL_WORKER && (job.harness ?? 'claude') === 'claude' && job.runner !== 'agent-sdk')
+      // Into a cloud session it goes as it is: how it reads there is for the runner to frame. One that asked gets it as the answer, below.
+      if (isCloudWorker(job.worker) && !open) {
+        const why = await sessionRefusal(cloudPlace(o), job, text, o.cloud)
+        if (why) return no(why, 409)
+        if (!await o.jobs.message(id, text, undefined, { cleared: true, by: who.by })) return no('it has ended, or it was sent too many messages already', 409)
+        return Response.json({ job: jobView((await o.jobs.get(id)) ?? job), delivered: false, queued: true, note: job.status === 'queued' ? 'kept: it goes to the session once that has started' : 'it goes to the session within a minute, and is read there between two steps; the job\'s page says when' }, nostore)
+      }
+      const canTake = !isCloudWorker(job.worker) && (job.instance || job.steerable || (job.status === 'queued' && job.worker !== LOCAL_WORKER && (job.harness ?? 'claude') === 'claude' && job.runner !== 'agent-sdk'))
       if (!canTake && !open) return no(`${job.id} cannot take a message while it runs: ${job.worker === LOCAL_WORKER ? 'jobs on this computer have no inbox' : job.runner === 'agent-sdk' ? 'the Agent SDK runner has no inbox' : (job.harness ?? 'claude') !== 'claude' ? `${job.harness} jobs have no inbox` : 'its worker is too old to read one (update it)'}. Cancel it and run it again with the new words (seeyourai job cancel ${job.id})`, 409)
       if (canTake) {
         if (job.turnDone) return no(`${job.id} has finished its turn: it reads no more messages (it ends in a moment)`, 409)
@@ -738,6 +747,10 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
         if (sent && job.status === 'queued' && !job.instance) return Response.json({ job: jobView(job), delivered: false, queued: true, note: 'queued: delivered when it starts, if its worker can read messages' }, nostore)
         return sent ? Response.json({ job: jobView(job), delivered: true }, nostore) : no('its inbox is full or it has ended: try again in a moment', 409)
       }
+    }
+    if (isCloudWorker(job.worker) && !isFinal(job.status) && (job.questions ?? []).some(q => q.answer === undefined)) {
+      const why = await sessionRefusal(cloudPlace(o), job, text.trim(), o.cloud)
+      if (why) return no(why, 409)
     }
     const r = await o.jobs.answer(id, { text, by: who.by, force: who.owner, ...(typeof b?.question === 'string' ? { question: b.question } : {}) })
     return r.ok ? Response.json({ job: jobView(r.job), question: r.question }, nostore) : no(r.error, r.status)

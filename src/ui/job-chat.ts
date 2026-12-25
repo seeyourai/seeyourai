@@ -4,7 +4,7 @@
 
 import { duration } from './chat-turns.ts'
 import { jobEnded, type TerminalState } from './job-detail.ts'
-import { resultWithoutCommitsNote, type JobEventView, type JobFull, type JobQuestion, type TerminalEntry } from '../workers/view.ts'
+import { resultWithoutCommitsNote, type JobEventView, type JobFull, type JobQuestion, type SessionMessage, type TerminalEntry } from '../workers/view.ts'
 
 /** What a job did between two messages. */
 export interface Work { words: string; entries: TerminalEntry[] }
@@ -21,6 +21,8 @@ export interface JobLine {
   /** Who said it to the job; absent for the job's own words. */
   who?: string
   question?: JobQuestion
+  /** It went into a cloud session, or is on its way there. */
+  message?: SessionMessage
   after?: Work
 }
 
@@ -80,11 +82,14 @@ export function jobLines(job: JobFull, entries: readonly TerminalEntry[] | null,
   }
   const say = (l: JobLine, at: number) => { fold(); out.push(l); if (at) since = at }
 
+  const youOr = (by: string | undefined): string => (!by || by === 'the owner' ? 'you' : by)
+  const sentAs = (question: string): Pick<JobLine, 'message'> => { const message = job.toSession?.find(m => m.question === question); return message ? { message } : {} }
   const asides: { at: number; line: JobLine }[] = [
     ...(job.questions ?? []).flatMap(q => [
       { at: q.askedAt, line: { id: `q-${q.id}`, direction: 'out' as const, kind: 'question' as const, ts: iso(q.askedAt), text: q.text, question: q } },
-      ...(q.answer !== undefined ? [{ at: q.answeredAt ?? q.askedAt, line: { id: `a-${q.id}`, direction: 'in' as const, kind: 'said' as const, ts: iso(q.answeredAt), text: q.answer, who: !q.answeredBy || q.answeredBy === 'the owner' ? 'you' : q.answeredBy } }] : []),
+      ...(q.answer !== undefined ? [{ at: q.answeredAt ?? q.askedAt, line: { id: `a-${q.id}`, direction: 'in' as const, kind: 'said' as const, ts: iso(q.answeredAt), text: q.answer, who: youOr(q.answeredBy), ...sentAs(q.id) } }] : []),
     ]),
+    ...(job.toSession ?? []).filter(m => m.question === undefined).map(m => ({ at: m.at, line: { id: `m-${m.n}`, direction: 'in' as const, kind: 'said' as const, ts: iso(m.at), text: m.text, who: youOr(m.by), message: m } })),
     ...said.map(s => ({ at: s.at, line: { id: s.id, direction: 'in' as const, kind: 'said' as const, ts: iso(s.at), text: s.text, who: 'you' } })),
   ].sort((a, b) => a.at - b.at)
 

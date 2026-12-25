@@ -2,6 +2,8 @@
 // Every item is something the clone page, the job's page or the card page already does; the end and cancel calls are the
 // same ones those pages use, and only the owner is shown them (the server checks it again). Pure, so the tests compile it.
 
+import { isCloudWorker } from '../lib/core/local-worker.ts'
+
 export type CloneMenuItem = 'open' | 'open-new-tab' | 'copy-id' | 'card' | 'terminal' | 'computer' | 'rename' | 'end'
 export type JobMenuItem = 'open' | 'copy-id' | 'copy-logs' | 'card' | 'computer' | 'cancel'
 
@@ -25,4 +27,6 @@ export function jobMenuItems(f: JobMenuFacts): JobMenuItem[][] {
 /** The command a job's log is read with at a terminal. */
 export const jobLogsCommand = (id: string): string => `seeyourai job logs ${id}`
 
-export const cancelJobQuestion = 'It stops working and what it has not saved is lost.'
+export const cancelJobQuestion = (worker: string): string => isCloudWorker(worker)
+  ? 'The job ends here, and its session is asked to stop. Only claude.ai can really stop it: look there if it goes on.'
+  : 'It stops working and what it has not saved is lost.'

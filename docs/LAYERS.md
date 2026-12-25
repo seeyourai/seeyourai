@@ -93,7 +93,7 @@ another door.
 | `telegram` | The agent's own Telegram bot, as the rest of the program sees it. | chat (view), lib/claude |
 | `update` | Which code runs, and moving onto new code. | agents, service (ask-daemon, index) |
 | `voice` | Speech to text and text to speech. | agents (view), chat (view) |
-| `workers` | Jobs, and the computers that run them. | access, agent-settings (launch), agents (view), ai-setup (validate, view), board, brain, channels (command, index), chat (index, view), harness (index, which), lib/bot, lib/claude, lib/system, link, mail, plan (cost), update |
+| `workers` | Jobs, and the computers that run them. | access, agent-settings (launch), agents (view), ai-setup (index, validate, view), board, brain, channels (command, index), chat (index, view), harness (index, which), lib/bot, lib/claude, lib/system, link, mail, plan (cost), update |
 
 ## Adding a module
 

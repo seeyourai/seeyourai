@@ -49,7 +49,7 @@ import { inQuietHours, LAND_UNKNOWN, noticeKind, noticeText, summaryText } from 
 import type { BuiltPackage } from '../link/agent-package.ts'
 import { jobManifestOf } from './package-manifest.ts'
 import { notWords, ruledOut, updatingWords, type WorkerUpdate } from './placement.ts'
-import { claim, dialsOf, finish, finishLate, isFinal, movable, moveJob, moveUnreached, reachMovable, requeueJob, waitingMovable, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, planHolds, requestCancel, startsOver, sweep, takeEvents, takesSlot, withRunRecord, type GoesOnFrom, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type LocalOk, type Step, queueWaitMs } from './job-store.ts'
+import { claim, dialsOf, finish, finishLate, isFinal, movable, moveJob, moveUnreached, reachMovable, requeueJob, waitingMovable, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, planHolds, requestCancel, type SessionMessage, startsOver, sweep, takeEvents, takesSlot, withRunRecord, type GoesOnFrom, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type LocalOk, type Step, queueWaitMs } from './job-store.ts'
 import { checkLandingFile, endLandProcess, LAND_LIMITS, landDir, type LandingEntry, landingFor, landRefusal, landRunnerAlive, landText, loadLandings, runLanding, writeLandInputs, type LandResult, type StartOf } from './job-landing.ts'
 import { hasNews, lateAnswers, NEWS_LIMITS, newComments, newsLine, newsText, type LandNews, type LandSeen } from './land-news.ts'
 import { processStart } from '../service/index.ts'
@@ -177,8 +177,11 @@ export interface JobService {
   /**
    * Put a message in an instance job's inbox (already framed by the caller). False = no such open instance job, or its inbox is full.
    * Throws SecretTextError for text that looks like it holds a secret, unless `cleared`: a person typed it signed in, or it was checked before.
+   * For a Claude cloud job it is kept on the job's record (`toSession`) for the runner to send, never cut: false too when it is too long.
    */
-  message(id: string, text: string, files?: InboxFile[], o?: { cleared?: boolean }): Promise<boolean>
+  message(id: string, text: string, files?: InboxFile[], o?: { cleared?: boolean; /** Who says it, for the record. */ by?: string }): Promise<boolean>
+  /** The runner of a Claude cloud job says what became of a message to its session, or that the session went on without the answer to a question. A job that has ended still takes what became of a message tried before its end. */
+  sessionHeard(id: string, worker: string, jobKey: string | null, what: { n: number; state: Exclude<SessionMessage['state'], 'waiting'>; why?: string } | { unasked: string }): Promise<Step>
   /** An instance job's events below number `upTo` have been read by the primary: drop them, so a chatty copy never fills the log. */
   pruneEvents(id: string, upTo: number): Promise<void>
   /** The worker's long poll for its instance's messages after number `after`. `ended`: the instance is over (ended, cancelled, finished): stop. Only the job's own worker, with its key. */
@@ -281,7 +284,7 @@ export interface InboxFile { name: string; type: string; data: string }
 export const INBOX_FILES_MAX_BYTES = 25 * 1024 * 1024
 
 /** An instance's inbox: messages kept, and the longest one (characters). */
-export const INBOX_LIMITS = { messages: 500, chars: 8000 } as const
+export const INBOX_LIMITS = { messages: 500, chars: 8000, /** To a Claude cloud session, answers aside: they stay on the job's record. */ toSession: 50 } as const
 export const newJobId = (): string => `j-${randomBytes(5).toString('hex')}`
 
 /** `list` sweeps first unless a sweep ended this recently (ms): how old the time-based part of a listing (lost, timed out) may be. */
@@ -877,6 +880,12 @@ export function createJobService(o: JobServiceOpts): JobService {
     return next
   }
 
+  /** One more message for a cloud session, with the next number. */
+  const withSessionMessage = (job: Job, text: string, by: string, question?: string): Job => {
+    const list = job.toSession ?? []
+    return { ...job, toSession: [...list, { n: list.length + 1, text, at: now(), by, ...(question ? { question } : {}), state: 'waiting' }] }
+  }
+
   /** A question or answer goes on the card at once, not at the card's one-note-a-minute pace. */
   const urgent = (job: Job): Job => (job.card ? { ...job, card: { ...job.card, noteAt: 0 } } : job)
 
@@ -885,7 +894,9 @@ export function createJobService(o: JobServiceOpts): JobService {
     const target = asked.find(q => q.id === qid)
     const settled = target ? settledBy(asked, target) : []
     const questions = asked.map(q => (settled.includes(q) ? { ...q, answer: text, answeredAt: now(), answeredBy: by } : q))
-    const next = await addEvent({ ...job, questions }, { type: 'note', text: `Answer to ${qid} (from ${by}): ${oneLine(text)}` })
+    // The answer of a Claude cloud job goes into its session as a message, kept in the same write as the answer: never one without the other.
+    const told = isCloudWorker(job.worker) ? withSessionMessage({ ...job, questions }, text, by, qid) : { ...job, questions }
+    const next = await addEvent(told, { type: 'note', text: `Answer to ${qid} (from ${by}): ${oneLine(text)}` })
     await save(next)
     wake()
     return toCard(urgent(next))
@@ -1696,8 +1707,14 @@ export function createJobService(o: JobServiceOpts): JobService {
     message: (id, text, files, how) => serial(async () => {
       if (!how?.cleared && answerHoldsSecret(text)) throw new SecretTextError()
       const job = await read(id)
-      // Nothing sends a message into a cloud session yet (workers/cloud/start.ts sendToSession).
-      if (!job || isCloudWorker(job.worker) || !(job.instance || job.steerable || job.status === 'queued') || isFinal(job.status) || job.cancelRequested || job.turnDone) return false
+      if (job && isCloudWorker(job.worker)) {
+        const words = text.replace(/\0/g, '').trim()
+        if (isFinal(job.status) || job.cancelRequested || !words || words.length > INBOX_LIMITS.chars || files?.length || (job.toSession?.length ?? 0) >= INBOX_LIMITS.toSession) return false
+        await save(withSessionMessage(job, words, how?.by ?? 'the owner'))
+        wake()
+        return true
+      }
+      if (!job || !(job.instance || job.steerable || job.status === 'queued') || isFinal(job.status) || job.cancelRequested || job.turnDone) return false
       const raw = text.replace(/\0/g, '')
       const clean = raw.length > INBOX_LIMITS.chars ? `${raw.slice(0, INBOX_LIMITS.chars - 20)} [cut: too long]` : raw
       const sent = (files ?? []).filter(f => f.data)
@@ -1708,6 +1725,23 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (!job.instance) await save({ ...job, said: (job.said ?? 0) + 1 })
       wake()
       return true
+    }),
+    sessionHeard: (id, worker, jobKey, what) => serial(async () => {
+      const job = await read(id)
+      if (!job || job.worker !== worker || !isCloudWorker(worker)) return { ok: false, error: 'no such job', status: 404 }
+      // An ended job keeps no key. No route leads here: only this computer's own runner calls it.
+      if (isFinal(job.status)) { if ('unasked' in what || !job.toSession?.some(m => m.n === what.n && m.state === 'waiting')) return { ok: false, error: `the job has ended (${job.status})`, status: 409 } }
+      else if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
+      const next: Job = 'unasked' in what
+        ? { ...job, questions: (job.questions ?? []).map(q => q.id === what.unasked && q.answer === undefined ? { ...q, answer: 'The session went on without an answer from here.', answeredAt: now(), answeredBy: 'the session' } : q) }
+        : { ...job, toSession: (job.toSession ?? []).map(m => {
+          if (m.n !== what.n) return m
+          const { why: _w, ...rest } = m
+          return { ...rest, state: what.state, ...(what.why ? { why: oneLine(what.why, 500) } : {}) }
+        }) }
+      await save(next)
+      wake()
+      return { ok: true, job: next }
     }),
     inbox: async (id, worker, jobKey, after, waitMs = 0, turnDone = false) => {
       const from = Math.max(0, Math.floor(after) || 0)
