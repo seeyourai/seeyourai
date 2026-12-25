@@ -38,6 +38,11 @@ export interface CloudAccount { name: string; /** What the owner calls it: the e
 export type CloudAccountView = Omit<CloudAccount, 'routines'> & { routines: Omit<CloudRoutine, 'token'>[] }
 
 export const cloudWorkerName = (account: string): string => `${CLOUD_PREFIX}${account}`
+/** The email of its plan, when the owner gave it as the label; null when the label is something else. */
+export const planEmail = (a: Pick<CloudAccount, 'label'>): string | null => {
+  const email = a.label?.trim().toLowerCase() ?? ''
+  return /^[^\s@]+@[^\s@]+$/.test(email) ? email : null
+}
 
 const file = (authFolder: string) => join(authFolder, 'cloud-accounts.json')
 

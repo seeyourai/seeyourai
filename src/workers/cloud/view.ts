@@ -1,5 +1,6 @@
 // What a page may show of the Claude cloud accounts: shapes, limits and words, with no files and no Node.
 
+import { CREDIT_READING_MAX_AGE_MS } from '../../ai-setup/view.ts'
 import { offWords } from '../../lib/core/local-worker.ts'
 import type { SessionMessage } from '../run-record.ts'
 
@@ -37,6 +38,25 @@ export const clearWarnings = (s: Pick<CloudSessionToClear, 'mayRun' | 'notBack'>
 /** A repo of an account, for the owner only. Never its routine's address or token. */
 export interface CloudRepoRow { repo: string; model?: string; on: boolean; mainNotProtected?: true }
 
+/** What is known of an account's plan. Empty: nothing. */
+export interface CloudCreditRow {
+  /** When the reading was taken. */
+  at?: number
+  used?: { window: string; pct: number; resetsAt: string | null }[]
+  /** It is used up: why, and until when. */
+  spent?: string
+}
+
+/** How much of the plan is used and how old that is, or that it is not known. */
+export function cloudCreditWords(c: CloudCreditRow, now: number): string {
+  const min = c.at === undefined ? null : Math.max(0, Math.floor((now - c.at) / 60_000))
+  const ago = min === null ? '' : min < 1 ? 'just now' : min < 60 ? `${min} min ago` : min < 48 * 60 ? `${Math.floor(min / 60)} h ago` : `${Math.floor(min / 1440)} days ago`
+  if (c.spent) return `Plan used up: ${c.spent}${ago ? ` · read ${ago}` : ''}`
+  if (c.at === undefined || !c.used?.length || now - c.at > CREDIT_READING_MAX_AGE_MS) return `Credit not known${ago ? ` · last read ${ago}` : ''}`
+  const used = c.used.map(w => `${w.window} ${w.resetsAt && Date.parse(w.resetsAt) <= now ? 'reset since' : `${Math.round(w.pct)}%`}`)
+  return `Plan used: ${used.join(', ')} · read ${ago}`
+}
+
 /** One account as a computer, in GET /api/workers. */
 export interface CloudAccountRow {
   /** What a job's --on takes: `cloud.<account>`. */
@@ -52,6 +72,8 @@ export interface CloudAccountRow {
   /** How many repos are set up, for a caller that may not see which. */
   repoCount: number
   toClearCount: number
+  /** Owner only. */
+  credit?: CloudCreditRow
   /** Owner only. */
   repos?: CloudRepoRow[]
   /** Owner only: repos of this account whose entry cannot be used. */

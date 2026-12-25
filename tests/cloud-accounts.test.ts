@@ -141,7 +141,7 @@ describe('the owner\'s routes', () => {
     r.github.protected = true
     expect((await r.add({ repo: OTHER, label: '', model: '' })).status).toBe(200)
     expect(await r.rows()).toEqual([{
-      name: 'cloud.main', label: LABEL, running: 0, waiting: 0, maxAtOnce: 5, repoCount: 2, toClearCount: 0, toClear: [],
+      name: 'cloud.main', label: LABEL, running: 0, waiting: 0, maxAtOnce: 5, repoCount: 2, toClearCount: 0, toClear: [], credit: {},
       repos: [{ repo: REPO, model: 'opus', on: true, mainNotProtected: true }, { repo: OTHER, on: true }],
     }])
     expect(computerLabel('cloud.main')).toBe(`Claude cloud · ${LABEL}`)

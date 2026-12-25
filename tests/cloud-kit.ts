@@ -11,6 +11,7 @@ import { createJobService } from '../src/workers/job-files.ts'
 import { addCloudRoutine } from '../src/workers/cloud/accounts.ts'
 import { createCloudRunner } from '../src/workers/cloud/runner.ts'
 import type { CloudVoice } from '../src/workers/cloud/send.ts'
+import type { PlanReader } from '../src/workers/cloud/credit.ts'
 import type { Git } from '../src/workers/cloud/protocol.ts'
 import { execCapture, execGroup, type ExecResult } from '../src/lib/core/proc.ts'
 
@@ -72,7 +73,7 @@ export async function session(bare: string, text: string) {
   }
 }
 
-type Answer = 'ok' | 'lost' | '429' | '500' | '401'
+type Answer = 'ok' | 'lost' | 'plan-429' | 'plan-400' | '400' | '429' | '500' | '401'
 export function fakeCloud() {
   const fired: { text: string; auth: string }[] = []
   const answers: Answer[] = []
@@ -85,6 +86,8 @@ export function fakeCloud() {
     fired.push({ text: (JSON.parse(String(init!.body)) as { text: string }).text, auth: (init!.headers as Record<string, string>).authorization! })
     const a = answers.shift() ?? 'ok'
     if (a === 'lost') throw new Error('socket closed')
+    if (a === 'plan-429' || a === 'plan-400') return Response.json({ type: 'error', error: { type: 'rate_limit_error', message: 'Usage limit reached for your plan' } }, { status: a === 'plan-429' ? 429 : 400 })
+    if (a === '400') return Response.json({ type: 'error', error: { type: 'invalid_request_error', message: 'the routine is paused' } }, { status: 400 })
     if (a === '429') return new Response('slow down', { status: 429, headers: { 'retry-after': '300' } })
     if (a === '500' || a === '401') return new Response(`error echoing ${TOKEN}`, { status: Number(a) })
     return Response.json({ type: 'routine_fire', claude_code_session_id: `session_EXAMPLE${fired.length}`, claude_code_session_url: 'https://evil.example.com/' })
@@ -92,7 +95,7 @@ export function fakeCloud() {
   return { fired, answers, github, fetch }
 }
 
-export async function setup(o: { maxAtOnce?: number; maxBringBytes?: number; repo?: { bare: string; base: string }; label?: string; voice?: (home: string) => CloudVoice } = {}) {
+export async function setup(o: { maxAtOnce?: number; maxBringBytes?: number; repo?: { bare: string; base: string }; label?: string; voice?: (home: string) => CloudVoice; readPlan?: PlanReader; readLimitMs?: number } = {}) {
   const home = await temp('home')
   const gitHome = await temp('githome')
   const repo = o.repo ?? await remoteRepo(gitHome)
@@ -124,7 +127,7 @@ export async function setup(o: { maxAtOnce?: number; maxBringBytes?: number; rep
     return c.signal ? execGroup(['git', ...args], { ...opts, timeoutMs: c.timeoutMs ?? 30_000, signal: c.signal })
       : execCapture(['git', ...args], { ...opts, ...(c.stdin === undefined ? {} : { stdin: c.stdin }), ...(c.maxBytes ? { maxBytes: c.maxBytes } : {}) })
   }
-  const runner = (service = jobs) => createCloudRunner({ home, jobs: service, fetch: cloud.fetch, git, ...(o.maxBringBytes ? { maxBringBytes: o.maxBringBytes, growthEveryMs: 20 } : {}), remote: () => repo.bare, githubToken: async () => null, names: async () => ['demo-host'], now: () => now, log: l => logs.push(l), mail, ...(voice ? { voice } : {}) })
+  const runner = (service = jobs) => createCloudRunner({ home, jobs: service, fetch: cloud.fetch, git, ...(o.maxBringBytes ? { maxBringBytes: o.maxBringBytes, growthEveryMs: 20 } : {}), remote: () => repo.bare, githubToken: async () => null, names: async () => ['demo-host'], now: () => now, log: l => logs.push(l), mail, ...(voice ? { voice } : {}), ...(o.readPlan ? { readPlan: o.readPlan } : {}), ...(o.readLimitMs ? { readLimitMs: o.readLimitMs } : {}) })
   const first = runner()
   const create = async (prompt = 'Fix the cart total', more: { agent?: string } = {}) => {
     const made = await jobs.create({ worker: 'cloud.main', prompt, repo: REPO, asked: ['host'], timeoutSec: 7200, ...(more.agent ? { askedBy: more.agent } : {}) })
@@ -145,7 +148,7 @@ export async function setup(o: { maxAtOnce?: number; maxBringBytes?: number; rep
       const service = createJobService({ home, authDirPath: authDir(home), botDir: async () => null, now: () => now, mail, loopMs: 15_000, log: l => logs.push(l) })
       return { jobs: service, runner: runner(service) }
     },
-    cut: (v: boolean) => { unreachable = v }, advance: (ms: number) => { now += ms },
+    cut: (v: boolean) => { unreachable = v }, advance: (ms: number) => { now += ms }, now: () => now,
     get: async (id: string) => (await jobs.get(id))!,
   }
 }

@@ -16,7 +16,7 @@ import { oneshotEnv } from '../../lib/claude/claude-oneshot.ts'
 import { computerLabel } from '../../lib/core/local-worker.ts'
 import { maskSecrets } from '../../lib/core/mask-secrets.ts'
 import { execGroup } from '../../lib/core/proc.ts'
-import { type CloudAccount, cloudWorkerName } from './accounts.ts'
+import { type CloudAccount, cloudWorkerName, planEmail } from './accounts.ts'
 import { oneLine } from './protocol.ts'
 import { SESSION_ID_RE } from './start.ts'
 
@@ -32,13 +32,18 @@ export interface CloudVoice {
 }
 
 const SEND_LIMIT_MS = 60_000
-const EMAIL = /^[^\s@]+@[^\s@]+$/
 const EMAILS = /[^\s@"'<>]+@[^\s@"'<>]+/g
 
 /** The ambient environment without a key, a token or another server: only the sign-in Claude Code keeps itself counts. */
-function cleanEnv(ambient: Record<string, string | undefined>): Record<string, string> {
+export function cleanEnv(ambient: Record<string, string | undefined>): Record<string, string> {
   const { CLAUDE_CODE_OAUTH_TOKEN: _o, ANTHROPIC_API_KEY: _k, ANTHROPIC_AUTH_TOKEN: _a, ANTHROPIC_BASE_URL: _b, ...env } = oneshotEnv(ambient)
   return env
+}
+
+/** Who each Claude account of this computer is signed in as now, and which of them is `email`. Throws when the list cannot be read. */
+export async function signInsHere(o: { home: string; env: Record<string, string>; bin: string }, email: string) {
+  const said = await Promise.all(claudeAccounts(o.home).map(async a => ({ a, is: await claudeSignIn({ home: o.home, env: o.env, claude: () => o.bin, now: Date.now }, a) })))
+  return { said, mine: said.find(s => s.is?.account?.toLowerCase() === email) }
 }
 
 /** The command's one line of JSON; null when it is not one. */
@@ -61,15 +66,14 @@ export function createCloudVoice(o: {
       const on = computerLabel(cloudWorkerName(account.name))
       const no = (why: string, then: string) => ({ ok: false as const, error: `no message can go to ${on}: ${why}. ${then}` })
       const orThere = 'or write to the session at claude.ai'
-      const email = account.label?.trim().toLowerCase() ?? ''
-      if (!EMAIL.test(email)) return no('this computer cannot tell which Claude sign-in is its own, because its label is not an email', `The owner can set the email of its plan as the label, on its page under Computers, ${orThere}`)
+      const email = planEmail(account)
+      if (!email) return no('this computer cannot tell which Claude sign-in is its own, because its label is not an email', `The owner can set the email of its plan as the label, on its page under Computers, ${orThere}`)
       const bin = claude()
       if (!bin) return no('Claude Code was not found on this computer', `The owner can install it and sign in as that account, ${orThere}`)
       const env = cleanEnv(ambient)
-      let accounts: ReturnType<typeof claudeAccounts>
-      try { accounts = claudeAccounts(o.home) } catch (e) { return no(e instanceof Error ? e.message : String(e), `Until that is mended the owner can write to the session at claude.ai`) }
-      const said = await Promise.all(accounts.map(async a => ({ a, is: await claudeSignIn({ home: o.home, env, claude: () => bin, now: Date.now }, a) })))
-      const mine = said.find(s => s.is?.account?.toLowerCase() === email)
+      let here: Awaited<ReturnType<typeof signInsHere>>
+      try { here = await signInsHere({ home: o.home, env, bin }, email) } catch (e) { return no(e instanceof Error ? e.message : String(e), `Until that is mended the owner can write to the session at claude.ai`) }
+      const { said, mine } = here
       if (mine) return { ok: true, as: { bin, env: claudeEnvFor(mine.a, env) } }
       const then = `The owner can sign in to Claude as that account on this computer (under Computers), ${orThere}`
       if (said.some(s => s.is?.loggedIn === true && s.is.account)) return no('this computer is signed in to another Claude account', then)

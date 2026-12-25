@@ -332,6 +332,10 @@ async function exampleCloud(home: string, now: number) {
   await add('main', 'you@example.com', 'shop', 'opus')
   await add('main', 'you@example.com', 'garden', 'sonnet')
   await add('spare', 'club@example.com', 'club-site', 'sonnet')
+  // What the runner keeps of each plan's last reading (workers/cloud/credit.ts): one with room, one used up.
+  const reading = (email: string, five: number, week: number) => ({ email, at: now - 2 * MIN, triedAt: now - 2 * MIN, windows: ([['5-hour', five, 2], ['7-day', week, 72]] as const).map(([w, pct, hours]) => ({ group: '', window: w, windowLabel: w, pct, remainingPct: 100 - pct, resetsAt: new Date(now + hours * 60 * MIN).toISOString() })) })
+  mkdirSync(join(home, 'cloud'), { recursive: true })
+  writeFileSync(join(home, 'cloud', 'credit.json'), JSON.stringify({ main: reading('you@example.com', 42, 61), spare: reading('club@example.com', 100, 80) }))
   const jobs: [string, string, number][] = [['Fix the total in the cart', 'shop', 12], ['Add a planting calendar', 'garden', 4]]
   jobs.forEach(([prompt, repo, minutes], n) => {
     const id = `j-000000020${n}`, started = now - minutes * MIN

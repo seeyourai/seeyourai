@@ -7,7 +7,7 @@
 
 import { githubToken } from '../lib/core/github.ts'
 import { redactSecrets } from '../lib/core/redact-secrets.ts'
-import { addCloudRoutine, changeCloudAccount, CLOUD_REFUSAL, CLOUD_UNREADABLE, CLOUD_UNREADABLE_HELP, clearWarnings, type CloudAccountRow, cloudJobsWords, cloudRows, CLOUD_LIMIT_MAX, cloudWorkerName, loadCloudAccounts, removeCloudAccount, toClearWords, unusableWords } from './cloud/index.ts'
+import { addCloudRoutine, changeCloudAccount, CLOUD_REFUSAL, CLOUD_UNREADABLE, CLOUD_UNREADABLE_HELP, clearWarnings, cloudCreditWords, type CloudAccountRow, cloudJobsWords, cloudRows, CLOUD_LIMIT_MAX, cloudWorkerName, loadCloudAccounts, removeCloudAccount, toClearWords, unusableWords } from './cloud/index.ts'
 import { plain } from '../lib/core/plain.ts'
 import { allJobsReader } from './clone-jobs.ts'
 import type { WorkerServiceStatus } from './job-route-kit.ts'
@@ -213,6 +213,7 @@ async function cloudLines(d: WorkerCliDeps): Promise<string[]> {
   const rows = list.cloud ?? []
   const line = (a: CloudAccountRow) => [
     `  ${a.name}  ${a.label}  ${cloudJobsWords(a)}${a.running ? '' : ` · at most ${a.maxAtOnce} at once`}${a.toClearCount ? ` · ${toClearWords(a.toClearCount)}` : ''}${a.repos ? '' : `  · ${a.repoCount} ${a.repoCount === 1 ? 'repo' : 'repos'}`}`,
+    ...(a.credit ? [`    ${cloudCreditWords(a.credit, Date.now())}`] : []),
     ...(a.repos ?? []).map(r => `    ${r.repo}${r.model ? `  · ${r.model}` : ''}${r.on ? '' : '  · switched off: no new jobs'}${r.mainNotProtected ? '  · default branch NOT protected (accepted by the owner)' : ''}`),
     ...(a.unusableRepos ?? []).map(r => `    ${r}  · cannot be used`),
     ...(a.toClear ?? []).flatMap(s => [`    to clear: ${s.title}  ${s.url}`, ...clearWarnings(s).map(w => `      ${w}`), ...(s.notBack ? [`      The branch: ${s.notBack.branch} of ${s.notBack.repo}`] : [])]),

@@ -28,6 +28,7 @@ import { loadWorkers } from './worker-tokens.ts'
 import { computerLabel, isCloudWorker, switchedOffCloneWords } from '../lib/core/local-worker.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
 import { CLOUD_REFUSAL, cloudWorkerName, loadCloudAccounts } from './cloud/accounts.ts'
+import { spentCloudWorkers } from './cloud/limits.ts'
 import { KEEP_MS } from './workspace.ts'
 import { createTerminalStore, terminalFile, type TerminalRead } from './terminal-store.ts'
 import { JobEventReader } from './job-events-read.ts'
@@ -51,7 +52,7 @@ import type { BuiltPackage } from '../link/agent-package.ts'
 import { jobManifestOf } from './package-manifest.ts'
 import { notWords, ruledOut, updatingWords, type WorkerUpdate } from './placement.ts'
 import { jobRecordIds, jobRecordWritten } from './job-ids.ts'
-import { claim, dialsOf, finish, finishLate, heldOffAt, isFinal, movable, moveJob, moveUnreached, reachMovable, requeueJob, waitingMovable, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, planHolds, requestCancel, type SessionMessage, startsOver, sweep, takeEvents, takesSlot, withRunRecord, type GoesOnFrom, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type LocalOk, type Step, queueWaitMs } from './job-store.ts'
+import { claim, dialsOf, finish, finishLate, heldOffAt, isFinal, movable, moveJob, moveUnreached, reachMovable, requeueJob, waitingMovable, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, planHolds, requestCancel, type SessionMessage, startsOver, sweep, takeEvents, takesSlot, withRunRecord, type GoesOnFrom, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type LocalOk, type Step, queueWaitMs, MAX_QUEUE_TTL_MS } from './job-store.ts'
 import { checkLandingFile, endLandProcess, LAND_LIMITS, landDir, type LandingEntry, landingFor, landRefusal, landRunnerAlive, landText, loadLandings, runLanding, writeLandInputs, type LandResult, type StartOf } from './job-landing.ts'
 import { hasNews, lateAnswers, NEWS_LIMITS, newComments, newsLine, newsText, type LandNews, type LandSeen } from './land-news.ts'
 import { processStart } from '../service/index.ts'
@@ -643,6 +644,11 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (!job.heldOff || now() - (job.waitFrom ?? 0) >= Math.min(60_000, queueWaitMs(job) / 2)) { job = heldOffAt(job, now()); await save(job) }
       return planNotice(await toCard(job))
     }
+    // Nor, for up to a day in all, one that waits for the plan of its cloud account.
+    if (job.status === 'queued' && !job.cancelRequested && enrolled.spent(job.worker) && now() - job.createdAt < MAX_QUEUE_TTL_MS) {
+      if (now() - (job.waitFrom ?? 0) >= Math.min(60_000, queueWaitMs(job) / 2)) { job = { ...job, waitFrom: now() }; await save(job) }
+      return planNotice(await toCard(job))
+    }
     const late = job.status === 'queued' && now() - job.createdAt > queueWaitMs(job)
     const update = late ? await updateOf(job.worker).catch(() => null) : null
     // This computer is not asked: it would measure its load while everything here waits.
@@ -865,7 +871,8 @@ export function createJobService(o: JobServiceOpts): JobService {
     if (off.has(LOCAL_WORKER)) names.add(LOCAL_WORKER)
     // Last, with nothing waited for after it: the runner of this computer may start meanwhile, and an old "off" would fail the job it just put back in the queue.
     if (await o.localEnabled?.().catch(() => false)) names.add(LOCAL_WORKER)
-    return { has: (worker: string) => names.has(worker) || held(worker), held, off: (worker: string) => off.has(worker) }
+    const spent = await spentCloudWorkers(o.home, accounts ?? [], now())
+    return { has: (worker: string) => names.has(worker) || held(worker), held, off: (worker: string) => off.has(worker), spent: (worker: string) => spent.has(worker) }
   }
 
   /** Add an event written by the primary itself (a tool's note, an answer); inside serial. */

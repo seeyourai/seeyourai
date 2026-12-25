@@ -5,7 +5,7 @@
 
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { computerLabel, CLOUD_PREFIX } from '../../lib/core/local-worker.ts'
-import { CLOUD_LABEL_MAX, CLOUD_LIMIT_MAX, CLOUD_SET_UP, CLOUD_UNREADABLE, CLOUD_UNREADABLE_HELP, clearWarnings, type CloudAccountRow, cloudJobsWords, type CloudSessionToClear, repoName, ROUTINE_TEXT, toClearWords, unusableWords } from '../../workers/view.ts'
+import { CLOUD_LABEL_MAX, CLOUD_LIMIT_MAX, CLOUD_SET_UP, CLOUD_UNREADABLE, CLOUD_UNREADABLE_HELP, clearWarnings, type CloudAccountRow, cloudCreditWords, cloudJobsWords, type CloudSessionToClear, repoName, ROUTINE_TEXT, toClearWords, unusableWords } from '../../workers/view.ts'
 import { api, ApiError, relative } from '../api.ts'
 import { type CloudDraft, cloudDraft } from '../cloud-draft.ts'
 import { computerHref } from '../computer-page.ts'
@@ -57,6 +57,11 @@ function LimitRow({ account, isOwner, onChanged }: { account: CloudAccountRow; i
   )
 }
 
+/** What is used of its plan; told to the owner only. */
+const Credit = ({ account }: { account: CloudAccountRow }) => account.credit
+  ? <div className={`mt-1 text-xs [overflow-wrap:anywhere] ${account.credit.spent ? 'text-warn' : 'text-dim'}`} data-testid="cloud-credit">{cloudCreditWords(account.credit, Date.now())}</div>
+  : null
+
 /** One account among the computers: the card opens its page; its limit is under the link. */
 export function CloudCard({ account, isOwner, onChanged }: { account: CloudAccountRow; isOwner: boolean; onChanged: () => void }) {
   return (
@@ -65,6 +70,7 @@ export function CloudCard({ account, isOwner, onChanged }: { account: CloudAccou
         <Link to={computerHref(account.name)} className="block no-underline hover:no-underline" data-testid="cloud-link">
           <b className="[overflow-wrap:anywhere]">{computerLabel(account.name)}</b>
           <div className="mt-1.5 text-sm" data-testid="cloud-jobs">{cloudJobsWords(account)}</div>
+          <Credit account={account} />
           {account.repos
             ? account.repos.map(r => <div key={r.repo} className="mt-1 text-xs text-faint [overflow-wrap:anywhere]">{[repoName(r.repo), r.model, r.on ? null : 'switched off'].filter(Boolean).join(' · ')}</div>)
             : <div className="mt-1 text-xs text-faint">{account.repoCount} {account.repoCount === 1 ? 'repo' : 'repos'}</div>}
@@ -219,6 +225,7 @@ export function CloudAccountPage({ name, now }: { name: string; now: ReactNode }
           <Card data-testid="cloud-account">
             <CardContent>
               <div data-testid="cloud-jobs">{cloudJobsWords(account)}</div>
+              <Credit account={account} />
               <ComputerTakesJobs name={account.name} label={computerLabel(account.name)} off={account.off} words={false} isOwner={isOwner} onChanged={workers.reload} />
               <LimitRow account={account} isOwner={isOwner} onChanged={workers.reload} />
               <div className="mt-2 text-xs text-faint">Only a job that names it goes there: <code className="[overflow-wrap:anywhere]">--on {account.name}</code>. Work there uses this account's plan.</div>
@@ -234,6 +241,11 @@ export function CloudAccountPage({ name, now }: { name: string; now: ReactNode }
     </SectionStack>
   )
 }
+
+/** A step's words, with claude.ai as a link. */
+const linked = (step: string): ReactNode => step.split('claude.ai').flatMap((part, i) => i
+  ? [<a key={i} href="https://claude.ai/code/routines" target="_blank" rel="noopener noreferrer" className="underline">claude.ai</a>, part]
+  : [part])
 
 const FIELD = { autoCapitalize: 'none', autoCorrect: 'off', autoComplete: 'off', spellCheck: false, className: 'min-h-11' } as const
 
@@ -283,7 +295,7 @@ export function AddCloudDialog({ open, onOpenChange, names, account, onAdded }: 
         </DialogHeader>
         <ol className="m-0 flex list-decimal flex-col gap-2 pl-5 text-sm leading-snug" data-testid="add-cloud-steps">
           {CLOUD_SET_UP.map(step => (
-            <li key={step}>{step}{step.includes(ROUTINE_TEXT) && <div className="mt-1.5"><CopyLine text={ROUTINE_TEXT} label="instructions" /></div>}</li>
+            <li key={step}>{linked(step)}{step.includes(ROUTINE_TEXT) && <div className="mt-1.5"><CopyLine text={ROUTINE_TEXT} label="instructions" /></div>}</li>
           ))}
           <li>Fill in the rest here.</li>
         </ol>
@@ -293,6 +305,7 @@ export function AddCloudDialog({ open, onOpenChange, names, account, onAdded }: 
               <div className="flex flex-col gap-1">
                 <Label htmlFor="cloud-label">Email of the plan, or a label (optional)</Label>
                 <Input {...field('label')} placeholder="you@example.com" maxLength={CLOUD_LABEL_MAX} />
+                <span className="text-xs text-faint">Without the plan's exact email nobody can write to a running job, and its credit is not known.</span>
               </div>
               <div className="flex flex-col gap-1">
                 <Label htmlFor="cloud-name">Short name</Label>
