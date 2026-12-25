@@ -107,7 +107,7 @@ export function CloneLinks({ bot, running, archivedCount }: { bot: string; runni
   if (!running.length && !archivedCount) return null
   return (
     <div className="flex flex-wrap items-center gap-x-4 text-xs text-muted-foreground" data-testid="bot-instances">
-      {running[0] && <Link to={cloneHref(bot, running[0].id)} className="inline-flex min-h-11 items-center underline-offset-2 hover:underline" data-testid="instances-toggle">{clonesRunning(running.length)}</Link>}
+      {running[0] && <Link to={cloneHref(bot, running[0].id)} className="inline-flex min-h-11 items-center underline-offset-2 hover:underline" data-testid="instances-toggle">{clonesRunning(running.length, running.filter(c => c.waiting).length)}</Link>}
       {running.some(c => c.planLimit) && <span className="inline-flex min-h-11 items-center text-warn" data-testid="instances-limit">{running.filter(c => c.planLimit).length} blocked by a plan limit</span>}
       {[...new Set(running.map(cloneComputer))].map(name => (
         <Link key={name} to={computerHref(name)} className="inline-flex min-h-11 items-center underline-offset-2 hover:underline" data-testid="instances-computer">on {computerLabel(name)}</Link>

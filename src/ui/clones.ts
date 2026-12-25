@@ -30,8 +30,12 @@ export function cloneLine(c: Pick<CloneFacts, 'task' | 'title' | 'card'>): strin
 /** The sidebar's line when the clones list could not be read: the last list it had stays shown, and the next poll asks again. */
 export const CLONES_RETRYING = "Couldn't load clones, retrying"
 
-/** The quiet line on the agent's own chat: '2 clones running', nothing when none. */
-export const clonesRunning = (n: number): string => (n <= 0 ? '' : `${n} ${n === 1 ? 'clone' : 'clones'} running`)
+/** The quiet line on the agent's own chat: '2 clones running', nothing when none. `waiting`: how many of the `n` have not started yet. */
+export const clonesRunning = (n: number, waiting = 0): string => {
+  if (n <= 0) return ''
+  const clones = (k: number) => `${k} ${k === 1 ? 'clone' : 'clones'}`
+  return !waiting ? `${clones(n)} running` : waiting >= n ? `${clones(n)} waiting` : `${clones(n - waiting)} running, ${waiting} waiting`
+}
 
 /** The label a clone's messages carry in its chat, so it is never read as the agent itself. */
 export const cloneSpeaker = (c: Pick<CloneFacts, 'id' | 'agent'>): string => `clone ${shortId(c.id)} of ${c.agent}`
@@ -66,7 +70,7 @@ export const CLONE_ENDED_NOTE = 'This clone has ended, so it can no longer be me
 /** What the Continue button is, said plainly beside it: a new clone that has read the old chat, not the old session. */
 export const CLONE_CONTINUE_NOTE = 'Starts a new clone on the same computer and gives it this chat and its card to read. It is a new clone, not this session, which is gone.'
 
-export interface CloneStatus { kind: 'working' | 'idle' | 'needs-you' | 'unknown'; label: string }
+export interface CloneStatus { kind: 'working' | 'idle' | 'needs-you' | 'waiting' | 'unknown'; label: string }
 
 /** "3h", "25m", "2d": how long ago, in one short unit pair. */
 const agoWords = (ms: number): string => {
@@ -75,7 +79,8 @@ const agoWords = (ms: number): string => {
 }
 
 /** What a running clone's row says it is doing: working, "needs you" (a prompt waits for an answer), "idle 3h" (since its last activity), or nothing known (an older server sends no liveness). Green is only for working. */
-export function cloneStatus(c: { working?: boolean; waitingForAnswer?: boolean; lastActivityAt?: number; lastChat?: { ts: string }; created: number }, now: number): CloneStatus {
+export function cloneStatus(c: { waiting?: string; working?: boolean; waitingForAnswer?: boolean; lastActivityAt?: number; lastChat?: { ts: string }; created: number }, now: number): CloneStatus {
+  if (c.waiting) return { kind: 'waiting', label: 'waiting' }
   if (c.waitingForAnswer) return { kind: 'needs-you', label: 'needs you' }
   if (c.working === true) return { kind: 'working', label: 'working' }
   if (c.working === false) {

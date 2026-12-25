@@ -185,7 +185,7 @@ export interface ChatThreadProps {
    * announcement is a quiet centred line. Talk between the clone and its original stays a quiet row. Without this prop (the
    * parent agent's chat) a clone update stays the dashed side row.
    */
-  clone?: { original: string; originalLabel: string }
+  clone?: { original: string; originalLabel: string; /** It has not started: nothing shows it working, and no grace after a send. */ notStarted?: boolean }
   /**
    * One block per turn (chat-turns.ts): each answer carries its state ("Working for 3 min", "Done in 6 min",
    * "Stopped after 4 min") and what it made. `working`: a clone's own liveness (its agent's busy word is not
@@ -1608,9 +1608,9 @@ function ChatThreadBody({
   // One block per turn (chat-turns.ts), for an agent whose host says when it works; else the chat as before.
   const turnsOn = !!turnsProp && botWork.turns && (!clone || turnsProp.working !== undefined)
   // The live word: a clone's own liveness, or the bot list's; plus the grace after a send, as the working row has.
-  const graceNow = !!wait && Date.now() - wait.at < GRACE_MS
+  const graceNow = !clone?.notStarted && !!wait && Date.now() - wait.at < GRACE_MS
   // What the row at the end says today; the working block shows it as its latest action instead.
-  const statusRow = useWorkRow(bot, botLabel, clone && turnsOn ? graceNow : working, clone && turnsOn ? turnsProp?.working === true : undefined, !readOnly)
+  const statusRow = useWorkRow(bot, botLabel, clone && turnsOn ? graceNow : working, clone && turnsOn ? turnsProp?.working === true : undefined, !readOnly && !clone?.notStarted)
   const liveBusy = !readOnly && statusRow?.kind !== 'offline' && (clone ? turnsProp?.working === true || graceNow : botWork.working === true || working)
   const [stoppedTurns, setStoppedTurns] = useState<Record<string, number>>(() => readStopped(deviceKV, bot, thread))
   useEffect(() => { setStoppedTurns(readStopped(deviceKV, bot, thread)) }, [bot, thread])

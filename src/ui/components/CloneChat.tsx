@@ -185,7 +185,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
         youLabel="you"
         botLabel={cloneSpeaker({ agent: bot, id })}
         {...(composerState === 'show' && owner && !clone?.on ? { interrupt: { run: () => api.interruptInstance(id), working: clone?.working === true } } : {})}
-        clone={{ original: bot, originalLabel: bot }}
+        clone={{ original: bot, originalLabel: bot, ...(clone?.waiting && composerState !== 'ended' ? { notStarted: true } : {}) }}
         // One block per turn, from the clone's own liveness (an older server sends none: the chat as before).
         {...(composerState === 'ended' ? { turns: { working: false } } : clone && owner && clone.working !== undefined ? { turns: { working: clone.working } } : { turns: {} })}
         emptyText={composerState === 'show' ? 'Nothing from this clone yet. Say hello.' : 'No saved messages from this clone.'}

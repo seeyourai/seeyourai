@@ -184,7 +184,10 @@ describe('instance start --on', () => {
     const job = await p.jobs.get(r.instance.remote!.job)
     expect(job).toMatchObject({ instance: 'i-00000001', lifetime: 'open', worker: 'worker-box' })
     expect(job?.package).toBeDefined()
-    // The owner is told, in its thread and in the clone's own instructions, what the sandbox hides.
+    // The owner is told, in its thread once it runs and in the clone's own instructions, what the sandbox hides.
+    const c = (await p.jobs.claimNext('worker-box', 0, 1, NEW))!
+    await p.jobs.report(c.job.id, 'worker-box', c.jobKey, 1, [])
+    await p.svc.tick()
     expect((await readThread(p.home, 'helperbot', r.instance.thread)).map(m => m.text).join('\n')).toContain('cannot read the seeyourai home folders')
     expect(job?.prompt).toContain('You cannot read the seeyourai home folder')
     const board = await (await import('../src/board/store.ts')).loadBoard(join(p.home, 'agents', 'helperbot'), 'helperbot')

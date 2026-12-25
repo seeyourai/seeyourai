@@ -201,6 +201,10 @@ export interface JobService {
   bindUpdates(ask: (worker: string) => Promise<WorkerUpdate | null>): void
   /** Why a computer has not taken a job that waits for it (job-wait-words.ts), given how many hold a place there. It must not call this service. Until it is given: not known. */
   bindWaits(ask: (computer: string, busy: number, repo?: string) => Promise<WaitState | null>): void
+  /** How `job list` words why a queued job waits (job-route-kit.ts listWaitWords). It may call this service. */
+  bindListWords(ask: (job: Job) => Promise<string | null>): void
+  /** Why a queued job has not started, in those words; null when it is not queued. */
+  whyWaiting(id: string): Promise<string | null>
   /** The job's kept bundle, or null. */
   getBundle(id: string): Promise<Buffer | null>
   /**
@@ -924,6 +928,7 @@ export function createJobService(o: JobServiceOpts): JobService {
   let updateOf: (worker: string) => Promise<WorkerUpdate | null> = async () => null
   let waitOf: (computer: string, busy: number, repo?: string) => Promise<WaitState | null> = async () => null
   const waitStateNow = async (job: Job): Promise<WaitState | null> => waitOf(job.worker, (await unfinished()).filter(j => j.worker === job.worker && takesSlot(j)).length, job.repo).catch(() => null)
+  let listWordsOf: (job: Job) => Promise<string | null> = async () => null
   /** Jobs whose helper is being started: the start runs outside the chain, and a second call must not pass its checks meanwhile. */
   const startingHelper = new Set<string>()
   /** May this job use the calls about its own commits? Asked again at every step, from the records and lists as they are now. */
@@ -1812,6 +1817,16 @@ export function createJobService(o: JobServiceOpts): JobService {
     bindCopies: hooks => { copies = hooks },
     bindUpdates: ask => { updateOf = ask },
     bindWaits: ask => { waitOf = ask },
+    bindListWords: ask => { listWordsOf = ask },
+    whyWaiting: async id => {
+      const job = await read(id)
+      if (!job || job.status !== 'queued') return null
+      const state = await waitStateNow(job)
+      // Live copies have places of their own (claimNext), which the job places say nothing of.
+      const copies = job.instance && state?.is !== 'away' ? (await unfinished()).filter(j => j.worker === job.worker && j.instance && !j.clone && j.status !== 'queued').length : 0
+      if (copies >= MAX_INSTANCES_PER_WORKER) return waitingWords(job.worker, { is: 'full', running: copies }, now())
+      return (await listWordsOf(job).catch(() => null)) ?? waitingWords(job.worker, state, now())
+    },
     getStart: (id, worker, jobKey) => serial(async () => {
       const job = await read(id)
       if (!(job?.helper || job?.start) || job.worker !== worker || isFinal(job.status) || !(await keyOk(job, jobKey))) return null
