@@ -570,7 +570,10 @@ describe('size and leftovers', () => {
     await s.status('done', 'finished')
     await t.pass(1)
     const job = await t.get(id)
-    expect(job).toMatchObject({ status: 'failed', reason: expect.stringContaining('more than') })
+    expect(job.status).toBe('failed')
+    expect(job.reason).toContain('more than')
+    expect(job.reason).toContain(`The work is on GitHub, on the branch claude/sya-${id}-1`)
+    expect(job.reason).not.toContain('may still go on')
     expect(job.bundle).toBeUndefined()
   })
 
@@ -869,5 +872,170 @@ describe('an account switched off for jobs', () => {
     expect(await cli(['slots', 'cloud.main', '5'])).toBe(0)
     expect((await loadCloudAccounts(authDir(t.home)))![0]).toMatchObject({ maxAtOnce: 5 })
     expect((await loadCloudAccounts(authDir(t.home)))![0]!.off).toBeUndefined()
+  })
+})
+
+const noise = (kb: number) => Buffer.concat(Array.from({ length: kb / 64 }, () => crypto.getRandomValues(new Uint8Array(65_536))))
+const CAP = 200_000
+
+/** A main whose past weighs more than the cap, while its last commit weighs little. */
+async function heavyRepo(): Promise<{ bare: string; base: string }> {
+  const home = await temp('heavy-home')
+  const repo = await remoteRepo(home)
+  const dir = await temp('heavy')
+  await ok(['git', 'clone', '--quiet', repo.bare, dir], home, home)
+  await writeFile(join(dir, 'old.bin'), noise(384))
+  await ok(['git', 'add', '.'], dir, home)
+  await ok(['git', 'commit', '--quiet', '-m', 'heavy'], dir, home)
+  await ok(['git', 'rm', '--quiet', 'old.bin'], dir, home)
+  await ok(['git', 'commit', '--quiet', '-m', 'light again'], dir, home)
+  await ok(['bash', '-c', 'for i in $(seq 1 20); do git commit --quiet --allow-empty -m "c$i"; done'], dir, home)
+  await ok(['git', 'push', '--quiet', 'origin', 'main'], dir, home)
+  return { bare: repo.bare, base: await ok(['git', 'rev-parse', 'HEAD'], dir, home) }
+}
+type Session = Awaited<ReturnType<typeof session>>
+/** The work branch from `base`, with a merge whose side parent is older than it (as a release branch holds them), one new file, and pushed. */
+async function oldMerge(s: Session, base: string, more?: Buffer) {
+  await ok(['git', 'checkout', '--quiet', '-B', s.branch, base], s.dir, s.home)
+  const merge = await ok(['git', 'commit-tree', `${base}^{tree}`, '-p', base, '-p', `${base}~10`, '-m', 'old merge'], s.dir, s.home)
+  await ok(['git', 'reset', '--quiet', '--hard', merge], s.dir, s.home)
+  await writeFile(join(s.dir, 'new.bin'), more ?? Buffer.from('x\n'))
+  await ok(['git', 'add', '.'], s.dir, s.home)
+  await ok(['git', 'commit', '--quiet', '-m', 'new'], s.dir, s.home)
+  await ok(['git', 'push', '--quiet', 'origin', s.branch], s.dir, s.home)
+}
+
+describe('the repo\'s own past does not count', () => {
+  test('a merge of an old commit: the job comes home with only its own commits', async () => {
+    const { t, id, s } = await working({ repo: await heavyRepo(), maxBringBytes: CAP })
+    await oldMerge(s, t.repo.base)
+    await t.pass(1)
+    expect((await t.get(id)).status).toBe('running')
+    // Later work is still counted from what came, not from the history.
+    await s.commit('later.ts')
+    await s.status('done', 'finished')
+    await t.pass(1)
+    expect(await t.get(id)).toMatchObject({ status: 'done', bundle: { commits: 3 } })
+    expect(await landed(t, id)).toBe(3)
+  })
+
+  test('the same when the work is first seen with the end', async () => {
+    const { t, id, s } = await working({ repo: await heavyRepo(), maxBringBytes: CAP })
+    await oldMerge(s, t.repo.base, noise(64))
+    await s.status('done', 'finished')
+    await t.pass(1)
+    expect(await t.get(id)).toMatchObject({ status: 'done', bundle: { commits: 2 } })
+  })
+
+  test('work that is itself too big is stopped, also over an old merge', async () => {
+    const { t, id, s } = await working({ repo: await heavyRepo(), maxBringBytes: CAP })
+    await oldMerge(s, t.repo.base, noise(384))
+    await t.pass(1)
+    const job = await t.get(id)
+    expect(job.status).toBe('failed')
+    expect(job.reason).toContain('more than')
+    expect(job.reason).toContain(`on the branch ${s.branch}, and the session may still go on`)
+    expect(job.bundle).toBeUndefined()
+  })
+
+  test('a big history of its own is stopped', async () => {
+    const { t, id, s } = await working({ repo: await heavyRepo(), maxBringBytes: CAP })
+    await ok(['git', 'checkout', '--quiet', '--orphan', 'other'], s.dir, s.home)
+    await writeFile(join(s.dir, 'big.bin'), noise(384))
+    await ok(['git', 'add', '.'], s.dir, s.home)
+    await ok(['git', 'commit', '--quiet', '-m', 'elsewhere'], s.dir, s.home)
+    await ok(['git', 'push', '--quiet', 'origin', `HEAD:refs/heads/${s.branch}`], s.dir, s.home)
+    await s.status('done', 'finished')
+    await t.pass(1)
+    const job = await t.get(id)
+    expect(job).toMatchObject({ status: 'failed', reason: expect.stringContaining('more than') })
+    expect(job.bundle).toBeUndefined()
+  })
+
+  test('foreign histories merged in, one after the other over the same branch, add up and are stopped', async () => {
+    const { t, id, s } = await working({ repo: await heavyRepo(), maxBringBytes: CAP })
+    let pushes = 0
+    while ((await t.get(id)).status === 'running' && pushes < 8) {
+      pushes++
+      await ok(['git', 'checkout', '--quiet', '--orphan', `other${pushes}`], s.dir, s.home)
+      await writeFile(join(s.dir, 'big.bin'), noise(128))
+      await ok(['git', 'add', '.'], s.dir, s.home)
+      await ok(['git', 'commit', '--quiet', '-m', `elsewhere ${pushes}`], s.dir, s.home)
+      const merge = await ok(['git', 'commit-tree', 'HEAD^{tree}', '-p', t.repo.base, '-p', 'HEAD', '-m', 'joined'], s.dir, s.home)
+      await ok(['git', 'push', '--quiet', '--force', 'origin', `${merge}:refs/heads/${s.branch}`], s.dir, s.home)
+      await t.pass(1)
+    }
+    expect((await t.get(id)).reason).toContain('more than')
+    // 200 KB in all, and one fetch that was not counted.
+    expect(pushes).toBeLessThanOrEqual(3)
+  })
+
+  test('the first fetch is stopped at the limit and the history does not come the first time: the job still comes home', async () => {
+    const { t, id, s } = await working({ repo: await heavyRepo(), maxBringBytes: CAP })
+    await oldMerge(s, t.repo.base)
+    let tries = 0, here = false
+    t.fault.git = (args, c) => {
+      if (args.some(a => a.startsWith('--depth=2'))) {
+        if (++tries === 1) return Promise.resolve({ code: 128, stdout: '', stderr: 'the connection was lost' })
+        here = true
+        return null
+      }
+      if (here || args[0] !== 'fetch' || !args.at(-1)!.startsWith(`+refs/heads/${s.branch}:`)) return null
+      // As a real one: it grows past the limit, is ended, and leaves nothing behind.
+      const part = join(c.cwd!, 'part')
+      return writeFile(part, noise(400)).then(() => new Promise<void>(done => c.signal!.addEventListener('abort', () => done())))
+        .then(() => rm(part)).then(() => ({ code: 137, stdout: '', stderr: '' }))
+    }
+    await t.pass(3)
+    expect([tries, here, (await t.get(id)).status]).toEqual([2, true, 'running'])
+    await s.status('done', 'finished')
+    await t.pass(2)
+    expect((await t.get(id)).status).toBe('done')
+    expect(await landed(t, id)).toBe(2)
+  })
+
+  test('a cancel ends the fetch of the history, and the session is told', async () => {
+    const { t, id, s } = await working({ repo: await heavyRepo(), maxBringBytes: CAP })
+    await oldMerge(s, t.repo.base)
+    let held = false, ended = false
+    t.fault.git = (args, c) => {
+      if (!args.some(a => a.startsWith('--depth=2'))) return null
+      held = true
+      return new Promise(done => c.signal!.addEventListener('abort', () => { ended = true; done({ code: 137, stdout: '', stderr: '' }) }))
+    }
+    const step = t.pass(1)
+    while (!held) await Bun.sleep(5)
+    await t.jobs.cancel(id)
+    await step
+    expect(ended).toBe(true)
+    delete t.fault.git
+    await t.pass(1)
+    expect((await t.get(id)).status).toBe('cancelled')
+    // What the session had made still comes home.
+    expect(await landed(t, id)).toBe(2)
+  })
+
+  test('two jobs with different bases in one copy, each with an old merge', async () => {
+    for (const order of [[0, 1], [1, 0]]) {
+      const { t, id, s } = await working({ repo: await heavyRepo(), maxBringBytes: CAP })
+      // main moves on, and a second job starts from there.
+      const dir = await temp('moved')
+      await ok(['git', 'clone', '--quiet', t.repo.bare, dir], t.gitHome, t.gitHome)
+      await ok(['git', 'commit', '--quiet', '--allow-empty', '-m', 'moved'], dir, t.gitHome)
+      await ok(['git', 'push', '--quiet', 'origin', 'main'], dir, t.gitHome)
+      const moved = await ok(['git', 'rev-parse', 'HEAD'], dir, t.gitHome)
+      const second = await t.create('And the tests')
+      await t.runner.tick()
+      const other = await session(t.repo.bare, t.cloud.fired[1]!.text)
+      await other.status('working', 'claimed')
+      const jobs = [{ id, s, base: t.repo.base }, { id: second, s: other, base: moved }]
+      for (const i of order) {
+        await oldMerge(jobs[i]!.s, jobs[i]!.base)
+        await t.pass(1)
+      }
+      for (const j of jobs) await j.s.status('done', 'finished')
+      await t.pass(1)
+      for (const j of jobs) expect(await t.get(j.id)).toMatchObject({ status: 'done', bundle: { commits: 2 } })
+    }
   })
 })

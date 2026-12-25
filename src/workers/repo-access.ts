@@ -18,7 +18,10 @@ export const UNREACHABLE_MS = 10 * 60_000
  * The worker's words for a clone or fetch of the shared copy that was refused access (workers/repo.ts); not the job's own
  * checkout. Not a bare 403: a proxy or a rate limit says that too.
  */
-const ACCESS_FAILURE = /^git (clone|fetch) failed: .*(host key verification failed|permission denied \(|permission to \S+ denied|access to repository not granted|repository not found|repository '[^']*' not found|authentication failed|could not read (username|password)|terminal prompts disabled|returned error: 401)/i
+const ACCESS_WORDS = /(host key verification failed|permission denied \(|permission to \S+ denied|access to repository not granted|repository not found|repository '[^']*' not found|authentication failed|could not read (username|password)|terminal prompts disabled|returned error: 401)/i
+const ACCESS_FAILURE = new RegExp(`^git (clone|fetch) failed: .*${ACCESS_WORDS.source}`, 'i')
+/** Does what git printed say that the host refused access, or that there is no sign-in for it? */
+export const isAccessRefused = (said: string): boolean => ACCESS_WORDS.test(said)
 
 /**
  * Did the job end because its computer may not read the repo, before any agent started? Only the worker's own early end has

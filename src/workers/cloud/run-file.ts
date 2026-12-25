@@ -5,7 +5,7 @@ import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../../lib/core/atomic-write.ts'
 import { JOB_ID_RE } from '../job-store.ts'
-import type { CloudState } from './protocol.ts'
+import type { CloudState, Unread } from './protocol.ts'
 import type { ToClear } from './to-clear.ts'
 
 export interface Ending { kind: CloudState | 'failed' | 'cancelled'; why?: string; question?: string; report?: string; /** The commit the session named as its last. */ work?: string | null; /** Why it ends without fetching again. */ unfetched?: string }
@@ -13,11 +13,15 @@ export interface Run {
   job: string
   account: string
   repo: string
-  /** The repo as the job spelled it: what git reads, with the sign-in the owner has for that spelling (https or ssh). */
+  /** The repo as the job spelled it: what git reads, with the sign-in the owner has for that spelling (https or ssh). The other spelling, when only that one could be read before the first start. */
   url: string
   start: number
   jobKey: string
   base?: string
+  /** Before the first start: what was last said of why the repo cannot be read. */
+  unread?: Unread
+  /** And how often it refused access, and when last. */
+  refusals?: { tries: number; at: number }
   /** Start calls that may have started a session: at most 2. */
   calls: number
   retryAt?: number
@@ -46,6 +50,8 @@ export interface Run {
   failedAt?: number
   /** Bytes its fetches have added to the copy. */
   brought?: number
+  /** The base's own history was fetched for it, and what its first fetch brought beside that was not counted: once, and no more. */
+  history?: true
   /** Since when its end has been refused. */
   refusedAt?: number
   /** Its last status: it asked, and ended its turn. What it ends with when nobody answers. */
