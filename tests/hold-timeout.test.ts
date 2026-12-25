@@ -8,12 +8,18 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startDaemon, type DaemonServer } from '../src/commands/daemon.ts'
-import { BUN_MAX_IDLE_S, extendHold, HOLD_MARGIN_S, holdSeconds, JOB_STORE_HOLD_S } from '../src/lib/core/hold-timeout.ts'
+import { BUN_MAX_IDLE_S, extendHold, HOLD_MARGIN_S, holdSeconds, JOB_STORE_HOLD_S, USAGE_HOLD_S } from '../src/lib/core/hold-timeout.ts'
 import { mkdtemp } from './tmp'
 
 const u = (p: string) => new URL(`http://localhost${p}`)
 
 describe('holdSeconds', () => {
+  test('a usage read may go through every transcript first; writes and other pages keep the default', () => {
+    for (const p of ['/api/usage', '/api/usage/window?hours=24', '/api/board/usage?by=kind']) expect(holdSeconds('GET', u(p))).toBe(USAGE_HOLD_S)
+    for (const p of ['/api/usage-other', '/api/plan-meter']) expect(holdSeconds('GET', u(p))).toBeNull()
+    expect(holdSeconds('POST', u('/api/usage'))).toBeNull()
+  })
+
   test('a chat wait is held for the wait plus a margin, never past the wait cap', () => {
     expect(holdSeconds('GET', u('/api/chat/helperbot/threads/main?after=m1&waitMs=25000'))).toBe(25 + HOLD_MARGIN_S)
     expect(holdSeconds('GET', u('/api/chat/helperbot/threads/main?after=m1&waitMs=999999'))).toBe(60 + HOLD_MARGIN_S)
