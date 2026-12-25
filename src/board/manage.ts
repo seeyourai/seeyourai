@@ -77,7 +77,7 @@ export async function listBoards(refs: readonly BotDirRef[]): Promise<BoardsList
     if (!dir.startsWith(root)) {
       unmoved.push(r.name)
       const c = await countSpace(dir)
-      old.push({ bot: r.name, prefix: c.prefix, cards: c.open + c.done + c.ideas, todo: c.todo, doing: c.doing, needsYou: c.needsYou })
+      old.push({ bot: r.name, prefix: c.prefix, cards: c.open + c.done + c.ideas, todo: c.todo, doing: c.doing, needsYou: c.needsYou, ...(c.later ? { later: c.later } : {}) })
       continue
     }
     const space = dir.slice(root.length + 1)

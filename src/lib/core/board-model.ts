@@ -316,13 +316,18 @@ export function laneName(status: string, statuses: string[]): string {
   return defaults ? LANE_WORDS[status.trim().toLowerCase()] ?? status : status
 }
 
-/** What a board shows at a glance: tasks to do, in progress, and waiting on the person (done tasks count in none). */
-export interface BoardCounts { todo: number; doing: number; needsYou: number }
+/**
+ * What a board shows at a glance: tasks to do, in progress, and waiting on the person (done tasks count in none). The cards of a
+ * column named Later are `later` and not `todo`; it is left out when there are none, and by a computer that runs an older version.
+ */
+export interface BoardCounts { todo: number; doing: number; needsYou: number; later?: number }
 export function boardCounts(tasks: readonly { status: string; assignee: readonly string[]; labels?: readonly string[] }[], statuses: string[]): BoardCounts {
   const c: BoardCounts = { todo: 0, doing: 0, needsYou: 0 }
   for (const t of tasks) {
     if (isDone(t.status, statuses)) continue
-    if (t.status.trim().toLowerCase() === 'in progress') c.doing++
+    const status = t.status.trim().toLowerCase()
+    if (status === 'in progress') c.doing++
+    else if (status === 'later') c.later = (c.later ?? 0) + 1
     else c.todo++
     if (isWaitingOnYou(t)) c.needsYou++
   }
