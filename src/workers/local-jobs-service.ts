@@ -27,7 +27,7 @@ import { tryMachineLock } from '../lib/core/machine-lock.ts'
 import { jobConfigDir, sweepJobSessions } from './job-session.ts'
 import { isFinal, JOB_ID_RE, startOfJob, startsOver } from './job-store.ts'
 import {
-  autoRoom, loadLocalJobs, LOCAL_HARNESSES, LOCAL_SLOTS, LOCAL_WORKER, localRunRoot, saveLocalJobs, type LocalJobsConfig, type MachineSample, readMachine,
+  autoRoom, type MachineOver, loadLocalJobs, LOCAL_HARNESSES, LOCAL_SLOTS, LOCAL_WORKER, localRunRoot, saveLocalJobs, type LocalJobsConfig, type MachineSample, readMachine,
 } from './local-jobs.ts'
 export { readMachine } from './local-jobs.ts'
 import { createJobGroups, type GroupMembers } from './job-groups.ts'
@@ -44,6 +44,8 @@ export interface LocalJobsStatus extends LocalJobsConfig {
   running: string[]
   /** How many more could start now (Auto), or null when the machine could not be read. */
   room: number | null
+  /** With no room in Auto: what holds it back. */
+  over?: MachineOver
   /** Only its CPU share says no: the reviewer of a job that waits for it here may start all the same. */
   reviewerRoom?: true
   /** Why a waiting job is not started yet (no room), when that is so. */
@@ -51,7 +53,8 @@ export interface LocalJobsStatus extends LocalJobsConfig {
 }
 
 export interface LocalJobRunner {
-  status(): Promise<LocalJobsStatus>
+  /** `recent`: the runner's last look at the machine will do when it is a few seconds old (a new one takes seconds). */
+  status(o?: { recent?: boolean }): Promise<LocalJobsStatus>
   /** Change the setting (saved), and start or stop the runner to match. */
   configure(patch: { enabled?: boolean; memoryPct?: number; cpuPct?: number; maxAtOnce?: number }): Promise<LocalJobsStatus>
   /** Start the runner if the saved setting is on. */
@@ -108,6 +111,10 @@ export const STOP_WAIT_MS = 3_000
 
 /** A started job counts at its estimated cost for this long, before the machine's numbers show it. */
 const STARTING_MS = 60_000
+/** How old the runner's last look at the machine may be for whoever only shows it. */
+const LOOK_REUSE_MS = 15_000
+/** Room for more jobs, as one look at the machine had it. */
+interface Look { room: number | null; start: boolean; why: string | null; over?: MachineOver; reviewer?: true }
 
 /**
  * Why the runner failed, as one plain line that may go on the job's record: secrets masked, a path inside this app's home
@@ -138,16 +145,21 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
   const nowMs = o.now ?? Date.now
 
   /** Room for more jobs now (Auto): how many (null when the machine cannot be read: then one at a time), and why not when none. */
-  const roomNow = async (c: LocalJobsConfig): Promise<{ room: number | null; start: boolean; why: string | null; reviewer?: true }> => {
+  const roomNow = async (c: LocalJobsConfig): Promise<Look> => {
     const t = nowMs()
     starts = starts.filter(x => t - x < STARTING_MS)
     const m = await (o.machine ?? readMachine)().catch(() => null)
+    const seen = (look: Look): Look => { last = { at: nowMs(), look }; return look }
     // The machine cannot be read: one job at a time, never a guess.
-    if (!m) return running.size === 0 ? { room: null, start: true, why: null } : { room: null, start: false, why: 'waiting for the job running here to end (this computer\'s memory and load could not be read, so one job at a time)' }
+    if (!m) return seen(running.size === 0 ? { room: null, start: true, why: null } : { room: null, start: false, why: 'waiting for the job running here to end (this computer\'s memory and load could not be read, so one job at a time)' })
     const r = autoRoom(m, c, { starting: starts.length, running: running.size })
     const reviewer = r.room === 0 && autoRoom(m, c, { starting: starts.length, running: running.size, beside: true }).room > 0
-    return { room: r.room, start: r.room > 0, why: r.why, ...(reviewer ? { reviewer } : {}) }
+    return seen({ room: r.room, start: r.room > 0, why: r.why, ...(r.over ? { over: r.over } : {}), ...(reviewer ? { reviewer } : {}) })
   }
+  let last: { at: number; look: Look } | null = null
+  /** The last look while it is fresh, for a page that asks every few seconds. */
+  const lately = async (c: LocalJobsConfig): Promise<Look> =>
+    last && nowMs() - last.at < LOOK_REUSE_MS ? last.look : roomNow(c)
 
   /** The job's side of the wire: this computer's own job service, as the worker's calls would reach it. */
   const linkFor = (id: string, jobKey: string): JobLink => ({
@@ -462,11 +474,11 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
     return c
   }
 
-  const status = async (): Promise<LocalJobsStatus> => {
+  const status = async (ask: { recent?: boolean } = {}): Promise<LocalJobsStatus> => {
     const c = await loadLocalJobs(o.home)
-    const r: Partial<Awaited<ReturnType<typeof roomNow>>> = c.enabled ? await roomNow(c) : {}
+    const r: Partial<Look> = c.enabled ? await (ask.recent ? lately(c) : roomNow(c)) : {}
     const why = [...(c.enabled && waiting ? [waiting] : []), ...[...untold].map(([id, u]) => `job ${id} was interrupted and waits for its record to be written, which is tried again: ${u.why}`)].join('; ')
-    return { ...c, running: [...running], room: r.room ?? null, ...(r.reviewer ? { reviewerRoom: true as const } : {}), ...(why ? { waiting: why } : {}) }
+    return { ...c, running: [...running], room: r.room ?? null, ...(r.over ? { over: r.over } : {}), ...(r.reviewer ? { reviewerRoom: true as const } : {}), ...(why ? { waiting: why } : {}) }
   }
 
   const startIfReady = async (): Promise<void> => {

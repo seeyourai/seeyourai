@@ -1,6 +1,6 @@
 // GET /api/jobs/overview?since=<ms>[&agent=&computer=&finished=N]: the Jobs page's one read (job-overview.ts has the shape).
-// The records are the job store's, read from disk only when one changed; besides them it reads a report per worker with a job
-// running, and the end of a running job's log when it has grown. Nothing is read for a finished job.
+// The records are the job store's, read from disk only when one changed; besides them it reads a report per worker, and the end of
+// a running job's log when it has grown. Nothing is read for a finished job. The table of computers and the queue are job-computers.ts's.
 
 import { authDir, isOwnerSession, type RouteCtx } from '../access/index.ts'
 import { homeOf } from '../commands/route-kit.ts'
@@ -9,6 +9,7 @@ import { nostore } from '../lib/core/refusal.ts'
 import type { JobService } from './job-files.ts'
 import { cloudWorkerName, loadCloudAccounts } from './cloud/index.ts'
 import { isCloneJob } from './job-lines.ts'
+import { computersAtAGlance } from './job-computers.ts'
 import { jobsOverview, type OverviewComputer, type OverviewJob } from './job-overview.ts'
 import { cloudLabelsPart, jobView, withWorkerAway, type JobRouteOpts } from './job-route-kit.ts'
 import { isFinal, type Job } from './job-store.ts'
@@ -70,5 +71,8 @@ export async function overviewRoute(url: URL, ctx: RouteCtx, o: JobRouteOpts, vi
     since: num('since') ?? new Date(now).setHours(0, 0, 0, 0), ...(agent ? { agent } : {}), ...(computer ? { computer } : {}), ...(finished ? { finished } : {}),
   })
   await withSteps(page.running.flatMap(g => g.jobs), live, o.jobs)
-  return Response.json({ ...page, ...(await cloudLabelsPart(o)) }, nostore)
+  // A job listed above, under its open question, is not listed again in the queue.
+  const listed = page.waiting.map(j => j.id)
+  const glance = await computersAtAGlance(o, live, listed, { owner: isOwnerSession(ctx), ...(agent ? { agent } : {}), ...(computer ? { computer } : {}) })
+  return Response.json({ ...page, ...glance, ...(await cloudLabelsPart(o)) }, nostore)
 }

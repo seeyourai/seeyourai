@@ -37,8 +37,8 @@ export function RunRow({ j, title, under, className = '', children, ...rest }: {
 }
 
 /** "on demo-linux", to that computer's page (a tap on it does not open the row). */
-export const ComputerLink = ({ name }: { name: string }) => (
-  <Link to={computerHref(name)} className="linkish inline-flex min-h-6 items-center" data-testid="run-computer" onClick={e => e.stopPropagation()}>on {computerLabel(name)}</Link>
+export const ComputerLink = ({ name, label = computerLabel(name) }: { name: string; label?: string }) => (
+  <Link to={computerHref(name)} className="linkish inline-flex min-h-6 items-center" data-testid="run-computer" onClick={e => e.stopPropagation()}>on {label}</Link>
 )
 
 /** Why it does not go on by itself now (run-rows.ts awayLine); nothing when there is no such reason. */

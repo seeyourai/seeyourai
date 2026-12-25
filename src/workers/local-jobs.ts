@@ -133,6 +133,9 @@ export function parseMachineHeader(raw: string | null): MachineSample | null {
   return { totalMemBytes, availableMemBytes, cores, load1, ...(kv.has('cpu') ? { cpuBusy } : {}) }
 }
 
+/** Which share holds the next job back, each with the percent in use now. */
+export interface MachineOver { memory?: number; cpu?: number }
+
 /** What one more job is expected to take. */
 export interface JobCost { memBytes: number; cores: number }
 export const DEFAULT_JOB_COST: JobCost = { memBytes: 2 * 1024 ** 3, cores: 1 }
@@ -147,7 +150,7 @@ const gb = (b: number) => `${(b / 1024 ** 3).toFixed(1)} GB`
  * Never more than `share.maxAtOnce` (the owner's count) at once, nor than MAX_LOCAL_AT_ONCE. `beside`: the job is the reviewer of one
  * running here that only waits for it, so the CPU share is not asked; the memory and the count are. `where` names the computer in the reason (default "this computer").
  */
-export function autoRoom(m: MachineSample, share: { memoryPct: number; cpuPct: number; maxAtOnce?: number }, o: { starting?: number; running?: number; cost?: JobCost; where?: string; beside?: boolean } = {}): { room: number; why: string | null } {
+export function autoRoom(m: MachineSample, share: { memoryPct: number; cpuPct: number; maxAtOnce?: number }, o: { starting?: number; running?: number; cost?: JobCost; where?: string; beside?: boolean } = {}): { room: number; why: string | null; over?: MachineOver } {
   const cost = o.cost ?? DEFAULT_JOB_COST
   const starting = Math.max(0, o.starting ?? 0)
   const running = Math.max(starting, o.running ?? starting)
@@ -174,7 +177,12 @@ export function autoRoom(m: MachineSample, share: { memoryPct: number; cpuPct: n
   const cpuWhy = byCpu < 1 ? (measured
     ? `CPU: ${Math.round(m.cpuBusy! * 100)}% in use on ${m.cores} cores${starting ? `, plus ${starting} job${starting > 1 ? 's' : ''} just started` : ''}, and one more job would pass ${share.cpuPct}%`
     : `CPU: load ${load.toFixed(1)} on ${m.cores} cores, and one more job would pass ${share.cpuPct}%`) : null
-  return { room: 0, why: `waiting for room on ${o.where ?? 'this computer'} (${[memWhy, cpuWhy].filter(Boolean).join('; ')})` }
+  // What is in use now, of whichever share holds it back.
+  const over: MachineOver = {
+    ...(memWhy ? { memory: (m.totalMemBytes - m.availableMemBytes) / m.totalMemBytes * 100 } : {}),
+    ...(cpuWhy ? { cpu: inUse / m.cores * 100 } : {}),
+  }
+  return { room: 0, why: `waiting for room on ${o.where ?? 'this computer'} (${[memWhy, cpuWhy].filter(Boolean).join('; ')})`, over }
 }
 
 /** macOS `vm_stat`: memory that can be handed out now (free, inactive and speculative pages), or null. */

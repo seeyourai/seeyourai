@@ -36,12 +36,13 @@ Further reading: [How work flows](HOW-WORK-FLOWS.md) is the idea and the picture
 
 **Activity**, then **Jobs** (`/activity?view=jobs`), lists every job on every computer; the same tab in one agent's Activity lists its own. Under an agent in the side menu, tap "3 running · 3 queued" and then **All its jobs**; on **Computers**, tap **Jobs running**.
 
-- **Needs an answer** is on top when a job waits on a question, or stopped on one today.
-- **Running now**, by computer, with how full it is, and for each job its agent, how long it has run, its model and the last thing it did. Memory and CPU are shown to the owner only.
-- **Waiting**, in the order they start, with the reason. Jobs that wait for the same reason say it once, on the first; the others say how many are ahead.
+- **Computers** is a table of every computer jobs can run on: this computer (when it may run jobs), each worker and each Claude cloud account, idle ones too. **Running** is how many jobs run there of the most it runs. **Free** is how many more it would start now. When places are left and it would start none, it says why: `CPU 83%` or `memory 91%` (to the owner; others read `busy`), `disk low`, `in use`, `away 3h`, `paused`, `updating`, `off for jobs`, `no report`, and for a cloud account `plan used up`, `hourly limit`, `no repo` or `repos off`. **Waiting** is how many jobs are queued there. Computers with work waiting come first. Free places are marked when something waits on another computer.
+- **Needs an answer** comes next when a job waits on a question, or stopped on one today.
+- **Running now**, by computer, and for each job its agent, how long it has run, its model and the last thing it did. A computer's memory and CPU are shown to the owner only.
+- **Waiting** is grouped by what the jobs wait for, the largest group first: room on a computer (and what holds it), the plan or sign-in of a computer, or a limit of a cloud account. Each job says how long it has waited, its place in line and why only there: `sent there by name`, `needs a Mac`, `not on demo-linux`, `any computer` and so on. `moves to demo-linux by itself` means it goes there within a minute; `could run on demo-linux now` means a place is free there while its own computer still has a minute to take it. The page moves nothing.
 - **Finished lately** is today, then **Show more**, up to the newest 300 of the last 30 days. A failed one says why.
 
-Pick an agent or a computer to narrow it; the choice is in the address. Tap a job to open its page, where you answer or cancel it. Clones are not listed: they have their own rows under their agent.
+Pick an agent or a computer to narrow it; the choice is in the address. With an agent picked the table still counts every agent's jobs, since a place is taken whoever took it. An agent's own Jobs tab has no table. Tap a job to open its page, where you answer or cancel it. Clones are not listed: they have their own rows under their agent.
 
 ![The Jobs tab on a phone](media/jobs-page-phone.webp)
 

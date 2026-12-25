@@ -1,9 +1,9 @@
 // The Jobs tab of Activity: every job on one page. The answer is made by the dashboard's own function from example records (the
-// stages have no worker to run a job): a busy afternoon on three computers, one job that waits for an answer, and nothing at all.
+// stages have no worker to run a job): a busy afternoon on this computer, three workers and a Claude cloud account, one job that waits for an answer, and nothing at all.
 
 import { shot, text, type Scene } from '../scene-kit.ts'
 import { ago, NOW } from '../lib/clock.ts'
-import { jobsOverview, type JobsOverview, type OverviewComputer } from '../../../src/workers/job-overview.ts'
+import { jobsOverview, type JobsOverview, type OverviewComputer, type QueuedJob, type QueueGroup, type TableRow } from '../../../src/workers/job-overview.ts'
 import type { RunRecordJob } from '../../../src/workers/run-record.ts'
 
 const rec = (id: string, card: string, title: string, o: Record<string, unknown> = {}): RunRecordJob => {
@@ -14,16 +14,16 @@ const running = (id: string, card: string, title: string, forMin: string, o: Rec
 const queued = (id: string, card: string, title: string, sinceMin: string, o: Record<string, unknown> = {}) => rec(id, card, title, { status: 'queued', worker: 'demo-mac', createdAt: NOW - ago(sinceMin), ...o })
 const ended = (id: string, card: string, title: string, at: string, took: string, o: Record<string, unknown> = {}) =>
   rec(id, card, title, { status: 'done', outcome: 'done', createdAt: NOW - ago(at) - ago(took), startedAt: NOW - ago(at) - ago(took), endedAt: NOW - ago(at), equivCostUsd: 0.84, tokens: { input: 21_000, output: 9_400, cacheRead: 310_000 }, ...o })
-const FULL = 'waiting for room on demo-mac (CPU: 94% in use on 8 cores, and one more job would pass 80%; 3 of up to 6 running; its report 12s ago)'
-
 const BUSY = [
   running('j-run001', 'HELP-31', 'The calendar page opens on the day you left it', '48m', { worker: 'demo-mac' }),
   running('j-run002', 'GARD-8', 'A watering plan for the dry weeks', '22m', { worker: 'demo-mac', tier: 'frontier', model: 'opus' }),
   running('j-run003', 'HELP-34', 'Pictures in a report load as you scroll to them', '6m', { worker: 'demo-mac' }),
   running('j-run004', 'HELP-29', 'Search finds a word with an accent', '1h12m'),
   running('j-run005', 'HELP-36', 'Tell a slow answer from a lost one', '3m', { worker: 'this-computer', tier: 'small', model: 'haiku' }),
-  queued('j-wai001', 'GARD-9', 'Seeds to order before March, with prices', '14m', { waiting: FULL }),
-  queued('j-wai002', 'HELP-37', 'The settings page keeps its place when you go back', '9m', { waiting: FULL }),
+  running('j-run006', 'GARD-10', 'Compare three rain barrels', '9m', { worker: 'cloud.main' }),
+  queued('j-wai001', 'GARD-9', 'Seeds to order before March, with prices', '14m'),
+  queued('j-wai002', 'HELP-37', 'The settings page keeps its place when you go back', '9m'),
+  queued('j-wai004', 'HELP-39', 'A test for the date picker', '6m'),
   queued('j-wai003', 'HELP-38', 'A printed page has no menu on it', '4m', { worker: 'demo-old', workerAway: { lastSeen: NOW - ago('3h') } }),
   ended('j-end001', 'HELP-30', 'A long name no longer pushes the date off the row', '12m', '26m'),
   ended('j-end002', 'HELP-28', 'Move the photo import to the new format', '40m', '9m', { status: 'failed', outcome: 'failed', reason: 'the tests did not start: the image library is missing on demo-linux', worker: 'demo-linux', equivCostUsd: 0.21 }),
@@ -41,12 +41,29 @@ const ASKING = [
   ended('j-ask002', 'GARD-6', 'Pick the paint for the shed', '1h', '5m', { outcome: 'blocked', worker: 'demo-mac' }),
 ]
 const COMPUTERS: OverviewComputer[] = [
-  { name: 'demo-mac', busy: 0, slots: 6, auto: true, usage: 'memory 71% · CPU 94%' }, { name: 'demo-linux', busy: 0, slots: 4, auto: true, usage: 'memory 38% · CPU 22%' }, { name: 'this-computer', busy: 0, slots: 16, auto: true },
+  { name: 'demo-mac', busy: 0, slots: 6, auto: true, usage: 'memory 71% · CPU 94%' }, { name: 'demo-linux', busy: 0, slots: 4, auto: true, usage: 'memory 38% · CPU 22%' }, { name: 'this-computer', busy: 0, slots: 16, auto: true }, { name: 'cloud.main', busy: 0, slots: 5 },
 ]
+// The table and the queue as workers/job-computers.ts words them; it reads files, so the example states its answer.
+const ROOM: Record<string, Pick<TableRow, 'slots' | 'free' | 'why'>> = {
+  'demo-mac': { slots: 6, free: 0, why: 'CPU 94%' }, 'demo-old': { slots: 4, free: 0, why: 'away 3h' }, 'cloud.main': { slots: 5, free: 5 }, 'demo-linux': { slots: 4, free: 4 }, 'this-computer': { slots: 16, free: 5 },
+}
+const table = (jobs: RunRecordJob[]): TableRow[] => Object.entries(ROOM).map(([name, room]) => {
+  const running = jobs.filter(j => j.worker === name && j.status === 'running').length
+  return { name, ...room, running, free: room.why ? 0 : Math.min(room.free, room.slots! - running), waiting: jobs.filter(j => j.worker === name && j.status === 'queued').length }
+}).sort((a, b) => Number(!a.waiting) - Number(!b.waiting) || a.name.replace('this-', 'this ').localeCompare(b.name.replace('this-', 'this ')))
+const ROWS: Record<string, Omit<QueuedJob, 'id'>> = {
+  'j-wai001': { place: 1, only: ['needs a Mac'] }, 'j-wai002': { place: 2, only: ['sent there by name'] },
+  'j-wai004': { place: 3, only: ['any computer'], on: 'demo-linux', moves: true }, 'j-wai003': { place: 1, only: ['sent there by name'] },
+}
+const WHY: Record<string, string> = { 'demo-mac': 'CPU 94%, takes the next job when one more fits under 80%', 'demo-old': 'away 3h, starts when it is back' }
+const queue = (jobs: RunRecordJob[]): QueueGroup[] => Object.entries(WHY).flatMap(([computer, why]) => {
+  const mine = jobs.filter(j => j.worker === computer && j.status === 'queued')
+  return mine.length ? [{ computer, for: '{c}', why, total: mine.length, jobs: mine.map(j => ({ id: j.id, ...ROWS[j.id]! })) }] : []
+})
 const page = (jobs: RunRecordJob[], o: { agent?: string; finished?: number } = {}): JobsOverview => {
   const p = jobsOverview(jobs, COMPUTERS.map(c => ({ ...c, busy: jobs.filter(j => j.worker === c.name && j.status === 'running').length })), { since: NOW - ago('14h'), ...o })
   for (const g of p.running) for (const j of g.jobs) if (STEPS[j.id]) j.step = STEPS[j.id]!
-  return p
+  return { ...p, table: table(jobs), queue: queue(jobs.filter(j => !o.agent || j.agent === o.agent)) }
 }
 const jobs = (answer: JobsOverview, path = '/activity?view=jobs') => ({ motion: 'reduce', clock: 'fixed', path, answer: { '**/api/jobs/overview?*': answer } }) as const
 /** The example machine's own answer: no job was ever asked for there. */
@@ -56,17 +73,17 @@ const ready = `!!document.querySelector('[data-testid="jobs-page"]')`
 const fits = 'document.documentElement.scrollWidth <= innerWidth'
 
 export const scenes: Scene[] = [
-  shot('jobs-page-desktop', 'Activity, Jobs: what runs on each computer and how full it is, what waits and why, and what finished today, a failed one marked (desktop)', 'board', {
-    ...jobs(page(BUSY)), size: [1280, 1400], ready: `${ready} && ${text('HELP-31')}`, final: `${fits} && ${text('next up')} && ${text('Show more')}`,
+  shot('jobs-page-desktop', 'Activity, Jobs: a table of every computer with what it runs, what it has room for and what waits there, the queue by what it waits for, and what finished today (desktop)', 'board', {
+    ...jobs(page(BUSY)), size: [1280, 1970], ready: `${ready} && ${text('HELP-31')}`, final: `${fits} && ${text('3 wait for demo-mac')} && ${text('Show more')}`,
   }),
   shot('jobs-page-phone', 'The same page on a phone', 'board', {
-    ...jobs(page(BUSY)), size: [390, 1800], ready: `${ready} && ${text('HELP-31')}`, final: `${fits} && ${text('behind 4 jobs')}`,
+    ...jobs(page(BUSY)), size: [390, 2300], ready: `${ready} && ${text('HELP-31')}`, final: `${fits} && ${text('moves to demo-linux by itself')}`,
   }),
-  shot('jobs-page-asking-desktop', 'Activity, Jobs: a job that asks something is on top of everything, with its question; under it one that stopped on a question today (desktop)', 'board', {
-    ...jobs(page(ASKING)), size: [1280, 900], ready: `${ready} && ${text('Needs an answer')}`, final: `${fits} && ${text('Keep those two')}`,
+  shot('jobs-page-asking-desktop', 'Activity, Jobs: under the table of computers, a job that asks something comes first, with its question; under it one that stopped on a question today (desktop)', 'board', {
+    ...jobs(page(ASKING)), size: [1280, 1100], ready: `${ready} && ${text('Needs an answer')}`, final: `${fits} && ${text('Keep those two')}`,
   }),
   shot('jobs-page-asking-phone', 'The same on a phone', 'board', {
-    ...jobs(page(ASKING)), size: [390, 1000], ready: `${ready} && ${text('Needs an answer')}`, final: `${fits} && ${text('Keep those two')}`,
+    ...jobs(page(ASKING)), size: [390, 1250], ready: `${ready} && ${text('Needs an answer')}`, final: `${fits} && ${text('Keep those two')}`,
   }),
   shot('jobs-page-empty-desktop', 'Activity, Jobs before any job was asked for: the counts at 0 and what a job is (desktop)', 'board', {
     ...real, size: [1280, 500], ready: `${ready} && ${text('No jobs yet')}`, final: fits,
@@ -75,6 +92,6 @@ export const scenes: Scene[] = [
     ...real, size: [390, 600], ready: `${ready} && ${text('No jobs yet')}`, final: fits,
   }),
   shot('jobs-page-agent-phone', "One agent's own Activity, Jobs: only its jobs, and a way to every agent's (phone)", 'board', {
-    ...jobs(page(BUSY, { agent: 'helperbot' }), '/bot/helperbot/activity?view=jobs'), size: [390, 1650], ready: `${ready} && ${text('HELP-31')}`, final: `${fits} && ${text('Jobs of every agent')}`,
+    ...jobs(page(BUSY, { agent: 'helperbot' }), '/bot/helperbot/activity?view=jobs'), size: [390, 1900], ready: `${ready} && ${text('HELP-31')}`, final: `${fits} && ${text('Jobs of every agent')}`,
   }),
 ]

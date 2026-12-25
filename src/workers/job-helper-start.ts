@@ -39,7 +39,7 @@ export async function placeReviewer(o: JobRouteOpts, parent: Job, not: readonly 
     if (home && (c.local ? local?.maxAtOnce ?? Infinity : c.slots ?? 1) <= 1) continue
     // One with a job already waiting has no room to give away, unless that one waits for its plan.
     const queue = open.some(j => j.worker === c.computer && j.status === 'queued' && !j.clone && !j.instance && !planHolds(j, j.worker, now))
-    able.push({ c, room: !queue && (c.local ? c.available : !!await hasRoomNow(o, c)), beside: home && (c.local ? !!local?.reviewerRoom : !!await hasRoomNow(o, c, true)), cut: !!cut?.has(c.computer) })
+    able.push({ c, room: !queue && (c.local ? c.available : !!await hasRoomNow(o, c, open)), beside: home && (c.local ? !!local?.reviewerRoom : !!await hasRoomNow(o, c, open, true)), cut: !!cut?.has(c.computer) })
   }
   // One that could not reach the repo's host a moment ago comes last, but sooner there than nowhere.
   able.sort((a, b) => Number(a.cut) - Number(b.cut) || Number(b.room) - Number(a.room) || (a.room ? 0 : Number(b.beside) - Number(a.beside))
