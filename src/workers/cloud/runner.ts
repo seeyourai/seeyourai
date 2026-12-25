@@ -84,6 +84,8 @@ export function createCloudRunner(o: CloudRunnerOpts) {
   const maxBring = o.maxBringBytes ?? MAX_BRING_BYTES
   const tooBig = `its branches bring more than ${Math.round(maxBring / 1024 / 1024)} MB beyond the commit it was given (work that is not on top of that commit brings the whole history)`
   let looking = false
+  /** This dashboard is on its way out, and another may already go on with the runs: a step still under way starts no session and sends no message. */
+  let stopped = false
   /** The jobs whose step is under way: it alone holds their run. */
   const stepping = new Set<string>()
   // One at a time in each copy: two fetches would trip over its list of shallow commits, and its growth is one job's.
@@ -310,7 +312,8 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     // Looked at again right before the start: GitHub can take a while to answer, and the owner may have switched the repo off meanwhile.
     const latest = (await loadCloudAccounts(auth))?.find(a => a.name === run.account)?.routines.find(r => r.repo === run.repo)
     if (latest?.off) return holdOff(run, job)
-    if (!latest || !await takeStart(run.account, run.repo)) return
+    // Cancelled meanwhile: the next look ends it, and no session is left behind for it.
+    if (!latest || !goesOn(await o.jobs.get(run.job)) || stopped || !await takeStart(run.account, run.repo)) return
     delete run.heldOff
     const before = run.calls
     run.calls++
@@ -333,7 +336,7 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     } else await event(run, { type: 'progress', text: `${r.reason}: a session may have started. Waiting for it to claim the job.` })
   }
 
-  const talk = createTalk({ jobs: o.jobs, ...(o.mail ? { mail: o.mail } : {}), voice, names, now, log, save, event, workerOf })
+  const talk = createTalk({ jobs: o.jobs, stopped: () => stopped, ...(o.mail ? { mail: o.mail } : {}), voice, names, now, log, save, event, workerOf })
   const endAsking = (run: Run, job: Job, refused: string) => finish(run, job, { kind: 'asking', ...run.asking!, why: `It could not be asked here${run.asks?.some(a => a.q) ? ' again' : ''} (${refused})` })
 
   /** Read what the session pushed, and act on it. */
@@ -495,12 +498,13 @@ export function createCloudRunner(o: CloudRunnerOpts) {
   return {
     /** One look: heartbeats, new jobs and a step of each job, done when these steps are. A job whose last step still runs gets none, and holds up nobody. */
     async tick(): Promise<void> {
+      if (stopped) return
       if (looking) { if (unlock) await heartbeats(await loadRuns()); return }
       looking = true
       const { ids, accounts } = await look().finally(() => { looking = false })
       await Promise.all(ids.map(id => stepOf(id, accounts)))
     },
-    stop(): void { unlock?.(); unlock = null },
+    stop(): void { stopped = true; unlock?.(); unlock = null },
   }
 }
 export type CloudRunner = ReturnType<typeof createCloudRunner>
