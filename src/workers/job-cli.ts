@@ -248,7 +248,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       const job = (await api('GET', `/api/jobs/${encodeURIComponent(id)}`)).job as Job
       // The reason a job failed is its last error, when it said one; and what a queued job waits behind is its worker's other jobs.
       const lastError = isFinal(job.status) && job.status !== 'done' ? ((await api('GET', `/api/jobs/${encodeURIComponent(id)}/events?after=0`).catch(() => null))?.events as JobEvent[] | undefined)?.filter(e => e.type === 'error').at(-1) : undefined
-      const ahead = job.status === 'queued' ? aheadOf(job, ((await api('GET', `/api/jobs?worker=${encodeURIComponent(job.worker)}`).catch(() => null))?.jobs as Job[] | undefined) ?? []) : undefined
+      const ahead = job.status === 'queued' ? aheadOf(job, ((await api('GET', `/api/jobs?worker=${encodeURIComponent(job.worker)}&live=1`).catch(() => null))?.jobs as Job[] | undefined) ?? []) : undefined
       d.write(`${statusLine(job, { ...timeOpts(d), ...(lastError && 'text' in lastError ? { lastError: lastError.text } : {}), ...(ahead ? { ahead } : {}) })}\n`)
       if (job.mainNote) d.write(`  ${job.mainNote}\n`)
       if (isFinal(job.status) && pickable(job)) d.write(`  go on from it in a new job: ${pickUpCommand(job.id)}\n`)
@@ -401,15 +401,19 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       const f = flags(rest, ['card', 'worker', 'limit'], [])
       const limit = f.v.limit === undefined ? 20 : Number(f.v.limit)
       if (!Number.isInteger(limit) || limit < 1) throw new Stop('--limit: a whole number from 1, e.g. --limit 50')
-      const q = new URLSearchParams()
+      // Only what is shown: a whole record is about 25 KB, and thousands are kept. The jobs not ended come too, for what a queued one waits behind.
+      const q = new URLSearchParams({ limit: String(limit) })
       if (f.v.card) q.set('card', f.v.card)
       if (f.v.worker) q.set('worker', f.v.worker)
-      const jobs = (await api('GET', `/api/jobs${q.size ? `?${q}` : ''}`)).jobs as Job[]
+      const got = await api('GET', `/api/jobs?${q}`)
+      const jobs = got.jobs as Job[]
+      // A dashboard from before `limit` sends every job, and no total.
+      const total = typeof got.total === 'number' ? got.total : jobs.length
       // Newest first, and only the first `limit`.
       const newest = [...jobs].sort((a, b) => b.createdAt - a.createdAt)
       const shown = newest.slice(0, limit)
       d.write(jobs.length ? shown.map(j => statusLine(j, { ...timeOpts(d), ...(j.status === 'queued' && aheadOf(j, jobs) ? { ahead: aheadOf(j, jobs)! } : {}) })).join('\n') + '\n' : 'no jobs\n')
-      if (newest.length > shown.length) d.write(`${newest.length - shown.length} older job${newest.length - shown.length === 1 ? '' : 's'} not shown: --limit ${newest.length} shows all\n`)
+      if (total > shown.length) d.write(`${total - shown.length} older job${total - shown.length === 1 ? '' : 's'} not shown: --limit ${total} shows all\n`)
       return 0
     }
   }

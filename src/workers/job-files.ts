@@ -99,6 +99,8 @@ export interface JobServiceOpts {
   ownerNotices?: boolean
   /** How event files are read (tests pass one that counts bytes). */
   eventFs?: TranscriptFs
+  /** The look at a job's record file before it is read or not (tests pass one that counts). */
+  recordStat?: (path: string) => Promise<{ ino: number; size: number; ctimeMs: number; mtimeMs: number }>
   /**
    * How often the daemon's own loop sweeps the jobs (ms). Set only where that loop runs: a sweep much later than this means this
    * computer stalled (it slept, or ran out of memory), and every open job then gets a fresh heartbeat window before it is judged lost.
@@ -432,7 +434,7 @@ export function createJobService(o: JobServiceOpts): JobService {
   const records = new Map<string, { ino: number; size: number; ctimeMs: number; mtimeMs: number; job: Job | null }>()
   const readRecord = async (path: string): Promise<Job | null | undefined> => {
     // Looked at BEFORE reading: a write in between leaves a newer file than the one remembered, which is read next time.
-    const st = await stat(path).catch(() => null)
+    const st = await (o.recordStat ?? stat)(path).catch(() => null)
     if (!st) { records.delete(path); return undefined }
     const had = records.get(path)
     if (had && had.ino === st.ino && had.size === st.size && had.ctimeMs === st.ctimeMs && had.mtimeMs === st.mtimeMs) return had.job
@@ -451,10 +453,15 @@ export function createJobService(o: JobServiceOpts): JobService {
     if (here !== undefined) return here
     return (await readRecord(join(archDir, `${id}.json`))) ?? null
   }
+  /** While a sweep runs: the records written since it last looked, which it reads again (sweepOnce). */
+  let written: Set<string> | null = null
   const save = async (job: Job) => {
     await mkdir(dir, { recursive: true, mode: 0o700 })
     records.delete(file(job.id))
     await writeFileAtomic(file(job.id), `${JSON.stringify(job, null, 2)}\n`, { mode: 0o600 })
+    // Again: a read during the write may have remembered the record as it was.
+    records.delete(file(job.id))
+    written?.add(job.id)
     // The package lives as long as the job is open; the record keeps only its hash.
     if (isFinal(job.status)) { await rm(pkgFile(job.id), { force: true }).catch(() => {}); await rm(inboxFile(job.id), { force: true }).catch(() => {}); for (const f of [packBundlePath, startBundlePath]) await rm(f(o.home, job.id), { force: true }).catch(() => {}) }
   }
@@ -468,13 +475,20 @@ export function createJobService(o: JobServiceOpts): JobService {
     }
     return out
   }
-  const all = async (): Promise<Job[]> => {
-    const names = await readdir(dir).catch(() => [] as string[])
-    const ids = names.map(n => /^(j-[a-z0-9]+)\.json$/.exec(n)?.[1]).filter((id): id is string => !!id && JOB_ID_RE.test(id))
-    // Looked at together (a few hundred stats, most of them answered from the records above), never one after another.
-    const found = await Promise.all(ids.map(id => readRecord(file(id))))
-    const jobs = found.filter((j): j is Job => !!j)
-    return jobs.sort((a, b) => a.createdAt - b.createdAt)
+  const recordIds = async (): Promise<string[]> =>
+    (await readdir(dir).catch(() => [] as string[])).map(n => /^(j-[a-z0-9]+)\.json$/.exec(n)?.[1]).filter((id): id is string => !!id && JOB_ID_RE.test(id))
+  /** These records as they are now, oldest first. Looked at together (a stat each, most answered from the records above), never one after another. */
+  const readAll = async (ids: string[]): Promise<Job[]> =>
+    (await Promise.all(ids.map(id => readRecord(file(id))))).filter((j): j is Job => !!j).sort((a, b) => a.createdAt - b.createdAt)
+  /** Every kept job: a stat per record, thousands on a computer in use for weeks. Not for what runs at each event: that asks `unfinished`. */
+  const all = async (): Promise<Job[]> => readAll(await recordIds())
+  /**
+   * The jobs that have not ended, without a look at the files of those known to have. An ended job stays ended here, and
+   * `save` forgets the record it writes; a change by anything else is seen by the next sweep.
+   */
+  const unfinished = async (): Promise<Job[]> => {
+    const ids = (await recordIds()).filter(id => { const had = records.get(file(id))?.job; return !had || !isFinal(had.status) })
+    return (await readAll(ids)).filter(j => !isFinal(j.status))
   }
   const keyOk = async (job: Job, key: string | null) => !!key && !!job.jobKeyHash && key.length < 200 && timingSafeEqual(await digest(key), job.jobKeyHash)
 
@@ -873,7 +887,7 @@ export function createJobService(o: JobServiceOpts): JobService {
   let copies: CopyHooks | null = null
   let updateOf: (worker: string) => Promise<WorkerUpdate | null> = async () => null
   let waitOf: (computer: string, busy: number) => Promise<WaitState | null> = async () => null
-  const waitStateNow = async (job: Job): Promise<WaitState | null> => waitOf(job.worker, (await all()).filter(j => j.worker === job.worker && takesSlot(j)).length).catch(() => null)
+  const waitStateNow = async (job: Job): Promise<WaitState | null> => waitOf(job.worker, (await unfinished()).filter(j => j.worker === job.worker && takesSlot(j)).length).catch(() => null)
   /** Jobs whose helper is being started: the start runs outside the chain, and a second call must not pass its checks meanwhile. */
   const startingHelper = new Set<string>()
   /** May this job use the calls about its own commits? Asked again at every step, from the records and lists as they are now. */
@@ -1543,10 +1557,10 @@ export function createJobService(o: JobServiceOpts): JobService {
       lastPoll.set(worker, now())
       isThere(worker)
       // A clone on this computer is never handed to a runner and takes none of its slots: it runs in its own tmux session.
-      const open = (await all()).filter(j => j.worker === worker && !isFinal(j.status) && !j.clone)
+      const open = (await unfinished()).filter(j => j.worker === worker && !j.clone)
       // One job at a time per worker (this computer's own runner may be allowed more); live instances are counted apart.
       for (const j of open) await settle(j, enrolled)
-      const still = (await all()).filter(j => j.worker === worker && !isFinal(j.status) && !j.clone)
+      const still = (await readAll(open.map(j => j.id))).filter(j => j.worker === worker && !isFinal(j.status) && !j.clone)
       const jobsFull = still.filter(takesSlot).length >= Math.max(1, cap)
       const instancesFull = still.filter(j => j.instance && j.status !== 'queued').length >= MAX_INSTANCES_PER_WORKER
       // A worker whose update is on its way gets no new job, so it can update. Not held: a live copy, and a helper, whose parent
@@ -2133,45 +2147,63 @@ export function createJobService(o: JobServiceOpts): JobService {
   }
   /** Time's effects on every open job, late card notes, expired bundles, the archive. Inside serial. */
   async function sweepOnce(): Promise<void> {
+    const changed = written = new Set<string>()
+    try { await sweepJobs(changed) } finally { written = null }
+  }
+  /** `changed`: the records written since the last look, filled by `save`. */
+  async function sweepJobs(changed: Set<string>): Promise<void> {
     aliveSince()
     const enrolled = await enrolledNow()
+    // The folder is gone through once, not once per step: with thousands of kept jobs that is most of what an idle service does.
+    let kept = await all()
+    const jobsNow = async (): Promise<Job[]> => {
+      if (changed.size) {
+        const again = [...changed]
+        changed.clear()
+        kept = [...kept.filter(j => !again.includes(j.id)), ...await readAll(again)].sort((a, b) => a.createdAt - b.createdAt)
+      }
+      return kept
+    }
+    /** One step: what it is for is looked at again right before it is done, as something else may have written it meanwhile. */
+    const each = async (wanted: (j: Job) => boolean, act: (j: Job) => Promise<unknown>): Promise<void> => {
+      for (const seen of await jobsNow()) {
+        if (!wanted(seen)) continue
+        const j = await readRecord(file(seen.id))
+        if (j && wanted(j)) await act(j)
+      }
+    }
+    const pastKeeping = (j: Job): boolean => j.endedAt !== undefined && now() - j.endedAt > BUNDLE_KEEP_MS
     // A kept bundle goes after two weeks (the owner has had time to fetch it).
-    for (const j of await all()) {
-      if (j.bundle && j.endedAt !== undefined && now() - j.endedAt > BUNDLE_KEEP_MS) {
-        await rm(jobBundlePath(o.home, j.id), { force: true }).catch(() => {})
-        const { bundle: _b, ...rest } = j
-        await save({ ...rest, bundleExpired: true })
-      }
-    }
+    await each(j => !!j.bundle && pastKeeping(j), async j => {
+      await rm(jobBundlePath(o.home, j.id), { force: true }).catch(() => {})
+      const { bundle: _b, ...rest } = j
+      await save({ ...rest, bundleExpired: true })
+    })
     // And the commits of its earlier runs.
-    for (const j of await all()) {
-      if (j.earlier && j.endedAt !== undefined && now() - j.endedAt > BUNDLE_KEEP_MS) {
-        for (const e of j.earlier) await rm(earlierBundlePath(o.home, j.id, e.run), { force: true }).catch(() => {})
-        const { earlier: _e, ...rest } = j
-        await save(rest)
-      }
-    }
+    await each(j => !!j.earlier && pastKeeping(j), async j => {
+      for (const e of j.earlier!) await rm(earlierBundlePath(o.home, j.id, e.run), { force: true }).catch(() => {})
+      const { earlier: _e, ...rest } = j
+      await save(rest)
+    })
     // So do the files it brought back, at the same time.
-    for (const j of await all()) {
-      if (j.files && j.endedAt !== undefined && now() - j.endedAt > BUNDLE_KEEP_MS) {
-        await rm(jobOutputsDir(o.home, j.id), { recursive: true, force: true }).catch(() => {})
-        const { files: _f, ...rest } = j
-        await save({ ...rest, filesExpired: true })
-      }
-    }
+    await each(j => !!j.files && pastKeeping(j), async j => {
+      await rm(jobOutputsDir(o.home, j.id), { recursive: true, force: true }).catch(() => {})
+      const { files: _f, ...rest } = j
+      await save({ ...rest, filesExpired: true })
+    })
     // A landing whose program is gone (this computer restarted). What it left running is ended first, and until that is gone the record
     // stays `running`, so nothing else lands in the repo. Nobody saw its end, so it is called neither merged nor not merged.
-    for (const j of await all()) {
-      if (j.land?.state !== 'running' || landings.has(j.id)) continue
+    await each(j => j.land?.state === 'running' && !landings.has(j.id), async j => {
+      if (j.land?.state !== 'running') return
       const late = now() - j.land.at > LAND_LIMITS.timeoutMs + 15 * 60_000
-      if (!late && landRunnerAlive(j.land, startOf)) continue
+      if (!late && landRunnerAlive(j.land, startOf)) return
       const left = j.land.proc ? await endLandProcess(j.land.proc, startOf) : 'gone'
-      if (left === 'ours' || (left === 'maybe' && !late)) continue
+      if (left === 'ours' || (left === 'maybe' && !late)) return
       await rm(landDir(o.home, j.id), { recursive: true, force: true })
       const entry = await landingFor(o.home, j)
       if (entry) await dropJobBranch(entry.into, j.id, [j.land.commit, j.land.tip ?? '']).catch(() => {})
       await landingOver(j.id, { ok: false, ...(j.land.proc ? { unknown: true as const, why: 'the dashboard stopped while it was landing' } : { why: 'the dashboard stopped before the landing file ran' }) })
-    }
+    })
     // What a look left in a checkout when this program was stopped in the middle of it: once after a start, and again when one could not be taken away.
     if (!looksCleared) {
       const gone = await Promise.all((await loadLandings(o.home)).map(e => dropLooks(e.into, { keep: looking }).catch(() => false)))
@@ -2179,39 +2211,38 @@ export function createJobService(o: JobServiceOpts): JobService {
     }
     for (const id of looks.keys()) if (!looking(id) && isFinal((await read(id))?.status ?? 'done')) looks.delete(id)
     // The same for the first run of a job that was started again. Commits it sent with no end after them are kept.
-    for (const j of await all()) {
-      const first = j.interrupted?.lost?.first
-      if (!first || (firstTakes(j) && now() - first.at <= LATE_DELIVERY_MS)) continue
+    await each(j => !!j.interrupted?.lost?.first, async j => {
+      const first = j.interrupted!.lost!.first!
+      if (firstTakes(j) && now() - first.at <= LATE_DELIVERY_MS) return
       const run = asFirstRun(j)
       const keep = !!firstTakes(j) && await lateStanding({ ...run, lost: { ...run.lost!, at: now() } }, run.worker, first.enrollment) === null
       await closeFirst(j, keep, 'had sent commits and never said how it ended').catch(e => log(`job ${j.id}: could not let go of its first run: ${e instanceof Error ? e.message : String(e)}`))
-    }
+    })
     // A late end that did not come in its window never can: the kept key hash goes.
-    for (const j of await all()) {
+    await each(j => !!j.lost || !!j.tailKeyHash, async j => {
       const lostOver = !!j.lost && now() - j.lost.at > LATE_DELIVERY_MS
       const tailOver = !!j.tailKeyHash && now() - (j.endedAt ?? 0) > LATE_DELIVERY_MS
       if (lostOver || tailOver) { const { lost: _l, tailKeyHash: _t, ...rest } = j; await save({ ...rest, ...(j.lost && !lostOver ? { lost: j.lost } : {}), ...(j.tailKeyHash && !tailOver ? { tailKeyHash: j.tailKeyHash } : {}) }) }
-    }
+    })
     // OWNER DECIDES from a reviewer of a run that lost its worker: the second run never asks for it, so the agent is told here, once.
-    const everyone = await all()
+    const everyone = await jobsNow()
     for (const h of everyone) {
       if (!h.helper || h.helper.told || !isFinal(h.status) || helperVerdict(h) !== 'owner') continue
       const parent = everyone.find(j => j.id === h.parent)
       if (parent && !ofThisRun(parent, h)) await tellHelper((await read(parent.id)) ?? parent, h)
     }
-    for (const j of await all()) if (!isFinal(j.status) || (j.card && !j.card.closed) || j.notice?.state === 'due') await settle(j, enrolled)
+    await each(j => !isFinal(j.status) || (!!j.card && !j.card.closed) || j.notice?.state === 'due', j => settle(j, enrolled))
     // An old ended job, settled, moves to the archive (record and events; nothing is deleted).
-    for (const j of await all()) {
-      if (!isFinal(j.status) || j.endedAt === undefined || now() - j.endedAt <= ARCHIVE_AFTER_MS) continue
-      if ((j.card && !j.card.closed) || j.notice?.state === 'due' || j.bundle || j.files || j.earlier) continue
+    await each(j => isFinal(j.status) && j.endedAt !== undefined && now() - j.endedAt > ARCHIVE_AFTER_MS && !(j.card && !j.card.closed) && j.notice?.state !== 'due' && !j.bundle && !j.files && !j.earlier, async j => {
       await mkdir(archDir, { recursive: true, mode: 0o700 })
       await rename(evFile(j.id), join(archDir, `${j.id}.events.jsonl`)).catch(() => {})
       await rename(terminalFile(dir, j.id), terminalFile(archDir, j.id)).catch(() => {})
       records.delete(file(j.id))
       const moved = await rename(file(j.id), join(archDir, `${j.id}.json`)).then(() => true, e => { log(`job ${j.id}: could not archive: ${e instanceof Error ? e.message : String(e)}`); return false })
+      changed.add(j.id)
       if (moved) log(`job ${j.id}: archived (ended more than 30 days ago)`)
-    }
-    await releaseHeld(await all())
+    })
+    await releaseHeld(await jobsNow())
   }
   return svc
 }
