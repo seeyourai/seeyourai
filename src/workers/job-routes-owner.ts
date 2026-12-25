@@ -61,7 +61,8 @@ import { homeOf, knownBots } from '../commands/route-kit.ts'
 import { cloudRows, sessionRefusal } from './cloud/index.ts'
 import { cloudRoutes } from './cloud/routes.ts'
 import { cloudLabelsPart, JobRouteOpts, body, configOf, jobView, primaryName, requireOwnerTerminal, steerer, waitOf, withWorkerAway } from './job-route-kit.ts'
-import { pickable, pickUpCommand } from './job-lines.ts'
+import { isFirstInLine, pickable, pickUpCommand } from './job-lines.ts'
+import { lostLine, planHolds } from './lost-words.ts'
 import { pickUp } from './job-pick-up-start.ts'
 import { allowsApiKeyPlacement, createJob, jobAgentDecl, localJobsRefusedWords, memoryOf } from './job-start.ts'
 import { notOnOf, placeJob, placementCandidates, placementRequest } from './job-placement.ts'
@@ -652,19 +653,19 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     if (!job || !kept || !path) return no(job?.filesExpired ? 'its files were kept two weeks and have been removed' : 'no such file', 404)
     return outputResponse(path, name, req.headers.get('range'), url.searchParams.get('download') === '1')
   }
-  const m = /^\/api\/jobs\/([^/]+)(?:\/(events|terminal|stop-command|take-over|take-over-say|take-over-stop|hand-back|cancel|answer|say|fetch))?$/.exec(p)
+  const m = /^\/api\/jobs\/([^/]+)(?:\/(events|terminal|stop-command|take-over|take-over-say|take-over-stop|hand-back|cancel|run-next|answer|say|fetch))?$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return no('no such job', 404)
   const id = m[1]!
   if (hostClosedTo(ctx)) { const j = await o.jobs.get(id); if (j && hiddenJob(j)) return no('no such job', 404) }
   if (!m[2]) {
     if (req.method !== 'GET') return no('GET only', 405)
     const j = await o.jobs.get(id)
-    return j ? Response.json({ job: (await withWorkerAway([jobView(j)], o))[0] }, nostore) : no('no such job', 404)
+    return j ? Response.json({ job: await inLine((await withWorkerAway([jobView(j)], o))[0]!, o) }, nostore) : no('no such job', 404)
   }
   if (m[2] === 'events') {
     if (req.method !== 'GET') return no('GET only', 405)
     const r = await o.jobs.events(id, Number(url.searchParams.get('after')) || 0, waitOf(url))
-    return r ? Response.json({ job: (await withWorkerAway([jobView(r.job)], o))[0], events: r.events, next: r.next, ...(await cloudLabelsPart(o)) }, nostore) : no('no such job', 404)
+    return r ? Response.json({ job: await inLine((await withWorkerAway([jobView(r.job)], o))[0]!, o), events: r.events, next: r.next, ...(await cloudLabelsPart(o)) }, nostore) : no('no such job', 404)
   }
   if (m[2] === 'terminal') {
     // The same reach as its log, above: read only, text only.
@@ -768,10 +769,25 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
   const target = await o.jobs.get(id)
   if (!target) return no('no such job', 404)
   const bc = await body(req)
+  if (m[2] === 'run-next') {
+    // Who may, as for cancel: the owner and the dashboard's other hands move any job, an agent only the jobs it started.
+    const asks = steerer(ctx, target, bc, false, { namedIsAgent: true })
+    if (!asks.ok) return no(asks.error, 403)
+    const r = await o.jobs.runNext(id, asks.by, asks.agent ? asks.by : undefined)
+    if (!r.ok) return no(r.error, r.status)
+    // What it still waits for, whatever its place: a plan or sign-in that refused it, else the computer's own state.
+    const waits = planHolds(r.job, r.job.worker, Date.now()) ? lostLine(r.job) : await o.jobs.whyWaiting(id)
+    return Response.json({ job: await inLine(jobView(r.job), o), place: r.place, of: r.of, moved: r.moved, ...(waits ? { waits } : {}) }, nostore)
+  }
   const who = steerer(ctx, target, bc)
   if (!who.ok) return no(who.error, 403)
   const j = await o.jobs.cancel(id, undefined, who.by)
   return j ? Response.json({ job: jobView(j) }, nostore) : no('no such job', 404)
+}
+
+/** A waiting job says whether another waits before it, so that its page knows if Run next would do anything. */
+async function inLine<T extends ReturnType<typeof jobView>>(job: T, o: JobRouteOpts): Promise<T & { firstInLine?: boolean }> {
+  return job.status === 'queued' ? { ...job, firstInLine: isFirstInLine(job, await o.jobs.list({ worker: job.worker })) } : job
 }
 
 async function previewPlacement(req: Request, ctx: RouteCtx, o: JobRouteOpts, clone?: CloneCaller): Promise<Response> {

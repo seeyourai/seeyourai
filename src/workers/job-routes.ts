@@ -19,6 +19,7 @@
 //   POST /api/jobs {on, prompt, card?, bot?, timeoutSec?}  GET /api/jobs[?card=&worker=&agent=&live=1]  GET /api/jobs/<id>
 //   GET  /api/jobs/overview?since=<ms>[&agent=&computer=&finished=N]   every job in one capped answer: the Jobs page (workers/job-overview.ts)
 //   GET  /api/jobs/<id>/events?after=N&wait=25             POST /api/jobs/<id>/cancel
+//   POST /api/jobs/<id>/run-next {bot?}                    a waiting job moves to the front of its computer's line; an agent only among its own jobs
 //   GET  /api/jobs/<id>/terminal[?after=N]                 what the job's terminal shows, the newest without `after` (the same reach as its log)
 //   POST /api/jobs/<id>/stop-command {command?}            owner session only: end the command running now (its tool call's id), the job goes on
 //   POST /api/jobs/<id>/take-over                          owner session only, like the three below: stop the job where it is and drive its session (workers/take-over-record.ts)

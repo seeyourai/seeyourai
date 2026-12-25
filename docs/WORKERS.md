@@ -374,6 +374,7 @@ seeyourai job logs ID [--follow] # its events and result, each command on one li
 seeyourai job logs ID --full     # its terminal: every command with its output, edits, the agent's words
 seeyourai job status ID          # state, who it runs on, questions, commits
 seeyourai job list               # recent jobs, newest first
+seeyourai job next ID            # a waiting job runs next
 seeyourai job cancel ID          # stop it
 seeyourai job fetch ID           # bring a --repo job's commits back as branch job/ID
 seeyourai job fetch ID --run N   # the commits of an earlier run that ended on its plan's limit or an expired sign-in, or lost its worker
@@ -407,6 +408,15 @@ It is the switch **Send jobs here automatically** on the computer's card on the 
 changes it. The line `job run` prints, the Run now box and a refusal all name the computer that was passed over and why. It also
 holds for a job's reviewer and for a job moved off a computer that could not run it. Jobs already there stay. A worker revoked and
 enrolled again starts at yes.
+
+**Run next.** A computer takes its waiting jobs in the order they were asked for, a [reviewer](#a-reviewer-when-the-computers-are-busy)
+before all of them. To let one cut the line: **Run next** in the job's menu on its page or, with a right-click or long press, on
+its row on the Jobs page and in the side menu, or `seeyourai job next <id>`. It moves to the front of its computer's line;
+running jobs are not stopped, and there are no more places than before. You may move any job, and the one you moved last goes
+first. An agent may only reorder the jobs it started: its job takes the place of its first one there that could start now, and other
+agents' jobs keep theirs. (When one of the reordered jobs then leaves the line without running there, because it was cancelled or
+moved to another computer, another agent's job may start one job later than it would have.) A job you moved keeps its place, and which job moves to another computer that has room does not change by it. Whatever else holds a job back (the AI plan, a sign-in, a computer that is away or updating) still does, and the
+answer says so. The job's log says who moved it, and the lists say "Runs next".
 
 **A waiting job moves when another computer has room.** A job the router placed is not tied to that computer while it waits. About
 every 15 seconds the primary looks: when the job's computer has no room (every slot taken, no room in Auto, not connected, or it

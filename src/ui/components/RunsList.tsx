@@ -2,7 +2,7 @@
 // agent, a card or a computer. Shows only what the record has: an unknown cost says so. The list
 // is the same everywhere; `hide` leaves out the one fact the page already names.
 
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { api } from '../api.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { jobHref } from '../job-detail.ts'
@@ -19,11 +19,11 @@ const SHOWN = 20
 export type RunsFilter = { agent: string; card?: string } | { worker: string }
 
 /** One job as a row that opens its page: its state, what it is, and the lines under it. The Runs lists and the Jobs page draw the same one. */
-export function RunRow({ j, title, under, className = '', children }: { j: RunRecordJob; title: ReactNode; /** The state the heading over the rows says already: a row has a badge only when it is another. */ under?: string; className?: string; children: ReactNode }) {
+export function RunRow({ j, title, under, className = '', children, ...rest }: { j: RunRecordJob; title: ReactNode; /** The state the heading over the rows says already: a row has a badge only when it is another. */ under?: string; className?: string; children: ReactNode } & Omit<ComponentProps<typeof Item>, 'title'>) {
   const st = runState(j)
   const open = () => navigate(jobHref(j.id))
   return (
-    <Item id={`run-${j.id}`} role="listitem" variant="muted" size="sm" data-testid={`run-${j.id}`} className={`cursor-pointer hover:bg-muted/70 ${className}`} onClick={open}
+    <Item {...rest} id={`run-${j.id}`} role="listitem" variant="muted" size="sm" data-testid={`run-${j.id}`} className={`cursor-pointer hover:bg-muted/70 ${className}`} onClick={open}
       tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open() } }}>
       <ItemContent className="min-w-0">
         <ItemTitle className="flex-wrap">

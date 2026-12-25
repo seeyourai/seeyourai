@@ -5,10 +5,10 @@
 import { isCloudWorker } from '../lib/core/local-worker.ts'
 
 export type CloneMenuItem = 'open' | 'open-new-tab' | 'copy-id' | 'card' | 'terminal' | 'computer' | 'rename' | 'end'
-export type JobMenuItem = 'open' | 'copy-id' | 'copy-logs' | 'card' | 'computer' | 'cancel'
+export type JobMenuItem = 'open' | 'copy-id' | 'copy-logs' | 'card' | 'computer' | 'run-next' | 'cancel'
 
 export interface CloneMenuFacts { isOwner: boolean; hasCard: boolean }
-export interface JobMenuFacts { isOwner: boolean; hasCard: boolean }
+export interface JobMenuFacts { isOwner: boolean; hasCard: boolean; /** It waits, and another waits before it. */ canRunNext?: boolean }
 
 /** A clone row's items, top to bottom (a separator falls between the runs). */
 export function cloneMenuItems(f: CloneMenuFacts): CloneMenuItem[][] {
@@ -21,7 +21,8 @@ export function cloneMenuItems(f: CloneMenuFacts): CloneMenuItem[][] {
 export function jobMenuItems(f: JobMenuFacts): JobMenuItem[][] {
   const go: JobMenuItem[] = ['open', 'copy-id', 'copy-logs']
   const to: JobMenuItem[] = [...(f.hasCard ? ['card' as const] : []), 'computer']
-  return f.isOwner ? [go, to, ['cancel']] : [go, to]
+  const next: JobMenuItem[][] = f.canRunNext ? [['run-next']] : []
+  return f.isOwner ? [go, to, ...next, ['cancel']] : [go, to, ...next]
 }
 
 /** The command a job's log is read with at a terminal. */

@@ -38,7 +38,7 @@ const NAME_AN_AGENT = [
 const TESTED = [
   '/mcp', '/api/inbox', '/api/mailgraph/send', '/api/queue', '/api/bots/restart-stale-when-idle', '/api/exposure/review', '/api/boards/*/board',
   '/api/jobs/*', '/api/jobs/*/answer', '/api/jobs/*/cancel', '/api/jobs/*/events', '/api/jobs/*/fetch', '/api/jobs/*/files/*', '/api/jobs/*/say', '/api/jobs/*/terminal', '/api/jobs/*/stop-command',
-  '/api/jobs/*/take-over', '/api/jobs/*/take-over-say', '/api/jobs/*/take-over-stop', '/api/jobs/*/hand-back',
+  '/api/jobs/*/take-over', '/api/jobs/*/take-over-say', '/api/jobs/*/take-over-stop', '/api/jobs/*/hand-back', '/api/jobs/*/run-next',
 ]
 /** Harmless, and why. */
 const HARMLESS: Record<string, string[]> = {
@@ -196,7 +196,7 @@ describe('the lists, asked for real', () => {
 
   test('a job of the Steward\'s is not found by its id, to read or to steer', async () => {
     expect((await t.ask('here', 'GET', `/api/jobs/${JOB}`)).status).toBe(200)
-    for (const [m, p] of [['GET', ''], ['GET', '/events'], ['POST', '/cancel'], ['POST', '/say'], ['POST', '/answer'], ['GET', '/files/x'], ['GET', '/terminal'], ['POST', '/stop-command'], ['POST', '/take-over'], ['POST', '/take-over-say'], ['POST', '/take-over-stop'], ['POST', '/hand-back']] as const) {
+    for (const [m, p] of [['GET', ''], ['GET', '/events'], ['POST', '/cancel'], ['POST', '/say'], ['POST', '/answer'], ['GET', '/files/x'], ['GET', '/terminal'], ['POST', '/stop-command'], ['POST', '/take-over'], ['POST', '/take-over-say'], ['POST', '/take-over-stop'], ['POST', '/hand-back'], ['POST', '/run-next']] as const) {
       expect([p, (await t.ask('plain', m, `/api/jobs/${JOB}${p}`, m === 'POST' ? { text: 'hi' } : undefined)).status]).toEqual([p, 404])
     }
     expect((await t.ask('plain', 'GET', '/api/jobs/j-fedcba9876')).status).toBe(200)

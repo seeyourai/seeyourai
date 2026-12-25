@@ -8,6 +8,7 @@
 // and turns events into notes on the job's card (job-card.ts) with the board code that already
 // exists (board/store.ts changeBoard), signed as the job.
 
+import { byLine, isCloneJob, keyOf, lineOf, starterOf } from './job-lines.ts'
 import { boardOf, checkCardPrs, type PrCheckOpts } from '../board/index.ts'
 import { createReadStream } from 'node:fs'
 import { appendFile, copyFile, cp, lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
@@ -27,6 +28,7 @@ import { firstOutputsDir, jobOutputPath, jobOutputsDir, OUTPUT_LIMITS, outputTyp
 import { loadWorkers } from './worker-tokens.ts'
 import { computerLabel, isCloudWorker, switchedOffCloneWords } from '../lib/core/local-worker.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
+import { normalizeRepoUrl } from './trusted-repos.ts'
 import { CLOUD_REFUSAL, cloudWorkerName, loadCloudAccounts } from './cloud/accounts.ts'
 import { spentCloudWorkers } from './cloud/limits.ts'
 import { KEEP_MS } from './workspace.ts'
@@ -173,6 +175,11 @@ export interface JobService {
   events(id: string, after: number, waitMs?: number): Promise<{ job: Job; events: JobEvent[]; next: number } | null>
   /** Stop it. A job that waits for its end after a lost connection (`job.lost`) declines that end instead. `by`: who, for its log. */
   cancel(id: string, reason?: string, by?: string): Promise<Job | null>
+  /**
+   * Run next: move a waiting job to the front of its computer's line. `agent` set: an agent asks, so it only reorders its own
+   * waiting jobs there (the job takes the first of their places). `place` of `of`: where it stands among the jobs that wait.
+   */
+  runNext(id: string, by: string, agent?: string): Promise<{ ok: true; job: Job; place: number; of: number; moved: boolean } | { ok: false; error: string; status: number }>
   /** The worker asks for work, waiting up to `waitMs`. `instance`: it runs live copies of an agent (an older worker does not say so, and is never given one). */
   claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean; pickUp?: boolean; terminal?: boolean; takeOver?: boolean; withMain?: boolean; /** Its CPU share is used up: it takes nothing but the reviewer of a job that waits for it there. */ reviewerOnly?: boolean; /** It has no kept end to send: a job it lost may be given to it at once. */ nothingLate?: boolean; /** It ends a first run of a job that still goes on there before it starts the second (job-lost.ts). */ secondStart?: boolean; /** Of its queued jobs, only those this says yes to (workers/cloud: its start limits). */ eligible?: (job: Job) => boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string, /** Asked right before a job is given: is whoever asked still there? A job given to a process that is gone would only be lost. */ there?: () => Promise<boolean>): Promise<{ job: Job; jobKey: string } | null>
   /** The worker asked for something to do on its other poll (its commands): it is there, also while it has no slot free to ask for a job. */
@@ -1602,6 +1609,44 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (next !== job) { await save(next); wake() }
       return planNotice(await toCard(next))
     }),
+    runNext: (id, by, agent) => serial(async () => {
+      let job = await read(id)
+      const bad = (error: string, status = 409) => ({ ok: false as const, error, status })
+      if (!job) return bad('no such job', 404)
+      if (job.instance) return bad(`${id} is a live instance: it has no place in line to change`)
+      if (isCloneJob(job)) return bad(`${id} is a clone: it has no place in line to change`)
+      if (job.status !== 'queued') return bad(`${id} is ${job.status}: only a waiting job can be run next`)
+      if (job.cancelRequested) return bad(`${id} is being cancelled`)
+      if (agent !== undefined && starterOf(job) !== agent) return bad(`${id} is not a job ${agent} started`, 403)
+      const at = now()
+      const worker = job.worker
+      const waiting = (await unfinished()).filter(j => j.id !== id && j.worker === worker && j.status === 'queued' && !isCloneJob(j))
+      // Reviewers have their own order, before everything.
+      const peers = waiting.filter(j => !!j.helper === !!job!.helper)
+      let moved = true
+      if (agent === undefined) job = { ...job, lineAt: Math.min(lineOf(job), ...peers.map(lineOf)) - 1 }
+      else {
+        // Only the places its own jobs hold change hands, and only of those that could start now: one held back (by its plan, a run
+        // that was lost, or a repo a cloud account may not start) gives nobody else its turn. What the owner moved stays.
+        const gives = (j: Job) => starterOf(j) === agent && !planHolds(j, worker, at) && !j.interrupted?.lost && !(j.movedUp && !j.movedUp.agent)
+          && (!isCloudWorker(worker) || (!!j.repo && normalizeRepoUrl(j.repo) === normalizeRepoUrl(job!.repo)))
+        const own = [...peers.filter(gives), job].sort(byLine)
+        const i = own.findIndex(j => j.id === id)
+        moved = i > 0
+        const places = own.slice(0, i + 1).map(j => ({ lineAt: lineOf(j), lineKey: keyOf(j) }))
+        if (moved) {
+          for (let k = 0; k < i; k++) { const { movedUp: _by, ...rest } = own[k]!; await save({ ...rest, ...places[k + 1]! }) }
+          job = { ...job, ...places[0]! }
+        }
+      }
+      if (moved) {
+        job = await addEvent({ ...job, movedUp: { by, at, ...(agent === undefined ? {} : { agent: true as const }) } }, { type: 'note', text: `Moved to run next by ${by}.` })
+        await save(job)
+        wake()
+      }
+      const line = [...(await unfinished()).filter(j => j.id !== id && j.worker === worker && j.status === 'queued' && !isCloneJob(j) && !planHolds(j, worker, at)), job].sort(byLine)
+      return { ok: true as const, job, place: line.findIndex(j => j.id === id) + 1, of: line.length, moved }
+    }),
     claimNext: (worker, waitMs = 0, cap = 1, features = {}, enrollment, there) => waitUntil<{ job: Job; jobKey: string } | 'gone'>(waitMs, () => { const asked = performance.now(); return serial(async () => {
       const enrolled = await enrolledNow()
       if (!enrolled.has(worker) || enrolled.held(worker)) return null
@@ -1631,8 +1676,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       const held = !jobsFull && still.some(j => j.status === 'queued' && waitsForUpdate(j)) && !!await updateOf(worker).catch(() => null)
       // Switched off: nothing new is handed out, whatever the worker's release asks.
       const next = enrolled.off(worker) ? [] : still.filter(j => j.status === 'queued' && mayTake(j) && (j.instance ? !instancesFull : !jobsFull) && !(held && waitsForUpdate(j)) && !tooSoon.has(j.id) && !planHolds(j, worker, now()))
-      // A reviewer first: the job it is for holds a place until it answers.
-      let job = next.find(j => j.helper) ?? next[0]
+      // In the order of the line (job-lines.ts): a reviewer first, as the job it is for holds a place until it answers.
+      let job = next.sort(byLine)[0]
       if (!job) return null
       if (job.helper) {
         // It may have waited long: never longer than its parent has left now.

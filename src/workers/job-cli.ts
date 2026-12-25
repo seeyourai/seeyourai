@@ -16,7 +16,7 @@
 //    and the tool needed (least busy first), and this computer only when no worker can take it; the line "sent to X: why" says so)
 //   package <agent> [--card <id>] [--task "text"] [--memory a,b]   what would be sent with a job, without sending it
 //   package [<agent>] --check     a local self-test: builds the package for each agent (or one) and exits 1 when instructions, skills, reachable notes or recent messages are missing
-//   logs <id> [--follow | --full]     status <id> [--json]     cancel <id>     list [--card <id>] [--worker <name>] [--limit N]   (newest first, 20 by default)
+//   logs <id> [--follow | --full]     status <id> [--json]     next <id>     cancel <id>     list [--card <id>] [--worker <name>] [--limit N]   (newest first, 20 by default)
 //   key workspace <id>|--clear   this computer's workspace id for the jobs key (an organization-scoped key needs it); owner at the terminal, never an agent
 //   landing list | allow <url> --agent <name> --into <dir> | remove <url> --agent <name>   whose jobs may land reviewed changes where (workers/job-landing.ts)
 //   fetch <id> [--into <dir>]   a repo job's commits, as branch job/<id> in your own checkout (default: this folder, if its origin is the job's repo)
@@ -52,7 +52,7 @@ import { thisBot } from '../agents/index.ts'
 import { boardOf } from '../board/index.ts'
 import { normalizeKind, WORK_KINDS } from '../lib/bot/work-kind.ts'
 import { cardWorker } from './card-where.ts'
-import { pickable, pickUpCommand } from './job-lines.ts'
+import { isFirstInLine, pickable, pickUpCommand } from './job-lines.ts'
 import { aheadOf, awayWarning, blockedLines, copyJobFiles, detachedLine, eventLine, filesLines, frameEnd, frameStart, givenLines, offListText, questionLines, resultWithoutCommitsNote, sessionMessageLines, squash, statusLine, withoutResultEcho } from './job-words.ts'
 import { Api, JobCliDeps, Stop, client, flags, parseTimeout, processInterrupt } from './job-client.ts'
 
@@ -249,8 +249,9 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       const job = (await api('GET', `/api/jobs/${encodeURIComponent(id)}`)).job as Job
       // The reason a job failed is its last error, when it said one; and what a queued job waits behind is its worker's other jobs.
       const lastError = isFinal(job.status) && job.status !== 'done' ? ((await api('GET', `/api/jobs/${encodeURIComponent(id)}/events?after=0`).catch(() => null))?.events as JobEvent[] | undefined)?.filter(e => e.type === 'error').at(-1) : undefined
-      const ahead = job.status === 'queued' ? aheadOf(job, ((await api('GET', `/api/jobs?worker=${encodeURIComponent(job.worker)}&live=1`).catch(() => null))?.jobs as Job[] | undefined) ?? []) : undefined
-      d.write(`${statusLine(job, { ...timeOpts(d), ...(lastError && 'text' in lastError ? { lastError: lastError.text } : {}), ...(ahead ? { ahead } : {}) })}\n`)
+      const line = job.status === 'queued' ? ((await api('GET', `/api/jobs?worker=${encodeURIComponent(job.worker)}&live=1`).catch(() => null))?.jobs as Job[] | undefined) ?? [] : []
+      const ahead = job.status === 'queued' ? aheadOf(job, line) : undefined
+      d.write(`${statusLine(job, { ...timeOpts(d), ...(lastError && 'text' in lastError ? { lastError: lastError.text } : {}), ...(ahead ? { ahead } : {}), first: isFirstInLine(job, line) })}\n`)
       if (job.mainNote) d.write(`  ${job.mainNote}\n`)
       if (isFinal(job.status) && pickable(job)) d.write(`  go on from it in a new job: ${pickUpCommand(job.id)}\n`)
       for (const l of givenLines(job)) d.write(`  ${l}\n`)
@@ -328,6 +329,16 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       }
       if (sent.queued === true && isCloudWorker(String((sent.job as Job | undefined)?.worker ?? ''))) { d.write(`${id}: ${String(sent.note)}\n`); return 0 }
       d.write(sent.question !== undefined ? `answered ${String(sent.question)} of ${id}; it carries on\n` : sent.queued === true ? `${id} has not started: it will read this when it does, if its worker can read messages\n` : `told ${id}; it reads it at its next turn, so a single long command finishes first\n`)
+      return 0
+    }
+    case 'next': {
+      const id = rest[0] ?? (() => { throw new Stop('which job? seeyourai job next <id>') })()
+      const r = await steerApi('run a job next', 'POST', `/api/jobs/${encodeURIComponent(id)}/run-next`, d.env.BOT_NAME ? { bot: d.env.BOT_NAME } : {})
+      const job = r.job as Job
+      const where = computerLabel(job.worker)
+      const place = r.place === 1 ? `first in line on ${where}` : `place ${String(r.place)} of ${String(r.of)} in line on ${where}`
+      d.write(`${job.id}: ${r.moved === false ? 'already first of your waiting jobs there, ' : ''}${place}\n`)
+      if (typeof r.waits === 'string') d.write(`  ${r.waits}\n`)
       return 0
     }
     case 'cancel': {
@@ -415,12 +426,12 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       // Newest first, and only the first `limit`.
       const newest = [...jobs].sort((a, b) => b.createdAt - a.createdAt)
       const shown = newest.slice(0, limit)
-      d.write(jobs.length ? shown.map(j => statusLine(j, { ...timeOpts(d), ...(j.status === 'queued' && aheadOf(j, jobs) ? { ahead: aheadOf(j, jobs)! } : {}) })).join('\n') + '\n' : 'no jobs\n')
+      d.write(jobs.length ? shown.map(j => statusLine(j, { ...timeOpts(d), first: !f.v.card && isFirstInLine(j, jobs), ...(j.status === 'queued' && aheadOf(j, jobs) ? { ahead: aheadOf(j, jobs)! } : {}) })).join('\n') + '\n' : 'no jobs\n')
       if (total > shown.length) d.write(`${total - shown.length} older job${total - shown.length === 1 ? '' : 's'} not shown: --limit ${total} shows all\n`)
       return 0
     }
   }
-  throw new Stop(`job: unknown verb '${verb}' (run|say|package|logs|status|answer|cancel|fetch|key|repos|landing|list)`)
+  throw new Stop(`job: unknown verb '${verb}' (run|say|package|logs|status|answer|next|cancel|fetch|key|repos|landing|list)`)
 }
 
 const timeOpts = (d: JobCliDeps): { tz?: string; now: number } => ({ ...(d.tz ? { tz: d.tz } : {}), now: (d.now ?? Date.now)() })

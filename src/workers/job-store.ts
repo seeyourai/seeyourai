@@ -6,6 +6,7 @@
 // ends at once; a claimed or running one is told on its next heartbeat reply and ends when the
 // worker reports back (or is lost). The files and the waiting are in job-files.ts.
 
+import { inNewLine } from './job-lines.ts'
 import { mainNoteOf } from './main-note.ts'
 import { maskSecrets } from '../lib/core/mask-secrets.ts'
 import { carriedVerdict, strictestCarried, type CarriedVerdict } from './job-verdict.ts'
@@ -223,6 +224,11 @@ export interface Job {
   asked?: string[]
   status: JobStatus
   createdAt: number
+  /** Its place in line, once moved (Run next; job-lines.ts byLine); absent = createdAt. `lineKey`: its id there, for two of the same moment. */
+  lineAt?: number
+  lineKey?: string
+  /** `agent`: moved by the agent that started it, among its own jobs. */
+  movedUp?: { by: string; at: number; agent?: true }
   /** Until when nothing could take it, because the list of Claude cloud accounts could not be read: its wait counts from then. */
   waitFrom?: number
   /** It waited for a computer that was switched off (switched-off.ts): its package is made good again when it is taken, however long that was. */
@@ -642,12 +648,12 @@ export function waitingMovable(job: Job, from: string): string | null {
 
 /** The waiting job in `to`'s queue. Its age, its package and everything asked of it stay. */
 export const requeueJob = (job: Job, to: string, placed: string, now: number): Job =>
-  ({ ...job, worker: to, placed: placed.slice(0, 240), requeued: { from: job.worker, at: now, times: (job.requeued?.times ?? 0) + 1 } })
+  ({ ...inNewLine(job), worker: to, placed: placed.slice(0, 240), requeued: { from: job.worker, at: now, times: (job.requeued?.times ?? 0) + 1 } })
 
 /** The job as it is when queued on `to`: nothing of its first attempt's claim is kept. */
 export function moveJob(job: Job, to: string, placed: string, now: number): Job {
   const { mainNote: _mn, jobKeyHash: _k, claimedBy: _c, claimedAt: _a, startedAt: _s, beatAt: _b, steerable: _st, lateOk: _l, heldAt: _h, terminal: _te, stopCommand: _sc, takeable: _ta, takeOver: _to, pausedMs: _p, away: _aw, ...rest } = job
-  return { ...rest, worker: to, status: 'queued', seq: 0, placed: placed.slice(0, 240), moved: { from: job.worker, at: now } }
+  return { ...inNewLine(rest), worker: to, status: 'queued', seq: 0, placed: placed.slice(0, 240), moved: { from: job.worker, at: now } }
 }
 
 /** The same for a job whose computer could not reach `host`. Its other move, for a setup step or a repo's access, is not used up by it. */

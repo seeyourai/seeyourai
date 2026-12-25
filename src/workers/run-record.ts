@@ -68,6 +68,10 @@ export interface RunRecordJob {
   status: string
   harness?: string
   createdAt: number
+  /** Its place in its computer's line, once moved (job-lines.ts byLine), and who moved it last. */
+  lineAt?: number
+  lineKey?: string
+  movedUp?: { by: string; at: number; agent?: true }
   claimedAt?: number
   startedAt?: number
   endedAt?: number
@@ -131,6 +135,8 @@ export interface RunRecordJob {
 /** A job as GET /api/jobs/<id> sends it: the run record and what the detail view shows (workers/job-store.ts has the whole record). */
 export interface JobFull extends RunRecordJob {
   prompt?: string
+  /** A queued one: does no other job wait before it on its computer? */
+  firstInLine?: boolean
   /** The finished job it goes on from, and the jobs that go on from it (job-pick-up.ts). */
   continues?: string
   continuedBy?: string[]

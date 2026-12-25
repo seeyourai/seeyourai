@@ -128,6 +128,8 @@ const job: Command = {
     '     last minute',
     '  seeyourai job answer ID "TEXT" [--question q1]   answer a blocked job\'s',
     '     question; the job carries on',
+    '  seeyourai job next ID     a waiting job runs next on its computer (an agent:',
+    '     next of its own jobs); running jobs are not stopped',
     '  seeyourai job cancel ID   stop a job',
     '   Results',
     '  seeyourai job fetch ID [--into DIR]   bring a --repo job\'s commits back as',

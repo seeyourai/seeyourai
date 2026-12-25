@@ -1,15 +1,16 @@
 // Every job on one page, the Jobs tab of Activity (and of one agent's Activity: `bot`): what needs an answer, what runs on which
-// computer, what waits and why, and what finished lately. One read (GET /api/jobs/overview). Read-only: a row opens the job's own
-// page, where it is answered or cancelled. The rows and their words are the Runs lists'.
+// computer, what waits and why, and what finished lately. One read (GET /api/jobs/overview). A row opens the job's own page, where it
+// is answered or cancelled; a waiting row also has the job menu (Run next). The rows and their words are the Runs lists'.
 
 import { useState, type ReactNode } from 'react'
 import { jobsFilterOf, jobsHref, type JobsFilter } from '../activity-view.ts'
+import { jobHref } from '../job-detail.ts'
 import { api } from '../api.ts'
 import { computerLabel } from '../../lib/core/local-worker.ts'
 import type { JobsOverview, OverviewJob } from '../../workers/view.ts'
 import { computerHref } from '../computer-page.ts'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
-import { choicesOf, countsOf, finishedMore, firstReasons, fullWords, jobTitle, runningFacts, startOfToday, waitingWords } from '../jobs-page.ts'
+import { choicesOf, countsOf, finishedMore, firstReasons, fullWords, jobTitle, menuJob, runningFacts, startOfToday, waitingWords } from '../jobs-page.ts'
 import { runLine, whenLine } from '../run-rows.ts'
 import { useBotNames } from '../useBotLabel.ts'
 import { Button } from '@/components/ui/button'
@@ -17,6 +18,7 @@ import { ItemDescription, ItemGroup } from '@/components/ui/item'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Empty, Panel } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
+import { JobRowMenu } from './RowMenu.tsx'
 import { AwayLine, ComputerLink, RunRow } from './RunsList.tsx'
 import { Section, SectionStack } from './Section.tsx'
 
@@ -93,10 +95,13 @@ export function JobsLists({ data, now, bot, filtered = false, onMore }: { data: 
         <Section title="Waiting" note={`${counts.waiting}, in the order they start`} testid="jobs-waiting">
           <ItemGroup className="gap-1.5">
             {waiting.map(j => (
-              <RunRow key={j.id} j={j} title={jobTitle(j)} under="Queued">
-                <Line testid="job-waits">{[...agent(j), waitingWords(j)].join(' · ')}</Line>
-                {reasons.has(j.id) && <AwayLine j={j} />}
-              </RunRow>
+              // Right-click or long press: the side menu's job menu, with Run next. Cancel stays on the job's page.
+              <JobRowMenu key={j.id} j={menuJob(j)} agent={j.card?.bot ?? j.agent ?? ''} isOwner={false} open={() => navigate(jobHref(j.id))} onPick={() => {}}>
+                <RunRow j={j} title={jobTitle(j)} under="Queued">
+                  <Line testid="job-waits">{[...agent(j), waitingWords(j)].join(' · ')}</Line>
+                  {reasons.has(j.id) && <AwayLine j={j} />}
+                </RunRow>
+              </JobRowMenu>
             ))}
           </ItemGroup>
           {hidden(waiting.length, counts.waiting)}

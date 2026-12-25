@@ -14,6 +14,7 @@
 // trusts at that moment: it carries that job's commits. When no computer has room it goes to the one its job waits on, where it may
 // start beside it when only the CPU share says no.
 
+import { byMove } from './job-lines.ts'
 import { authDir } from '../access/index.ts'
 import { claudeAccounts, withoutAccounts } from '../ai-setup/index.ts'
 import type { AiSetup, ClaudeAccountView } from '../ai-setup/view.ts'
@@ -155,14 +156,14 @@ async function releaseHeld(o: JobRouteOpts, open: readonly Job[], claude: (compu
   return any
 }
 
-/** Move the waiting jobs that can start sooner elsewhere, reviewers first, then oldest first, at most one to each computer a call. Returns the moved ones. */
+/** Move the waiting jobs that can start sooner elsewhere, in the order of job-lines.ts byMove, at most one to each computer a call. Returns the moved ones. */
 export async function moveWaitingJobs(o: JobRouteOpts): Promise<Job[]> {
   const now = (o.now ?? Date.now)()
   let open = await o.jobs.list()
   const seen = new Map<string, Promise<ClaudeThere>>()
   const claude = (c: string) => seen.get(c) ?? seen.set(c, claudeOf(o, c)).get(c)!
   if (await releaseHeld(o, open, claude, now)) open = await o.jobs.list()
-  const waiting = open.filter(j => waitingMovable(j, j.worker) === null).sort((a, b) => Number(!!b.helper) - Number(!!a.helper))
+  const waiting = open.filter(j => waitingMovable(j, j.worker) === null).sort(byMove)
   if (!waiting.length) return []
   let look = placementLook(o, configOf(o))
   const all = await look.candidates()

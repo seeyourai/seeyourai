@@ -1,5 +1,6 @@
 // What the job routes share: their options, the owner and caller checks, and the reads each side uses (job-routes.ts picks the side).
 
+import { starterOf } from './job-lines.ts'
 import { authDir, fromThisComputer, type NodeIdentifier, ownerSessionRefusal, requireFullScope, requireOwner, type RouteCtx, type Tailnet, terminalRefusalResponse, accessAt } from '../access/index.ts'
 import type { GhRunner } from '../board/index.ts'
 import { buildAgentPackage } from '../link/agent-package.ts'
@@ -240,18 +241,18 @@ export function dashboardHand(ctx: RouteCtx): boolean {
  * brain changes: it stops the wrong agent acting, not a hostile program on this computer) calling from this computer. The brain a job carries
  * (`--bot`) is not who started it. `needsFull`: saying and answering take a Full device or better; cancelling may be done by any signed-in one.
  */
-export function steerer(ctx: RouteCtx, job: Job, b: Record<string, unknown> | null, needsFull = false): { ok: true; by: string; owner: boolean } | { ok: false; error: string; status?: number } {
+export function steerer(ctx: RouteCtx, job: Job, b: Record<string, unknown> | null, needsFull = false, o: { /** With sign-in off, a caller that names an agent is held to that agent's reach. */ namedIsAgent?: boolean } = {}): { ok: true; by: string; owner: boolean; agent?: true } | { ok: false; error: string; status?: number } {
   const owner = ownerSessionRefusal(ctx) === null
   if (owner) return { ok: true, by: 'the owner', owner: true }
-  if (dashboardHand(ctx)) {
+  if (dashboardHand(ctx) && !(o.namedIsAgent && ctx.via === 'perimeter' && b?.bot !== undefined)) {
     if (needsFull && requireFullScope(ctx)) return { ok: false, error: 'this device may look and cancel, but not talk to a job: it needs Full access to do that' }
     return { ok: true, by: ctx.via === 'session' ? 'a signed-in device' : 'the network (sign-in is off)', owner: false }
   }
   const named = typeof b?.bot === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(b.bot) ? b.bot : ''
   // The starter, not the brain it carries (a job from before this was kept has only `agent`).
-  const starter = job.startedBy ?? (job.startedByOwner ? undefined : job.agent)
+  const starter = starterOf(job)
   if (starter) {
-    if (named === starter && fromThisComputer(ctx)) return { ok: true, by: named, owner: false }
+    if (named === starter && fromThisComputer(ctx)) return { ok: true, by: named, owner: false, agent: true }
     return { ok: false, error: `only the agent that started ${job.id} (${starter}) or the owner may steer, answer or cancel it` }
   }
   return { ok: false, error: `${job.id} was started by the owner: only the owner (signed in) may steer, answer or cancel it` }

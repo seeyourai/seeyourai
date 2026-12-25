@@ -3,7 +3,7 @@
 // computers. Each job is in one list only, every list is capped with its whole count beside it, and clones are left out (they have
 // their own rows). No words are made here: the page takes them from ui/run-rows.ts and ui/agent-jobs.ts.
 
-import { behindOf, isCloneJob, titleOf } from './job-lines.ts'
+import { behindOf, byLine, isCloneJob, isFirstInLine, titleOf } from './job-lines.ts'
 import { withRunRecord, type RunRecordJob } from './run-record.ts'
 
 /** The most rows of a list in one answer. */
@@ -17,6 +17,8 @@ export interface OverviewJob extends RunRecordJob {
   asks?: string
   /** Queued: how many jobs on its computer are ahead of it. */
   behind?: number
+  /** A queued one with no other waiting before it on its computer. */
+  firstInLine?: boolean
   /** Running: the last thing it said or did, one line. */
   step?: string
 }
@@ -113,8 +115,8 @@ export function jobsOverview(jobs: readonly RunRecordJob[], computers: readonly 
     }))
 
   // Next up first, whatever the computer; one whose computer is not there starts after all of them.
-  const waiting = queued.filter(j => !above.has(j.id)).map(j => ({ ...slim(j), behind: behindOf(j, live) }))
-    .sort((a, b) => Number(!!a.workerAway) - Number(!!b.workerAway) || a.behind - b.behind || a.createdAt - b.createdAt)
+  const waiting = queued.filter(j => !above.has(j.id)).map(j => ({ ...slim(j), behind: behindOf(j, live), firstInLine: isFirstInLine(j, live) }))
+    .sort((a, b) => Number(!!a.workerAway) - Number(!!b.workerAway) || a.behind - b.behind || byLine(a, b))
 
   const rest = finished.filter(j => !above.has(j.id))
   const shown = ask.finished ? rest.slice(0, Math.min(ask.finished, OVERVIEW_LIMITS.finished)) : rest.filter(j => endOf(j) >= ask.since).slice(0, OVERVIEW_LIMITS.today)
