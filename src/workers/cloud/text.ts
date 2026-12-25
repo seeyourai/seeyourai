@@ -21,10 +21,13 @@ READ=$(cat "$DIR/read" 2>/dev/null || echo 0)
 SEQ=$(( $(cat "$DIR/seq" 2>/dev/null || echo 0) + 1 ))
 WORKSHA=$(git ls-remote origin "refs/heads/$WORK" | cut -f1)
 python3 - "$JOB" "$START" "$SEQ" "$1" "\${2:-}" "\${3:-}" "$WORKSHA" "$READ" > "$DIR/state.json" <<'PY'
-import json, sys
+import json, os, sys
 job, start, seq, state, note, question, work, read = sys.argv[1:9]
-print(json.dumps({"v": 1, "job": job, "start": int(start), "seq": int(seq), "state": state, "note": note[:300],
-  "question": {"id": "c1", "text": question} if question else None, "work": work or None, "read": int(read)}))
+out = {"v": 1, "job": job, "start": int(start), "seq": int(seq), "state": state, "note": note[:300],
+  "question": {"id": "c1", "text": question} if question else None, "work": work or None, "read": int(read)}
+me = os.environ.get("CLAUDE_CODE_REMOTE_SESSION_ID", "")
+if me: out["session"] = me[:100]
+print(json.dumps(out))
 PY
 S=$(git hash-object -w --no-filters "$DIR/state.json"); R=$(git hash-object -w --no-filters "$DIR/report.md")
 TREE=$(printf '100644 blob %s\\treport.md\\n100644 blob %s\\tstate.json\\n' "$R" "$S" | git mktree)

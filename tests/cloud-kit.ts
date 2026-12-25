@@ -51,7 +51,7 @@ export async function remoteRepo(home: string): Promise<{ bare: string; base: st
 }
 
 /** What a cloud session does with its text: the script saved outside a fresh clone, run from inside it. */
-export async function session(bare: string, text: string) {
+export async function session(bare: string, text: string, o: { /** As the variable a cloud session finds its own id in. */ id?: string } = {}) {
   const home = await temp('session-home')
   const dir = await temp('session')
   await ok(['git', 'clone', '--quiet', bare, dir], home, home)
@@ -61,7 +61,7 @@ export async function session(bare: string, text: string) {
   const job = /You are running job (j-[a-z0-9]+)/.exec(text)![1]!
   return {
     dir, home, job, branch: work[1]!,
-    status: (...args: string[]) => sh(['bash', script, ...args], dir, home),
+    status: (...args: string[]) => execCapture(['bash', script, ...args], { cwd: dir, env: { ...gitEnv(home), ...(o.id === undefined ? {} : { CLAUDE_CODE_REMOTE_SESSION_ID: o.id }) } }),
     report: async (words: string) => { await mkdir(join(home, `.sya-${job}-1`), { recursive: true }); await writeFile(join(home, `.sya-${job}-1`, 'report.md'), words) },
     commit: async (file: string, message = `add ${file}`) => {
       await ok(['git', 'checkout', '--quiet', '-B', work[1]!], dir, home)
@@ -73,7 +73,7 @@ export async function session(bare: string, text: string) {
   }
 }
 
-type Answer = 'ok' | 'lost' | 'plan-429' | 'plan-400' | '400' | '429' | '500' | '401'
+type Answer = (() => Response) | 'ok' | 'lost' | 'plan-429' | 'plan-400' | '400' | '429' | '500' | '401'
 export function fakeCloud() {
   const fired: { text: string; auth: string }[] = []
   const answers: Answer[] = []
@@ -85,6 +85,7 @@ export function fakeCloud() {
     if (url !== ADDRESS) throw new Error(`unexpected address ${url}`)
     fired.push({ text: (JSON.parse(String(init!.body)) as { text: string }).text, auth: (init!.headers as Record<string, string>).authorization! })
     const a = answers.shift() ?? 'ok'
+    if (typeof a === 'function') return a()
     if (a === 'lost') throw new Error('socket closed')
     if (a === 'plan-429' || a === 'plan-400') return Response.json({ type: 'error', error: { type: 'rate_limit_error', message: 'Usage limit reached for your plan' } }, { status: a === 'plan-429' ? 429 : 400 })
     if (a === '400') return Response.json({ type: 'error', error: { type: 'invalid_request_error', message: 'the routine is paused' } }, { status: 400 })
@@ -95,7 +96,7 @@ export function fakeCloud() {
   return { fired, answers, github, fetch }
 }
 
-export async function setup(o: { maxAtOnce?: number; maxBringBytes?: number; repo?: { bare: string; base: string }; label?: string; voice?: (home: string) => CloudVoice; readPlan?: PlanReader; readLimitMs?: number } = {}) {
+export async function setup(o: { maxAtOnce?: number; maxBringBytes?: number; repo?: { bare: string; base: string }; label?: string; voice?: (home: string) => CloudVoice; readPlan?: PlanReader; readLimitMs?: number; /** What git reads for a spelling of the repo; left out: always the bare one. */ remote?: (url: string, bare: string) => string } = {}) {
   const home = await temp('home')
   const gitHome = await temp('githome')
   const repo = o.repo ?? await remoteRepo(gitHome)
@@ -120,17 +121,17 @@ export async function setup(o: { maxAtOnce?: number; maxBringBytes?: number; rep
   /** Stands in front of git: an answer of its own, or null to let git run. */
   const fault: { git?: (args: string[], c: NonNullable<Parameters<Git>[1]>) => Promise<ExecResult> | null } = {}
   const git: Git = (args, c = {}) => {
-    if (unreachable && args[0] === 'ls-remote') return Promise.resolve({ code: 128, stdout: '', stderr: 'could not resolve host' })
+    if (unreachable && args[0] === 'ls-remote') return Promise.resolve({ code: 128, stdout: '', stderr: 'fatal: unable to access \'https://github.com/example/shop/\': Could not resolve host: github.com' })
     const own = fault.git?.(args, c)
     if (own) return own
     const opts = { ...(c.cwd ? { cwd: c.cwd } : {}), env: { ...gitEnv(gitHome), ...c.env } }
     return c.signal ? execGroup(['git', ...args], { ...opts, timeoutMs: c.timeoutMs ?? 30_000, signal: c.signal })
       : execCapture(['git', ...args], { ...opts, ...(c.stdin === undefined ? {} : { stdin: c.stdin }), ...(c.maxBytes ? { maxBytes: c.maxBytes } : {}) })
   }
-  const runner = (service = jobs) => createCloudRunner({ home, jobs: service, fetch: cloud.fetch, git, ...(o.maxBringBytes ? { maxBringBytes: o.maxBringBytes, growthEveryMs: 20 } : {}), remote: () => repo.bare, githubToken: async () => null, names: async () => ['demo-host'], now: () => now, log: l => logs.push(l), mail, ...(voice ? { voice } : {}), ...(o.readPlan ? { readPlan: o.readPlan } : {}), ...(o.readLimitMs ? { readLimitMs: o.readLimitMs } : {}) })
+  const runner = (service = jobs) => createCloudRunner({ home, jobs: service, fetch: cloud.fetch, git, ...(o.maxBringBytes ? { maxBringBytes: o.maxBringBytes, growthEveryMs: 20 } : {}), remote: url => o.remote ? o.remote(url, repo.bare) : repo.bare, githubToken: async () => null, names: async () => ['demo-host'], now: () => now, log: l => logs.push(l), mail, ...(voice ? { voice } : {}), ...(o.readPlan ? { readPlan: o.readPlan } : {}), ...(o.readLimitMs ? { readLimitMs: o.readLimitMs } : {}) })
   const first = runner()
-  const create = async (prompt = 'Fix the cart total', more: { agent?: string } = {}) => {
-    const made = await jobs.create({ worker: 'cloud.main', prompt, repo: REPO, asked: ['host'], timeoutSec: 7200, ...(more.agent ? { askedBy: more.agent } : {}) })
+  const create = async (prompt = 'Fix the cart total', more: { agent?: string; repo?: string } = {}) => {
+    const made = await jobs.create({ worker: 'cloud.main', prompt, repo: more.repo ?? REPO, asked: ['host'], timeoutSec: 7200, ...(more.agent ? { askedBy: more.agent } : {}) })
     if (!made.ok) throw new Error(made.error)
     return made.job.id
   }

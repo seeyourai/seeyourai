@@ -317,6 +317,7 @@ export function AddCloudDialog({ open, onOpenChange, names, account, onAdded }: 
           <div className="flex flex-col gap-1">
             <Label htmlFor="cloud-repo">Repo</Label>
             <Input {...field('repo')} inputMode="url" placeholder="https://github.com/example/shop" />
+            <span className="text-xs text-faint">A GitHub repo: https://github.com/… and git@github.com:… both work.</span>
           </div>
           <div className="flex flex-col gap-1">
             <Label htmlFor="cloud-address">Fire URL</Label>

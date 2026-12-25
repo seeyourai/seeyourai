@@ -8,7 +8,9 @@
 import { lstat, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { execCapture, execGroup, type ExecResult } from '../../lib/core/proc.ts'
-import { gitEnv } from '../repo.ts'
+import { gitEnv, isNoConnection } from '../repo.ts'
+import { isAccessRefused } from '../repo-access.ts'
+import { sessionIdOf } from './start.ts'
 
 export const workBranch = (job: string, start: number): string => `claude/sya-${job}-${start}`
 export const statusBranch = (job: string, start: number): string => `claude/sya-${job}-${start}-status`
@@ -19,7 +21,7 @@ export const QUESTION_MAX_BYTES = 2000
 const NOTE_MAX_CHARS = 300
 
 export type CloudState = 'working' | 'asking' | 'done' | 'blocked'
-export interface Status { seq: number; state: CloudState; note: string; question: { id: string; text: string } | null; work: string | null; /** The number of the last message the session says it has read; absent from a session started before there were messages. */ read?: number }
+export interface Status { seq: number; state: CloudState; note: string; question: { id: string; text: string } | null; work: string | null; /** The number of the last message the session says it has read; absent from a session started before there were messages. */ read?: number; /** The session's own id, as it names itself; absent when it did not, or not as an id is written. */ session?: string }
 
 const SHA_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/
 /** Words from a session on one line, without control characters. */
@@ -45,7 +47,9 @@ export function parseState(text: string, job: string, start: number): { ok: true
     question = { id: q.id, text: q.text }
   }
   if (v.state === 'asking' && !question) return bad('state.json asks without a question')
-  return { ok: true, status: { seq: v.seq as number, state: v.state, note: oneLine((v.note as string | undefined) ?? '').slice(0, NOTE_MAX_CHARS), question, work: (v.work as string | undefined) ?? null, ...(typeof v.read === 'number' ? { read: v.read } : {}) } }
+  // A name that cannot be used is left out: the job does not depend on it.
+  const session = sessionIdOf(v.session)
+  return { ok: true, status: { seq: v.seq as number, state: v.state, note: oneLine((v.note as string | undefined) ?? '').slice(0, NOTE_MAX_CHARS), question, work: (v.work as string | undefined) ?? null, ...(typeof v.read === 'number' ? { read: v.read } : {}), ...(session ? { session } : {}) } }
 }
 
 export type Git = (args: string[], o?: { cwd?: string; timeoutMs?: number; maxBytes?: number; env?: Record<string, string>; stdin?: string; /** Ends git and all it started. */ signal?: AbortSignal }) => Promise<ExecResult>
@@ -57,16 +61,30 @@ export const cloudGit: Git = (args, o = {}) => {
   return args.includes('fetch') || args[0] === 'ls-remote' ? execGroup(cmd, { ...opts, ...(o.signal ? { signal: o.signal } : {}) }) : execCapture(cmd, { ...opts, ...(o.stdin === undefined ? {} : { stdin: o.stdin }), ...(o.maxBytes ? { maxBytes: o.maxBytes } : {}) })
 }
 
-/** The commit each asked ref of the remote is at; a ref it does not have is left out. null: the remote could not be read. */
-export async function remoteRefs(git: Git, url: string, refs: readonly string[]): Promise<Map<string, string> | null> {
+export type Unread = 'access' | 'network' | 'unknown'
+
+/** The commit each asked ref of the remote is at; a ref it does not have is left out. Or why the remote could not be read: it
+ *  refused access, there was no connection, or anything else (a bare 403, which a proxy and a rate limit say too). Git's own words go no further. */
+export async function readRefs(git: Git, url: string, refs: readonly string[]): Promise<{ refs: Map<string, string> } | { unread: Unread }> {
   const r = await git(['ls-remote', '--', url, ...refs])
-  if (r.code !== 0) return null
+  if (r.code !== 0) return { unread: isNoConnection(r.stderr) ? 'network' : isAccessRefused(r.stderr) ? 'access' : 'unknown' }
   const out = new Map<string, string>()
   for (const line of r.stdout.split('\n')) {
     const [sha, ref] = line.split('\t')
     if (sha && ref && SHA_RE.test(sha) && refs.includes(ref)) out.set(ref, sha)
   }
-  return out
+  return { refs: out }
+}
+/** The same, when why does not matter. null: the remote could not be read. */
+export const remoteRefs = async (git: Git, url: string, refs: readonly string[]): Promise<Map<string, string> | null> => {
+  const got = await readRefs(git, url, refs)
+  return 'refs' in got ? got.refs : null
+}
+
+/** The other way to write the same GitHub repo: https for git@github.com:, and back. null: it is neither. */
+export function otherSpelling(url: string): string | null {
+  const m = /^(https:\/\/github\.com\/|git@github\.com:)([A-Za-z0-9._~-]+\/[A-Za-z0-9._~-]+?)(?:\.git)?\/*$/i.exec(url.trim())
+  return m && (m[1]!.startsWith('git@') ? `https://github.com/${m[2]}.git` : `git@github.com:${m[2]}.git`)
 }
 
 /** Is `older` an ancestor of (or) `newer`, in the bare copy? */
@@ -75,8 +93,12 @@ export const isAncestor = async (git: Git, dir: string, older: string, newer: st
 
 // The code is fetched little: the commit the session was given at depth 1, then its branch, of which git sends only what that
 // commit does not have (measured on a repo of 885 MB: under 1 MB for each job, where the last 50 commits were over 200 MB).
+// Work that holds merges from before that commit needs the commit's history to be told from it: then all of that history is
+// fetched, and it is the repo's own, so it does not count as what the job brings. It is fetched whole, without a filter: a
+// partial copy would have git fetch what it lacks later on, in the middle of checking and packing.
 const ALL_OF_IT = '--depth=2147483647'
 const CODE_TIMEOUT_MS = 10 * 60_000
+const HISTORY_TIMEOUT_MS = 20 * 60_000
 const STATUS_TIMEOUT_MS = 2 * 60_000
 
 /** The bare copy at `dir`, made when it is not there. Only while nothing else fetches into it. */
@@ -104,29 +126,44 @@ export async function fetchBase(git: Git, dir: string, url: string, base: string
 
 /** Is `base..tip` exactly what is new? Not when the base is not under it, or when the range has a commit without a parent here: the
  *  end of another history, or where this shallow copy stops, so what is behind it (perhaps the base's own past) is not known. */
-const reaches = async (git: Git, dir: string, base: string, tip: string): Promise<boolean> => {
+export const reaches = async (git: Git, dir: string, base: string, tip: string): Promise<boolean> => {
   if (!await isAncestor(git, dir, base, tip)) return false
   const ends = await git(['rev-list', '--max-parents=0', `${base}..${tip}`], { cwd: dir })
   return ends.code === 0 && !ends.stdout.trim()
 }
 
-/** The work branch into `local`. Work that is not simply on top of the base gets all of both histories, to be told apart. */
-export async function fetchWork(git: Git, dir: string, url: string, o: { branch: string; local: string; base: string; baseRef: string; want: string; signal: AbortSignal }): Promise<boolean> {
-  if (o.want === o.base) return (await git(['update-ref', o.local, o.base], { cwd: dir })).code === 0
-  const have = (await git(['rev-parse', '--verify', '--quiet', o.local], { cwd: dir })).stdout.trim()
-  if (have === o.want && await reaches(git, dir, o.base, have)) return true
-  const get = async (...more: string[]) => (await git(['fetch', '--quiet', '--no-tags', ...more], { cwd: dir, timeoutMs: CODE_TIMEOUT_MS, signal: o.signal })).code === 0
-  const work = `+refs/heads/${o.branch}:${o.local}`
-  if (!await get('--', url, work)) return false
-  return await reaches(git, dir, o.base, o.local) || get(ALL_OF_IT, '--', url, work, `+${o.base}:${o.baseRef}`)
+/** The work branch into `local`, with what the copy does not have. */
+export const fetchWork = async (git: Git, dir: string, url: string, o: { branch: string; local: string; signal: AbortSignal }): Promise<boolean> =>
+  (await git(['fetch', '--quiet', '--no-tags', '--', url, `+refs/heads/${o.branch}:${o.local}`], { cwd: dir, timeoutMs: CODE_TIMEOUT_MS, signal: o.signal })).code === 0
+
+/** All of the base's history: the repo's own. What a fetch that was stopped left half-written goes first. */
+export async function fetchHistory(git: Git, dir: string, url: string, base: string, ref: string, signal: AbortSignal): Promise<boolean> {
+  const packs = join(dir, 'objects', 'pack')
+  for (const f of await readdir(packs).catch(() => [] as string[])) if (f.startsWith('tmp_')) await rm(join(packs, f), { force: true })
+  return (await git(['fetch', '--quiet', '--no-tags', ALL_OF_IT, '--', url, `+${base}:${ref}`], { cwd: dir, timeoutMs: HISTORY_TIMEOUT_MS, signal })).code === 0
+}
+
+/** `tip` without what `base` has, packed into `tmp`: the pack's path without its ending, or null. */
+async function packOf(git: Git, dir: string, base: string, tip: string, tmp: string): Promise<string | null> {
+  const packed = await git(['pack-objects', '--revs', '--quiet', join(tmp, 'p')], { cwd: dir, stdin: `${tip}\n^${base}\n`, timeoutMs: CODE_TIMEOUT_MS })
+  return packed.code === 0 ? join(tmp, `p-${packed.stdout.trim()}`) : null
+}
+
+/** How many bytes of `base..tip` are the job's own, however much was fetched to get them. null: it could not be packed. */
+export async function ownSize(git: Git, dir: string, base: string, tip: string): Promise<number | null> {
+  const tmp = await mkdtemp(join(dir, 'size-'))
+  try {
+    const pack = await packOf(git, dir, base, tip, tmp)
+    return pack ? (await lstat(`${pack}.pack`)).size : null
+  } finally { await rm(tmp, { recursive: true, force: true }) }
 }
 
 /** git's own object check over what the session added, and only that: an old repo's own old objects may fail it. */
 export async function checkObjects(git: Git, dir: string, base: string, tip: string): Promise<boolean> {
   const tmp = await mkdtemp(join(dir, 'check-'))
   try {
-    const packed = await git(['pack-objects', '--revs', '--quiet', join(tmp, 'p')], { cwd: dir, stdin: `${tip}\n^${base}\n`, timeoutMs: CODE_TIMEOUT_MS })
-    return packed.code === 0 && (await git(['index-pack', '--fsck-objects', '-o', join(tmp, 'check.idx'), join(tmp, `p-${packed.stdout.trim()}.pack`)], { cwd: dir, timeoutMs: CODE_TIMEOUT_MS })).code === 0
+    const pack = await packOf(git, dir, base, tip, tmp)
+    return !!pack && (await git(['index-pack', '--fsck-objects', '-o', join(tmp, 'check.idx'), `${pack}.pack`], { cwd: dir, timeoutMs: CODE_TIMEOUT_MS })).code === 0
   } finally { await rm(tmp, { recursive: true, force: true }) }
 }
 

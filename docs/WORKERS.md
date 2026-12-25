@@ -697,7 +697,8 @@ the limit and how many repos it has, never which. On its card and its page:
 
 `seeyourai worker cloud list` shows the same at a terminal, and `seeyourai worker cloud remove main` takes an account away.
 
-A job's repo is given as `https://github.com/...` or `git@github.com:...`; plain `http` and other spellings are refused.
+A job's repo is given as `https://github.com/...` or `git@github.com:...`; plain `http` and other spellings are refused. Either one
+works, here and when you add a repo: see below for how this computer reads it.
 
 A task is not sent when it, with the rules around it, holds a secret, a home folder path (other than a generic user such as
 `runner` or `<name>`), a Tailscale address or name, an email address (other than example, `.invalid`, `.test` and
@@ -710,10 +711,15 @@ past that, jobs stay queued.
 
 The session pushes to two branches of the repo, `claude/sya-<job>-1` (the work) and `claude/sya-<job>-1-status` (progress and
 the report). This computer reads them once a minute and brings the commits back like any job's (`seeyourai job fetch`). It
-needs git access to the repo, with the spelling of the URL the job was given.
+needs git access to the repo. Before the first start it reads the repo with the spelling the job was given; when that one is
+refused access, has no sign-in or fails for a reason it does not know, it tries the other spelling of the same repo and uses the one that works for the whole job.
+When neither is let in, the job fails after 3 tries over about 5 minutes and says so: run `gh auth login` on this computer, or
+add an ssh key that can read the repo. With no network, or when it cannot tell why, it goes on trying.
 
 Only what is needed is fetched: the commit the job started from, without its history, and the work branch back to it. What
-one job may add beyond that commit is 200 MB; over it, the job fails. A fetch that fails 5 times in a row ends the job as
+one job may add beyond that commit is 200 MB; over it, the job fails, and says which branch on GitHub holds the work. Work
+that holds older merges (a branch that has the default branch in it, say) needs that commit's history to be told apart: then the
+whole history is fetched once, which does not count toward the 200 MB. A fetch that fails 5 times in a row ends the job as
 failed, with the branch's name. git's object check runs over the status branch and the session's new commits, not over the
 repo's old history. The copy of a repo is removed when its last job ends.
 

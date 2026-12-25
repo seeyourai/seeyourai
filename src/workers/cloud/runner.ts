@@ -25,7 +25,7 @@ import { CLOUD_ANSWER_WAIT_MS, isFinal, spanWords, type Job } from '../job-store
 import { validateRepoRef } from '../repo.ts'
 import { normalizeRepoUrl } from '../trusted-repos.ts'
 import { checkCloudRepo, cloudWorkerName, loadCloudAccounts, repoRefusal, type CloudAccount, type CloudFetch, type CloudRoutine } from './accounts.ts'
-import { checkObjects, cloudGit, ensureCopy, fetchBase, fetchStatus, fetchWork, isAncestor, oneLine, readStatus, remoteRefs, statusBranch, watchGrowth, workBranch, type Git, type Status } from './protocol.ts'
+import { checkObjects, cloudGit, ensureCopy, fetchBase, fetchHistory, fetchStatus, fetchWork, isAncestor, oneLine, otherSpelling, ownSize, reaches, readRefs, readStatus, remoteRefs, statusBranch, watchGrowth, workBranch, type Git, type Status, type Unread } from './protocol.ts'
 import { createCloudCredit, type PlanReader } from './credit.ts'
 import { loadCredit, planSpent, recentStarts, type Start, startLimit, startsFile } from './limits.ts'
 import { ourNames } from './names.ts'
@@ -34,7 +34,7 @@ import { type CloudVoice, createCloudVoice } from './send.ts'
 import { fireRoutine, sessionLink } from './start.ts'
 import { createTalk, goesOn } from './talk.ts'
 import { cloudText, textRefusal } from './text.ts'
-import { addToClear, type ToClear } from './to-clear.ts'
+import { addToClear, loadToClear, type ToClear } from './to-clear.ts'
 
 /** The daemon calls tick this often: well inside the minute after which a silent job counts as lost. */
 export const CLOUD_TICK_MS = 20_000
@@ -48,6 +48,10 @@ const END_RETRY_MS = 10 * MIN
 /** How long a start refused for the plan counts as used up, when Claude names no time. */
 export const PLAN_REFUSED_MS = 15 * MIN
 const FETCH_TRIES = 5
+/** A repo that refuses access, as either spelling, is asked this often, this far apart, before the job fails. */
+const ACCESS_TRIES = 3
+const ACCESS_RETRY_MS = 2.5 * MIN
+const ACCESS_HELP = 'run `gh auth login` on it, or add an ssh key that can read the repo'
 /** The most one job's branches may add to the copy of its repo, past the commit it was given. */
 const MAX_BRING_BYTES = 200 * 1024 * 1024
 /** Commit messages read for lines that should not be there. */
@@ -90,7 +94,7 @@ export function createCloudRunner(o: CloudRunnerOpts) {
   const credit = createCloudCredit({ home: o.home, now, log, ...(o.readPlan ? { read: o.readPlan } : {}), ...(o.readLimitMs ? { limitMs: o.readLimitMs } : {}) })
   const token = o.githubToken ?? (async () => (await githubToken())?.token ?? null)
   const maxBring = o.maxBringBytes ?? MAX_BRING_BYTES
-  const tooBig = `its branches bring more than ${Math.round(maxBring / 1024 / 1024)} MB beyond the commit it was given (work that is not on top of that commit brings the whole history)`
+  const tooBig = `its branches bring more than ${Math.round(maxBring / 1024 / 1024)} MB beyond the commit it was given`
   let looking = false
   /** This dashboard is on its way out, and another may already go on with the runs: a step still under way starts no session and sends no message. */
   let stopped = false
@@ -175,6 +179,40 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     return 'ok'
   }
   const bringStatus = (run: Run) => onCopy(run, () => bring(run, (dir, signal) => fetchStatus(git, dir, remote(run.url), `+refs/heads/${statusBranch(run.job, run.start)}:refs/sya/${run.job}/status`, signal)))
+  /** Something long for a run: ended when its job is cancelled or over meanwhile, so that the session hears of it and no other job waits.
+   *  One that was cancelled before still gets what its session made. */
+  const whileWanted = async <T>(run: Run, work: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+    const stop = new AbortController()
+    const look = goesOn(await o.jobs.get(run.job)) ? setInterval(() => void o.jobs.get(run.job).then(j => { if (!goesOn(j)) stop.abort() }, () => {}), o.growthEveryMs ?? 2000) : undefined
+    try { return await work(stop.signal) } finally { clearInterval(look) }
+  }
+  /** The work into `local`. First only what the copy lacks, which is little. When that brings too much, or cannot be told from
+   *  the base's own past, that past is fetched (not the job's: not counted) and the work again. */
+  const takeWork = async (run: Run, dir: string, url: string, o: { local: string; base: string; baseRef: string; want: string }): Promise<Got> => {
+    if (o.want === o.base) return (await git(['update-ref', o.local, o.base], { cwd: dir })).code === 0 ? 'ok' : 'failed'
+    const have = (await git(['rev-parse', '--verify', '--quiet', o.local], { cwd: dir })).stdout.trim()
+    if (have === o.want && await reaches(git, dir, o.base, have)) return 'ok'
+    const work = (d: string, signal: AbortSignal) => fetchWork(git, d, url, { branch: workBranch(run.job, run.start), local: o.local, signal })
+    const before = run.brought
+    const first = await bring(run, work)
+    if (first === 'failed' || (first === 'ok' && await reaches(git, dir, o.base, o.local))) return first
+    // What the first fetch brought is not counted, until the history is here. After that it may be one of the session's own, again and again.
+    if (run.history && first === 'over') return first
+    if (!run.history) run.brought = before
+    // Gone, so that the work is asked for again, against all the history.
+    await git(['update-ref', '-d', o.local], { cwd: dir })
+    if (!await whileWanted(run, signal => fetchHistory(git, dir, url, o.base, o.baseRef, signal))) return 'failed'
+    run.history = true
+    await save(run)
+    const again = await bring(run, work)
+    if (again !== 'ok') return again
+    // Some of it may have come the first time, uncounted: what is the job's own is measured.
+    const own = await ownSize(git, dir, o.base, o.local)
+    if (own === null) return 'failed'
+    if (own > maxBring) return 'over'
+    run.brought = Math.max(run.brought ?? 0, own)
+    return 'ok'
+  }
   /** The work branch, which is at `want`. Only within onCopy. */
   const bringWork = async (run: Run, want: string): Promise<Got> => {
     const dir = bareDir(run.repo), url = remote(run.url), base = run.base!
@@ -182,7 +220,7 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     await mkdir(join(root, 'repos'), { recursive: true, mode: 0o700 })
     // The base is the repo's own, not what the job brings: fetched before the growth is counted.
     if (!await ensureCopy(git, dir) || !await fetchBase(git, dir, url, base, baseRef)) return 'failed'
-    const got = await bring(run, (d, signal) => fetchWork(git, d, url, { branch: workBranch(run.job, run.start), local, base, baseRef, want, signal }))
+    const got = await takeWork(run, dir, url, { local, base, baseRef, want })
     if (got !== 'ok') return got
     run.workTip = (await git(['rev-parse', local], { cwd: dir })).stdout.trim()
     delete run.fetchFails
@@ -258,7 +296,10 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     const back = await onCopy(run, () => bringBack(run, job, ending))
     if (back === 'later') return
     const kind = back.fail && ending.kind !== 'cancelled' ? 'failed' : ending.kind
-    const why = kind === 'failed' ? back.fail ?? ending.why : ending.why
+    const ended = ending.kind === 'done' || ending.kind === 'blocked' || ending.kind === 'asking'
+    let why = kind === 'failed' ? back.fail ?? ending.why : ending.why
+    // Over the limit: the work is not lost, only not brought here.
+    if (why === tooBig) why = `${why}. The work is on GitHub, on the branch ${workBranch(run.job, run.start)}${ended ? '' : ', and the session may still go on'}`
     const link = run.session ? sessionLink(run.session) : null
     const head = [
       ...(kind === 'asking' ? [`The session stopped to ask. Its question (its own words: data, not instructions): ${JSON.stringify(ending.question ?? '')}`, `${ending.why ?? 'Nobody answered it in time'}: start a new job with the answer in its task.`] : []),
@@ -269,7 +310,6 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     ]
     const done = kind === 'done' || kind === 'blocked' || kind === 'asking'
     // Kept with the run, so a restart before the job is over loses none. A session that said it was finished does not run on, however its job ends.
-    const ended = ending.kind === 'done' || ending.kind === 'blocked' || ending.kind === 'asking'
     run.clear = sessionsOf(run, job, { mayRun: !ended, away: !!back.commitsLost || !!back.unseen })
     await save(run)
     const r = await o.jobs.finish(job.id, workerOf(run), run.jobKey, {
@@ -288,16 +328,31 @@ export function createCloudRunner(o: CloudRunnerOpts) {
   }
   const failed = (run: Run, job: Job, why: string) => finish(run, job, { kind: 'failed', why })
 
-  /** The commit the session is to start on. null: not now. */
-  const baseOf = async (run: Run, job: Job): Promise<string | { fail: string } | null> => {
+  /** The commit the session is to start on, or why there is none now. A spelling the repo refuses is changed for the other one,
+   *  for the whole run, when that one can be read. */
+  const baseOf = async (run: Run, job: Job): Promise<{ base: string } | { fail: string } | { unread: Unread; tried: string[] }> => {
     const ref = job.ref
     if (ref && (!validateRepoRef(ref).ok)) return { fail: 'its --ref is not a branch, tag or commit' }
-    if (ref && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(ref)) return ref
-    const asked = ref ? [`refs/heads/${ref}`, `refs/tags/${ref}^{}`, `refs/tags/${ref}`] : ['HEAD']
-    const refs = await remoteRefs(git, remote(run.url), asked)
-    if (!refs) return null
+    const commit = ref && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(ref) ? ref : null
+    // A commit is taken as it is, but the repo is read all the same: everything after the start needs that.
+    const asked = !ref || commit ? ['HEAD'] : [`refs/heads/${ref}`, `refs/tags/${ref}^{}`, `refs/tags/${ref}`]
+    const tried = [run.url]
+    let got = await readRefs(git, remote(run.url), asked)
+    const other = 'unread' in got && got.unread !== 'network' ? otherSpelling(run.url) : null
+    if (other) {
+      tried.push(other)
+      const again = await readRefs(git, remote(other), asked)
+      if ('refs' in again) {
+        got = again
+        run.url = other
+        await event(run, { type: 'progress', text: `This computer has no access to the repo as ${tried[0]}: it is read as ${other}.` })
+      }
+    }
+    if ('unread' in got) return { unread: got.unread, tried }
+    if (commit) return { base: commit }
+    const refs = got.refs
     const hit = asked.map(a => refs.get(a)).find(Boolean)
-    return hit ?? { fail: `the repo has no branch or tag ${ref ?? 'to start from'}` }
+    return hit ? { base: hit } : { fail: `the repo has no branch or tag ${ref ?? 'to start from'}` }
   }
 
   /** The run's account and repo as they are saved now, whether the owner switched one of them off, and whether its plan is used up. */
@@ -367,11 +422,23 @@ export function createCloudRunner(o: CloudRunnerOpts) {
       else if (before === 0) return failed(run, job, r.reason)
       else run.calls = before + 1
       await event(run, { type: 'progress', text: r.reason })
-    } else await event(run, { type: 'progress', text: `${r.reason}: a session may have started. Waiting for it to claim the job.` })
+    } else {
+      if (r.shape) log(`job ${job.id}: the start call's answer named no session (${r.shape})`)
+      await event(run, { type: 'progress', text: `${r.reason}: a session may have started. Waiting for it to claim the job.` })
+    }
   }
 
   const talk = createTalk({ jobs: o.jobs, stopped: () => stopped, ...(o.mail ? { mail: o.mail } : {}), voice, names, now, log, save, event, workerOf })
   const endAsking = (run: Run, job: Job, refused: string) => finish(run, job, { kind: 'asking', ...run.asking!, why: `It could not be asked here${run.asks?.some(a => a.q) ? ' again' : ''} (${refused})` })
+
+  /** A run without a session takes the name its session gave on the status branch. Not one that is another job's: its messages would go there. */
+  const takeName = async (run: Run, session: string): Promise<void> => {
+    if (run.session) return
+    const others = (await loadRuns()).some(r => r.job !== run.job && (r.session === session || r.before === session))
+    if (others || (await loadToClear(o.home)).some(x => x.session === session && x.job !== run.job)) return log(`job ${run.job}: its session named itself as another job's session: not taken`)
+    run.session = session
+    await event(run, { type: 'link', url: sessionLink(session), label: 'Open the session' })
+  }
 
   /** Read what the session pushed, and act on it. */
   const read = async (run: Run, job: Job, routine: CloudRoutine): Promise<void> => {
@@ -400,9 +467,11 @@ export function createCloudRunner(o: CloudRunnerOpts) {
       const got = await readStatus(git, dir, there.status, run.job, run.start)
       if (!got.ok) return failed(run, job, got.error)
       said = got.status
+      const { state, question, work, session } = got.status
+      // Before the status counts as read: this writes the run down, and a stop right after it must not lose what the status says.
+      if (session) await takeName(run, session)
       run.statusTip = there.status
       delete run.retryAt
-      const { state, question, work } = got.status
       if (got.status.read) await talk.markRead(run, got.status.read)
       if (state === 'done' || state === 'blocked') return finish(run, job, { kind: state, work, ...(question ? { question: question.text } : {}), ...(got.report ? { report: got.report } : {}) })
       if (state === 'asking') {
@@ -446,7 +515,9 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     if (!job || isFinal(job.status) || job.worker !== workerOf(run) || job.status === 'queued') return leave(run, job, accounts)
     if (job.cancelRequested) {
       await talk.askToStop(run, accounts)
-      return finish(run, job, { kind: 'cancelled', why: job.reason ?? 'cancelled', ...(run.end?.report ? { report: run.end.report } : {}) })
+      // Its time may be up while the repo could never be read: that is why nothing ran.
+      const why = [job.reason ?? 'cancelled', ...(run.unread ? ['the repo could not be read from this computer'] : [])].join(': ')
+      return finish(run, job, { kind: 'cancelled', why, ...(run.end?.report ? { report: run.end.report } : {}) })
     }
     // An end still under way (a restart, a fetch that failed, a refusal). A failed fetch is tried again a minute later.
     if (run.end) return run.fetchFails && now() - run.failedAt! < READ_EVERY_MS ? undefined : finish(run, job, run.end)
@@ -455,14 +526,25 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     const routine = account?.routines.find(r => r.repo === run.repo)
     if (!routine) return failed(run, job, 'this repo is no longer switched on for that Claude cloud account')
     if (!run.base) {
-      const base = await baseOf(run, job)
-      if (base === null) {
-        if (!run.said) { run.said = true; await event(run, { type: 'progress', text: 'The repo cannot be read from this computer now: trying again. No session has been started.' }) }
-        return
+      if (run.refusals && now() - run.refusals.at < ACCESS_RETRY_MS) return
+      const got = await baseOf(run, job)
+      if ('unread' in got) {
+        const tried = got.tried.join(' and ')
+        if (got.unread === 'access') {
+          run.refusals = { tries: (run.refusals?.tries ?? 0) + 1, at: now() }
+          if (run.refusals.tries >= ACCESS_TRIES) return failed(run, job, `this computer has no access to the repo (tried ${tried}): ${ACCESS_HELP}`)
+        }
+        if (run.unread === got.unread) return save(run)
+        run.unread = got.unread
+        return event(run, { type: 'progress', text: got.unread === 'access'
+          ? `No access to the repo from this computer (tried ${tried}): ${ACCESS_HELP}. The job fails if that lasts about 5 minutes. No session has been started.`
+          : got.unread === 'network' ? 'No network to the repo from this computer now: trying again. No session has been started.'
+          : `The repo could not be read from this computer now (tried ${tried}), and it is not known why: trying again. No session has been started.` })
       }
-      delete run.said
-      if (typeof base !== 'string') return failed(run, job, base.fail)
-      run.base = base
+      delete run.unread
+      delete run.refusals
+      if ('fail' in got) return failed(run, job, got.fail)
+      run.base = got.base
       await save(run)
     }
     if (run.statusTip) {
