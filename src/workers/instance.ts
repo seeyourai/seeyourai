@@ -77,7 +77,7 @@ export interface Instance {
   /** The kind of work this clone is for (lib/bot/work-kind.ts), chosen with --kind. */
   workKind?: WorkKind
   /** Set when it runs on a worker computer: which one, the job that carries it, and how many of the job's events are in its thread. */
-  remote?: { worker: string; job: string; after: number; /** Card notes waiting for the one-a-minute pace, and when the last went. */ pending?: string[]; noteAt?: number }
+  remote?: { worker: string; job: string; after: number; /** Card notes waiting for the one-a-minute pace, and when the last went. */ pending?: string[]; noteAt?: number; /** Its job has not run yet, so the chat has not said it started (instances.ts announceStart). Absent on older records. */ awaiting?: true }
   questions: InstanceQuestion[]
   ended?: number
   endReason?: string

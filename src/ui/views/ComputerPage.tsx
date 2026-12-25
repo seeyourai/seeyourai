@@ -39,7 +39,7 @@ function Now({ jobWorker, names }: { jobWorker: string; names: string[] }) {
   if (listed.length === 0 && here.length === 0) return null
   const now = Date.now()
   return (
-    <Section title="Running here now" note={`${open.running.length} ${open.running.length === 1 ? 'job' : 'jobs'}${open.waiting.length ? `, ${open.waiting.length} waiting` : ''}${isCloudWorker(jobWorker) ? '' : `, ${here.length} ${here.length === 1 ? 'clone' : 'clones'}`}`} testid="computer-now">
+    <Section title="Running here now" note={`${open.running.length} ${open.running.length === 1 ? 'job' : 'jobs'}${open.waiting.length ? `, ${open.waiting.length} waiting` : ''}${isCloudWorker(jobWorker) ? '' : `, ${here.filter(c => !c.waiting).length} ${here.filter(c => !c.waiting).length === 1 ? 'clone' : 'clones'}${here.some(c => c.waiting) ? `, ${here.filter(c => c.waiting).length} not started` : ''}`}`} testid="computer-now">
       <ItemGroup className="gap-1.5">
         {listed.map(j => (
           <Item key={j.id} role="listitem" variant="muted" size="sm" data-testid={`now-job-${j.id}`} className="min-h-11 cursor-pointer hover:bg-muted/70" tabIndex={0}
@@ -56,6 +56,7 @@ function Now({ jobWorker, names }: { jobWorker: string; names: string[] }) {
               <ItemContent className="min-w-0" data-testid={`now-clone-${c.id}`}>
                 <ItemTitle className="flex-wrap"><Badge variant="outline">clone</Badge><span className="min-w-0 [overflow-wrap:anywhere]">{cloneName(c)}</span></ItemTitle>
                 <ItemDescription className="line-clamp-2 text-xs wrap-anywhere">{cloneLine(c)}</ItemDescription>
+                {c.waiting && <ItemDescription className="line-clamp-none text-xs text-faint">Waiting to start</ItemDescription>}
               </ItemContent>
             </Link>
           </Item>

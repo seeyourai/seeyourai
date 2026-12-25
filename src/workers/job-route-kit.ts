@@ -188,6 +188,12 @@ export async function withWorkerAway<T extends ReturnType<typeof jobView>>(jobs:
   return jobs.map(j => (!elsewise(j) ? j : updates.has(j.worker) && !j.instance && !j.helper ? { ...j, updating: updateWaitWords(j as unknown as Job, updates.get(j.worker)!) } : away.has(j.worker) ? { ...j, workerAway: away.get(j.worker)! } : held.has(j.worker) ? { ...j, waiting: held.get(j.worker)! } : j))
 }
 
+/** What `job list` says a queued job waits for, when it says more than that the computer is away or busy with others. */
+export async function listWaitWords(o: Parameters<typeof withWorkerAway>[1], job: Job): Promise<string | null> {
+  const [v] = await withWorkerAway([jobView(job)], o)
+  return v?.waiting ?? v?.updating ?? v?.waitsFor ?? null
+}
+
 /** Why a queued job has not started on that computer, for its words (job-wait-words.ts). `busy`: the jobs that hold a place on it now, as the job service counts them. It never calls that service, which asks this. */
 export async function waitStateOf(o: Pick<JobRouteOpts, 'seeyouraiHome' | 'workerCommands' | 'localJobs' | 'now'>, computer: string, busy: number, repo?: string): Promise<WaitState | null> {
   if ((await switchedOffNow(homeOf(o), authDir(homeOf(o)))).has(computer)) return { is: 'off' }

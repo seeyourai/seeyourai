@@ -2,6 +2,7 @@
 //   working          true / false; absent = not known
 //   waitingForAnswer true when a dialog in its terminal waits for an answer (then `working` is false)
 //   lastActivityAt   ms; absent = not known
+//   waiting          set while a clone on another computer has not started: why
 // A local clone: read from its pane. A clone on a worker: from its job's events file (the newest event's time and kind).
 
 import { open, stat } from 'node:fs/promises'
@@ -13,7 +14,7 @@ export { UNSEEN_AFTER_MS, cloneUnseen } from './clone-unseen.ts'
  * undelivered: the owner's message(s) are held for a local clone's pane (busy, a dialog, or text stuck in its input box) and not typed yet;
  * `since` is when the oldest began to wait (ms).
  */
-export interface CloneActivity { working?: boolean; waitingForAnswer?: boolean; lastActivityAt?: number; planLimit?: { resetsAt?: number }; undelivered?: { since: number } }
+export interface CloneActivity { working?: boolean; waitingForAnswer?: boolean; lastActivityAt?: number; planLimit?: { resetsAt?: number }; undelivered?: { since: number }; /** A clone on another computer whose job has not run: what it waits for ("waiting for …"). */ waiting?: string }
 
 /** A clone on a worker is working while its newest event is this fresh (and its turn is not known to be over). */
 export const WORKING_WINDOW_MS = 2 * 60_000

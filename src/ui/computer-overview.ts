@@ -75,7 +75,7 @@ export function summarize(peers: readonly Peer[], workers: readonly WorkerInstan
       ...(peer ? { peer } : {}), ...(worker ? { worker } : {}), names,
       jobsRunning: open.running.filter(on).length,
       jobsWaiting: open.waiting.filter(on).length,
-      clonesRunning: clonesOn({ names }, clones).length,
+      clonesRunning: clonesOn({ names }, clones).filter(c => !c.waiting).length,
       agentsRunning: (peer?.bots ?? []).filter(b => b.status === 'RUNNING').length,
       trend: trendOf(week, names),
       memory: info?.memory ?? null, disk: info?.disk ?? null, cpuCores: info?.cpuCores ?? null,

@@ -166,7 +166,7 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
       const rr = own ? await d.startRemoteAsAgent!({ ...body, bot: agent }) : await d.startRemoteAsOwner!(body)
       if (!rr.ok) { out(rr.error); return 1 }
       if (sent) out(sent)
-      out(`Started instance ${rr.instance.id} of ${rr.instance.agent} on ${on}${sent ? '' : ' (you named it with --on)'}.`)
+      out(`Queued instance ${rr.instance.id} of ${rr.instance.agent} for ${on}${sent ? '' : ' (you named it with --on)'}. It starts when ${on} takes it: its chat and \`instance list\` say what it waits for until then.`)
       out('  where:   a worker computer, in the job sandbox: it cannot read this computer\'s seeyourai home folders (the agent\'s logs, data, mail, other bots), only the agent package it was sent. Run it here with --here if it must read those.')
       out('  browser: it cannot use your owner\'s own Chrome (Claude in Chrome), not even the one on that computer. A copy started with --here can use any Chrome connected to your owner\'s account, if your session has those tools.')
       out(titleLine(rr.instance))
@@ -203,8 +203,9 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     const list = await d.service.list({ ...(p.v.agent ? { agent: p.v.agent } : {}), all: p.b.has('all') })
     if (!list.length) { out('no instances running'); return 0 }
     for (const i of list) {
-      const lim = i.state === 'running' ? (await d.service.activity(i).catch(() => ({}) as CloneActivity)).planLimit : undefined
-      out(`${i.id}  ${i.agent}  ${i.state}${lim ? ` (${limitWords(lim, now())})` : ''}  ${instanceAge(i, now())}  ${i.card?.id ?? '-'}  ${i.task}`)
+      const live = i.state === 'running' ? await d.service.activity(i).catch(() => ({}) as CloneActivity) : {} as CloneActivity
+      const lim = live.planLimit
+      out(`${i.id}  ${i.agent}  ${live.waiting ? `waiting (${live.waiting})` : i.state}${lim ? ` (${limitWords(lim, now())})` : ''}  ${instanceAge(i, now())}  ${i.card?.id ?? '-'}  ${i.task}`)
       if (p.b.has('last') && canReadThread(d.env, i)) {
         const last = cloneLastLine(await chatOf(d.home, i.agent).read(i.thread, 20).catch(() => []), i.id, i.agent, d.tz)
         out(`    last: ${last || '(no messages yet)'}`)

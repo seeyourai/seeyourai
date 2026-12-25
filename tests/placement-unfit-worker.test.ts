@@ -143,7 +143,7 @@ describe('instance start --here', () => {
     expect(await runInstanceCli(['start', 'helperbot', '--task', 'x'], cli as never)).toBe(0)
     const text = lines.join('')
     expect(text).toContain('demo-linux has a free slot.')
-    expect(text).toContain('on demo-linux.')
+    expect(text).toContain('for demo-linux. It starts when demo-linux takes it')
     expect(text).toContain('cannot read this computer')
     expect(text).toContain('--here')
   })

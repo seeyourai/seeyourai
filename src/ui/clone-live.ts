@@ -14,7 +14,7 @@ const seenWords = (ms: number): string => {
 /** How long an unanswered message is read as "thinking"; past this the line says when it was last active instead. */
 export const THINKING_MAX_MS = 10 * 60_000
 
-export interface LiveClone { state: 'running' | 'ended'; created: number; ended?: number; endReason?: string; on?: string; working?: boolean; waitingForAnswer?: boolean; lastActivityAt?: number; planLimit?: { resetsAt?: number } }
+export interface LiveClone { state: 'running' | 'ended'; created: number; ended?: number; endReason?: string; on?: string; working?: boolean; waitingForAnswer?: boolean; lastActivityAt?: number; planLimit?: { resetsAt?: number }; waiting?: string }
 /** A thread line, as far as this needs it: 'in' is a message to the clone, 'out' one from it. */
 export interface LiveLine { direction: 'in' | 'out'; ts: string }
 /** The clone's computer, when it is another one: absent = not known (never read as down). */
@@ -32,6 +32,9 @@ const spanWords = (ms: number): string => {
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`
 }
 
+/** The line of a clone that has not started: what it waits for, and that nothing written now is lost. */
+export const waitingLine = (why: string): string => `${why.charAt(0).toUpperCase()}${why.slice(1)}. What you write now is kept, and it reads it when it starts.`
+
 /** The quiet line for a message to an idle clone on a worker, which has no pane to wake (its messages reach it at once). */
 export const REMOTE_NEXT_TURN = 'will see this at its next turn'
 
@@ -39,6 +42,7 @@ export const REMOTE_NEXT_TURN = 'will see this at its next turn'
 export function cloneLiveLine(o: { clone: LiveClone; lines: readonly LiveLine[]; now: number; computer?: LiveComputer | null }): string | null {
   const { clone, lines, now, computer } = o
   if (clone.state === 'ended') return null
+  if (clone.waiting) return waitingLine(clone.waiting)
   const times = lines.map(l => ({ dir: l.direction, at: Date.parse(l.ts) })).filter(l => Number.isFinite(l.at))
   const fromClone = times.filter(l => l.dir === 'out')
   const lastOut = fromClone.length ? Math.max(...fromClone.map(l => l.at)) : null

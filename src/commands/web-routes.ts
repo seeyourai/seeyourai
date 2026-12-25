@@ -64,7 +64,7 @@ import { releaseNotesRoutes, type ReleaseNotesDeps } from './release-notes-route
 import { queueRoutes } from './queue-routes.ts'
 import { createWorkQueue, type WorkQueue } from './work-queue.ts'
 import {
-  type BusyHistory, claudeAccountUsers, copyHooks, createJobService, createWorkerCommandService, createWorkerStewards, jobNotifier, type JobRouteOpts, jobRoutes, loadLocalJobs, type LocalJobRunner, startQueuedJob, waitStateOf, weekUsedOf, workerUpdate, type WorkerCommandService,
+  type BusyHistory, claudeAccountUsers, copyHooks, createJobService, createWorkerCommandService, createWorkerStewards, jobNotifier, type JobRouteOpts, jobRoutes, loadLocalJobs, type LocalJobRunner, startQueuedJob, listWaitWords, waitStateOf, weekUsedOf, workerUpdate, type WorkerCommandService,
   type TerminalRelay, type WorkerEndpoint, type WorkerServiceControl, type WorkerStewards, withWorkerStewards, workerStewardChat,
 } from '../workers/app.ts'
 import { createJobMail, type JobService, loadWorkers, LOCAL_WORKER, readOwnerLimits } from '../workers/index.ts'
@@ -244,6 +244,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   jobs.bindCopies?.(copyHooks(jobOpts))
   jobs.bindUpdates?.(worker => workerUpdate(jobOpts, worker))
   jobs.bindWaits?.((computer, busy, repo) => waitStateOf(jobOpts, computer, busy, repo))
+  jobs.bindListWords?.(job => listWaitWords(jobOpts, job))
   return async (req, ctx = {}) => {
     const url = new URL(req.url)
 

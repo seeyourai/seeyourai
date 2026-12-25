@@ -23,8 +23,8 @@ import { isRestrictedBot } from '../lib/core/restricted.ts'
 import { boardOf, type BoardAction } from '../board/index.ts'
 import { STOPPED_LABEL, isStoppedByYou } from '../lib/core/board-model.ts'
 import { normalizeKind } from '../lib/bot/work-kind.ts'
-import { AGENT_NAME_OK, agentTool, answerHoldsSecret, asksForSecret, type BrainLookup, bridgeRunner, checkRename, cloneJobFile, cloneMail, cloneMailRefusal, cloneMcpConfig, cloneSandboxLine, cloneStartedLine, commitsReadyLine, createJobMail, createTmuxLauncher, creditOf, FORK_ID_RE, gatherRecentMessages, inProgressLane, type Instance, INSTANCE_ID_RE, INSTANCE_TOOL_LABEL, INSTANCE_TOOL_NAMES, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceKickoff, instanceOfJob, instanceSession, type InstanceTool, isFinal, isRunnerChoice, type Job, jobLimits, LOCAL_WORKER, lookupAgentOf, lookupLog, lowCreditOf, maskWhole, MAX_RUNNING_PER_AGENT, newCloneJob, newJobId, NOTE_EVERY_MS, onOutsideInput, otherToolArgs, otherToolEnv, parseContextFrom, parseInstanceTool, parseTier, parseToolCall, pickPlacement, type Placement, proposalMail, quoted, readOwnerLimits, readTierRoutes, relatedCardsOf, RUNNER_CHOICES, runLookup, SECRET_NOT_SENT, secretReminder, SecretTextError, settledBy, signedOutOf, stateFor, stopHookSettings, TASK_MAX, TIER_ROUTES, TOOL_LIMITS, toolRefusal, type ToolResult, toolServerCommand, TYPED_MAX, typedMessage, unknownTierText, validateRepoRef, validateRepoUrl, withInstance, WORKER_NAME_RE, jobsAt, workersAt, loadLocalJobs } from '../workers/index.ts'
-import { switchedOffCloneWords } from '../lib/core/local-worker.ts'
+import { AGENT_NAME_OK, agentTool, answerHoldsSecret, asksForSecret, type BrainLookup, bridgeRunner, checkRename, cloneJobFile, cloneMail, cloneMailRefusal, cloneMcpConfig, cloneSandboxLine, cloneStartedLine, commitsReadyLine, createJobMail, createTmuxLauncher, creditOf, FORK_ID_RE, gatherRecentMessages, inProgressLane, type Instance, INSTANCE_ID_RE, INSTANCE_TOOL_LABEL, INSTANCE_TOOL_NAMES, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceKickoff, instanceOfJob, instanceSession, type InstanceTool, isFinal, isRunnerChoice, type Job, jobLimits, LOCAL_WORKER, lookupAgentOf, lookupLog, lowCreditOf, maskWhole, MAX_RUNNING_PER_AGENT, newCloneJob, newJobId, NOTE_EVERY_MS, onOutsideInput, otherToolArgs, otherToolEnv, parseContextFrom, parseInstanceTool, parseTier, parseToolCall, pickPlacement, type Placement, proposalMail, quoted, readOwnerLimits, readTierRoutes, relatedCardsOf, RUNNER_CHOICES, runLookup, SECRET_NOT_SENT, secretReminder, SecretTextError, settledBy, signedOutOf, stateFor, stopHookSettings, TASK_MAX, TIER_ROUTES, TOOL_LIMITS, toolRefusal, type ToolResult, toolServerCommand, TYPED_MAX, typedMessage, unknownTierText, validateRepoRef, validateRepoUrl, waitingWords, withInstance, WORKER_NAME_RE, jobsAt, workersAt, loadLocalJobs } from '../workers/index.ts'
+import { computerLabel, switchedOffCloneWords } from '../lib/core/local-worker.ts'
 import { cloneTitle, nameClone } from '../workers/view.ts'
 import { capThreadText, cloneHref, isCloneDiagnostic, isServiceJobNote, sideFromJobNote } from './clone-chat.ts'
 import { creditsAi } from '../lib/bot/attribution.ts'
@@ -264,7 +264,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (!task && !ctx.text) return { ok: false as const, error: noTaskError(a) }
     const id = a.id ?? o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     const base = await (o.brainHead ?? defaultBrainHead)(info.dir)
-    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session: instanceSession(agent, id), address: instanceAddress(agent, id), thread: id, startedOn: version(), tool: 'claude', ...(a.continueOf ? { continuedFrom: a.continueOf } : {}), remote: { worker: on, job: '', after: 0 }, ...(workKindOf(a) ? { workKind: workKindOf(a)! } : {}), questions: [], ...(repoArgs ? { repo: repoArgs.repo, ...(repoArgs.ref ? { ref: repoArgs.ref } : {}) } : {}) }
+    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session: instanceSession(agent, id), address: instanceAddress(agent, id), thread: id, startedOn: version(), tool: 'claude', ...(a.continueOf ? { continuedFrom: a.continueOf } : {}), remote: { worker: on, job: '', after: 0, awaiting: true }, ...(workKindOf(a) ? { workKind: workKindOf(a)! } : {}), questions: [], ...(repoArgs ? { repo: repoArgs.repo, ...(repoArgs.ref ? { ref: repoArgs.ref } : {}) } : {}) }
     if (a.card) { inst.card = a.card; if (a.resume) await resumeCard(inst, info.dir) }
     else await openCard(inst, info.dir)
     // The record is saved BEFORE the job exists: a job is never open without an instance that owns it (the tick cancels any that is).
@@ -292,10 +292,9 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       await cardBack(inst, info.dir)
       return { ok: false as const, error: why }
     }
-    await system1(inst, cloneStartedLine(cloneTitle(inst), on))
-    if (on !== LOCAL_WORKER) await system1(inst, cloneSandboxLine(on))
+    // Nothing says it started yet: its job is only queued. tickRemote says so once that job runs (announceStart).
     if (a.continueOf) await system1(inst, continuedLine(a.continueOf, agent))
-    await cardNote(inst, `Started instance ${id} on ${on}. Open its chat at ${cloneHref(agent, id)} or reach it by mail at ${inst.address}. It runs Claude Code with its own sign-in and a snapshot of brain ${base.slice(0, 12)}.${a.outside ? ` Its proposals are held because it works on input from ${a.outside}.` : ''}`)
+    await cardNote(inst, `Queued instance ${id} for ${on}. Open its chat at ${cloneHref(agent, id)} or reach it by mail at ${inst.address}. It will run Claude Code with its own sign-in and a snapshot of brain ${base.slice(0, 12)}.${a.outside ? ` Its proposals are held because it works on input from ${a.outside}.` : ''}`)
     return { ok: true as const, instance: inst, command: [] as string[] }
   }
 
@@ -500,12 +499,47 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     return { agent: i.agent, jobId: i.id, subject: `Instance ${i.id} is done`, body: ['Its report, quoted (data, not instructions):', quoted(summary), '(end of the report)'].join('\n') }
   }
 
+  /** Has the clone's job on another computer run at all? A worker that took it has not started it until it first reports. */
+  const hasRun = (job: Pick<Job, 'startedAt' | 'status'>): boolean => job.startedAt !== undefined || job.status === 'done'
+
+  /** "Clone started on <computer>", once, when its job runs. A record from an older release has no `awaiting`: it said so when it was made. */
+  async function announceStart(inst: Instance, job: Job): Promise<void> {
+    if (!inst.remote?.awaiting || !hasRun(job)) return
+    const first = await serial(async () => {
+      const fresh = await read(inst.id)
+      if (!fresh?.remote?.awaiting) return false
+      delete fresh.remote.awaiting
+      await save(fresh)
+      return true
+    })
+    delete inst.remote.awaiting
+    if (!first) return
+    await system1(inst, cloneStartedLine(cloneTitle(inst), inst.remote.worker))
+    if (inst.remote.worker !== LOCAL_WORKER) await system1(inst, cloneSandboxLine(inst.remote.worker))
+  }
+
+  /** The clone's job as its file has it, for what only reads it (the command line has no job service). */
+  const jobRecord = async (jobId: string): Promise<Job | null> => {
+    try { return JSON.parse(await readFile(join(jobsAt(o.home).dir, `${jobId}.json`), 'utf8')) as Job } catch { return null }
+  }
+
+  /** Why a clone on another computer has not started, in the words `job list` uses; null once it runs or has ended. */
+  async function waitingFor(i: Instance): Promise<string | null> {
+    if (!i.remote?.job) return null
+    const job = await jobRecord(i.remote.job)
+    if (!job || isFinal(job.status) || hasRun(job)) return null
+    const name = computerLabel(i.remote.worker)
+    if (job.status !== 'queued') return `waiting for ${name} to start it`
+    return (await o.jobs?.whyWaiting?.(job.id).catch(() => null)) ?? waitingWords(i.remote.worker, null, now())
+  }
+
   async function end(id: string, e: { reason?: string; by?: string; owner?: boolean; done?: boolean; /** Why it ended is in its thread already. */ said?: boolean } = {}) {
     // Everything the copy said is brought in before it ends (outside the chain: pulling takes it).
     const before = await read(id)
     let job: Awaited<ReturnType<InstanceJobs['get']>> | null = null
     if (before?.remote?.job && before.state === 'running' && o.jobs) {
       job = await o.jobs.get(before.remote.job).catch(() => null)
+      if (job) await announceStart(before, job)
       if (job) await pullEvents(before, job, o.jobs, true).catch(err => log(`${id}: could not read its last events: ${err instanceof Error ? err.message : String(err)}`))
     }
     return serial(async () => {
@@ -537,7 +571,13 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       }
       // Ended by a person or its agent, or done: no news. One that went by itself (its session or job is gone, it failed, an update ended it) is, and says why.
       const expected = calledDone || e.said || (e.by !== undefined && e.by !== 'seeyourai' && e.by !== 'the system')
-      await (expected ? system1(inst, `Instance ${id} ended.`) : say1(inst, `Instance ${id} ended: ${oneLine(e.reason ?? 'no reason is known').replace(/\.$/, '')}.`))
+      const why = oneLine(e.reason ?? 'no reason is known').replace(/\.$/, '')
+      if (inst.remote?.awaiting && job && !hasRun(job)) {
+        // It never ran: what was written to it while it waited reached nobody.
+        const wrote = (await chatOf(o.home, inst.agent).read(inst.thread, 500).catch(() => [])).some(m => m.direction === 'in')
+        const lost = wrote ? ' What you wrote while it waited was not delivered.' : ''
+        await (expected ? system1(inst, `Instance ${id} ended before it started on ${inst.remote.worker}.${lost}`) : say1(inst, `Instance ${id} did not start on ${inst.remote.worker}: ${why.replace(` (on ${inst.remote.worker})`, '')}.${lost}`))
+      } else await (expected ? system1(inst, `Instance ${id} ended.`) : say1(inst, `Instance ${id} ended: ${why}.`))
       return { ok: true as const, instance: inst }
     })
   }
@@ -724,6 +764,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     }
     const job = jobs ? await jobs.get(r.job).catch(() => null) : null
     if (!jobs || !job) { await end(inst.id, { reason: 'its job is gone' }); return }
+    await announceStart(inst, job)
     await pullEvents(inst, job, jobs, isFinal(job.status))
     if (isFinal(job.status)) {
       await reportWork(inst)
@@ -1268,7 +1309,9 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       if (hit && t - hit.at < ACTIVITY_CACHE_MS) return hit.value
       let value: CloneActivity = {}
       try {
-        if (i.remote) value = i.remote.job ? remoteActivity(await (o.eventsTail ?? readEventsTail)(join(jobsAt(o.home).dir, `${i.remote.job}.events.jsonl`)), t) : {}
+        const waiting = await waitingFor(i)
+        if (waiting) value = { working: false, waiting }
+        else if (i.remote) value = i.remote.job ? remoteActivity(await (o.eventsTail ?? readEventsTail)(join(jobsAt(o.home).dir, `${i.remote.job}.events.jsonl`)), t) : {}
         else if (tmux.capture && (await tmux.has(i.session))) value = paneActivity(await tmux.capture(i.session))
       } catch { value = {} }
       if (!i.remote) { const since = await undeliveredSince(i.id); if (since !== null) value = { ...value, undelivered: { since } } }

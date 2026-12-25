@@ -28,7 +28,7 @@ export interface InstanceTmux {
 }
 
 /** What an instance on a worker computer needs of the job service: its job is the carrier (sandbox, package, tools, events, change queue). */
-export type InstanceJobs = Pick<JobService, 'create' | 'get' | 'cancel' | 'events' | 'message' | 'list' | 'pruneEvents'>
+export type InstanceJobs = Pick<JobService, 'create' | 'get' | 'cancel' | 'events' | 'message' | 'list' | 'pruneEvents'> & Partial<Pick<JobService, 'whyWaiting'>>
 
 export interface InstanceDeps {
   home: string

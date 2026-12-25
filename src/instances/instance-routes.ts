@@ -79,6 +79,7 @@ async function activityWithin(read: () => Promise<CloneActivity>, ms: number): P
 function cloneLiveFields(a: CloneActivity): CloneActivity {
   return {
     ...(typeof a.working === 'boolean' ? { working: a.working } : {}),
+    ...(typeof a.waiting === 'string' && a.waiting ? { waiting: a.waiting } : {}),
     ...(a.waitingForAnswer === true ? { waitingForAnswer: true } : {}),
     ...(a.undelivered && Number.isFinite(a.undelivered.since) ? { undelivered: { since: a.undelivered.since } } : {}),
     ...(typeof a.lastActivityAt === 'number' && Number.isFinite(a.lastActivityAt) ? { lastActivityAt: a.lastActivityAt } : {}),
