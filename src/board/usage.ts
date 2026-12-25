@@ -307,7 +307,6 @@ export async function cardUsage(botDir: string, id: string, board?: { prefix?: s
 
 /** Every card's total on the board, by card id (lower case), for the board read. */
 export async function boardUsage(botDir: string): Promise<Map<string, CardUsage>> {
-  const by = new Map<string, UsageLine[]>()
-  for (const l of await readUsageLines(botDir)) if (l.card) by.set(l.card.toLowerCase(), [...(by.get(l.card.toLowerCase()) ?? []), l])
+  const by = Map.groupBy((await readUsageLines(botDir)).filter(l => l.card), l => l.card.toLowerCase())
   return new Map([...by].map(([id, ls]) => [id, total(ls[0]!.card, ls)]))
 }

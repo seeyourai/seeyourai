@@ -33,9 +33,11 @@ import { type SandboxState, sandboxStateLine } from '../workers/index.ts'
 import { parseTelegramBase, type TelegramBase, telegramUpstreamNote } from '../telegram/index.ts'
 import { channelsOn, deliveryOf } from '../channels/index.ts'
 import { ago } from '../lib/core/ago.ts'
+import { localTime } from '../lib/core/dates.ts'
+import { MEMORY_BUDGET, mbOf, type MemoryOver, serviceMemory } from '../lib/system/own-memory.ts'
 
 export interface MachineCheck {
-  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'channels-check' | 'job-sandbox' | 'ollama' | 'speech' | 'units' | 'services' | 'telegram' | 'registry' | 'portal' | 'cli' | 'memory-inbox' | 'signing'
+  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'dashboard-memory' | 'linger' | 'channels' | 'channels-check' | 'job-sandbox' | 'ollama' | 'speech' | 'units' | 'services' | 'telegram' | 'registry' | 'portal' | 'cli' | 'memory-inbox' | 'signing'
   label: string
   required: boolean
   /** warn = works, but look at it. unknown = cannot be told from here. */
@@ -83,6 +85,8 @@ export interface MachineDeps {
   jobSandbox?: () => Promise<SandboxState>
   /** Code signing of the installed binary (macOS). Default: asked of `codesign`. */
   signing?: () => Promise<SignState>
+  /** Has this program, the dashboard service, held more memory than it should for a while? Default: its own watch, which has nothing to say in any other program. */
+  memoryOver?: () => MemoryOver | null
   /** The Telegram channel's upstream base. Default: read from channels/telegram/UPSTREAM.md. */
   telegramBase?: () => Promise<TelegramBase | null>
 }
@@ -317,6 +321,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
   }
 
   const checks: Promise<MachineCheck>[] = []
+  let heldRow: { at: number; row: Promise<MachineCheck | undefined> } | undefined
   const wanted = (id: MachineCheck['id']) => !d.only || d.only.includes(id)
   const add = (id: MachineCheck['id'], label: string, required: boolean, f: () => Found | Promise<Found>) => wanted(id) && checks.push(
     (async () => ({ id, label, required, ...(await Promise.resolve().then(f).catch((e): Found => ({ state: 'unknown', detail: `Could not be checked: ${e instanceof Error ? e.message : String(e)}` }))) }))(),
@@ -331,6 +336,13 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
   add('bun', 'Bun', true, () => (binary ? { state: 'ok', detail: `Not needed: this seeyourai is one binary (${binary}).` } : program('bun', ['--version'], INSTALL.bun)))
   add('cron', 'Background running', true, cron)
   add('daemon', 'Dashboard service', true, daemon)
+  // Only when there is something to say. The service itself has the readings: any other program asks it.
+  if (wanted('dashboard-memory') && !d.only) {
+    const over = (d.memoryOver ?? serviceMemory.over)()
+    // Asked while the other checks run: a service that hangs must not hold them up.
+    if (over) checks.push(Promise.resolve(memoryRow(over)))
+    else heldRow = { at: checks.length, row: fromDaemon().then(all => all?.find(c => c.id === 'dashboard-memory'), () => undefined) }
+  }
   if (wanted('linger') && (d.platform ?? process.platform) === 'linux' && (await servicesUp())) add('linger', 'Services after logout', false, linger)
   if (wanted('job-sandbox') && d.jobSandbox && (d.platform ?? process.platform) === 'linux') {
     const line = sandboxStateLine(await d.jobSandbox().catch(() => 'not-needed' as SandboxState))
@@ -393,8 +405,16 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
       return { state: 'fail', detail: `Not on this shell's PATH${ssh ? ' (a command run over SSH often gets a short PATH)' : ''}.`, fix: { text: `Use its full path (${join(d.seeyouraiHome, 'bin', 'seeyourai')}), or add this line to ${profile}.`, command: `export PATH="${join(d.seeyouraiHome, 'bin').replace(home, '$HOME')}:$PATH"` } }
     })
   }
+  const held = await heldRow?.row
+  if (held) checks.splice(heldRow!.at, 0, Promise.resolve(held))
   return Promise.all(checks)
 }
+
+const memoryRow = (over: MemoryOver): MachineCheck => ({
+  id: 'dashboard-memory', label: 'Dashboard memory', required: false, state: 'warn',
+  detail: `The dashboard service has used more than ${mbOf(MEMORY_BUDGET)} of memory since ${localTime(over.since)} (now ${mbOf(over.bytes)}). It should stay under that.`,
+  fix: { text: 'A restart gives it back. Agents keep running; a job on this computer starts over. If it returns, please report it.', command: 'seeyourai daemon restart' },
+})
 
 /** What the computer's own channels check (channels-check.ts) found, and what agents do about it. */
 function channelsCheckRow(seeyouraiHome: string, now: number): Found {

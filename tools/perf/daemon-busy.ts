@@ -1,4 +1,4 @@
-// bun tools/perf/daemon-busy.ts [--seconds N] [--jobs N] [--running N] [--record-kb N] [--log-kb N] [--clones N] [--only idle,workers,dashboard,usage,list,transcripts,routes] [--route TEXT] [--whole-list] [--keep]
+// bun tools/perf/daemon-busy.ts [--seconds N] [--jobs N] [--running N] [--record-kb N] [--log-kb N] [--clones N] [--only idle,workers,dashboard,usage,list,transcripts,routes] [--route TEXT] [--whole-list] [--profile] [--json] [--bundle-kb N] [--keep]
 //
 // What the dashboard service reads and starts on a busy, made-up machine: 12 agents, a jobs folder of
 // about 2,300 files (840 job records, 780 event logs, 660 commit bundles; --jobs, --running and --record-kb
@@ -14,11 +14,13 @@
 // (50 a minute); and `routes`: what the pages ask for, one call at a time, with what each costs
 // (--route: only those with this text in them).
 // Prints one table per window. On a Mac the memory is the kernel's own numbers for the process (`footprint`), with
-// the true peak inside the window; elsewhere it is resident memory, looked at twice a second.
-// The size of a large, long-used install: --jobs 2900 --running 22 --record-kb 23 --log-kb 500 --seconds 30.
+// the true peak inside the window; on Linux its own pages, elsewhere resident memory, looked at twice a second.
+// --profile adds what the processor time went to and what the heap holds; --json prints the windows as data.
+// The size of a large, long-used install: --jobs 3260 --running 22 --record-kb 32 --log-kb 500 --seconds 30.
 // Every name and number in it is invented.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { heapStats } from 'bun:jsc'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -54,6 +56,11 @@ const OPEN_JOBS = Math.min(JOBS, flag('--running', 10))
 const RECORD_KB = flag('--record-kb', 0)
 /** The least size of a running job's event log (the store keeps at most 1 MB of one). */
 const LOG_KB = flag('--log-kb', 0)
+/** What the processor time went to, by function, and what the heap holds (costs a little time itself). */
+const PROFILE = args.includes('--profile')
+/** The windows as data, with the heap, for a test (tests/service-size.test.ts). */
+const JSON_OUT = args.includes('--json')
+const BUNDLE_KB = flag('--bundle-kb', 40)
 const ROUTE = args.includes('--route') ? args[args.indexOf('--route') + 1]! : ''
 /** Finished clones among the records (their sessions are looked up for the usage pages). */
 const CLONES = flag('--clones', 40)
@@ -153,7 +160,7 @@ function writeMachine(p: StagePaths, now: number, keyHash: string): void {
       else for (let e = 0; e < events; e++) ev += JSON.stringify({ type: e % 5 === 0 ? 'note' : 'tool', text: `Step ${e + 1} of the example job: read a file, ran a check.` }) + '\n'
       writeFileSync(join(jobs, `${id}.events.jsonl`), ev)
     }
-    if (i < bundles && !open) writeFileSync(join(jobs, `${id}.bundle`), randomBytes(40_000))
+    if (i < bundles && !open) writeFileSync(join(jobs, `${id}.bundle`), randomBytes(BUNDLE_KB * 1000))
   }
 
   // Claude Code transcripts: a session per agent folder, and 188 more project folders (short runs).
@@ -178,7 +185,53 @@ function writeShortRun(projects: string, i: number, at: number): void {
 // ------------------------------------------------------------------ the child: the service, counted
 
 interface RouteCost { path: string; ms: number; cpuMs: number; peakMb: number; readMb: number; reads: number; answerMb: number }
-interface Window { name: string; cpuMs: number; mem: { of: string; start: number; end: number; peak: number; over: number[] }; routes?: RouteCost[]; fs: Record<string, { calls: number; bytes: number }>; spawns: Record<string, number>; latency?: Record<string, number[]> }
+interface Window { name: string; cpuMs: number; mem: { of: string; start: number; end: number; peak: number; over: number[] }; routes?: RouteCost[]; /** --profile */ profile?: Profile; heap?: Heap; fs: Record<string, { calls: number; bytes: number }>; spawns: Record<string, number>; latency?: Record<string, number[]> }
+
+/** Share of the processor time (percent) by function: its own, and with what it called. */
+interface Profile { self: [string, number][]; total: [string, number][] }
+/** The JavaScript heap in MB at the end of a window, before and after a full collection, and the commonest objects left. */
+interface Heap { before: number; after: number; objects: [string, number][] }
+
+async function cpuProfiler(): Promise<{ start: () => Promise<void>; stop: () => Promise<Profile> }> {
+  const { Session } = await import('node:inspector')
+  const s = new Session()
+  s.connect()
+  const post = (m: string) => new Promise<{ profile?: { nodes: { id: number; callFrame: { functionName: string; url: string; lineNumber: number }; children?: number[] }[]; samples?: number[] } }>((ok, no) => (s.post as (m: string, cb: (e: Error | null, r: never) => void) => void)(m, (e, r) => (e ? no(e) : ok(r))))
+  await post('Profiler.enable')
+  return {
+    start: async () => { await post('Profiler.start') },
+    stop: async () => {
+      const { nodes, samples = [] } = (await post('Profiler.stop')).profile!
+      const hits = new Map<number, number>()
+      for (const id of samples) hits.set(id, (hits.get(id) ?? 0) + 1)
+      const byId = new Map(nodes.map(n => [n.id, n]))
+      const called = new Set(nodes.flatMap(n => n.children ?? []))
+      const self = new Map<string, number>()
+      const total = new Map<string, number>()
+      const add = (m: Map<string, number>, k: string, n: number) => m.set(k, (m.get(k) ?? 0) + n)
+      const walk = (id: number, above: ReadonlySet<string>): number => {
+        const n = byId.get(id)!
+        const name = `${n.callFrame.functionName || '(anonymous)'} ${n.callFrame.url.replace(/.*\/(src|tools)\//, '$1/')}:${n.callFrame.lineNumber + 1}`
+        let sum = hits.get(id) ?? 0
+        add(self, name, sum)
+        const within = new Set(above).add(name)
+        for (const c of n.children ?? []) sum += walk(c, within)
+        if (!above.has(name)) add(total, name, sum)
+        return sum
+      }
+      for (const n of nodes) if (!called.has(n.id)) walk(n.id, new Set())
+      const top = (m: Map<string, number>, many: number) => [...m].sort((a, b) => b[1] - a[1]).slice(0, many).map(([k, n]): [string, number] => [k, Math.round((1000 * n) / Math.max(1, samples.length)) / 10])
+      return { self: top(self, 15), total: top(total, 30) }
+    },
+  }
+}
+
+function heapNow(): Heap {
+  const mb = () => Math.round(process.memoryUsage().heapUsed / 1e6)
+  const before = mb()
+  Bun.gc(true)
+  return { before, after: mb(), objects: Object.entries(heapStats().objectTypeCounts).sort((a, b) => b[1] - a[1]).slice(0, 8) }
+}
 
 /** This process's memory in MB now, and its highest since `reset`. */
 interface Memory { of: string; now: () => number; peak: () => number; reset: () => void }
@@ -191,9 +244,11 @@ async function memory(): Promise<Memory> {
     const word = (n: number) => { if (lib.symbols.proc_pid_rusage(process.pid, 4, ptr(info)) !== 0) throw new Error('daemon-busy: the footprint cannot be read'); return Number(info[n]!) / 1e6 }
     return { of: 'footprint', now: () => word(9), peak: () => word(35), reset: () => { lib.symbols.proc_reset_footprint_interval(process.pid) } }
   }
+  // Linux: the program's own pages, in memory or swapped out (what `footprint` counts), not the files it has mapped.
   let high = 0
-  const now = () => { const mb = process.memoryUsage.rss() / 1e6; high = Math.max(high, mb); return mb }
-  return { of: 'resident memory', now, peak: () => { now(); return high }, reset: () => { high = 0; now() } }
+  const own = () => [...readFileSync('/proc/self/status', 'utf8').matchAll(/^(?:RssAnon|VmSwap):\s+(\d+) kB/gm)].reduce((t, m) => t + Number(m[1]) * 1024, 0)
+  const now = () => { const mb = (process.platform === 'linux' ? own() : process.memoryUsage.rss()) / 1e6; high = Math.max(high, mb); return mb }
+  return { of: process.platform === 'linux' ? 'own memory' : 'resident memory', now, peak: () => { now(); return high }, reset: () => { high = 0; now() } }
 }
 
 async function child(root: string): Promise<void> {
@@ -234,6 +289,7 @@ async function child(root: string): Promise<void> {
     return performance.now() - t
   }
   const out: Window[] = []
+  const profiler = PROFILE ? await cpuProfiler() : null
   const window = async (key: string, name: string, body: (lat: Record<string, number[]>) => Promise<void | RouteCost[]>) => {
     if (ONLY && !ONLY.includes(key)) return
     const lat: Record<string, number[]> = {}
@@ -242,11 +298,14 @@ async function child(root: string): Promise<void> {
     const start = mem.now()
     const over: number[] = []
     const looking = setInterval(() => over.push(Math.round(mem.now())), 500)
+    await profiler?.start()
     const c0 = process.cpuUsage()
     const routes = await body(lat)
     const c1 = process.cpuUsage(c0)
     clearInterval(looking)
-    out.push({ name, cpuMs: Math.round((c1.user + c1.system) / 1000), mem: { of: mem.of, start: Math.round(start), end: Math.round(mem.now()), peak: Math.round(mem.peak()), over }, ...(routes ? { routes } : {}), ...io.ioSnapshot(), latency: lat })
+    const profile = await profiler?.stop()
+    const heap = profile || JSON_OUT ? heapNow() : undefined
+    out.push({ name, cpuMs: Math.round((c1.user + c1.system) / 1000), mem: { of: mem.of, start: Math.round(start), end: Math.round(mem.now()), peak: Math.round(mem.peak()), over }, ...(routes ? { routes } : {}), ...(profile ? { profile } : {}), ...(heap ? { heap } : {}), ...io.ioSnapshot(), latency: lat })
   }
   const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
   const ms = seconds * 1000
@@ -362,6 +421,12 @@ function table(w: Window): string {
     const s = [...ts].sort((a, b) => a - b)
     lines.push(`${lines.at(-1)?.startsWith('latency') ? '' : '\n'}latency ${path}: ${s.length} calls, median ${Math.round(s[Math.floor(s.length / 2)]!)} ms, max ${Math.round(s.at(-1)!)} ms`)
   }
+  if (w.profile) {
+    const list = (title: string, rows: [string, number][]) => lines.push('', `${title}:`, ...rows.map(([k, n]) => `  ${String(n).padStart(6)}  ${k}`))
+    list('processor time by function, % of the samples', w.profile.self)
+    list('the same with what each called', w.profile.total)
+    if (w.heap) list(`heap ${w.heap.before} MB, ${w.heap.after} after a collection; objects left`, w.heap.objects)
+  }
   if (w.routes) {
     lines.push('', '| one call | ms | CPU ms | peak over the start, MB | file reads | MB read | MB answered |', '|---|---:|---:|---:|---:|---:|---:|')
     for (const c of w.routes) lines.push(`| ${c.path} | ${Math.round(c.ms)} | ${Math.round(c.cpuMs)} | ${Math.round(c.peakMb)} | ${c.reads} | ${c.readMb.toFixed(1)} | ${c.answerMb.toFixed(2)} |`)
@@ -388,7 +453,8 @@ if (args[0] === '--child') {
   const last = text.trim().split('\n').at(-1) ?? ''
   if (!last.startsWith('[')) { process.stderr.write(errs.join('').slice(-4000)); process.exit(1) }
   writeFileSync(join(root, 'service.log'), errs.join(''))
-  for (const w of JSON.parse(last) as Window[]) process.stdout.write(`${table(w)}\n\n`)
+  if (JSON_OUT) process.stdout.write(`${last}\n`)
+  else for (const w of JSON.parse(last) as Window[]) process.stdout.write(`${table(w)}\n\n`)
   if (args.includes('--keep')) process.stderr.write(`daemon-busy: kept ${root} (service log in service.log)\n`)
   else rmSync(root, { recursive: true, force: true })
 }

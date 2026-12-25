@@ -104,6 +104,14 @@ describe('programs', () => {
   })
 })
 
+test("the service's memory has a row only while it is over: its own, or what the dashboard said when another program asks", async () => {
+  const MB = 1024 ** 2
+  expect(await get('dashboard-memory')).toBeUndefined()
+  const row = await get('dashboard-memory', deps({ memoryOver: () => ({ bytes: 676 * MB, since: 0 }) }))
+  expect(row).toMatchObject({ state: 'warn', required: false, detail: expect.stringContaining('now 676 MB'), fix: { command: 'seeyourai daemon restart' } })
+  expect(await get('dashboard-memory', deps({ askDaemon: async () => [row] }))).toEqual(row)
+})
+
 describe('login', () => {
   const turn = (error: string | null, minAgo: number) => () => ({ ts: new Date(Date.now() - minAgo * 60_000).toISOString(), error, text: '' })
   test('what Claude last told a bot counts first', async () => {

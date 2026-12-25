@@ -517,10 +517,10 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
       // limit=N: the newest N, plus every job not ended. `total` and `week` still count every match, so a page can say them without the list.
       const asked = url.searchParams.get('limit')
       const limit = asked && /^\d+$/.test(asked) ? Number(asked) : null
-      if (limit === null) return Response.json({ jobs: await withWorkerAway(wanted.map(jobView), o), ...(await cloudLabelsPart(o)) }, nostore)
+      if (limit === null) return wholeList(wanted, o)
       const newest = new Set([...wanted].sort((a, b) => b.createdAt - a.createdAt).slice(0, limit))
       const sent = wanted.filter(j => newest.has(j) || !isFinal(j.status))
-      return Response.json({ jobs: await withWorkerAway(sent.map(jobView), o), total: wanted.length, week: weekByWorker(jobs, o.now?.() ?? Date.now()), ...(await cloudLabelsPart(o)) }, nostore)
+      return Response.json({ jobs: await withWorkerAway((await o.jobs.whole(sent)).map(jobView), o), total: wanted.length, week: weekByWorker(jobs, o.now?.() ?? Date.now()), ...(await cloudLabelsPart(o)) }, nostore)
     }
     if (req.method !== 'POST') return no('GET or POST', 405)
     return createJob(req, ctx, o, { clone })
@@ -807,6 +807,31 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
 /** A waiting job says whether another waits before it, so that its page knows if Run next would do anything. */
 async function inLine<T extends ReturnType<typeof jobView>>(job: T, o: JobRouteOpts): Promise<T & { firstInLine?: boolean }> {
   return job.status === 'queued' ? { ...job, firstInLine: isFirstInLine(job, await o.jobs.list({ worker: job.worker })) } : job
+}
+
+/** How many records of the whole list are in memory at once. */
+const LIST_PART = 50
+/**
+ * Every wanted job with everything in its record, as `{ jobs: […], … }`: what a caller that sets no limit asks for. The ended ones are
+ * read from their files and sent a few at a time: in one piece the answer of a computer in use for weeks took hundreds of megabytes.
+ */
+async function wholeList(wanted: readonly Job[], o: JobRouteOpts): Promise<Response> {
+  // Why a queued one waits is worked out for all of them together.
+  const open = new Map((await withWorkerAway(wanted.filter(j => !isFinal(j.status)).map(jobView), o)).map(j => [j.id, j]))
+  const rest = JSON.stringify(await cloudLabelsPart(o)).slice(1)
+  let at = 0
+  const text = new TextEncoder()
+  return new Response(new ReadableStream<Uint8Array>({
+    async pull(c) {
+      const part = wanted.slice(at, at + LIST_PART)
+      const whole = await o.jobs.whole(part)
+      c.enqueue(text.encode(`${at ? ',' : '{"jobs":['}${whole.map(j => JSON.stringify(open.get(j.id) ?? jobView(j))).join(',')}`))
+      at += part.length
+      if (at < wanted.length) return
+      c.enqueue(text.encode(`]${rest === '}' ? '' : ','}${rest}`))
+      c.close()
+    },
+  }, { highWaterMark: 0 }), { headers: { ...nostore.headers, 'content-type': 'application/json;charset=utf-8' } })
 }
 
 async function previewPlacement(req: Request, ctx: RouteCtx, o: JobRouteOpts, clone?: CloneCaller): Promise<Response> {

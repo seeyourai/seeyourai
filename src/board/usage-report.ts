@@ -105,8 +105,7 @@ function groupOf(key: string, rs: readonly { costUsd: number; tokens: UsageToken
 
 /** Every line (on a card or not) grouped by agent, then by place. */
 export function agentPlaces(lines: readonly UsageLine[], host?: string): AgentPlaces[] {
-  const by = new Map<string, UsageLine[]>()
-  for (const l of lines) by.set(l.agent || 'unknown', [...(by.get(l.agent || 'unknown') ?? []), l])
+  const by = Map.groupBy(lines, l => l.agent || 'unknown')
   const out = [...by].map(([agent, ls]): AgentPlaces => {
     const places = placesOf(ls, host).map(p => ({ ...p, costUsd: p.costUsd === null ? null : round(p.costUsd) }))
     const cost = places.reduce<number | null>((a, p) => (p.costUsd === null ? a : (a ?? 0) + p.costUsd), null)
@@ -121,11 +120,7 @@ const DAY_MS = 86_400_000
 
 /** Every line grouped by session (agent + session id), dearest first, each with the cards it worked on. */
 export function sessionUsages(lines: readonly UsageLine[], host?: string): SessionUsage[] {
-  const by = new Map<string, UsageLine[]>()
-  for (const l of lines) {
-    const k = `${l.agent || 'unknown'}\u0000${sessionIdOf(l)}`
-    by.set(k, [...(by.get(k) ?? []), l])
-  }
+  const by = Map.groupBy(lines, l => `${l.agent || 'unknown'}\u0000${sessionIdOf(l)}`)
   const out = [...by].map(([k, ls]): SessionUsage => {
     const [agent, id] = k.split('\u0000') as [string, string]
     const w = whereOf(ls[0]!, host)

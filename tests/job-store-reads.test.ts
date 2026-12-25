@@ -36,7 +36,7 @@ describe('a record is read again only when it changed', () => {
     await writeFile(join(jobsDir(h), '.next.tmp'), JSON.stringify(record('j-aaaaaaaaaa', { result: 'third, longer' })))
     await rename(join(jobsDir(h), '.next.tmp'), join(jobsDir(h), 'j-aaaaaaaaaa.json'))
     expect((await svc.get('j-aaaaaaaaaa'))?.result).toBe('third, longer')
-    expect((await svc.list()).map(j => j.result)).toEqual(['third, longer'])
+    expect((await svc.whole(await svc.list())).map(j => j.result)).toEqual(['third, longer'])
   })
 
   test('a damaged record is left out until it is written whole; a removed one is gone', async () => {
@@ -115,13 +115,28 @@ describe('the work does not grow with the jobs kept', () => {
     return { h, svc, looks, t }
   }
 
-  test('a sweep looks at each record once, and again only at the open ones', async () => {
+  test('a sweep and a list look at the open jobs only, once the ended ones are known and nothing else wrote there', async () => {
     const { svc, looks } = await busy()
-    await svc.sweepAll()
-    looks.n = 0
+    await Bun.sleep(80) // a folder changed this moment is not trusted yet (job-ids.ts SETTLED_MS)
     await svc.sweepAll()
     expect(looks.n).toBeGreaterThanOrEqual(KEPT + 2)
-    expect(looks.n).toBeLessThan(KEPT + 20)
+    looks.n = 0
+    await svc.sweepAll()
+    for (let i = 0; i < 5; i++) expect((await svc.list()).length).toBe(KEPT + 2)
+    expect(looks.n).toBeGreaterThan(0)
+    expect(looks.n).toBeLessThan(40)
+  })
+
+  test("the service's own changes of a running job do not send it to the files of the ended ones", async () => {
+    const { svc, looks } = await busy()
+    await Bun.sleep(80)
+    await svc.sweepAll()
+    looks.n = 0
+    for (let i = 0; i < 5; i++) {
+      expect((await svc.cancel('j-bbbbbbbbb1', `reason ${i}`))?.id).toBe('j-bbbbbbbbb1')
+      expect((await svc.list()).length).toBe(KEPT + 2)
+    }
+    expect(looks.n).toBeLessThan(60)
   })
 
   test("a worker's request for its next job looks at no job known to have ended", async () => {

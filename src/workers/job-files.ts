@@ -53,7 +53,7 @@ import { inQuietHours, LAND_UNKNOWN, noticeKind, noticeText, summaryText } from 
 import type { BuiltPackage } from '../link/agent-package.ts'
 import { jobManifestOf } from './package-manifest.ts'
 import { notWords, ruledOut, updatingWords, type WorkerUpdate } from './placement.ts'
-import { jobRecordIds, jobRecordWritten } from './job-ids.ts'
+import { createJobRecords, isShort, jobRecords, withLongParts } from './job-records.ts'
 import { claim, dialsOf, finish, finishLate, heldOffAt, isFinal, movable, moveJob, moveUnreached, reachMovable, requeueJob, waitingMovable, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, planHolds, requestCancel, type SessionMessage, startsOver, sweep, takeEvents, takesSlot, withRunRecord, type GoesOnFrom, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type LocalOk, type Step, queueWaitMs, MAX_QUEUE_TTL_MS } from './job-store.ts'
 import { checkLandingFile, endLandProcess, LAND_LIMITS, landDir, type LandingEntry, landingFor, landRefusal, landRunnerAlive, landText, loadLandings, runLanding, writeLandInputs, type LandResult, type StartOf } from './job-landing.ts'
 import { hasNews, lateAnswers, NEWS_LIMITS, newComments, newsLine, newsText, type LandNews, type LandSeen } from './land-news.ts'
@@ -170,7 +170,10 @@ export interface JobService {
     afterCreate?: (job: Job) => Promise<void>
   }): Promise<Step>
   get(id: string): Promise<Job | null>
+  /** Every kept job, oldest first. An ended one comes without its long parts (the whole prompt, the result, the done call's words, the package's file list): `whole` reads them. */
   list(o?: { card?: string; worker?: string; agent?: string }): Promise<Job[]>
+  /** These jobs of a list with everything in their records. For the few that are shown. */
+  whole(listed: readonly Job[]): Promise<Job[]>
   /** Events from number `after` on, waiting up to `waitMs` for one (or for the job to end). */
   events(id: string, after: number, waitMs?: number): Promise<{ job: Job; events: JobEvent[]; next: number } | null>
   /** Stop it. A job that waits for its end after a lost connection (`job.lost`) declines that end instead. `by`: who, for its log. */
@@ -303,15 +306,6 @@ export const newJobId = (): string => `j-${randomBytes(5).toString('hex')}`
 
 /** `list` sweeps first unless a sweep ended this recently (ms): how old the time-based part of a listing (lost, timed out) may be. */
 export const LIST_SWEEP_FRESH_MS = 2_000
-/** Job records kept read (a few KB each); past this the memory is emptied and filled again from the files. */
-const RECORD_CACHE_MAX = 20_000
-/** Under `bun test` a kept record is frozen, so code that changes one in place (and so the next reader's copy) fails loudly there. */
-const FREEZE = process.env.NODE_ENV === 'test'
-function sealed<T>(v: T): T {
-  if (!FREEZE || v === null || typeof v !== 'object' || Object.isFrozen(v)) return v
-  for (const x of Object.values(v as object)) sealed(x)
-  return Object.freeze(v)
-}
 
 export function createJobService(o: JobServiceOpts): JobService {
   const dir = jobsDir(o.home)
@@ -444,41 +438,22 @@ export function createJobService(o: JobServiceOpts): JobService {
     }
   }
 
-  /**
-   * Job records as last read, by path, kept while the file is the same one (inode, size, change time): a record is
-   * read again only after it was written, by this service or anything else. The objects are shared: never change one.
-   */
-  const records = new Map<string, { ino: number; size: number; ctimeMs: number; mtimeMs: number; job: Job | null }>()
-  const readRecord = async (path: string): Promise<Job | null | undefined> => {
-    // Looked at BEFORE reading: a write in between leaves a newer file than the one remembered, which is read next time.
-    const st = await (o.recordStat ?? stat)(path).catch(() => null)
-    if (!st) { records.delete(path); return undefined }
-    const had = records.get(path)
-    if (had && had.ino === st.ino && had.size === st.size && had.ctimeMs === st.ctimeMs && had.mtimeMs === st.mtimeMs) return had.job
-    const text = await readFile(path, 'utf8').catch(() => null)
-    if (text === null) { records.delete(path); return undefined }
-    let job: Job | null = null
-    try { job = sealed(JSON.parse(text) as Job) } catch { /* torn or damaged: read again once it changes */ }
-    if (records.size >= RECORD_CACHE_MAX) records.clear()
-    records.set(path, { ino: st.ino, size: st.size, ctimeMs: st.ctimeMs, mtimeMs: st.mtimeMs, job })
-    return job
-  }
+  /** The records as last read (job-records.ts). The objects are shared: never change one. */
+  const records = o.recordStat ? createJobRecords(dir, { stat: o.recordStat }) : jobRecords(dir)
   const read = async (id: string): Promise<Job | null> => {
     if (!JOB_ID_RE.test(id)) return null
     // An archived job is still found by id (status, logs); only the list leaves it out.
-    const here = await readRecord(file(id))
+    const here = await records.one(id)
     if (here !== undefined) return here
-    return (await readRecord(join(archDir, `${id}.json`))) ?? null
+    try { return JSON.parse(await readFile(join(archDir, `${id}.json`), 'utf8')) as Job } catch { return null }
   }
   /** While a sweep runs: the records written since it last looked, which it reads again (sweepOnce). */
   let written: Set<string> | null = null
-  const save = async (job: Job) => {
+  const save = async (given: Job) => {
+    // One that came from a list: its long parts are put back before it is written.
+    const job = isShort(given) ? withLongParts(given, await read(given.id)) : given
     await mkdir(dir, { recursive: true, mode: 0o700 })
-    records.delete(file(job.id))
-    await writeFileAtomic(file(job.id), `${JSON.stringify(job, null, 2)}\n`, { mode: 0o600 })
-    // Again: a read during the write may have remembered the record as it was.
-    records.delete(file(job.id))
-    jobRecordWritten(dir, job.id)
+    await records.write(job.id, () => writeFileAtomic(file(job.id), `${JSON.stringify(job, null, 2)}\n`, { mode: 0o600 }))
     written?.add(job.id)
     // The package lives as long as the job is open; the record keeps only its hash.
     if (isFinal(job.status)) { await rm(pkgFile(job.id), { force: true }).catch(() => {}); await rm(inboxFile(job.id), { force: true }).catch(() => {}); for (const f of [packBundlePath, startBundlePath]) await rm(f(o.home, job.id), { force: true }).catch(() => {}) }
@@ -495,19 +470,14 @@ export function createJobService(o: JobServiceOpts): JobService {
     }
     return out
   }
-  /** These records as they are now, oldest first. Looked at together (a stat each, most answered from the records above), never one after another. */
-  const readAll = async (ids: readonly string[]): Promise<Job[]> =>
-    (await Promise.all(ids.map(id => readRecord(file(id))))).filter((j): j is Job => !!j).sort((a, b) => a.createdAt - b.createdAt)
-  /** Every kept job: a stat per record, thousands on a computer in use for weeks. Not for what runs at each event: that asks `unfinished`. */
-  const all = async (): Promise<Job[]> => readAll(await jobRecordIds(dir))
+  const oldestFirst = (jobs: Job[]): Job[] => jobs.sort((a, b) => a.createdAt - b.createdAt)
+  /** Every kept job, oldest first, an ended one without its long parts. Not for what runs at each event: that asks `unfinished`. */
+  const all = async (o: { fresh?: boolean } = {}): Promise<Job[]> => oldestFirst(await records.all(o))
   /**
    * The jobs that have not ended, without a look at the files of those known to have. An ended job stays ended here, and
    * `save` forgets the record it writes; a change by anything else is seen by the next sweep. `since`: when it was asked for, by a caller that waited its turn (job-ids.ts).
    */
-  const unfinished = async (since?: number): Promise<Job[]> => {
-    const ids = (await jobRecordIds(dir, { ...(since !== undefined ? { since } : {}) })).filter(id => { const had = records.get(file(id))?.job; return !had || !isFinal(had.status) })
-    return (await readAll(ids)).filter(j => !isFinal(j.status))
-  }
+  const unfinished = async (since?: number): Promise<Job[]> => oldestFirst(await records.unfinished(since))
   const keyOk = async (job: Job, key: string | null) => !!key && !!job.jobKeyHash && key.length < 200 && timingSafeEqual(await digest(key), job.jobKeyHash)
 
   /** The links the job added that are not on its card yet: a note that waits its minute holds them back too. */
@@ -1037,7 +1007,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     if (why) return no(why, 403)
     const entry = await landingFor(o.home, job)
     if (!entry) return no(`landing is off for ${job.agent} in this repo: only the owner turns it on (seeyourai job landing allow). Call done and say the change is ready to land`, 403)
-    const everyone = await all()
+    const everyone = await all({ fresh: true })
     const reviews = await Promise.all(reviewsOf(everyone, job).map(async helper => ({ helper, trusted: await jobTrustedComputer(o.home, helper, helper.claimedBy?.enrollment).catch(() => false) })))
     for (const r of reviews) job = await tellHelper(job, r.helper)
     const refusal = landRefusal(job, reviews, everyone)
@@ -1566,6 +1536,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (now() - lastSweepAt > LIST_SWEEP_FRESH_MS || now() < lastSweepAt) await sharedSweep()
       return (await all()).filter(j => (!f.card || j.card?.id.toLowerCase() === f.card.toLowerCase()) && (!f.worker || j.worker === f.worker) && (!f.agent || withRunRecord(j).agent?.toLowerCase() === f.agent.toLowerCase()))
     },
+    whole: listed => records.whole(listed),
     events: async (id, after, waitMs = 0) => {
       const from = Math.max(0, Math.floor(after) || 0)
       const hit = await waitUntil(waitMs, async () => {
@@ -1657,7 +1628,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       const open = (await unfinished(asked)).filter(j => j.worker === worker && !j.clone)
       // One job at a time per worker (this computer's own runner may be allowed more); live instances are counted apart.
       for (const j of open) await settle(j, enrolled)
-      const still = (await readAll(open.map(j => j.id))).filter(j => j.worker === worker && !isFinal(j.status) && !j.clone)
+      const still = oldestFirst(await records.some(open.map(j => j.id))).filter(j => j.worker === worker && !isFinal(j.status) && !j.clone)
       const jobsFull = still.filter(takesSlot).length >= Math.max(1, cap)
       const instancesFull = still.filter(j => j.instance && j.status !== 'queued').length >= MAX_INSTANCES_PER_WORKER
       // A worker whose update is on its way gets no new job, so it can update. Not held: a live copy, and a helper, whose parent
@@ -2291,7 +2262,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (changed.size) {
         const again = [...changed]
         changed.clear()
-        kept = [...kept.filter(j => !again.includes(j.id)), ...await readAll(again)].sort((a, b) => a.createdAt - b.createdAt)
+        kept = oldestFirst([...kept.filter(j => !again.includes(j.id)), ...await records.some(again)])
       }
       return kept
     }
@@ -2299,7 +2270,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     const each = async (wanted: (j: Job) => boolean, act: (j: Job) => Promise<unknown>): Promise<void> => {
       for (const seen of await jobsNow()) {
         if (!wanted(seen)) continue
-        const j = await readRecord(file(seen.id))
+        const j = await records.one(seen.id)
         if (j && wanted(j)) await act(j)
       }
     }
@@ -2350,10 +2321,11 @@ export function createJobService(o: JobServiceOpts): JobService {
       await closeFirst(j, keep, 'had sent commits and never said how it ended').catch(e => log(`job ${j.id}: could not let go of its first run: ${e instanceof Error ? e.message : String(e)}`))
     })
     // A late end that did not come in its window never can: the kept key hash goes.
-    await each(j => !!j.lost || !!j.tailKeyHash, async j => {
-      const lostOver = !!j.lost && now() - j.lost.at > LATE_DELIVERY_MS
-      const tailOver = !!j.tailKeyHash && now() - (j.endedAt ?? 0) > LATE_DELIVERY_MS
-      if (lostOver || tailOver) { const { lost: _l, tailKeyHash: _t, ...rest } = j; await save({ ...rest, ...(j.lost && !lostOver ? { lost: j.lost } : {}), ...(j.tailKeyHash && !tailOver ? { tailKeyHash: j.tailKeyHash } : {}) }) }
+    const lostOver = (j: Job): boolean => !!j.lost && now() - j.lost.at > LATE_DELIVERY_MS
+    const tailOver = (j: Job): boolean => !!j.tailKeyHash && now() - (j.endedAt ?? 0) > LATE_DELIVERY_MS
+    await each(j => lostOver(j) || tailOver(j), async j => {
+      const { lost: _l, tailKeyHash: _t, ...rest } = j
+      await save({ ...rest, ...(j.lost && !lostOver(j) ? { lost: j.lost } : {}), ...(j.tailKeyHash && !tailOver(j) ? { tailKeyHash: j.tailKeyHash } : {}) })
     })
     // OWNER DECIDES from a reviewer of a run that lost its worker: the second run never asks for it, so the agent is told here, once.
     const everyone = await jobsNow()
@@ -2368,8 +2340,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       await mkdir(archDir, { recursive: true, mode: 0o700 })
       await rename(evFile(j.id), join(archDir, `${j.id}.events.jsonl`)).catch(() => {})
       await rename(terminalFile(dir, j.id), terminalFile(archDir, j.id)).catch(() => {})
-      records.delete(file(j.id))
-      const moved = await rename(file(j.id), join(archDir, `${j.id}.json`)).then(() => true, e => { log(`job ${j.id}: could not archive: ${e instanceof Error ? e.message : String(e)}`); return false })
+      let moved = true
+      await records.write(j.id, () => rename(file(j.id), join(archDir, `${j.id}.json`)).catch(e => { moved = false; log(`job ${j.id}: could not archive: ${e instanceof Error ? e.message : String(e)}`) }))
       changed.add(j.id)
       if (moved) log(`job ${j.id}: archived (ended more than 30 days ago)`)
     })
