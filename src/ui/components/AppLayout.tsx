@@ -11,11 +11,11 @@
 import { LockIcon } from 'lucide-react'
 import { CallFloat } from './CallFloat.tsx'
 import { UpdateBanner } from './UpdateBanner.tsx'
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
 import type { Route } from '../App.tsx'
 import { botTabHref } from '../../lib/core/bot-tabs.ts'
 import { pageOf } from '../../lib/core/nav.ts'
-import { computerLabel } from '../../lib/core/local-worker.ts'
+import { cloudLabelsKey, computerLabel, onCloudLabels } from '../../lib/core/local-worker.ts'
 import { scheduleLabel } from '../../schedules/names.ts'
 import { isSoftwareKeyboardOpen, visibleViewportBox } from '../visible-viewport.ts'
 import { useBotList } from '../useBotList.ts'
@@ -54,6 +54,8 @@ export function hasOwnTitle(route: Route): boolean {
 /** Above a page: a schedule says which bot it is on. (The way back to Bots is the Menu
  *  and the wordmark; there is no "all bots" link. Day, week, month, and list are on the page.) */
 function PageHead({ route }: { route: Route }) {
+  // Drawn before the page's answer says what the owner calls a Claude cloud account: again once it is known.
+  useSyncExternalStore(onCloudLabels, cloudLabelsKey, cloudLabelsKey)
   if (route.kind === 'schedule' && route.bot) {
     return (
       <nav className="page-crumb" aria-label="Breadcrumb">

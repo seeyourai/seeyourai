@@ -14,17 +14,21 @@ import { writeFileAtomic } from '../../lib/core/atomic-write.ts'
 import { githubToken } from '../../lib/core/github.ts'
 import { tryMachineLock } from '../../lib/core/machine-lock.ts'
 import { redactSecrets } from '../../lib/core/redact-secrets.ts'
+import { computerLabel } from '../../lib/core/local-worker.ts'
 import { BUNDLE_MAX_BYTES, jobRefName } from '../job-bundle.ts'
 import type { JobService } from '../job-files.ts'
+import { titleOf } from '../job-lines.ts'
 import type { JobMail } from '../job-mail.ts'
-import { isFinal, JOB_ID_RE, type Job } from '../job-store.ts'
+import { isFinal, JOB_ID_RE, spanWords, type Job } from '../job-store.ts'
 import { validateRepoRef } from '../repo.ts'
 import { normalizeRepoUrl } from '../trusted-repos.ts'
 import { loadWorkers } from '../worker-tokens.ts'
 import { checkCloudRepo, cloudWorkerName, loadCloudAccounts, repoRefusal, type CloudAccount, type CloudFetch, type CloudRoutine } from './accounts.ts'
 import { checkObjects, cloudGit, ensureCopy, fetchBase, fetchStatus, fetchWork, isAncestor, readStatus, remoteRefs, statusBranch, watchGrowth, workBranch, type CloudState, type Git, type Status } from './protocol.ts'
+import { recentStarts, type Start, startLimit, startsFile } from './limits.ts'
 import { fireRoutine, sessionLink } from './start.ts'
 import { cloudText, textRefusal } from './text.ts'
+import { addToClear, type ToClear } from './to-clear.ts'
 
 /** The daemon calls tick this often: well inside the minute after which a silent job counts as lost. */
 export const CLOUD_TICK_MS = 20_000
@@ -38,8 +42,6 @@ const END_RETRY_MS = 10 * MIN
 const FETCH_TRIES = 5
 /** The most one job's branches may add to the copy of its repo, past the commit it was given. */
 const MAX_BRING_BYTES = 200 * 1024 * 1024
-export const STARTS_PER_ROUTINE_HOUR = 28
-export const STARTS_PER_ACCOUNT_HOUR = 95
 /** Commit messages read for lines that should not be there. */
 const LOG_MAX_BYTES = 1024 * 1024
 
@@ -56,7 +58,13 @@ interface Run {
   /** Start calls that may have started a session: at most 2. */
   calls: number
   retryAt?: number
+  /** Said once that a start waits for the repo to be switched on. */
+  heldOff?: true
   session?: string
+  /** A session of an earlier start call that claimed nothing. */
+  before?: string
+  /** What goes on the owner's list of sessions to clear when this run goes. */
+  clear?: ToClear[]
   statusTip?: string
   workTip?: string
   eventSeq: number
@@ -76,7 +84,6 @@ interface Run {
   /** Since when its end has been refused. */
   refusedAt?: number
 }
-interface Start { at: number; account: string; repo: string }
 
 export interface CloudRunnerOpts {
   home: string
@@ -134,27 +141,20 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     }
     return out
   }
-  const startsFile = join(root, 'starts.json')
-  const recentStarts = async (): Promise<Start[]> => {
-    try { return (JSON.parse(await readFile(startsFile, 'utf8')) as Start[]).filter(s => now() - s.at < 60 * MIN) } catch { return [] }
-  }
   // One at a time: two calls that start together must not both take the last place.
   let counting: Promise<unknown> = Promise.resolve()
   const takeStart = (account: string, repo: string): Promise<boolean> => {
     const p = counting.then(async () => {
-      const starts = await recentStarts()
+      const starts = await recentStarts(o.home, now())
       if (!roomFor(starts, account, repo, 0)) return false
       await mkdir(root, { recursive: true, mode: 0o700 })
-      await writeFileAtomic(startsFile, JSON.stringify([...starts, { at: now(), account, repo }]), { mode: 0o600 })
+      await writeFileAtomic(startsFile(o.home), JSON.stringify([...starts, { at: now(), account, repo }]), { mode: 0o600 })
       return true
     })
     counting = p.catch(() => {})
     return p
   }
-  const roomFor = (starts: Start[], account: string, repo: string, waiting: number): boolean => {
-    const mine = starts.filter(s => s.account === account)
-    return mine.length + waiting < STARTS_PER_ACCOUNT_HOUR && mine.filter(s => s.repo === repo).length + waiting < STARTS_PER_ROUTINE_HOUR
-  }
+  const roomFor = (starts: Start[], account: string, repo: string, waiting: number): boolean => startLimit(starts, account, repo, waiting) === null
 
   const workerOf = (run: Run) => cloudWorkerName(run.account)
   const event = async (run: Run, ev: Record<string, unknown>) => {
@@ -162,7 +162,25 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     await save(run)
     await o.jobs.report(run.job, workerOf(run), run.jobKey, run.eventSeq, [ev])
   }
+  /** Its sessions as they go on the owner's list. `away`: its commits are, or may be, only on its branch. */
+  const sessionsOf = (run: Run, job: Job | null, how: { mayRun: boolean; away: boolean }): ToClear[] => [run.session, run.before].flatMap(session => session ? [{
+    session, account: run.account, job: run.job, title: titleOf(job?.prompt, job?.card?.id) ?? 'A job', endedAt: job?.endedAt ?? now(),
+    // An earlier session claimed nothing, as far as is known: it may run, and the commits are the later one's.
+    ...(how.mayRun || session !== run.session ? { mayRun: true as const } : {}),
+    ...(how.away && session === run.session ? { notBack: { repo: run.repo, branch: workBranch(run.job, run.start) } } : {}),
+  }] : [])
+  /** Its job ended without this run (the account was removed, the job ran out of time while the dashboard was off): its sessions still go on the list. */
+  const leave = async (run: Run, job: Job | null) => {
+    if (!run.clear && run.session) {
+      const there = await lookAt(run)
+      run.clear = sessionsOf(run, job, { mayRun: true, away: !job?.bundle && !(there && (!there.work || there.work === run.base)) })
+      await save(run)
+    }
+    await drop(run)
+  }
   const drop = async (run: Run) => {
+    // First: a restart in the middle does it again, and one that is on the list is not put there twice.
+    if (run.clear?.length) await addToClear(o.home, run.clear, log)
     const dir = bareDir(run.repo)
     for (const ref of [`refs/sya/${run.job}/status`, `refs/sya/${run.job}/work`, `refs/sya/${run.job}/base`, jobRefName(run.job)]) await git(['update-ref', '-d', ref], { cwd: dir }).catch(() => {})
     await rm(runFile(run.job), { force: true })
@@ -214,7 +232,7 @@ export function createCloudRunner(o: CloudRunnerOpts) {
   const notFetched = (branch: string) => `the branch ${branch} could not be fetched, ${FETCH_TRIES} times in a row`
 
   /** The commits on the work branch, sent as the job's bundle. 'later': they could not be fetched, and it is tried again. */
-  const bringBack = async (run: Run, job: Job, ending: Ending): Promise<'later' | { lines: string[]; fail?: string; commitsLost?: string }> => {
+  const bringBack = async (run: Run, job: Job, ending: Ending): Promise<'later' | { lines: string[]; fail?: string; commitsLost?: string; /** Not known to be lost, but not seen here either. */ unseen?: true }> => {
     const lines: string[] = []
     const claimsWork = ending.kind === 'done' || ending.kind === 'blocked' || ending.kind === 'asking'
     const branch = workBranch(run.job, run.start)
@@ -238,10 +256,14 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     }
     const commitsLost = missed && there?.work !== run.workTip ? `${missed}; they are on the branch ${branch}` : undefined
     const lost = commitsLost ? { commitsLost } : {}
-    if (missed && claimsWork) return { lines, fail: missed, ...lost }
+    if (missed && claimsWork) return { lines, fail: missed, commitsLost: commitsLost ?? `${missed}; they are on the branch ${branch}` }
     const tip = run.workTip, base = run.base
     const notTip = claimsWork && (ending.work ?? null) !== (tip && tip !== base ? tip : null) && !(tip === base && ending.work === base) ? 'the last commit it named is not the tip of its work branch' : undefined
-    if (!tip || !base || tip === base) return { lines, ...lost, ...(notTip ? { fail: notTip } : {}) }
+    if (!tip || !base || tip === base) {
+      // GitHub could not say whether there is work, or the session named commits it never pushed.
+      const unseen = claimsWork ? !!notTip && !!ending.work : !there && !tip
+      return { lines, ...lost, ...(notTip ? { fail: notTip } : {}), ...(unseen ? { unseen } : {}) }
+    }
     const dir = bareDir(run.repo)
     const fail = !await isAncestor(git, dir, base, tip) ? 'its work is not based on the commit it was given (the commits are kept)' : notTip
     const range = `${base}..${tip}`
@@ -279,6 +301,10 @@ export function createCloudRunner(o: CloudRunnerOpts) {
       ...back.lines,
     ]
     const done = kind === 'done' || kind === 'blocked' || kind === 'asking'
+    // Kept with the run, so a restart before the job is over loses none. A session that said it was finished does not run on, however its job ends.
+    const ended = ending.kind === 'done' || ending.kind === 'blocked' || ending.kind === 'asking'
+    run.clear = sessionsOf(run, job, { mayRun: !ended, away: !!back.commitsLost || !!back.unseen })
+    await save(run)
     const r = await o.jobs.finish(job.id, workerOf(run), run.jobKey, {
       status: done ? 'done' : kind, billing: 'plan', ...(kind === 'blocked' || kind === 'asking' ? { blocked: true } : {}),
       result: [...head, ...(ending.report ? ['', ending.report] : [])].join('\n'),
@@ -307,15 +333,28 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     return hit ?? { fail: `the repo has no branch or tag ${ref ?? 'to start from'}` }
   }
 
+  /** No start while its repo is off: the run stays as it is, its time limit goes on, and the job's log says so, once. */
+  const holdOff = async (run: Run, job: Job): Promise<void> => {
+    if (run.heldOff) return
+    run.heldOff = true
+    const on = computerLabel(workerOf(run))
+    await event(run, { type: 'progress', text: run.calls ? `No second session is started while its repo is switched off on ${on}.` : `Not started yet: its repo is switched off on ${on}. It starts when the owner switches it on again, if that is within its time limit of ${spanWords(job.timeoutSec * 1000)}.` })
+  }
+
   /** One start call. Written down first: a restart in the middle counts it as a session that may have started. */
   const fire = async (run: Run, job: Job, routine: CloudRoutine): Promise<void> => {
+    if (routine.off) return holdOff(run, job)
     const brief = job.prompt
     const text = cloudText({ job: job.id, start: run.start, base: run.base!, brief })
     const refused = textRefusal(text, { brief, names: await names(), token: routine.token })
     if (refused) return failed(run, job, refused)
     const gh = repoRefusal(await checkCloudRepo(run.repo, { token: await token(), fetch: http }), !!routine.mainNotProtected)
     if (gh) return failed(run, job, `not started: ${gh}`)
-    if (!await takeStart(run.account, run.repo)) return
+    // Looked at again right before the start: GitHub can take a while to answer, and the owner may have switched the repo off meanwhile.
+    const latest = (await loadCloudAccounts(auth))?.find(a => a.name === run.account)?.routines.find(r => r.repo === run.repo)
+    if (latest?.off) return holdOff(run, job)
+    if (!latest || !await takeStart(run.account, run.repo)) return
+    delete run.heldOff
     const before = run.calls
     run.calls++
     run.quietMs = 0
@@ -324,6 +363,7 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     await save(run)
     const r = await fireRoutine({ fetch: http, address: routine.address, token: routine.token, text })
     if (r.is === 'started') {
+      if (run.session) run.before = run.session
       run.session = r.session
       await event(run, { type: 'link', url: sessionLink(r.session), label: 'Open the session' })
     } else if (r.is === 'refused') {
@@ -397,13 +437,15 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     if (run.quietMs >= QUIET_NOTE_MS && !run.said) { run.said = true; await event(run, { type: 'progress', text: 'Nothing from the session for 20 minutes.' }) }
   }
 
-  const step = async (run: Run, accounts: CloudAccount[]): Promise<void> => {
+  /** `accounts` null: their file cannot be read. What needs no account goes on; the rest waits. */
+  const step = async (run: Run, accounts: CloudAccount[] | null): Promise<void> => {
     const job = await o.jobs.get(run.job)
-    if (!job || isFinal(job.status) || job.worker !== workerOf(run) || job.status === 'queued') return drop(run)
-    const routine = accounts.find(a => a.name === run.account)?.routines.find(r => r.repo === run.repo)
+    if (!job || isFinal(job.status) || job.worker !== workerOf(run) || job.status === 'queued') return leave(run, job)
     if (job.cancelRequested) return finish(run, job, { kind: 'cancelled', why: job.reason ?? 'cancelled', ...(run.end?.report ? { report: run.end.report } : {}) })
     // An end still under way (a restart, a fetch that failed, a refusal). A failed fetch is tried again a minute later.
     if (run.end) return run.fetchFails && now() - run.failedAt! < READ_EVERY_MS ? undefined : finish(run, job, run.end)
+    if (!accounts) return
+    const routine = accounts.find(a => a.name === run.account)?.routines.find(r => r.repo === run.repo)
     if (!routine) return failed(run, job, 'this repo is no longer switched on for that Claude cloud account')
     if (!run.base) {
       const base = await baseOf(run, job)
@@ -426,13 +468,14 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     for (const account of accounts) {
       const worker = cloudWorkerName(account.name)
       while (runs.filter(r => r.account === account.name).length < account.maxAtOnce) {
-        const starts = await recentStarts()
+        const starts = await recentStarts(o.home, now())
         const unsent = runs.filter(r => r.account === account.name && r.calls === 0)
-        // Past the start limits a job stays queued; one for a repo that is not switched on is taken, to end with that reason.
+        // Past the start limits, or for a repo the owner switched off, a job stays queued; one for a repo that is not there is taken, to end with that reason.
         const got = await o.jobs.claimNext(worker, 0, account.maxAtOnce, {
           eligible: j => {
             const repo = normalizeRepoUrl(j.repo)
-            return !repo || !account.routines.some(r => r.repo === repo) || roomFor(starts, account.name, repo, unsent.length)
+            const routine = account.routines.find(r => r.repo === repo)
+            return !repo || !routine || (!routine.off && roomFor(starts, account.name, repo, unsent.length))
           },
         })
         if (!got) break
@@ -449,15 +492,15 @@ export function createCloudRunner(o: CloudRunnerOpts) {
     // Read only now that no other tick can change them.
     const accounts = await loadCloudAccounts(auth)
     const runs = await loadRuns()
-    if (!accounts.length && !runs.length) return
+    if (!accounts?.length && !runs.length) return
     // One dashboard runs this home's cloud jobs: two would each start a session.
     unlock ??= tryMachineLock(join(root, 'runner.lock'))
     if (!unlock) return
     await heartbeats(runs)
-    await claim(accounts, runs)
+    if (accounts) await claim(accounts, runs)
     await Promise.all(runs.map(async r => {
       try { await step(r, accounts) }
-      catch (e) { log(`job ${r.job}: ${redactSecrets(e instanceof Error ? e.message : String(e), accounts.flatMap(a => a.routines.map(x => x.token)))}`) }
+      catch (e) { log(`job ${r.job}: ${redactSecrets(e instanceof Error ? e.message : String(e), (accounts ?? []).flatMap(a => a.routines.map(x => x.token)))}`) }
     }))
   }
 

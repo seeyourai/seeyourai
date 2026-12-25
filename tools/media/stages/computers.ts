@@ -15,6 +15,8 @@ import { saveTrustedComputers } from '../../../src/workers/trusted-computers.ts'
 import { newJob } from '../../../src/workers/job-store.ts'
 import { busyHistoryDir, busyHistoryPath, createBusyHistory } from '../../../src/workers/busy-history.ts'
 import { BUSY_SLOT_MS, type BusyPoint } from '../../../src/workers/busy-view.ts'
+import { addCloudRoutine } from '../../../src/workers/cloud/index.ts'
+import { addToClear } from '../../../src/workers/cloud/to-clear.ts'
 import { createWorkerCommandService, WORKER_BUSY } from '../../../src/workers/worker-commands.ts'
 import { consumeInvite, createInvite, loadWorkers } from '../../../src/workers/worker-tokens.ts'
 import { newWorkerKeys } from '../../../src/workers/worker-trust.ts'
@@ -26,6 +28,8 @@ const IP = { host: TAILNET_IP, mac: '100.64.0.2', linux: '100.64.0.3', lab: '100
 const SCREEN = ['────────────────────────────────────────────', '❯ ', '────────────────────────────────────────────']
 /** What the overview's computers say they run (a release number, as a real one reads). */
 const OVERVIEW_VERSION = '2026.12.99'
+/** The variants with this computer and its workers only: no other computer on the network. */
+const OVERVIEWS = new Set(['overview', 'busy', 'claude-cloud'])
 const LINUX_SEEN = (3 * 60 + 5) * MIN
 
 function exampleMachine(root: string, host: string, now: number, overview = false): void {
@@ -78,7 +82,7 @@ esac`)
 }
 
 export async function serve(ctx: StageCtx): Promise<void> {
-  exampleMachine(ctx.root, ctx.host, ctx.now, ctx.arg === 'overview' || ctx.arg === 'busy')
+  exampleMachine(ctx.root, ctx.host, ctx.now, OVERVIEWS.has(ctx.arg ?? ''))
   const host = ctx.host
   // Discovery, stubbed: this computer and demo-mac answer; demo-linux does not.
   // The same machine: demo-mac is also a worker the owner named laptop-worker. 'one-machine' knows the machine by its node id
@@ -86,9 +90,9 @@ export async function serve(ctx: StageCtx): Promise<void> {
   const sameMachine = ctx.arg === 'one-machine' || ctx.arg === 'two-cards'
   const MAC_NODE = 'n-demo-mac'
   const findComputers = async () => [
-    { name: host, hostname: host, ip: IP.host, os: 'macOS', port: 4300, online: true, reachable: true, self: true, version: ctx.arg === 'overview' || ctx.arg === 'busy' ? OVERVIEW_VERSION : '2026.12.1', rttMs: 1,
+    { name: host, hostname: host, ip: IP.host, os: 'macOS', port: 4300, online: true, reachable: true, self: true, version: OVERVIEWS.has(ctx.arg ?? '') ? OVERVIEW_VERSION : '2026.12.1', rttMs: 1,
       bots: [{ name: 'helperbot', status: 'RUNNING' }, { name: 'notesbot', status: 'RUNNING' }] },
-    ...(ctx.arg === 'overview' || ctx.arg === 'busy' ? [] : [{ name: 'demo-mac', hostname: 'demo-mac', ip: IP.mac, os: 'macOS', port: 4300, online: true, reachable: true, version: '2026.12.1', rttMs: 9,
+    ...(OVERVIEWS.has(ctx.arg ?? '') ? [] : [{ name: 'demo-mac', hostname: 'demo-mac', ip: IP.mac, os: 'macOS', port: 4300, online: true, reachable: true, version: '2026.12.1', rttMs: 9,
       ...(ctx.arg === 'one-machine' ? { nodeId: MAC_NODE } : {}),
       bots: [{ name: 'researchbot', status: 'RUNNING' }] }]),
   ]
@@ -98,6 +102,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
   const home = join(ctx.root, '.seeyourai')
   const worker = ctx.arg === 'overview' ? await exampleOverview(home, ctx.now)
     : ctx.arg === 'busy' ? await exampleBusy(home, ctx.now)
+    : ctx.arg === 'claude-cloud' ? await exampleCloud(home, ctx.now)
     : ctx.arg === 'workers' || ctx.arg === 'worker-busy' ? await exampleWorker(home, ctx.now, ctx.arg === 'worker-busy')
     : sameMachine ? await exampleWorker(home, ctx.now, false, { name: 'laptop-worker', nodeId: MAC_NODE })
     : ctx.arg === 'worker-signin-off' || ctx.arg === 'worker-no-pin' ? await exampleSignInOff(home, ctx.now, ctx.arg === 'worker-signin-off')
@@ -302,4 +307,30 @@ async function exampleBusy(home: string, now: number) {
   await says('demo-new', 4, 16, 6, 0.24, 0)
   await says(LOCAL_WORKER, 10, 32, 23.4, 0.37, 0)
   return { ...has, busyHistory }
+}
+
+/** The overview with two Claude cloud accounts. No runner: nothing here starts a session, and GitHub's answers are stand-ins. */
+async function exampleCloud(home: string, now: number) {
+  const has = await exampleOverview(home, now)
+  const dir = authDir(home)
+  const github = async (url: string) => Response.json(url.includes('/branches/') ? { protected: true } : { private: true, default_branch: 'main' })
+  const add = async (account: string, label: string, repo: string, model: string) => {
+    const r = await addCloudRoutine(dir, { account, label, repo: `https://github.com/example/${repo}`, address: 'https://api.anthropic.com/v1/claude_code/routines/trig_EXAMPLE/fire', token: 'example-routine-token', model }, { fetch: github, githubToken: null, now })
+    if (!r.ok) throw new Error(r.error)
+  }
+  await add('main', 'you@example.com', 'shop', 'opus')
+  await add('main', 'you@example.com', 'garden', 'sonnet')
+  await add('spare', 'club@example.com', 'club-site', 'sonnet')
+  const jobs: [string, string, number][] = [['Fix the total in the cart', 'shop', 12], ['Add a planting calendar', 'garden', 4]]
+  jobs.forEach(([prompt, repo, minutes], n) => {
+    const id = `j-000000020${n}`, started = now - minutes * MIN
+    const job = newJob({ id, worker: 'cloud.main', prompt, repo: `https://github.com/example/${repo}`, harness: 'claude', askedBy: 'helperbot' }, started - MIN)
+    writeFileSync(join(jobsDir(home), `${id}.json`), JSON.stringify({ ...job, billing: 'plan', status: 'running', claimedAt: started, startedAt: started, beatAt: now }))
+  })
+  await addToClear(home, [
+    { session: 'session_EXAMPLE1', account: 'main', job: 'j-0000000210', title: 'Show the delivery date at checkout', endedAt: now - 25 * MIN },
+    { session: 'session_EXAMPLE2', account: 'main', job: 'j-0000000211', title: 'Sort the seed list by month', endedAt: now - 3 * 60 * MIN, mayRun: true },
+    { session: 'session_EXAMPLE3', account: 'main', job: 'j-0000000212', title: 'Update the opening hours', endedAt: now - 26 * 60 * MIN, notBack: { repo: 'https://github.com/example/shop', branch: 'claude/sya-j-0000000212-1' } },
+  ])
+  return { ...has, cloudRunner: false }
 }

@@ -146,6 +146,21 @@ const overview: Omit<Shot, 'size'> = {
     && document.querySelectorAll('[data-testid="computer-trend"]').length === 3 && document.body.innerText.includes('1 job')`,
   clip: '[data-testid="computers"]',
 }
+// Claude cloud accounts among the computers: their cards, the form that adds one, and one's own page.
+const cloud: Omit<Shot, 'size'> = {
+  ...still, path: '/machines', init: OWNER,
+  ready: `document.querySelectorAll('[data-testid^="cloud-card-"]').length === 2 && document.querySelectorAll('[data-testid="computer-trend"]').length === 3`,
+}
+const cloudCards: Omit<Shot, 'size'> = { ...cloud, act: async page => { await page.getByTestId('cloud-card-cloud.spare').scrollIntoViewIfNeeded() } }
+const cloudAdd: Omit<Shot, 'size'> = {
+  ...cloud,
+  act: async page => { await page.getByRole('button', { name: 'Add Claude cloud', exact: true }).click() },
+  then: `!!document.querySelector('[data-testid="add-cloud-steps"]')`,
+}
+const cloudPage: Omit<Shot, 'size'> = {
+  ...cloud, path: '/machines/cloud.main',
+  ready: `!!document.querySelector('[data-testid="cloud-sessions"]') && !!document.querySelector('[data-testid="cloud-repos"]')`,
+}
 // How busy a computer has been, with invented figures: the CPU was full while six jobs ran.
 const howBusy: Omit<Shot, 'size'> = {
   ...overview,
@@ -260,6 +275,9 @@ const claudeAccounts = (signIn = false): Omit<Shot, 'size'> => {
 }
 
 export const scenes: Scene[] = [
+  ...pair('machines-cloud', 'Computers: two Claude cloud accounts among the computers, one with two of five jobs running and sessions to clear, one with nothing running', 'claude-cloud', cloudCards),
+  ...pair('machines-cloud-add', 'Add a Claude cloud account: what to do on GitHub and claude.ai in numbered steps, then the fields', 'claude-cloud', cloudAdd),
+  ...pair('machines-cloud-account', 'A Claude cloud account\'s own page: its limit, the sessions to clear, what runs there now and its repos', 'claude-cloud', cloudPage),
   ...pair('machines-claude-accounts', 'Computers: the Claude accounts signed in on this computer, with what is left of each plan, which one new jobs and clones use, and "Use this one first"', 'ai-setup', claudeAccounts()),
   shot('machines-claude-account-sign-in-phone', 'Computers on a phone: a second Claude account being signed in, waiting for the code from Claude\'s own page', 'ai-setup', { ...claudeAccounts(true), size: [390, 844] }),
   ...pair('machines-computer-page', 'One computer\'s page: what runs there now (jobs and clones), its card with version, trust and harnesses, and its recent runs', 'worker-busy', computerPage),

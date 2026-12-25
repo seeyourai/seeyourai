@@ -26,7 +26,7 @@ import { firstOutputsDir, jobOutputPath, jobOutputsDir, OUTPUT_LIMITS, outputTyp
 import { loadWorkers } from './worker-tokens.ts'
 import { computerLabel, isCloudWorker } from '../lib/core/local-worker.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
-import { cloudWorkerName, loadCloudAccounts } from './cloud/accounts.ts'
+import { CLOUD_REFUSAL, cloudWorkerName, loadCloudAccounts } from './cloud/accounts.ts'
 import { KEEP_MS } from './workspace.ts'
 import { createTerminalStore, terminalFile, type TerminalRead } from './terminal-store.ts'
 import { JobEventReader } from './job-events-read.ts'
@@ -196,7 +196,7 @@ export interface JobService {
   /** Is this worker's update on its way (worker-updating.ts workerUpdate)? While it is, the worker is given no job. It must not call this service. Until it is given: no. */
   bindUpdates(ask: (worker: string) => Promise<WorkerUpdate | null>): void
   /** Why a computer has not taken a job that waits for it (job-wait-words.ts), given how many hold a place there. It must not call this service. Until it is given: not known. */
-  bindWaits(ask: (computer: string, busy: number) => Promise<WaitState | null>): void
+  bindWaits(ask: (computer: string, busy: number, repo?: string) => Promise<WaitState | null>): void
   /** The job's kept bundle, or null. */
   getBundle(id: string): Promise<Buffer | null>
   /**
@@ -609,7 +609,7 @@ export function createJobService(o: JobServiceOpts): JobService {
   }
 
   /** Sweep one job: revoked, lost, timed out; then its card, then telling the owner. Inside serial. */
-  const settle = async (job0: Job, enrolled: Set<string>): Promise<Job> => {
+  const settle = async (job0: Job, enrolled: Awaited<ReturnType<typeof enrolledNow>>): Promise<Job> => {
     let job = job0
     if (job.worker === LOCAL_WORKER && !job.clone && o.localPending?.(job.id)) return job
     // A helper lives only as long as the job that waits for it.
@@ -618,6 +618,12 @@ export function createJobService(o: JobServiceOpts): JobService {
       // One that lost its worker starts from the beginning: nobody waits for the review of its first commits.
       const why = !parent || jobEnding(parent) ? 'the job that started it ended' : !ofThisRun(parent, job) ? `the job that started it ${parent.interrupted?.lost ? 'lost its worker' : 'reached the limit of its AI plan'} and starts again` : null
       if (why) { job = requestCancel(job, now(), why); await save(job); wake() }
+    }
+    // Nothing ends a queued one for its time while nothing could take it for this reason; a cancel still does. Its wait counts anew after
+    // it: written down once a minute at most (sooner for one that may only wait briefly), so a restart knows it too.
+    if (job.status === 'queued' && !job.cancelRequested && enrolled.held(job.worker)) {
+      if (now() - (job.waitFrom ?? 0) >= Math.min(60_000, queueWaitMs(job) / 2)) { job = { ...job, waitFrom: now() }; await save(job) }
+      return planNotice(await toCard(job))
     }
     const late = job.status === 'queued' && now() - job.createdAt > queueWaitMs(job)
     const update = late ? await updateOf(job.worker).catch(() => null) : null
@@ -830,10 +836,13 @@ export function createJobService(o: JobServiceOpts): JobService {
   }
   const enrolledNow = async () => {
     const names = new Set((await loadWorkers(o.authDirPath)).workers.map(w => w.name))
-    for (const a of await loadCloudAccounts(o.authDirPath)) names.add(cloudWorkerName(a.name))
+    const accounts = await loadCloudAccounts(o.authDirPath)
+    for (const a of accounts ?? []) names.add(cloudWorkerName(a.name))
+    // A list of cloud accounts that cannot be read takes none away: their jobs are held, not ended as revoked, and not handed out.
+    const held = (worker: string) => !accounts && isCloudWorker(worker)
     // Last, with nothing waited for after it: the runner of this computer may start meanwhile, and an old "off" would fail the job it just put back in the queue.
     if (await o.localEnabled?.().catch(() => false)) names.add(LOCAL_WORKER)
-    return names
+    return { has: (worker: string) => names.has(worker) || held(worker), held }
   }
 
   /** Add an event written by the primary itself (a tool's note, an answer); inside serial. */
@@ -886,8 +895,8 @@ export function createJobService(o: JobServiceOpts): JobService {
 
   let copies: CopyHooks | null = null
   let updateOf: (worker: string) => Promise<WorkerUpdate | null> = async () => null
-  let waitOf: (computer: string, busy: number) => Promise<WaitState | null> = async () => null
-  const waitStateNow = async (job: Job): Promise<WaitState | null> => waitOf(job.worker, (await unfinished()).filter(j => j.worker === job.worker && takesSlot(j)).length).catch(() => null)
+  let waitOf: (computer: string, busy: number, repo?: string) => Promise<WaitState | null> = async () => null
+  const waitStateNow = async (job: Job): Promise<WaitState | null> => waitOf(job.worker, (await unfinished()).filter(j => j.worker === job.worker && takesSlot(j)).length, job.repo).catch(() => null)
   /** Jobs whose helper is being started: the start runs outside the chain, and a second call must not pass its checks meanwhile. */
   const startingHelper = new Set<string>()
   /** May this job use the calls about its own commits? Asked again at every step, from the records and lists as they are now. */
@@ -1434,7 +1443,9 @@ export function createJobService(o: JobServiceOpts): JobService {
 
   const svc: JobService = {
     create: c => serial(async () => {
-      if (!(await enrolledNow()).has(c.worker)) {
+      const enrolled = await enrolledNow()
+      if (enrolled.held(c.worker)) return { ok: false, error: `${CLOUD_REFUSAL} No job was started`, status: 503 }
+      if (!enrolled.has(c.worker)) {
         return { ok: false, error: c.worker === LOCAL_WORKER ? 'jobs on this computer are off: turn them on under Computers, then run it again' : `no worker called '${c.worker}' (seeyourai worker list)`, status: 404 }
       }
       if (ruledOut(c.notOn, c.worker)) return { ok: false, error: `the job says ${notWords(c.notOn!)}`, status: 409 }
@@ -1552,7 +1563,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     }),
     claimNext: (worker, waitMs = 0, cap = 1, features = {}, enrollment, there) => waitUntil<{ job: Job; jobKey: string } | 'gone'>(waitMs, () => serial(async () => {
       const enrolled = await enrolledNow()
-      if (!enrolled.has(worker)) return null
+      if (!enrolled.has(worker) || enrolled.held(worker)) return null
       lastFeatures.set(worker, { instance: features.instance === true })
       lastPoll.set(worker, now())
       isThere(worker)

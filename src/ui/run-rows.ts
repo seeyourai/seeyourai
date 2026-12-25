@@ -98,6 +98,7 @@ export function awayLine(j: Job, now = Date.now()): string | null {
   return first && waits ? `${first}. ${waits}` : first ?? waits
 }
 function waitsLine(j: Job, now: number): string | null {
+  if (j.status === 'queued' && j.waitsFor) return `${j.waitsFor[0]!.toUpperCase()}${j.waitsFor.slice(1)}`
   if (j.status === 'queued' && j.updating) return `${j.updating[0]!.toUpperCase()}${j.updating.slice(1)}`
   // This computer, Auto: no room on the machine yet, and why.
   if (j.status === 'queued' && j.waiting) return `${j.waiting[0]!.toUpperCase()}${j.waiting.slice(1)}; it starts when there is`

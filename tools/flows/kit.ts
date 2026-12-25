@@ -50,6 +50,8 @@ export interface Install {
   sessions: Set<string>
   /** What the stand-in service manager and tmux were asked to do. */
   calls: string[]
+  /** What the stand-in for GitHub says of every repo a Claude cloud account is given, and what it was asked. */
+  github: { private: boolean; protected: boolean; asked: string[] }
   /** Stop the dashboard: the computer restarts. Nothing of the agents survives, as with tmux after a reboot. */
   stop: () => Promise<void>
   /** Start the dashboard again over the same home. */
@@ -71,9 +73,12 @@ export async function newInstall(o: { https?: boolean } = {}): Promise<Install> 
   if (o.https) await provisionSelfSigned({ tlsDir: join(home, 'tls'), lanIps: [], hostname: 'demo-host' })
   const sessions = new Set<string>()
   const calls: string[] = []
-  const tlsPort = tlsTestPort()
+  const github: Install['github'] = { private: true, protected: true, asked: [] }
+  // A sandboxed check says which ports may be used.
+  const [webPort = 0, httpsPort] = (process.env.CHECK_PORTS ?? '').split(' ').filter(Boolean).map(Number)
+  const tlsPort = httpsPort ?? tlsTestPort()
   let server: DaemonServer | undefined
-  let port = 0
+  let port = webPort
   const start = async () => {
     process.env.SEEYOURAI_TLS_PORT = String(tlsPort)
     // The made-up name a phone reaches this computer by.
@@ -86,7 +91,11 @@ export async function newInstall(o: { https?: boolean } = {}): Promise<Install> 
       tlsAutoRenew: false, appApiPort: null, ownerName: null, voice, peerAccess: {}, remotePeers: async () => [], findComputers: async () => [],
       deviceNotifier: { kind: 'none', describe: 'none', notify: async () => ({ delivered: false, detail: '' }) },
       loginOnly: { cidrs: [], invalid: [] }, verifyHost: async () => null,
-      workerPort: null, workerService: false, localRunner: false, boardWatch: false,
+      workerPort: null, workerService: false, localRunner: false, cloudRunner: false, boardWatch: false,
+      cloud: {
+        githubToken: async () => null,
+        fetch: async (url: string) => { github.asked.push(url); return Response.json(url.includes('/branches/') ? { protected: github.protected } : { private: github.private, default_branch: 'main' }) },
+      },
       botAdmin: {
         ready: { ...CLAUDE, capture: async () => '❯ ', channels: async () => [] },
         lifecycle: {
@@ -104,7 +113,7 @@ export async function newInstall(o: { https?: boolean } = {}): Promise<Install> 
   }
   await start()
   return {
-    root, home, authDir: join(home, 'auth'), sessions, calls,
+    root, home, authDir: join(home, 'auth'), sessions, calls, github,
     local: () => `http://localhost:${port}`,
     remote: () => `http://demo-host:${port}`,
     secure: () => `https://demo-host:${tlsPort}`,
@@ -136,7 +145,7 @@ export async function ageSessions(home: string, ms: number): Promise<void> {
 const HOSTS = ['--mute-audio', '--host-resolver-rules=MAP demo-host 127.0.0.1']
 let shared: Promise<Browser> | undefined
 /** One headless browser for the whole run. */
-export const browser = (): Promise<Browser> => (shared ??= chromium.launch({ executablePath: findHeadlessShell(), headless: true, args: HOSTS }))
+export const browser = (): Promise<Browser> => (shared ??= chromium.launch({ executablePath: process.env.CHECK_BROWSER || findHeadlessShell(), headless: true, args: HOSTS }))
 export async function closeBrowser(): Promise<void> { if (shared) { await (await shared).close(); shared = undefined } }
 
 export interface Seat {

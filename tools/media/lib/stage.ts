@@ -61,14 +61,16 @@ export async function startStage(name: StageName): Promise<Stage> {
   freshFolder(root)
   const log = join(MEDIA_DIR, `${name}.log`)
   for (const d of ['bin', 'tmp']) mkdirSync(join(root, d))
-  const port = def.port
+  // A sandboxed check says which ports may be used; stages run one at a time.
+  const given = (process.env.CHECK_PORTS ?? '').split(' ').filter(Boolean).map(Number)
+  const port = given[0] ?? def.port
   if (await fetch(`http://127.0.0.1:${port}/healthz`).then(() => true, () => false)) throw new Error(`port ${port} is taken: stop what is on it`)
 
   // Built from nothing: a bot session's BOT_*, SEEYOURAI_* and TELEGRAM_* must not get in.
   const env: Record<string, string> = {
     HOME: root, USER: 'demo', LOGNAME: 'demo', SHELL: '/bin/sh', LANG: 'en_US.UTF-8', TZ, PATH: join(root, 'bin'), TMPDIR: join(root, 'tmp'),
     CLAUDE_CONFIG_DIR: join(root, '.claude'), SEEYOURAI_HOME: join(root, '.seeyourai'),
-    SEEYOURAI_APP_PORT: 'off', SEEYOURAI_KOKORO: 'off', SEEYOURAI_TLS_PORT: String(freePort()),
+    SEEYOURAI_APP_PORT: 'off', SEEYOURAI_KOKORO: 'off', SEEYOURAI_TLS_PORT: String(given[1] ?? freePort()),
     // The harness's own backstop: no service, LaunchAgent, peer or live mailbox is touched.
     SEEYOURAI_TEST_SANDBOX: '1', SEEYOURAI_TEST_HOME: join(root, '.seeyourai'),
     TMUX_TMPDIR: join(root, 'tmux'),

@@ -7,7 +7,9 @@
 
 import { githubToken } from '../lib/core/github.ts'
 import { redactSecrets } from '../lib/core/redact-secrets.ts'
-import { addCloudRoutine, cloudWorkerName, loadCloudAccounts, removeCloudAccount, viewOfCloudAccount, type CloudAccount } from './cloud/accounts.ts'
+import { addCloudRoutine, CLOUD_REFUSAL, CLOUD_UNREADABLE, CLOUD_UNREADABLE_HELP, clearWarnings, type CloudAccountRow, cloudJobsWords, cloudRows, cloudWorkerName, loadCloudAccounts, removeCloudAccount, toClearWords, unusableWords } from './cloud/index.ts'
+import { plain } from '../lib/core/plain.ts'
+import { allJobsReader } from './clone-jobs.ts'
 import type { WorkerServiceStatus } from './job-route-kit.ts'
 import { joinPrimary, joinPrimaryWithCode, leavePrimary } from './worker-join.ts'
 import { isWorkerPaused, setWorkerPaused } from './worker-kit.ts'
@@ -200,12 +202,25 @@ async function runPrimaryCommand(
 /** "2 of up to 10 running" for a worker that takes several jobs at once; null for one that takes one (its line names the job). */
 export const slotsWords = (busy: number, c: WorkerCapacity): string | null => c.auto || c.cap > 1 ? `${busy} of ${c.auto ? 'up to ' : ''}${c.cap} running` : null
 
-const CLOUD_USAGE = "usage: seeyourai worker cloud list | add <account> --repo <url> --address <routine URL> [--model <name>] [--main-not-protected] | remove <account>\n"
+const CLOUD_USAGE = "usage: seeyourai worker cloud list | add <account> --repo <url> --address <routine URL> [--label <email>] [--model <name>] [--main-not-protected] | remove <account>\n"
 
-const cloudLines = (accounts: CloudAccount[]): string[] => ['Claude cloud accounts (only a job that names one goes there):', ...accounts.flatMap(a => [
-  `  ${cloudWorkerName(a.name)}  at most ${a.maxAtOnce} at once`,
-  ...viewOfCloudAccount(a).routines.map(r => `    ${r.repo}${r.model ? `  · ${r.model}` : ''}${r.mainNotProtected ? '  · default branch NOT protected (accepted by the owner)' : ''}`),
-])]
+/** The Claude cloud accounts as computers, what the Computers page shows of them; [] when there is none. An agent is told how many repos and sessions, not which. */
+async function cloudLines(d: WorkerCliDeps): Promise<string[]> {
+  const owner = !inAgentSession(d.env ?? process.env)
+  const list = await cloudRows({ home: d.home, authFolder: authDir(d.home) }, await allJobsReader(d.home)(), owner)
+  if (list.cloudUnreadable) return [`${CLOUD_UNREADABLE}.`, `  ${CLOUD_UNREADABLE_HELP}`]
+  const rows = list.cloud ?? []
+  const line = (a: CloudAccountRow) => [
+    `  ${a.name}  ${a.label}  ${cloudJobsWords(a)}${a.running ? '' : ` · at most ${a.maxAtOnce} at once`}${a.toClearCount ? ` · ${toClearWords(a.toClearCount)}` : ''}${a.repos ? '' : `  · ${a.repoCount} ${a.repoCount === 1 ? 'repo' : 'repos'}`}`,
+    ...(a.repos ?? []).map(r => `    ${r.repo}${r.model ? `  · ${r.model}` : ''}${r.on ? '' : '  · switched off: no new jobs'}${r.mainNotProtected ? '  · default branch NOT protected (accepted by the owner)' : ''}`),
+    ...(a.unusableRepos ?? []).map(r => `    ${r}  · cannot be used`),
+    ...(a.toClear ?? []).flatMap(s => [`    to clear: ${s.title}  ${s.url}`, ...clearWarnings(s).map(w => `      ${w}`), ...(s.notBack ? [`      The branch: ${s.notBack.branch} of ${s.notBack.repo}`] : [])]),
+  ]
+  const lines = rows.length ? ['Claude cloud accounts (only a job that names one goes there):', ...rows.flatMap(line),
+    ...(rows.some(a => a.toClear?.length) ? ['  Sessions to clear: archive each on claude.ai, then take it off the list on the account\'s page, under Computers.'] : [])] : []
+  // Titles and labels are others' words: none of their control characters reaches the terminal.
+  return [...lines, ...(list.cloudUnusable ? [unusableWords(list.cloudUnusable)] : [])].map(plain)
+}
 
 /** `worker cloud`: the owner's accounts. Adding and removing are the owner's, at a terminal; the token is asked for, never an argument. */
 async function runCloudCli(args: string[], d: WorkerCliDeps): Promise<number> {
@@ -213,8 +228,8 @@ async function runCloudCli(args: string[], d: WorkerCliDeps): Promise<number> {
   const aDir = authDir(d.home)
   const env = d.env ?? process.env
   if (sub === undefined || sub === 'list') {
-    const accounts = await loadCloudAccounts(aDir)
-    d.write(accounts.length ? `${cloudLines(accounts).join('\n')}\n` : 'No Claude cloud accounts. See docs/WORKERS.md, "Claude cloud".\n')
+    const lines = await cloudLines(d)
+    d.write(lines.length ? `${lines.join('\n')}\n` : 'No Claude cloud accounts. See docs/WORKERS.md, "Claude cloud".\n')
     return 0
   }
   const flags: Record<string, string> = {}
@@ -223,24 +238,27 @@ async function runCloudCli(args: string[], d: WorkerCliDeps): Promise<number> {
   for (let i = 0; i < rest.length; i++) {
     const t = rest[i]!
     if (t === '--main-not-protected') mainNotProtected = true
-    else if ((t === '--repo' || t === '--address' || t === '--model') && rest[i + 1] !== undefined) flags[t.slice(2)] = rest[++i]!
+    else if ((t === '--repo' || t === '--address' || t === '--label' || t === '--model') && rest[i + 1] !== undefined) flags[t.slice(2)] = rest[++i]!
     else if (!t.startsWith('-') && name === undefined) name = t
     else { d.write(CLOUD_USAGE); return 1 }
   }
   const adding = sub === 'add' && !!name && !!flags.repo && !!flags.address
   if (!adding && !(sub === 'remove' && name && !Object.keys(flags).length && !mainNotProtected)) { d.write(CLOUD_USAGE); return 1 }
   if (inAgentSession(env)) { d.write(`${cliOwnerRefusal(env, true, 'change worker enrollment')}\n`); return 1 }
+  // Before anything is asked of the owner, the token least of all.
+  if (await loadCloudAccounts(aDir) === null) { d.write(`seeyourai: ${CLOUD_REFUSAL}\n`); return 1 }
   const why = d.ownerCheck ? await d.ownerCheck(`${adding ? 'add' : 'remove'} the Claude cloud account "${name!.slice(0, 30)}"${mainNotProtected ? ' and accept that a session could push to its default branch' : ''}`) : 'the owner must run this at a terminal'
   if (why) { d.write(why.endsWith('\n') ? why : `${why}\n`); return 1 }
   if (!adding) {
-    if (!await removeCloudAccount(aDir, name!)) { d.write(`seeyourai: no Claude cloud account called '${name}' (seeyourai worker cloud list)\n`); return 1 }
+    const gone = await removeCloudAccount(aDir, name!)
+    if (!gone.ok) { d.write(gone.status === 404 ? `seeyourai: no Claude cloud account called '${name}' (seeyourai worker cloud list)\n` : `seeyourai: ${gone.error}\n`); return 1 }
     d.write(`Removed ${cloudWorkerName(name!)}. Its open jobs end as failed; a session that runs must be stopped at claude.ai.\n`)
     return 0
   }
   if (!d.terminal?.isTTY) { d.write('seeyourai: run this at a terminal: the routine\'s token is asked for there\n'); return 1 }
   const secret = (await d.terminal.ask('The routine\'s API token (not shown): ')).trim()
   const gh = d.githubToken ? await d.githubToken() : (await githubToken(env))?.token ?? null
-  const r = await addCloudRoutine(aDir, { account: name!, repo: flags.repo!, address: flags.address!, token: secret, ...(flags.model ? { model: flags.model } : {}), mainNotProtected }, { githubToken: gh, fetch: d.fetch ?? fetch, now: (d.now ?? Date.now)() })
+  const r = await addCloudRoutine(aDir, { account: name!, repo: flags.repo!, address: flags.address!, token: secret, ...(flags.label ? { label: flags.label } : {}), ...(flags.model ? { model: flags.model } : {}), mainNotProtected }, { githubToken: gh, fetch: d.fetch ?? fetch, now: (d.now ?? Date.now)() })
   if (!r.ok) { d.write(`seeyourai: ${redactSecrets(r.error, [secret])}\n`); return 1 }
   d.write(`Added. Send a job there with: seeyourai job run --on ${cloudWorkerName(name!)} --repo ${flags.repo} "<task>"\nWork there uses that account's plan.\n`)
   return 0
@@ -308,8 +326,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       if (legacy) lines.push(LEGACY_WORKERS_NOTE)
       if (!mine && await hasLegacyPrimary(d.home)) lines.push(LEGACY_PRIMARY_NOTE)
       if (mine) lines.push(`This computer is worker '${mine.name}' of ${mine.url}.`)
-      const cloud = await loadCloudAccounts(aDir)
-      if (cloud.length) lines.push(...cloudLines(cloud))
+      lines.push(...await cloudLines(d))
       if (f.workers.length) {
         const auto = await readAutoUpdateState(d.home)
         const live = await workerLines(d.home, f.workers, now())

@@ -18,7 +18,7 @@ import { cardBrief } from './job-card.ts'
 import { cardBuild } from './card-build.ts'
 import { cardTier, cardWorker, inProgressLane } from './card-where.ts'
 import { isCloudWorker } from '../lib/core/local-worker.ts'
-import { cloudStartCheck, cloudWorkerName, loadCloudAccounts } from './cloud/accounts.ts'
+import { CLOUD_REFUSAL, cloudStartCheck, cloudWorkerName, loadCloudAccounts } from './cloud/accounts.ts'
 import { relatedCardsOf } from './package-cards.ts'
 import { gatherRecentMessages } from './recent-messages.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES, PackageError, parseMemoryList } from '../link/agent-package.ts'
@@ -388,7 +388,9 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
     timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, labelRepo, labelModel, agentDecl } = p
   let { worker } = p
   if (worker === 'local' || worker === 'this') worker = LOCAL_WORKER
-  const cloud = isCloudWorker(worker) ? (await loadCloudAccounts(authDir(o.seeyouraiHome))).find(a => cloudWorkerName(a.name) === worker) : undefined
+  const accounts = isCloudWorker(worker) ? await loadCloudAccounts(authDir(o.seeyouraiHome)) : []
+  if (!accounts) return no(`${CLOUD_REFUSAL} No job was started`, 503)
+  const cloud = accounts.find(a => cloudWorkerName(a.name) === worker)
   if (isCloudWorker(worker) && !cloud) return no(`no Claude cloud account is called '${worker.slice(0, 60)}' (seeyourai worker cloud list)`, 404)
   if (!cloud && !WORKER_NAME_RE.test(worker)) return no('which worker? send {on: <name>}, or leave it out and the dashboard picks one', 400)
   // A computer named outright must still have what the job needs (the placement only ever picks one that has it).
@@ -537,7 +539,7 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
     const got = cloudStartCheck(cloud, {
       repo, harness, model: b.model !== undefined && !labelModel ? model : undefined, tierModel: b.tier !== undefined && !cardTierOnly ? model ?? tier : undefined,
       setup: setupRun !== undefined, web, hosts: allowHosts.length > 0, withMain: b.withMain === true, memory: memory.length > 0,
-      apiKey: pick.runner === 'agent-sdk' || billing === 'api-key', outside: onOutsideInput(outside), helper: p.helper, goesOn: p.goesOn,
+      apiKey: pick.runner === 'agent-sdk' || billing === 'api-key', outside: onOutsideInput(outside), helper: p.helper, goesOn: p.goesOn, owner: ownerSessionRefusal(ctx) === null,
     })
     if (!got.ok) return no(got.error, 400, { reason: 'cloud' })
     routineModel = got.routine.model

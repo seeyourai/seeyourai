@@ -6,7 +6,7 @@
 //   bun run flows                      the journeys
 //   FLOWS_RUN_TODO=1 bun run flows     also the todo ones (they should fail, for the reason in their name)
 
-import { expect } from 'bun:test'
+import { expect, spyOn } from 'bun:test'
 import { join } from 'node:path'
 import type { Page } from 'playwright-core'
 import { chatOf } from '../../src/chat/index.ts'
@@ -294,6 +294,98 @@ flow('f. read on one device: a message read at the computer goes from the phone 
   const after = await feed(read.cursor, 10_000)
   expect([after.items.map(i => i.id), after.reads]).toEqual([[next.id], undefined])
   expect(await unread()).toBe(id)
+})
+
+flow('g. a Claude cloud account from a phone: each refusal says why and keeps what was typed, an unprotected branch needs a yes, and the token is shown nowhere', async j => {
+  const TOKEN = 'sk-ant-oat01-EXAMPLE0000000000000000000000000000000000', REPO = 'https://github.com/example/shop'
+  const typed = { label: 'you@example.com', name: 'main', repo: REPO, address: 'https://api.anthropic.com/v1/claude_code/routines/trig_EXAMPLE/fire', token: TOKEN, model: 'opus' }
+  await setPin(j.inst.home)
+  const { page } = await j.open()
+  await page.setViewportSize({ width: 390, height: 844 })
+  // Everything the daemon answers and logs, and what the page prints, from here on.
+  const out: string[] = [], reading: Promise<unknown>[] = []
+  page.on('response', r => { if (new URL(r.url()).pathname.startsWith('/api/')) reading.push(r.text().then(t => out.push(t), () => {})) })
+  page.on('console', m => out.push(m.text()))
+  const spies = (['log', 'warn', 'error'] as const).map(k => spyOn(console, k).mockImplementation((...a) => { out.push(a.map(String).join(' ')) }))
+  try {
+    await signInWithPin(page, j.inst.local(), '/machines')
+    const box = (k: string) => page.locator(`#cloud-${k}`)
+    const add = page.getByRole('button', { name: 'Add the account' })
+    const error = page.getByTestId('add-cloud-error'), accept = page.getByTestId('add-cloud-accept')
+    const accounts = () => page.evaluate<{ repos: unknown[] }[]>("fetch('/api/workers').then(r => r.json()).then(d => d.cloud)")
+    const refused = async (words: string, now = typed) => {
+      await add.click()
+      await error.filter({ hasText: words }).waitFor()
+      // In sight without a scroll, with every field as it was.
+      const at = (await error.boundingBox())!
+      expect(at.y >= 0 && at.y + at.height <= 844 && at.x >= 0 && at.x + at.width <= 390, JSON.stringify(at)).toBe(true)
+      for (const [k, v] of Object.entries(now)) expect(await box(k).inputValue(), k).toBe(v)
+      expect(await accounts()).toEqual([])
+    }
+    await page.getByTestId('add-cloud').click()
+    expect(await box('token').getAttribute('type')).toBe('password')
+    for (const [k, v] of Object.entries(typed)) await box(k).fill(v)
+
+    // The token pasted into the wrong box is not kept in the browser: a reload brings back the harmless fields only, Cancel nothing.
+    const stored = () => page.evaluate<string>('JSON.stringify([{ ...sessionStorage }, { ...localStorage }])')
+    await box('address').fill(TOKEN)
+    expect((await stored()).includes(TOKEN), 'the token was stored').toBe(false)
+    await page.reload()
+    await page.getByTestId('add-cloud').click()
+    expect([await box('label').inputValue(), await box('repo').inputValue(), await box('address').inputValue(), await box('token').inputValue()]).toEqual([typed.label, typed.repo, '', ''])
+    await page.getByRole('button', { name: 'Cancel' }).click()
+    await page.getByTestId('add-cloud').click()
+    expect([await box('label').inputValue(), await box('repo').inputValue()]).toEqual(['', ''])
+    for (const [k, v] of Object.entries(typed)) await box(k).fill(v)
+
+    // Half of it on another line, as a phone's copy can give; then the other box's text. GitHub is not asked.
+    for (const token of [`${TOKEN.slice(0, 20)} ${TOKEN.slice(20)}`, typed.address]) {
+      await box('token').fill(token)
+      await refused('That is not a token', { ...typed, token })
+    }
+    expect(j.inst.github.asked).toEqual([])
+    await box('token').fill(TOKEN)
+
+    j.inst.github.private = false
+    await refused('The repo is public')
+    expect(await accept.isVisible(), 'a public repo cannot be accepted').toBe(false)
+
+    Object.assign(j.inst.github, { private: true, protected: false })
+    await refused('Its default branch is not protected')
+    expect(await add.isDisabled(), 'not without the yes').toBe(true)
+    // The yes is for that repo: another one is asked about again.
+    await accept.getByRole('switch').click()
+    await box('repo').fill(`${REPO}2`)
+    expect(await accept.isVisible()).toBe(false)
+    await box('repo').fill(REPO)
+    await refused('Its default branch is not protected')
+    await accept.getByRole('switch').click()
+    expect(await error.isVisible()).toBe(false)
+    await add.click()
+    await page.waitForURL(u => u.pathname === '/machines/cloud.main')
+    await page.getByText('Its default branch is not protected: a session could push to it. You accepted that.').waitFor()
+    expect(await j.say(page)).toContain('Claude cloud · you@example.com')
+
+    // A good one, on the account's own page.
+    j.inst.github.protected = true
+    await page.getByRole('button', { name: 'Add a repo' }).click()
+    await box('repo').fill('https://github.com/example/garden')
+    await box('address').fill(typed.address)
+    expect(await box('token').inputValue()).toBe('')
+    await box('token').fill(TOKEN)
+    await page.getByRole('button', { name: 'Add the repo' }).click()
+    await page.getByTestId('cloud-repo-example/garden').waitFor()
+    expect((await accounts())[0]!.repos).toEqual([{ repo: REPO, model: 'opus', on: true, mainNotProtected: true }, { repo: 'https://github.com/example/garden', on: true }])
+
+    // The token: in the accounts file, and in no answer, log line, page or thing the browser keeps.
+    expect(await Bun.file(join(j.inst.home, 'auth', 'cloud-accounts.json')).text()).toContain(TOKEN)
+    await settle(page)
+    out.push(await page.content(), page.url(), await page.evaluate<string>('JSON.stringify([{ ...sessionStorage }, { ...localStorage }])'))
+    await Promise.all(reading)
+    const said = out.join('\n')
+    expect(said, 'the refusals and the log are in what was read').toMatch(/branch-not-protected[\s\S]*CLAUDE CLOUD 'main'/)
+    for (const part of [TOKEN, TOKEN.slice(20)]) expect(said.includes(part), 'the token was shown').toBe(false)
+  } finally { for (const s of spies) s.mockRestore() }
 })
 
 export type { Journey }

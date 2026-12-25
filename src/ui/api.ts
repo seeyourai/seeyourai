@@ -19,7 +19,8 @@ import type { QuietWatchInfo } from './quiet-watch-words.ts'
 // this file cannot be, as viewerUrl reads `location`. Re-exported so views import one module.
 export * from './format.ts'
 export * from '../lib/core/usage-words.ts'
-import type { TerminalKind, Unreachable, WeekByWorker, QueueRun, QueueStatus, JobEventView, JobFull, JobsOverview, TerminalPage, RunRecordJob as Job } from '../workers/view.ts'
+import { setCloudLabels } from '../lib/core/local-worker.ts'
+import type { CloudAccountRow, TerminalKind, Unreachable, WeekByWorker, QueueRun, QueueStatus, JobEventView, JobFull, JobsOverview, TerminalPage, RunRecordJob as Job } from '../workers/view.ts'
 export type { JobFull, JobEventView }
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
 import type { ChatReceipt, EveryAgentResult, ReactionSummary, SearchHit, Surface } from '../chat/view.ts'
@@ -1046,6 +1047,10 @@ async function getKept<T>(path: string): Promise<T> {
 const queryOf = (o: Record<string, string | number | undefined>): string =>
   new URLSearchParams(Object.entries(o).flatMap(([k, v]) => (v === undefined || v === '' ? [] : [[k, String(v)]]))).toString()
 
+/** An answer that names jobs carries what the owner calls their Claude cloud accounts: computerLabel says that from then on, before the answer is drawn. */
+const named = <T extends { cloudLabels?: Record<string, string> }>(r: T): T => { if (r.cloudLabels) setCloudLabels(r.cloudLabels); return r }
+type Named = { cloudLabels?: Record<string, string> }
+
 /** POST JSON, and read the JSON answer. */
 const postJSON = <T>(path: string, body: unknown): Promise<T> => requestJSON<T>(path, { method: 'POST', json: body ?? {} })
 
@@ -2003,7 +2008,13 @@ export const api = {
   /** What this computer watches for going quiet, and whether it can reach the owner (owner only; others are refused). */
   quietWatch: () => getJSON<QuietWatchInfo>('/api/peers/watch'),
   setQuietWatch: (name: string, on: boolean) => postJSON<{ ok: true; name: string; on: boolean }>('/api/peers/watch', { name, on }),
-  workers: () => getJSON<WorkersResponse>('/api/workers'),
+  workers: () => getJSON<WorkersResponse>('/api/workers').then(r => { if (r.cloud) setCloudLabels(Object.fromEntries(r.cloud.map(c => [c.name, c.label]))); return r }),
+  /** A Claude cloud account (workers/cloud/routes.ts), by its name as a computer (`cloud.<account>`). Changing one is the owner's; the token only ever goes in. */
+  addCloudRepo: (name: string, b: { repo: string; address: string; token: string; label?: string; model?: string; mainNotProtected?: boolean }) => postJSON<{ ok: true }>(`/api/workers/${encodeURIComponent(name)}/routine`, b),
+  setCloudAccount: (name: string, b: { maxAtOnce: number } | { label: string }) => postJSON<{ ok: true }>(`/api/workers/${encodeURIComponent(name)}/settings`, b),
+  setCloudRepo: (name: string, repo: string, on: boolean) => postJSON<{ ok: true }>(`/api/workers/${encodeURIComponent(name)}/repo`, { repo, on }),
+  cloudSessionCleared: (name: string, session: string) => postJSON<{ ok: true }>(`/api/workers/${encodeURIComponent(name)}/cleared`, { session }),
+  removeCloudAccount: (name: string) => postJSON<{ ok: true }>(`/api/workers/${encodeURIComponent(name)}/remove`, {}),
   /** How busy a worker, or `this-computer`, is and has been (workers/busy-history.ts). Owner sessions only. */
   computerBusy: (name: string, days: BusyDays) => getJSON<BusyAnswer>(`/api/workers/${encodeURIComponent(name)}/busy?days=${days}`),
   /** What Run now would be billed with, before the press (GET /api/jobs/terms). */
@@ -2011,10 +2022,10 @@ export const api = {
   /** Runs (job records) of an agent, a card or a computer. `live`: only the ones that have not ended; a poll that shows what runs now asks for that.
    *  `limit`: the newest that many, plus every one not ended, with `total` and `week` counted over all. An older computer ignores it and sends the whole list, without those two. */
   jobs: (f: { agent?: string; card?: string; worker?: string; live?: '1'; limit?: `${number}` }) =>
-    getJSON<{ jobs: Job[]; total?: number; week?: WeekByWorker }>(`/api/jobs?${new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][])}`),
+    getJSON<{ jobs: Job[]; total?: number; week?: WeekByWorker } & Named>(`/api/jobs?${new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][])}`).then(named),
   /** Every job for the Jobs page: what needs an answer, runs, waits and finished since `since`, or the newest `finished` ones (GET /api/jobs/overview, workers/job-overview.ts). */
   jobsOverview: (f: { since: number; agent?: string; computer?: string; finished?: number }) =>
-    getJSON<JobsOverview>(`/api/jobs/overview?${new URLSearchParams(Object.entries(f).filter(([, v]) => v).map(([k, v]) => [k, `${v}`]))}`),
+    getJSON<JobsOverview & Named>(`/api/jobs/overview?${new URLSearchParams(Object.entries(f).filter(([, v]) => v).map(([k, v]) => [k, `${v}`]))}`).then(named),
   /** Run now on a card: the owner's hand. Moves the card to In Progress and queues its job; where it runs is the card's label or this computer. */
   /** Where a job would run, and why (workers/placement.ts): nothing is made. */
   jobPlacement: (bot: string, card: string, asked: { tier?: string; model?: string }) =>
@@ -2024,7 +2035,7 @@ export const api = {
   runNow: (bot: string, card: string, shown?: { shownBuild?: JobTerms['builds']; maxBudgetUsd?: number; maxTurns?: number; tier?: string; model?: string; on?: string; runner?: 'claude-code' | 'agent-sdk' }) => postJSON<{ job: Job }>('/api/jobs/run-now', { bot, card, ...shown }),
   cancelJob: (id: string) => postJSON<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/cancel`, {}),
   /** One run with its result, commits and questions, and its events from `after` (GET /api/jobs/<id>/events). The job's key is never in it. */
-  jobDetail: (id: string, after = 0) => getJSON<{ job: JobFull; events: JobEventView[]; next: number }>(`/api/jobs/${encodeURIComponent(id)}/events?after=${after}`),
+  jobDetail: (id: string, after = 0) => getJSON<{ job: JobFull; events: JobEventView[]; next: number } & Named>(`/api/jobs/${encodeURIComponent(id)}/events?after=${after}`).then(named),
   /** What a job's terminal shows: the newest, or from entry `after` on (GET /api/jobs/<id>/terminal). */
   jobTerminal: (id: string, after?: number) => getJSON<TerminalPage>(`/api/jobs/${encodeURIComponent(id)}/terminal${after === undefined ? '' : `?after=${after}`}`),
   /** End one running command of a job, named by its id in the terminal; the job carries on. The owner's signed-in session only. */
@@ -2276,6 +2287,12 @@ export interface WorkersResponse {
   /** Do workers follow this computer's release on their own (install-wide; absent from an older computer)? */
   autoUpdate?: boolean
   workers: WorkerInstance[]
+  /** The Claude cloud accounts as computers (absent from an older computer). */
+  cloud?: CloudAccountRow[]
+  /** Their file cannot be read: no `cloud` then. */
+  cloudUnreadable?: true
+  /** Owner only: entries of the file that are no account. */
+  cloudUnusable?: string[]
   invites: { name: string; expiresAt: number }[]
   /** Owner only: computers on another person's Tailscale account waiting for the owner's approval to join (workers/worker-approvals.ts). */
   requests?: WorkerJoinRequest[]

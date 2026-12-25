@@ -135,7 +135,8 @@ export function statusLine(j: Job, o: { tz?: string; now?: number; ahead?: strin
   const away = (j as Job & { workerAway?: { lastSeen: number | null } }).workerAway
   const seen = !away ? '' : away.lastSeen === null ? ', not seen since this computer started' : o.now !== undefined ? `, last seen ${seenWords(o.now - away.lastSeen)}` : ''
   const updating = (j as Job & { updating?: string }).updating
-  const waits = j.status === 'queued' ? (updating ? ` (${updating})` : away ? ` (waiting for ${j.worker} to connect${seen})` : (j as Job & { waiting?: string }).waiting ? ` (${(j as Job & { waiting?: string }).waiting})` : o.ahead ? ` (behind ${o.ahead} on ${j.worker})` : '') : ''
+  const waitsFor = (j as Job & { waitsFor?: string }).waitsFor
+  const waits = j.status === 'queued' ? (waitsFor ? ` (${waitsFor})` : updating ? ` (${updating})` : away ? ` (waiting for ${j.worker} to connect${seen})` : (j as Job & { waiting?: string }).waiting ? ` (${(j as Job & { waiting?: string }).waiting})` : o.ahead ? ` (behind ${o.ahead} on ${j.worker})` : '') : ''
   const lost = lostLine(j, o.tz, o.now)
   const why = (lost ? ` (${lost})` : '') + (reason && j.status !== 'done' ? ` (${reason})` : '') + waits + (!isFinal(j.status) && open ? ` BLOCKED on ${open} question${open > 1 ? 's' : ''}` : '')
   const pkg = j.package ? `  package ${packageWords(j.package)}` : ''
