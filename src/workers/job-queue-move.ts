@@ -31,11 +31,11 @@ import { stillRunsHere } from './job-start.ts'
 import { MAX_QUEUE_MOVES, planHolds, startsOver, waitingMovable, type Job, type LimitHold } from './job-store.ts'
 import { loadLocalJobs } from './local-jobs.ts'
 import { workerAccountNow } from './placement-signals.ts'
-import { placedNote, updatingWords, type PlacementCandidate, type PlacementRequest } from './placement.ts'
+import { placedNote, updatingWords, type Placement, type PlacementCandidate, type PlacementRequest } from './placement.ts'
 import { cannotReach, cannotRead } from './repo-access.ts'
 import { placedWords } from './run-record.ts'
 import { jobTrustedThere } from './trusted-computers.ts'
-import { workerHasRoom } from './worker-list.ts'
+import { workerHasRoom, workerLoad } from './worker-list.ts'
 import { loadWorkers, workerCapacity } from './worker-tokens.ts'
 
 /** A connected computer with room asks for a waiting job within seconds. One that has not for this long has no room, whatever its last report says. */
@@ -68,14 +68,14 @@ export async function allowedOn(o: JobRouteOpts, job: Job, computer: string): Pr
   return setupGoesToo(o, job, computer)
 }
 
-/** Has this computer room for one more job now? This one's own runner says; a worker by its setting and its last report. `beside`: for the reviewer of a job that waits there (local-jobs.ts autoRoom). */
-export async function hasRoomNow(o: JobRouteOpts, c: PlacementCandidate, beside = false): Promise<{ cap?: number } | null> {
+/** Has this computer room for one more job now? This one's own runner says; a worker by its setting, its last report and the jobs on it (`open`). `beside`: for the reviewer of a job that waits there (local-jobs.ts autoRoom). */
+export async function hasRoomNow(o: JobRouteOpts, c: PlacementCandidate, open: readonly Job[], beside = false): Promise<{ cap?: number } | null> {
   if (c.local) return o.localJobs && (c.available || (beside && (await o.localJobs.status()).reviewerRoom)) ? {} : null
   if (!c.available) return null
   const w = (await loadWorkers(authDir(homeOf(o)))).workers.find(x => x.name === c.computer)
   if (!w) return null
   const info = (await o.workerCommands?.cachedInfo(w.name, w.tokenHash))?.info ?? null
-  return workerHasRoom({ busy: c.busy, capacity: workerCapacity(w), info, ...(beside ? { beside: true } : {}) }) ? { cap: beside ? workerCapacity(w).cap : mostNow(workerCapacity(w), info) } : null
+  return workerHasRoom({ ...workerLoad(open, w.name, info, (o.now ?? Date.now)()), busy: c.busy, capacity: workerCapacity(w), info, ...(beside ? { beside: true } : {}) }) ? { cap: beside ? workerCapacity(w).cap : mostNow(workerCapacity(w), info) } : null
 }
 
 /** Each computer with room for one more job now. One job at a time each: a computer with a job already waiting gets no other, unless that one waits for its plan or a sign-in. */
@@ -83,7 +83,7 @@ async function computersWithRoom(o: JobRouteOpts, all: readonly PlacementCandida
   const out = new Map<string, { cap?: number }>()
   for (const c of all) {
     if (c.notAuto || open.some(j => j.worker === c.computer && j.status === 'queued' && !j.clone && !j.instance && !planHolds(j, j.worker, now))) continue
-    const room = await hasRoomNow(o, c)
+    const room = await hasRoomNow(o, c, open)
     if (room) out.set(c.computer, room)
   }
   return out
@@ -164,20 +164,24 @@ async function releaseHeld(o: JobRouteOpts, open: readonly Job[], claude: (compu
   return any
 }
 
-/** Move the waiting jobs that can start sooner elsewhere, in the order of job-lines.ts byMove, at most one to each computer a call. Returns the moved ones. */
-export async function moveWaitingJobs(o: JobRouteOpts): Promise<Job[]> {
-  const now = (o.now ?? Date.now)()
-  let open = await o.jobs.list()
-  const seen = new Map<string, Promise<ClaudeThere>>()
-  const claude = (c: string) => seen.get(c) ?? seen.set(c, claudeOf(o, c)).get(c)!
-  if (await releaseHeld(o, open, claude, now)) open = await o.jobs.list()
-  const waiting = open.filter(j => waitingMovable(j, j.worker) === null).sort(byMove)
-  if (!waiting.length) return []
+/** Where a waiting job would go now. `soon`: its own computer has room and has not had a minute to take it, so it is left there. */
+interface Choice {
+  p: Extract<Placement, { ok: true }>
+  here: PlacementCandidate
+  hereHasRoom: boolean
+  heldHere: boolean
+  untrusted: boolean
+  beside: { cap?: number } | null
+  soon: boolean
+}
+
+/** One reading of the computers, and what may be done with a waiting job on it. The page asks by the same rules as the mover. */
+async function chooser(o: JobRouteOpts, open: readonly Job[], now: number, claude: (computer: string) => Promise<ClaudeThere>) {
   let look = placementLook(o, configOf(o))
   const all = await look.candidates()
   const room = await computersWithRoom(o, all, open, now)
-  const moved: Job[] = []
-  for (const job of waiting) {
+  /** `early`: also answer for a job that is left where it is for now. */
+  const choose = async (job: Job, early = false): Promise<Choice | null> => {
     const other = (c: string) => c !== job.worker && c !== job.moved?.from && c !== job.unreached?.worker
     // For a reviewer when nobody has room: the computer its job waits on.
     const home = job.helper ? all.find(c => c.computer === open.find(p => p.id === job.parent)?.worker && other(c.computer) && !room.has(c.computer)) : undefined
@@ -187,38 +191,100 @@ export async function moveWaitingJobs(o: JobRouteOpts): Promise<Job[]> {
     const signIn = !job.helper && !!job.interrupted?.limit?.signIns
     const free: string[] = []
     for (const c of room.keys()) if (other(c) && !await refuses(c) && (!signIn || signInSeen((await claude(c)).setup, now, { proven: lastStart(job) }))) free.push(c)
-    if (!free.length && !home) continue
+    if (!free.length && !home) return null
     // Its computer is gone (revoked: the sweep ends the job; hidden: the owner's business), or takes it any moment.
     const here = all.find(c => c.computer === job.worker)
-    if (!here) continue
+    if (!here) return null
     // A reviewer does not stay where the owner took the trust away: it is not handed out there.
     const untrusted = !!job.helper && !await jobTrustedThere(homeOf(o), job)
     const heldHere = planHolds(job, job.worker, now)
-    const hereHasRoom = !untrusted && !heldHere && !!await hasRoomNow(o, here)
+    const hereHasRoom = !untrusted && !heldHere && !!await hasRoomNow(o, here, open)
     const since = Math.max(job.requeued?.at ?? job.interrupted?.at ?? job.createdAt, job.unreached?.at ?? 0, ...(job.interrupted?.limit?.holds ?? []).map(h => h.worker === job.worker && h.until ? h.until + NOT_TAKEN_MS : 0))
-    if (hereHasRoom && now - since < NOT_TAKEN_MS) continue
+    const soon = hereHasRoom && now - since < NOT_TAKEN_MS
+    if (soon && !early) return null
     const may = async (c: string) => (!job.helper || reviewsThere(all.find(x => x.computer === c)!)) && await allowedOn(o, job, c)
     const fit: string[] = []
     for (const c of free) if (await may(c)) fit.push(c)
     let beside: { cap?: number } | null = null
     if (!fit.length && home && !open.some(j => j.worker === home.computer && j.status === 'queued' && !j.clone && !j.instance && !planHolds(j, j.worker, now)) && await may(home.computer)) {
-      beside = await hasRoomNow(o, home, true)
+      beside = await hasRoomNow(o, home, open, true)
       if (beside) fit.push(home.computer)
     }
-    if (!fit.length) continue
-    const enrollments = new Map(await Promise.all(fit.map(async c => [c, await enrollmentOf(o, c)] as const)))
+    if (!fit.length) return null
     // Placed as if it had not started yet.
     const p = await look.place({ ...requestOf(job), exclude: all.map(c => c.computer).filter(c => !fit.includes(c)) }, job, beside ? home!.computer : undefined)
     // The package, the permissions and the record were made for this tool and model: another one is another job.
-    if (!p.ok || !fit.includes(p.computer) || p.harness !== (job.harness ?? 'claude') || (p.model ?? undefined) !== job.model || p.runner) continue
+    if (!p.ok || !fit.includes(p.computer) || p.harness !== (job.harness ?? 'claude') || (p.model ?? undefined) !== job.model || p.runner) return null
+    return { p, here, hereHasRoom, heldHere, untrusted, beside, soon }
+  }
+  return { all, room, choose, /** Read the computers again: something moved. */ again: () => { look = placementLook(o, configOf(o)) } }
+}
+
+/** What would happen to a waiting job that could start on another computer now. `moves`: by itself, within a minute. */
+export interface MoveOffer { on: string; moves: boolean }
+
+/**
+ * For the page: which of these waiting jobs (ids) could run on another computer now, and whether the mover will
+ * see to it at its next look. `places`: how many more jobs each computer starts now; no computer is offered to more jobs than that. Moves nothing.
+ */
+export async function moveOffers(o: JobRouteOpts, ids: readonly string[], places: ReadonlyMap<string, number>): Promise<Map<string, MoveOffer>> {
+  const out = new Map<string, MoveOffer>()
+  const left = new Map(places)
+  // Every job, as the mover reads them: one of an agent the caller cannot see holds its place too.
+  const open = await o.jobs.list()
+  const byId = new Map(open.map(j => [j.id, j]))
+  // Only jobs that may move, and only when another computer has a free place: nothing is read for the rest.
+  const could = (j: Job): boolean => waitingMovable(j, j.worker) === null && [...left].some(([c, n]) => n > 0 && c !== j.worker)
+  if (!ids.some(id => { const j = byId.get(id); return !!j && could(j) })) return out
+  // All that wait, in the mover's own order, whichever of them the page lists: a free place goes to the job that gets it.
+  const movable = open.filter(could).sort(byMove)
+  const asked = new Set(ids)
+  const now = (o.now ?? Date.now)()
+  const seen = new Map<string, Promise<ClaudeThere>>()
+  const runner = o.localJobs
+  // A page that asks every few seconds takes the runner's last look at this machine.
+  const quick = runner ? { ...o, localJobs: { ...runner, status: () => runner.status({ recent: true }) } } : o
+  const { room, choose } = await chooser(quick, open, now, c => seen.get(c) ?? seen.set(c, claudeOf(quick, c)).get(c)!)
+  for (const c of room.keys()) if (!((left.get(c) ?? 0) > 0)) room.delete(c)
+  const settled = new Set<string>()
+  // First those the mover sends on, one to a computer each time. What is then free is said of those it leaves where they are for now.
+  for (const early of [false, true]) for (const job of movable) {
+    if (settled.has(job.id) || (!room.size && !job.helper)) continue
+    const choice = await choose(job, early)
+    if (!choice || choice.soon !== early) continue
+    settled.add(job.id)
+    const on = choice.p.computer
+    if (asked.has(job.id)) out.set(job.id, { on, moves: !early })
+    left.set(on, (left.get(on) ?? 1) - 1)
+    if (!early || left.get(on)! <= 0) room.delete(on)
+  }
+  return out
+}
+
+/** Move the waiting jobs that can start sooner elsewhere, in the order of job-lines.ts byMove, at most one to each computer a call. Returns the moved ones. */
+export async function moveWaitingJobs(o: JobRouteOpts): Promise<Job[]> {
+  const now = (o.now ?? Date.now)()
+  let open = await o.jobs.list()
+  const seen = new Map<string, Promise<ClaudeThere>>()
+  const claude = (c: string) => seen.get(c) ?? seen.set(c, claudeOf(o, c)).get(c)!
+  if (await releaseHeld(o, open, claude, now)) open = await o.jobs.list()
+  const waiting = open.filter(j => waitingMovable(j, j.worker) === null).sort(byMove)
+  if (!waiting.length) return []
+  const { room, choose, again } = await chooser(o, open, now, claude)
+  const moved: Job[] = []
+  for (const job of waiting) {
+    const choice = await choose(job)
+    if (!choice) continue
+    const { p, here, hereHasRoom, heldHere, untrusted, beside } = choice
+    const enrollment = await enrollmentOf(o, p.computer)
     const why = untrusted ? 'you no longer trust' : heldHere ? (job.interrupted!.limit!.holds.some(h => h.worker === job.worker && h.signIn) ? 'had an expired sign-in' : 'had hit the limit of its AI plan') : here.available ? (hereHasRoom ? 'had not taken it for a minute' : here.inUse && here.busy >= (here.slots ?? 1) ? 'someone was using' : 'had no room for it') : (here.updating ? updatingWords(here.updating) : here.unavailable ?? 'was not available').replace(/^is /, 'was ').replace(/^has /, 'had ')
     const note = `Moved from ${computerLabel(job.worker)}, which ${why}, to ${computerLabel(p.computer)}, ${beside ? 'where it can start beside the job that waits for it' : 'which has room now'}. ${startsOver(job) ? 'It starts there from the beginning' : 'No worker had started it'} (move ${(job.requeued?.times ?? 0) + 1} of at most ${MAX_QUEUE_MOVES}).`
     const r = await o.jobs.moveWaiting(job.id, job.worker, { computer: p.computer, ...(beside ?? room.get(p.computer)), placed: placedWords(`Moved from ${computerLabel(job.worker)}, which ${why}. ${placedNote(p)}`) }, note, async fresh => {
       const e = await enrollmentOf(o, p.computer)
-      if (e === null || e !== enrollments.get(p.computer)) return `${p.computer} is not the computer it was when it was chosen`
+      if (e === null || e !== enrollment) return `${p.computer} is not the computer it was when it was chosen`
       return await allowedOn(o, fresh, p.computer) ? null : `the job may not run on ${p.computer} any more`
     })
-    if (r.ok) { moved.push(r.job); room.delete(p.computer); look = placementLook(o, configOf(o)) }
+    if (r.ok) { moved.push(r.job); room.delete(p.computer); again() }
   }
   return moved
 }

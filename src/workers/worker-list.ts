@@ -4,9 +4,10 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { commandsDir, parseWorkerInfo, readSeen, usageWords, type WorkerInfo } from './worker-commands.ts'
-import { autoRoom } from './local-jobs.ts'
+import { autoRoom, type MachineOver } from './local-jobs.ts'
 import { heldInUse, type InUse, inUseWords, mostNow } from './in-use.ts'
 import type { WorkerCapacity } from './worker-tokens.ts'
+import { takesSlot, type Job } from './job-store.ts'
 import { factsOfInfo, metNeeds, type JobNeed } from './needs.ts'
 import { selfCheckWords } from './worker-self-check.ts'
 import { jobNumbers } from './clone-jobs.ts'
@@ -69,15 +70,41 @@ export const sampleOf = (info: WorkerInfo | null) => info && (typeof info.load1 
   : null
 const lowDisk = (info: WorkerInfo | null, c: WorkerCapacity): boolean => !!info?.disk && info.disk.freeBytes < c.minFreeDiskGb * 1024 ** 3
 
-/** Would this worker take one more job now, by its setting and its last report? In Auto with jobs running and nothing reported: no (it runs one at a time). `beside`: as in autoRoom; the job it is for only waits, so the limit of a computer in use does not count it (the worker itself decides). */
-export function workerHasRoom(o: { busy: number; capacity: WorkerCapacity; info: WorkerInfo | null; beside?: boolean }): boolean {
+/** What keeps a worker from starting one more job now. `full`: every place is taken. `report`: nothing is known of its machine, so it runs one at a time. */
+export type RoomHeld =
+  | { by: 'full' }
+  | { by: 'in-use'; most: number }
+  | { by: 'disk'; minGb: number }
+  | { by: 'report' }
+  | { by: 'machine'; over: MachineOver }
+
+/** How many more jobs this worker would start now, by its setting and its last report, and when none, why. In Auto with jobs running and nothing reported: none. `beside`: as in autoRoom; the job it is for only waits, so the limit of a computer in use does not count it (the worker itself decides). */
+export function workerRoom(o: { busy: number; capacity: WorkerCapacity; info: WorkerInfo | null; beside?: boolean; /** Of the busy ones, those that just started (workerLoad): what they use is not in its last report. */ starting?: number }): { room: number; held?: RoomHeld } {
   const { busy, capacity: c, info } = o
-  if (busy >= (o.beside ? c.cap : mostNow(c, info))) return false
-  if (!c.auto) return true
-  if (lowDisk(info, c)) return false
+  const most = o.beside ? c.cap : mostNow(c, info)
+  if (busy >= most) return { room: 0, held: !o.beside && heldInUse(c, info) !== null ? { by: 'in-use', most } : { by: 'full' } }
+  if (!c.auto) return { room: most - busy }
+  if (lowDisk(info, c)) return { room: 0, held: { by: 'disk', minGb: c.minFreeDiskGb } }
   const m = sampleOf(info)
-  return busy === 0 || (!!m && autoRoom(m, c, { running: busy, ...(o.beside ? { beside: true } : {}) }).room > 0)
+  if (!m) return busy === 0 ? { room: 1 } : { room: 0, held: { by: 'report' } }
+  const r = autoRoom(m, c, { running: busy, ...(o.starting ? { starting: o.starting } : {}), ...(o.beside ? { beside: true } : {}) })
+  const room = Math.min(most - busy, r.room)
+  return room > 0 ? { room } : { room: 0, held: r.over ? { by: 'machine', over: r.over } : { by: 'full' } }
 }
+
+/** How long a job counts as just started, as on the worker itself (worker-agent.ts roomForAnotherJob). */
+const JUST_STARTED_MS = 60_000
+/**
+ * What the jobs on a worker say for `workerRoom`: how many hold a place, and how many just started and are not in its last report.
+ * For a minute only: a worker reports every ten, and jobs must not wait that long for places that are free.
+ */
+export function workerLoad(jobs: readonly Job[], worker: string, info: WorkerInfo | null, now: number): { busy: number; starting: number } {
+  const there = jobs.filter(j => j.worker === worker && takesSlot(j))
+  return { busy: there.length, starting: there.filter(j => j.claimedAt !== undefined && now - j.claimedAt < JUST_STARTED_MS && j.claimedAt > (info?.collectedAt ?? 0)).length }
+}
+
+/** Would this worker take one more job now? */
+export const workerHasRoom = (o: Parameters<typeof workerRoom>[0]): boolean => workerRoom(o).room > 0
 
 /**
  * Why a job queued on a connected worker has not started while that worker still has free job slots (null when every slot is

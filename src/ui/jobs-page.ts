@@ -1,10 +1,10 @@
 // The words of the Jobs page (components/JobsList.tsx) that are its own; the rest are the Runs lists' (run-rows.ts) and the
 // side menu's (agent-jobs.ts). Pure, so the tests compile it.
 
-import { computerLabel } from '../lib/core/local-worker.ts'
-import { movedWords, OVERVIEW_LIMITS, type JobsOverview, type OverviewComputer, type OverviewJob } from '../workers/view.ts'
+import { computerLabel, isCloudWorker } from '../lib/core/local-worker.ts'
+import { movedWords, OVERVIEW_LIMITS, type JobsOverview, type OverviewComputer, type OverviewJob, type QueuedJob, type QueueGroup, type TableRow } from '../workers/view.ts'
 import { queuedWords, type AgentJob } from './agent-jobs.ts'
-import { awayLine, modelWords, runDuration } from './run-rows.ts'
+import { awayLine, durationWords, modelWords, runDuration } from './run-rows.ts'
 
 /** How many older ones each "Show more" adds. */
 export const MORE = 20
@@ -56,3 +56,39 @@ export function firstReasons(waiting: readonly OverviewJob[], now: number): Set<
     return why !== null && !said.has(why) && !!said.add(why)
   }).map(j => j.id))
 }
+
+/** A computer as this page names it: a cloud account by its short name (cloud.main), never its email. */
+export const computerShort = (name: string): string => (isCloudWorker(name) ? name : computerLabel(name))
+
+/** "6 of 10", or "1" when its most is not known. */
+export const runningWords = (r: TableRow): string => (r.slots === undefined ? `${r.running}` : `${r.running} of ${r.slots}`)
+
+/** How many more it would start now: "4", "0", or "0 · CPU 83%" when places are left and something holds it. */
+export const freeWords = (r: TableRow): string => (r.free > 0 ? `${r.free}` : r.why ? `0 · ${r.why}` : '0')
+
+/** The computers whose free places are worth a look: something waits on another one. */
+export const freeElsewhere = (rows: readonly TableRow[]): Set<string> => new Set(rows.filter(r => r.free > 0 && rows.some(o => o.name !== r.name && o.waiting > 0)).map(r => r.name))
+
+/** A group's heading: what waits ("5 wait for demo-mac") and why ("CPU 83%, takes the next job when one more fits under 80%"). */
+export function groupWords(g: QueueGroup): { what: string; why?: string } {
+  const what = g.for.replace('{c}', g.computer ? computerShort(g.computer) : '')
+  return { what: `${g.total} ${g.total === 1 ? 'waits' : 'wait'} for ${what}`, ...(g.why ? { why: g.why } : {}) }
+}
+
+const nth = (n: number): string => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`
+
+/** A queued job's line after its agent: how long it has waited, its place in line, why only there, and where else it could go. */
+export function queuedFacts(j: OverviewJob, q: QueuedJob, now: number): string[] {
+  const since = j.interrupted?.at ?? j.createdAt
+  const first = q.place === 1
+  const moved = movedWords(j, first)
+  return [
+    `waited ${durationWords(now - since)}`,
+    ...(q.place === undefined || (first && moved) ? [] : [first ? 'next in line' : `${nth(q.place)} in line`]), ...(moved ? [moved] : []),
+    ...q.only,
+    ...(q.not?.length ? [`not on ${q.not.map(computerShort).join(' or ')}`] : []),
+  ]
+}
+
+/** "moves there by itself" or "could run on demo-linux now"; null when nowhere else. */
+export const offerWords = (q: QueuedJob): string | null => (q.on === undefined ? null : q.moves ? `moves to ${computerShort(q.on)} by itself` : `could run on ${computerShort(q.on)} now`)

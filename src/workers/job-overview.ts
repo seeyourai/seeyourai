@@ -35,7 +35,48 @@ export interface OverviewComputer {
   usage?: string
 }
 
+/** One computer's line in the table of all computers (job-computers.ts). Every job counts, whoever asked for it. */
+export interface TableRow {
+  name: string
+  /** Jobs running there, and the most it runs at once. */
+  running: number
+  slots?: number
+  /** How many more it would start now. */
+  free: number
+  /** With places left and none it would start: why, in a word or two. */
+  why?: string
+  /** Jobs queued there. */
+  waiting: number
+}
+
+/** The waiting jobs that wait for the same thing, the largest group first. */
+export interface QueueGroup {
+  /** The computer it is about; the page names it. */
+  computer?: string
+  /** What they wait for; `{c}` is the computer. */
+  for: string
+  why?: string
+  /** All of them, also those past the most one answer lists. */
+  total: number
+  jobs: QueuedJob[]
+}
+
+export interface QueuedJob {
+  id: string
+  /** Its place among the jobs waiting for that computer, 1 = next. Absent: it is in no line (it waits for something else than room). */
+  place?: number
+  /** Why only there, in a few words; `not`: computers it may never run on. */
+  only: string[]
+  not?: string[]
+  /** Another computer it could run on now; `moves`: it goes there by itself. */
+  on?: string
+  moves?: boolean
+}
+
 export interface JobsOverview {
+  /** Absent from an older computer: the page then shows its plain list. */
+  table?: TableRow[]
+  queue?: QueueGroup[]
   counts: { running: number; waiting: number; finishedToday: number; failedToday: number }
   /** Open questions first (the one that has waited longest on top), then the jobs that ended on one today. */
   asking: OverviewJob[]
