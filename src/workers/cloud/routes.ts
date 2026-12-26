@@ -1,11 +1,12 @@
 // The owner's changes to a Claude cloud account, as POSTs under its worker name (a worker's own name holds no dot, so they never
 // meet a worker's routes). Reading the accounts is part of GET /api/workers (rows.ts).
+//   GET  /api/workers/cloud-sign-ins  → {emails}   the Claude sign-ins of this computer, to choose the account's email from
 //   POST /api/workers/cloud.<account>/routine  {repo, address, token, label?, model?, mainNotProtected?}   add a repo, and the account with it
 //   POST /api/workers/cloud.<account>/settings {maxAtOnce} (0: off), {takesJobs} or {label}
 //   POST /api/workers/cloud.<account>/repo     {repo, on}      new jobs for this repo: yes or no
 //   POST /api/workers/cloud.<account>/cleared  {session}       the owner archived it: off the list
 //   POST /api/workers/cloud.<account>/remove
-// All of them the owner's signed-in session only. The token comes in and never goes out: no answer, error or log line holds it.
+// All of them, the reading too, the owner's signed-in session only. The token comes in and never goes out: no answer, error or log line holds it.
 
 import { requireOwnerSession, type RouteCtx } from '../../access/index.ts'
 import { githubToken } from '../../lib/core/github.ts'
@@ -13,12 +14,15 @@ import { redactSecrets } from '../../lib/core/redact-secrets.ts'
 import { no, nostore } from '../../lib/core/refusal.ts'
 import { addCloudRoutine, changeCloudAccount, CLOUD_NAME_RE, type CloudFetch, removeCloudAccount } from './accounts.ts'
 import type { CloudPlace } from './rows.ts'
+import { signInEmailsHere } from './send.ts'
 import { takeOffToClear } from './to-clear.ts'
 
 export interface CloudRouteOpts extends CloudPlace {
   /** Asks GitHub about a repo, and with which sign-in; tests pass fakes. */
   fetch?: CloudFetch
   githubToken?: () => Promise<string | null>
+  /** The emails this computer's Claude accounts are signed in as. */
+  signInEmails?: () => Promise<string[]>
   now: number
   log: (line: string) => void
   /** The jobs of a computer that is gone end now. */
@@ -28,6 +32,12 @@ export interface CloudRouteOpts extends CloudPlace {
 const PATH = /^\/api\/workers\/cloud\.([^/]+)\/(routine|settings|repo|cleared|remove)$/
 
 export async function cloudRoutes(req: Request, url: URL, ctx: RouteCtx, o: CloudRouteOpts): Promise<Response | null> {
+  if (url.pathname === '/api/workers/cloud-sign-ins') {
+    if (req.method !== 'GET') return no('GET only', 405)
+    const refused = requireOwnerSession(ctx)
+    if (refused) return refused
+    return Response.json({ emails: await (o.signInEmails ?? (() => signInEmailsHere(o.home)))() }, nostore)
+  }
   const m = PATH.exec(url.pathname)
   if (!m) return null
   if (req.method !== 'POST') return no('POST only', 405)

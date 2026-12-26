@@ -94,12 +94,18 @@ export function sessionMessageWords(m: Pick<SessionMessage, 'state' | 'why' | 'q
 
 /** What the text of the routine is to say. */
 export const ROUTINE_TEXT = 'Do what the text sent with this run says.'
+/** Where a routine is made. The Claude app has no API trigger, so it is opened in a web browser. */
+export const ROUTINES_PAGE = 'claude.ai/code/routines'
 /** What the owner does on GitHub and claude.ai before an account or a repo is added: the words of docs/WORKERS.md, "Claude cloud" (tests/cloud-accounts.test.ts compares them). */
 export const CLOUD_SET_UP: readonly string[] = [
-  'Install the Claude app on GitHub for that one repo, and protect its default branch.',
-  `On claude.ai, choose "New task" and make it for the repo (the model and environment are chosen there). Under "Instructions" write "${ROUTINE_TEXT}" Under "Advanced settings", open "Connectors" and remove them all: they are included by default.`,
-  'Under "Trigger", add "API", and copy the "Fire URL" and the token ("token shown once").',
+  'On GitHub, install the Claude app for that one repo, and protect its default branch.',
+  `In a web browser (the Claude app has no API trigger), open ${ROUTINES_PAGE}, choose "New task" and pick the repo, model and environment.`,
+  `Under "Instructions" write "${ROUTINE_TEXT}" Under "Advanced settings" > "Connectors", remove them all.`,
+  'Under "Trigger", add "API". Copy the curl example, then the token ("token shown once").',
 ]
+
+/** What the "Send a test job" button asks for. */
+export const CLOUD_TEST_TASK = 'This is a test that Claude cloud jobs work here. Add a file named sya-cloud-test.md with the one line "It works.", commit it on your branch, and change nothing else.'
 
 /** "2 of 5 jobs · 1 waiting", or "Nothing running". */
 export const cloudJobsWords = (a: Pick<CloudAccountRow, 'running' | 'waiting' | 'maxAtOnce' | 'off'>): string =>

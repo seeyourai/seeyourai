@@ -51,7 +51,7 @@ const loginOf = (o: AccountStatusOpts, a: ClaudeAccount) => new ClaudeLogin({
   ...(a.dir ? { configDir: a.dir } : {}),
 })
 
-/** Who this account is signed in as, asked of Claude Code now, in `o.env` (the caller's to clean). null: it could not be asked. The email is for a comparison: never pass it on. */
+/** Who this account is signed in as, asked of Claude Code now, in `o.env` (the caller's to clean). null: it could not be asked. The email is for a comparison, or for the owner's own signed-in session to choose from: never pass it to anyone else. */
 export async function claudeSignIn(o: AccountStatusOpts, a: ClaudeAccount): Promise<AuthStatus | null> {
   try { checkAccountFolder(a) } catch { return null }
   return loginOf(o, a).status(true).catch(() => null)

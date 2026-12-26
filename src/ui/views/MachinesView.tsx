@@ -915,7 +915,6 @@ export function MachinesView() {
       <Section
         title="Computers"
         note={known ? `${sum.online} / ${sum.of} online` : undefined}
-        action={isOwner && workers.data?.cloud ? <Button variant="outline" size="sm" onClick={() => setAddingCloud(true)} data-testid="add-cloud">Add Claude cloud</Button> : undefined}
         testid="computers"
       >
         {rows.length > 1 && (
@@ -923,6 +922,7 @@ export function MachinesView() {
             Open a computer to see its specs, AI setup, jobs and settings. Forget a computer that is gone for good: it is listed again if it is ever seen. Hide one this dashboard should leave alone: it is not contacted until you unhide it.
           </div>
         )}
+        {isOwner && workers.data?.cloud && <Button variant="outline" className="min-h-11 w-full sm:w-auto sm:self-start" onClick={() => setAddingCloud(true)} data-testid="add-cloud"><span aria-hidden>+</span>Add Claude cloud</Button>}
         <CloudNotes unreadable={workers.data?.cloudUnreadable} unusable={workers.data?.cloudUnusable} />
         <Panel state={peers} what="Looking for computers">
           {p => (
@@ -954,7 +954,7 @@ export function MachinesView() {
             </>
           )}
         </Panel>
-        {isOwner && <AddCloudDialog open={addingCloud} onOpenChange={setAddingCloud} names={cloud.map(c => c.name)} />}
+        {isOwner && <AddCloudDialog open={addingCloud} onOpenChange={setAddingCloud} names={cloud.map(c => c.name)} accounts={cloud} onAdded={workers.reload} />}
       </Section>
 
       {(workerList.length > 0 || invites.length > 0 || workers.data !== null) && (

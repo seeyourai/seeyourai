@@ -3,11 +3,11 @@
 // (workers/cloud/rows.ts); the changes are the owner's (workers/cloud/routes.ts). There is no CPU, memory, version or "offline"
 // for one, so none is shown. The token goes from its field to the daemon and is kept nowhere on the page.
 
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type ReactNode } from 'react'
 import { computerLabel, CLOUD_PREFIX } from '../../lib/core/local-worker.ts'
-import { CLOUD_LABEL_MAX, CLOUD_LIMIT_MAX, CLOUD_SET_UP, CLOUD_UNREADABLE, CLOUD_UNREADABLE_HELP, clearWarnings, type CloudAccountRow, cloudCreditWords, cloudJobsWords, type CloudSessionToClear, repoName, ROUTINE_TEXT, toClearWords, unusableWords } from '../../workers/view.ts'
+import { CLOUD_LABEL_MAX, CLOUD_LIMIT_MAX, CLOUD_SET_UP, CLOUD_UNREADABLE, CLOUD_UNREADABLE_HELP, clearWarnings, type CloudAccountRow, cloudCreditWords, cloudJobsWords, type CloudSessionToClear, repoName, ROUTINE_TEXT, ROUTINES_PAGE, toClearWords, unusableWords } from '../../workers/view.ts'
 import { api, ApiError, relative } from '../api.ts'
-import { type CloudDraft, cloudDraft } from '../cloud-draft.ts'
+import { type CloudDraft, cloudDraft, intoAddress, nameFromEmail } from '../cloud-draft.ts'
 import { computerHref } from '../computer-page.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { jobHref } from '../job-detail.ts'
@@ -61,6 +61,34 @@ function LimitRow({ account, isOwner, onChanged }: { account: CloudAccountRow; i
 const Credit = ({ account }: { account: CloudAccountRow }) => account.credit
   ? <div className={`mt-1 text-xs [overflow-wrap:anywhere] ${account.credit.spent ? 'text-warn' : 'text-dim'}`} data-testid="cloud-credit">{cloudCreditWords(account.credit, Date.now())}</div>
   : null
+
+/** A small job on each repo that takes jobs, to see that the account works: the owner's press, never by itself. */
+function TestJobs({ account }: { account: CloudAccountRow }) {
+  const { busy, error, run } = useChange(() => {})
+  // One test job a repo while this page is open: a second press must not start another.
+  const [sent, setSent] = useState<Readonly<Record<string, string>>>({})
+  const going = useRef(new Set<string>())
+  const send = async (repo: string) => {
+    if (going.current.has(repo)) return
+    going.current.add(repo)
+    if (!await run(async () => { const { job } = await api.testCloudRepo(account.name, repo); setSent(was => ({ ...was, [repo]: job.id })) })) going.current.delete(repo)
+  }
+  const repos = account.repos?.filter(r => r.on) ?? []
+  if (!repos.length || account.off) return null
+  return (
+    <div className="mt-3 flex flex-col gap-1.5" data-testid="cloud-test">
+      {repos.map(r => sent[r.repo]
+        ? <div key={r.repo} role="status" className="text-sm">Test job sent to {repoName(r.repo)}. <Link to={jobHref(sent[r.repo]!)}>Watch it</Link></div>
+        : (
+          <Button key={r.repo} variant="outline" className="h-auto min-h-11 self-start whitespace-normal [overflow-wrap:anywhere]" disabled={busy} onClick={() => void send(r.repo)}>
+            {repos.length > 1 ? `Send a test job to ${repoName(r.repo)}` : 'Send a test job'}
+          </Button>
+        ))}
+      {repos.some(r => !sent[r.repo]) && <div className="text-xs text-faint">Adds one small file on a branch of its own, and uses a little of the plan.</div>}
+      {error && <div role="alert" className="text-sm text-err">{error}</div>}
+    </div>
+  )
+}
 
 /** One account among the computers: the card opens its page; its limit is under the link. */
 export function CloudCard({ account, isOwner, onChanged }: { account: CloudAccountRow; isOwner: boolean; onChanged: () => void }) {
@@ -161,7 +189,7 @@ function Repos({ account, isOwner, onChanged }: { account: CloudAccountRow; isOw
         </>
       ) : <div className="text-sm text-dim">Only the owner sees which.</div>}
       {error && <ErrorBox error={error} />}
-      {isOwner && <AddCloudDialog open={adding} onOpenChange={setAdding} account={account.name} names={[account.name]} onAdded={onChanged} />}
+      {isOwner && <AddCloudDialog open={adding} onOpenChange={setAdding} account={account.name} names={[account.name]} accounts={[account]} onAdded={onChanged} />}
     </Section>
   )
 }
@@ -176,7 +204,7 @@ function AccountSettings({ account, onChanged }: { account: CloudAccountRow; onC
   return (
     <Section title="This account" testid="cloud-settings">
       <form className="flex flex-col gap-1.5" onSubmit={e => { e.preventDefault(); void run(() => api.setCloudAccount(account.name, { label: label ?? own })).then(ok => { if (ok) setLabel(null) }) }}>
-        <Label htmlFor="cloud-label-edit">Email of its plan, or a label</Label>
+        <Label htmlFor="cloud-label-edit">Email of that Claude account</Label>
         <div className="flex gap-2">
           <Input id="cloud-label-edit" className="min-h-11 min-w-0 flex-1" value={label ?? own} placeholder="you@example.com" maxLength={CLOUD_LABEL_MAX} autoCapitalize="none" autoCorrect="off" spellCheck={false} disabled={busy} onChange={e => setLabel(e.target.value)} />
           <Button type="submit" variant="outline" className="min-h-11" disabled={busy || label === null || label.trim() === own}>Save</Button>
@@ -228,6 +256,7 @@ export function CloudAccountPage({ name, now }: { name: string; now: ReactNode }
               <Credit account={account} />
               <ComputerTakesJobs name={account.name} label={computerLabel(account.name)} off={account.off} words={false} isOwner={isOwner} onChanged={workers.reload} />
               <LimitRow account={account} isOwner={isOwner} onChanged={workers.reload} />
+              {isOwner && <TestJobs account={account} />}
               <div className="mt-2 text-xs text-faint">Only a job that names it goes there: <code className="[overflow-wrap:anywhere]">--on {account.name}</code>. Work there uses this account's plan.</div>
             </CardContent>
           </Card>
@@ -243,31 +272,78 @@ export function CloudAccountPage({ name, now }: { name: string; now: ReactNode }
 }
 
 /** A step's words, with claude.ai as a link. */
-const linked = (step: string): ReactNode => step.split('claude.ai').flatMap((part, i) => i
-  ? [<a key={i} href="https://claude.ai/code/routines" target="_blank" rel="noopener noreferrer" className="underline">claude.ai</a>, part]
+const linked = (step: string): ReactNode => step.split(ROUTINES_PAGE).flatMap((part, i) => i
+  ? [<a key={i} href={`https://${ROUTINES_PAGE}`} target="_blank" rel="noopener noreferrer" className="underline [overflow-wrap:anywhere]">{ROUTINES_PAGE}</a>, part]
   : [part])
+
+/** Values to tap instead of typing them. */
+function Choices({ label, options, value, onPick }: { label: string; options: readonly { value: string; words: string }[]; value: string; onPick: (v: string) => void }) {
+  if (!options.length) return null
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap gap-2">
+      {options.map(o => <Button key={o.value} type="button" size="sm" variant={value === o.value ? 'default' : 'outline'} aria-pressed={value === o.value} className="h-auto min-h-11 max-w-full whitespace-normal [overflow-wrap:anywhere]" onClick={() => onPick(o.value)}>{o.words}</Button>)}
+    </div>
+  )
+}
 
 const FIELD = { autoCapitalize: 'none', autoCorrect: 'off', autoComplete: 'off', spellCheck: false, className: 'min-h-11' } as const
 
 /** Add an account with its first repo, or (`account`) a repo to one: what to do on claude.ai in numbered steps, then the fields. */
-export function AddCloudDialog({ open, onOpenChange, names, account, onAdded }: { open: boolean; onOpenChange: (open: boolean) => void; /** The accounts there are. */ names: readonly string[]; account?: string; onAdded?: () => void }) {
+export function AddCloudDialog({ open, onOpenChange, names, account, accounts = [], onAdded }: { open: boolean; onOpenChange: (open: boolean) => void; /** The accounts there are. */ names: readonly string[]; account?: string; /** With their repos and emails, for what can be tapped. */ accounts?: readonly CloudAccountRow[]; onAdded?: () => void }) {
   const fresh = (): CloudDraft => ({ name: account?.slice(CLOUD_PREFIX.length) ?? (names.length ? '' : 'main'), label: '', repo: '', address: '', model: '' })
   const [draft, setDraft] = useState<CloudDraft>(fresh)
   const [token, setToken] = useState('')
   const [accept, setAccept] = useState<'no' | 'asked' | 'yes'>('no')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [emails, setEmails] = useState<readonly string[]>([])
+  const [trusted, setTrusted] = useState<readonly string[]>([])
+  const [pasted, setPasted] = useState<'' | 'address' | 'both' | 'none'>('')
+  // What this dashboard already knows, to tap instead of typing; without an answer the fields are typed.
+  useEffect(() => {
+    if (!open) return
+    let gone = false
+    if (!account) api.cloudSignIns().then(r => { if (!gone) setEmails(r.emails) }, () => {})
+    api.trustedJobRepos().then(r => { if (!gone) setTrusted(r.repos) }, () => {})
+    return () => { gone = true }
+  }, [open, account])
   // A phone may load this page again after the trip to claude.ai: what was typed is there, but never the token.
   useEffect(() => {
     if (open) setDraft({ ...fresh(), ...cloudDraft.get(account) })
-    setToken(''); setAccept('no'); setError(null)
+    setToken(''); setAccept('no'); setError(null); setPasted('')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, account])
   const set = (patch: Partial<CloudDraft>) => { const next = { ...draft, ...patch }; setDraft(next); cloudDraft.set(account, next, token); if (patch.repo !== undefined) { setAccept('no'); setError(null) } }
   const field = (key: keyof CloudDraft) => ({ ...FIELD, id: `cloud-${key}`, value: draft[key], onChange: (e: { target: { value: string } }) => set({ [key]: e.target.value }) })
   // Cancel, and closing the form any other way, forgets what was typed; leaving or loading the page again does not.
   const close = (next: boolean) => { if (!next) cloudDraft.clear(account); onOpenChange(next) }
-  const name = draft.name.trim().toLowerCase()
+  const tokenPasted = useRef(false)
+  // The curl example pasted whole: only the address, and the token in its own field, are kept.
+  const takeAddress = (text: string) => {
+    const got = intoAddress(draft.address, text)
+    const next = { ...draft, address: got.address }
+    setDraft(next)
+    // A token that came with an earlier address does not belong to this one.
+    const old = !got.token && tokenPasted.current && got.address !== draft.address
+    if (got.token || old) { setToken(got.token ?? ''); tokenPasted.current = !!got.token }
+    cloudDraft.set(account, next, got.token ?? token)
+    setPasted(got.took ?? (old ? 'address' : ''))
+  }
+  // Text of several words is read from the clipboard: the field itself would drop its line breaks.
+  const pasteAddress = (e: ClipboardEvent<HTMLInputElement>) => {
+    const text = e.clipboardData.getData('text')
+    if (!/\s/.test(text.trim())) return
+    e.preventDefault()
+    takeAddress(text)
+  }
+  const takenNames = names.map(n => n.slice(CLOUD_PREFIX.length))
+  const made = account ? '' : nameFromEmail(draft.label.trim(), takenNames)
+  const name = draft.name.trim().toLowerCase() || made
+  const added = new Set(accounts.map(a => a.label.toLowerCase()))
+  const emailChoices = emails.filter(e => !added.has(e)).map(e => ({ value: e, words: e }))
+  const mine = new Set(accounts.find(a => a.name === account)?.repos?.map(r => r.repo))
+  const repoChoices = [...new Set([...accounts.flatMap(a => a.repos?.map(r => r.repo) ?? []), ...trusted])]
+    .filter(r => r.startsWith('https://github.com/') && !mine.has(r)).slice(0, 6).map(r => ({ value: r, words: repoName(r) }))
   const taken = !account && names.includes(`${CLOUD_PREFIX}${name}`)
   const ready = !!name && !taken && !!draft.repo.trim() && !!draft.address.trim() && !!token.trim() && accept !== 'asked'
   const submit = async (e: FormEvent) => {
@@ -295,39 +371,45 @@ export function AddCloudDialog({ open, onOpenChange, names, account, onAdded }: 
         </DialogHeader>
         <ol className="m-0 flex list-decimal flex-col gap-2 pl-5 text-sm leading-snug" data-testid="add-cloud-steps">
           {CLOUD_SET_UP.map(step => (
-            <li key={step}>{linked(step)}{step.includes(ROUTINE_TEXT) && <div className="mt-1.5"><CopyLine text={ROUTINE_TEXT} label="instructions" /></div>}</li>
+            <li key={step}>
+              {linked(step)}
+              {step.includes(ROUTINES_PAGE) && <div className="mt-1.5"><CopyLine text={`https://${ROUTINES_PAGE}`} label="address" /></div>}
+              {step.includes(ROUTINE_TEXT) && <div className="mt-1.5"><CopyLine text={ROUTINE_TEXT} label="instructions" /></div>}
+            </li>
           ))}
-          <li>Fill in the rest here.</li>
         </ol>
         <form className="flex min-w-0 flex-col gap-3" autoComplete="off" onSubmit={e => void submit(e)}>
-          {!account && (
-            <>
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="cloud-label">Email of the plan, or a label (optional)</Label>
-                <Input {...field('label')} placeholder="you@example.com" maxLength={CLOUD_LABEL_MAX} />
-                <span className="text-xs text-faint">Without the plan's exact email nobody can write to a running job, and its credit is not known.</span>
-              </div>
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="cloud-name">Short name</Label>
-                <Input {...field('name')} placeholder="main" maxLength={30} />
-                <span className={`text-xs ${taken ? 'text-err' : 'text-faint'}`}>{taken ? 'There is an account of this name: add the repo on its page, or choose another name.' : `A job names it: --on cloud.${name || 'main'}. Lowercase letters, digits and dashes.`}</span>
-              </div>
-            </>
-          )}
           <div className="flex flex-col gap-1">
             <Label htmlFor="cloud-repo">Repo</Label>
+            <Choices label="Repos known here" options={repoChoices} value={draft.repo} onPick={repo => set({ repo })} />
             <Input {...field('repo')} inputMode="url" placeholder="https://github.com/example/shop" />
             <span className="text-xs text-faint">A GitHub repo: https://github.com/… and git@github.com:… both work.</span>
           </div>
           <div className="flex flex-col gap-1">
-            <Label htmlFor="cloud-address">Fire URL</Label>
-            <Input {...field('address')} inputMode="url" placeholder="https://api.anthropic.com/v1/claude_code/routines/…/fire" />
+            <Label htmlFor="cloud-address">Fire URL, or paste the whole curl example</Label>
+            <Input {...FIELD} id="cloud-address" value={draft.address} onChange={e => takeAddress(e.target.value)} onPaste={pasteAddress} placeholder="curl -X POST https://api.anthropic.com/…/fire" />
+            {pasted && <span role="status" className="text-xs text-dim" data-testid="cloud-pasted">{pasted === 'both' ? 'Took the address and the token from it.' : pasted === 'address' ? 'Took the address from it. Now the token.' : 'No Fire URL found in that, so none of it was kept. It starts with https://api.anthropic.com/.'}</span>}
           </div>
           <div className="flex flex-col gap-1">
             <Label htmlFor="cloud-token">Token</Label>
-            <Input {...FIELD} id="cloud-token" type="password" autoComplete="new-password" value={token} onChange={e => { setToken(e.target.value); cloudDraft.set(account, draft, e.target.value) }} />
+            <Input {...FIELD} id="cloud-token" type="password" autoComplete="new-password" value={token} onChange={e => { tokenPasted.current = false; setToken(e.target.value); cloudDraft.set(account, draft, e.target.value) }} />
             <span className="text-xs text-faint">Kept on this computer only, and never shown again.</span>
           </div>
+          {!account && (
+            <>
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="cloud-label">Email of that Claude account</Label>
+                <Choices label="Accounts signed in on this computer" options={emailChoices} value={draft.label.trim().toLowerCase()} onPick={label => set({ label })} />
+                <Input {...field('label')} inputMode="email" placeholder="you@example.com" maxLength={CLOUD_LABEL_MAX} />
+                <span className="text-xs text-faint">It shows how much of the plan is used. Left empty: the credit is not known, and no message can go to a running job.</span>
+              </div>
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="cloud-name">Short name</Label>
+                <Input {...field('name')} placeholder={made} maxLength={30} />
+                <span className={`text-xs ${taken ? 'text-err' : 'text-faint'}`}>{taken ? 'There is an account of this name: add the repo on its page, or choose another name.' : name ? `A job names it: --on cloud.${name}. Lowercase letters, digits and dashes.` : 'Type one: lowercase letters, digits and dashes.'}</span>
+              </div>
+            </>
+          )}
           <div className="flex flex-col gap-1">
             <Label htmlFor="cloud-model">Model you chose there (optional)</Label>
             <Input {...field('model')} placeholder="opus" maxLength={80} />

@@ -46,6 +46,25 @@ export async function signInsHere(o: { home: string; env: Record<string, string>
   return { said, mine: said.find(s => s.is?.account?.toLowerCase() === email) }
 }
 
+/** The emails the Claude accounts of this computer are signed in as, for the owner to choose from; [] when that cannot be told. */
+export function signInEmailsHere(home: string): Promise<string[]> {
+  // Asking starts Claude Code once an account: those who ask at the same time share one answer.
+  let going = asking.get(home)
+  if (!going) asking.set(home, going = askEmails(home).finally(() => asking.delete(home)))
+  return going
+}
+const asking = new Map<string, Promise<string[]>>()
+
+async function askEmails(home: string): Promise<string[]> {
+  // A sandboxed test run never starts the real Claude Code of this machine.
+  const bin = process.env.SEEYOURAI_TEST_SANDBOX === '1' ? null : findHarnessBin('claude', process.env.PATH)
+  if (!bin) return []
+  try {
+    const { said } = await signInsHere({ home, env: cleanEnv(process.env), bin }, '')
+    return [...new Set(said.flatMap(s => s.is?.account ? [s.is.account.toLowerCase()] : []))]
+  } catch { return [] }
+}
+
 /** The command's one line of JSON; null when it is not one. */
 function answerOf(stdout: string): { ok?: unknown; session_id?: unknown; error?: unknown } | null {
   try { return JSON.parse(stdout) as { ok?: unknown } } catch { return null }

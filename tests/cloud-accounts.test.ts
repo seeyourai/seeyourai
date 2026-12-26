@@ -16,7 +16,7 @@ import { loadCloudAccounts } from '../src/workers/cloud/accounts.ts'
 import { STARTS_PER_ACCOUNT_HOUR, STARTS_PER_ROUTINE_HOUR, startsFile } from '../src/workers/cloud/limits.ts'
 import { createCloudRunner } from '../src/workers/cloud/runner.ts'
 import { addToClear, loadToClear } from '../src/workers/cloud/to-clear.ts'
-import { CLOUD_SET_UP, type CloudAccountRow, cloudJobsWords } from '../src/workers/cloud/view.ts'
+import { CLOUD_SET_UP, CLOUD_TEST_TASK, type CloudAccountRow, cloudJobsWords } from '../src/workers/cloud/view.ts'
 import { createJobService } from '../src/workers/job-files.ts'
 import { waitStateOf } from '../src/workers/job-route-kit.ts'
 import { jobRoutes } from '../src/workers/job-routes.ts'
@@ -64,7 +64,7 @@ async function rig() {
   const log = (l: string) => { logs.push(l) }
   const service = () => createJobService({ home, authDirPath: dir, botDir: async () => null, now: () => now, log })
   let jobs = service()
-  const opts = () => ({ seeyouraiHome: home, jobs, identify: async () => null, localJobs: { status: async () => ({ enabled: false, running: [], max: 1 }) } as never, now: () => now, log, fromJob: async () => false, fromInstance: async () => false, cloud: { fetch, githubToken: async () => null } })
+  const opts = () => ({ seeyouraiHome: home, jobs, identify: async () => null, localJobs: { status: async () => ({ enabled: false, running: [], max: 1 }) } as never, now: () => now, log, fromJob: async () => false, fromInstance: async () => false, cloud: { fetch, githubToken: async () => null, signInEmails: async () => [LABEL] } })
   const call = async (ctx: object, path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') => {
     const req = new Request(`http://127.0.0.1:4300${path}`, { method, ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) })
     const res = await jobRoutes(req, new URL(req.url), ctx as never, opts())
@@ -550,6 +550,77 @@ describe('what is typed', () => {
       if (before) Object.defineProperty(globalThis, 'sessionStorage', before)
       else delete (globalThis as { sessionStorage?: unknown }).sessionStorage
     }
+  })
+})
+
+describe('a few taps', () => {
+  test('only the owner is told the sign-ins of this computer', async () => {
+    const r = await rig()
+    expect((await r.call(OWNER, '/api/workers/cloud-sign-ins')).body).toEqual({ emails: [LABEL] })
+    for (const [who, ctx] of Object.entries(NOT_OWNER)) {
+      const res = await r.call(ctx, '/api/workers/cloud-sign-ins')
+      expect(res.status, who).toBeGreaterThanOrEqual(401)
+      expect(JSON.stringify(res.body), who).not.toContain(LABEL)
+    }
+  })
+
+  test('the test job is an ordinary job the owner starts, and it starts on the account', async () => {
+    const r = await rig()
+    await r.add()
+    const res = await r.call(OWNER, '/api/jobs', { on: 'cloud.main', repo: REPO, prompt: CLOUD_TEST_TASK })
+    expect(res.status).toBe(201)
+    expect(res.body.job).toMatchObject({ worker: 'cloud.main', repo: REPO })
+    await r.tick()
+    expect(r.fired()).toBe(1)
+  })
+
+  test('a pasted curl example gives the address, and the token only when it is a real one', async () => {
+    const { fromPasted } = await import(`../src/ui/${'cloud-draft.ts'}`)
+    const curl = (token: string) => `curl -X POST ${ADDRESS} \\\n  -H "Authorization: Bearer ${token}" \\\n  -d '{"text": "hello"}'`
+    expect(fromPasted(curl(TOKEN.replace(/0/g, '7')))).toEqual({ address: ADDRESS, token: TOKEN.replace(/0/g, '7') })
+    for (const stand of ['sk-ant-oat01-xxxxxxxxxxxxxxxxxxxxxxxxx', 'sk-ant-oat01-…', 'sk-ant-oat01-YOUR_TOKEN_GOES_RIGHT_HERE', 'sk-ant-oat01-abcdefghijklmnopqrstuvwxyz...', '$ROUTINE_TOKEN']) expect(fromPasted(curl(stand)), stand).toEqual({ address: ADDRESS })
+    expect(fromPasted(ADDRESS)).toEqual({ address: ADDRESS })
+    for (const no of [TOKEN, 'https://example.com/v1/claude_code/routines/trig_EXAMPLE/fire', '']) expect(fromPasted(no), no).toBeNull()
+  })
+
+  test('the address field: a new address replaces the old, and text without one is not kept', async () => {
+    const { intoAddress } = await import(`../src/ui/${'cloud-draft.ts'}`)
+    const NEW = ADDRESS.replace('/fire', '2/fire'), REAL = TOKEN.replace(/0/g, '7')
+    const curl = (address: string) => `curl -X POST ${address} -H "Authorization: Bearer ${REAL}" -d '{}'`
+    // A paste behind the address that is there, and one over it.
+    expect(intoAddress(ADDRESS, ADDRESS + curl(NEW))).toEqual({ address: NEW, token: REAL, took: 'both' })
+    expect(intoAddress(ADDRESS, curl(ADDRESS))).toEqual({ address: ADDRESS, token: REAL, took: 'both' })
+    expect(intoAddress(ADDRESS, ADDRESS + NEW)).toEqual({ address: NEW })
+    // No address in it: neither the token nor anything around it stays in a field that is shown.
+    for (const junk of [REAL, `curl -H "Authorization: Bearer ${REAL}" https://example.com/x`, 'some-other-kind-of-token', `Bearer abc ${'k'.repeat(40)}`]) {
+      expect(intoAddress('', junk), junk).toEqual({ address: '', took: 'none' })
+      expect(intoAddress(ADDRESS, junk), junk).toEqual({ address: ADDRESS, took: 'none' })
+    }
+    // A token pasted into the middle of the address, and other text behind it.
+    const at = ADDRESS.indexOf('/fire') - 3
+    expect(intoAddress(ADDRESS, ADDRESS.slice(0, at) + REAL + ADDRESS.slice(at))).toEqual({ address: ADDRESS, took: 'none' })
+    expect(intoAddress(ADDRESS, ADDRESS.slice(0, at) + 'k'.repeat(101) + ADDRESS.slice(at))).toEqual({ address: ADDRESS, took: 'none' })
+    for (const tail of ['some-other-kind-of-token', '?token=some-other-kind']) {
+      expect(intoAddress(ADDRESS, ADDRESS + tail).address, tail).toBe(ADDRESS)
+      expect(intoAddress('', ADDRESS + tail).address, tail).toBe(ADDRESS)
+    }
+    // Typed letter by letter, and taken away again.
+    let v = ''
+    for (const c of ADDRESS) v = intoAddress(v, v + c).address
+    expect(v).toBe(ADDRESS)
+    while (v) v = intoAddress(v, v.slice(0, -1)).address
+    expect(v).toBe('')
+    // A line's end lost in a field: the token ran into the next word, so it is asked for.
+    expect(intoAddress('', `TOKEN=${REAL}curl -X POST ${ADDRESS}`)).toEqual({ address: ADDRESS, took: 'address' })
+    expect(intoAddress(ADDRESS, REAL + ADDRESS).token).toBeUndefined()
+  })
+
+  test('a short name is made from the email, and is not one that is taken', async () => {
+    const { nameFromEmail } = await import(`../src/ui/${'cloud-draft.ts'}`)
+    expect(nameFromEmail('Some.One+x@example.com', [])).toBe('some-one-x')
+    expect(nameFromEmail(LABEL, ['you', 'you-2'])).toBe('you-3')
+    expect(nameFromEmail(`${'a'.repeat(26)}.bcd@example.com`, [])).toBe('a'.repeat(26))
+    for (const none of ['', 'a label', '@example.com']) expect(nameFromEmail(none, [])).toBe('')
   })
 })
 
