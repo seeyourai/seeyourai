@@ -11,7 +11,7 @@
 //   maintainerWriteGate(...)              may this caller put a line in the Steward's thread, or type into it?
 //
 // Other doors: ./view.ts its names and words (no files, for the page), ./folder.ts where its folder goes, ./proposals.ts the Yes/No
-// cards it asks its owner with. Making it, its on/off switch and its routes are in ./app.ts.
+// cards it asks its owner with, ./raise.ts what it is asked to see to. Making it, its on/off switch and its routes are in ./app.ts.
 
 export { hiddenFrom, hostClosedTo, hostDoor, rosterFor, MAINTAINER_NEEDS_SCOPE, MAINTAINER_ONLY_OWNER, maintainerWriteGate } from './gate.ts'
 export {

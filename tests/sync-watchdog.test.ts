@@ -103,9 +103,13 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       const told: string[] = []
       const ctx = syncContext(makeTestCtx('helperbot', { botDir: work, gitSync: 'auto', stateDir }))
       const notice = { ...ctx.notice, hostName: async () => 'demo-host', notify: async (m: string) => { told.push(m); return true } }
-      for (const f of ['a', 'b']) {
+      // Nobody for half an hour of it; then, with no Steward here, the owner, once.
+      let at = Date.now()
+      for (const [f, later] of [['a', 0], ['b', 31 * 60_000], ['c', 60_000]] as const) {
         await writeFile(join(work, f), f)
-        await autosync({ ...ctx, notice }, async () => {})
+        at += later
+        await autosync({ ...ctx, notice }, async () => {}, () => at)
+        if (f === 'a') expect(told).toHaveLength(0)
       }
       expect(told).toHaveLength(1)
       expect(told[0]).toContain('FAILING')

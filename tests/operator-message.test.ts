@@ -18,66 +18,18 @@ describe('operatorIdentity + tildeify', () => {
   })
 })
 
-describe('buildBackOnlineMessage — plain text, matches the operator’s target', () => {
-  const base = {
-    botName: 'alphabot',
-    host: 'alphabot',
-    branch: 'main',
-    shortSha: '3f11761',
-    harnessDir: '~/Development/seeyourai',
-    lanIp: '192.0.2.35',
-    tailscaleIp: '100.101.102.103',
-    port: 4300,
-  }
+describe('buildBackOnlineMessage', () => {
+  const base = { botName: 'helperbot', host: 'demo-host', link: 'https://demo-host.example.com' }
 
-  test('exact three-line shape', () => {
-    const m = buildBackOnlineMessage(base)
-    expect(m).toBe(
-      '✅ alphabot@alphabot back online\n' +
-        'seeyourai main@3f11761 · ~/Development/seeyourai\n' +
-        'Dashboard: LAN http://192.0.2.35:4300 · Tailscale http://100.101.102.103:4300',
-    )
-  })
-
-  test('NO markup at all — no HTML tags, no markdown link syntax', () => {
-    const m = buildBackOnlineMessage(base)
+  test('who, that it is back, why when known, one link, in plain text', () => {
+    expect(buildBackOnlineMessage(base)).toBe('✅ helperbot@demo-host is back online\nDashboard: https://demo-host.example.com')
+    const m = buildBackOnlineMessage({ ...base, why: 'The computer restarted.' })
+    expect(m.split('\n')[1]).toBe('The computer restarted.')
     expect(m).not.toContain('<a')
-    expect(m).not.toContain('</a>')
-    expect(m).not.toContain('](') // markdown link
+    expect(m).not.toContain('](')
   })
 
-  test('dashboards carry the http:// scheme so Telegram auto-links them, IPs visible', () => {
-    const m = buildBackOnlineMessage(base)
-    expect(m).toContain('http://192.0.2.35:4300')
-    expect(m).toContain('http://100.101.102.103:4300')
-  })
-
-  test('short sha is plain text; no full 40-char hash, no bare commit URL', () => {
-    const m = buildBackOnlineMessage(base)
-    expect(m).toContain('main@3f11761')
-    expect(m).not.toMatch(/[0-9a-f]{40}/)
-    expect(m).not.toContain('/commit/')
-  })
-
-  test('no date/clock, no Model:, no Listening., names harness repo not brain', () => {
-    const m = buildBackOnlineMessage(base)
-    expect(m).not.toMatch(/\bAM\b|\bPM\b/)
-    expect(m).not.toMatch(/\d{2}\/\d{2}\/\d{4}/)
-    expect(m).not.toContain('Model')
-    expect(m).not.toContain('Listening')
-    expect(m).toContain('seeyourai main@')
-    expect(m).not.toContain('my-bots')
-  })
-
-  test('recovery note only after a crash-loop', () => {
-    expect(buildBackOnlineMessage({ ...base, recovery: 0 })).not.toContain('recovered')
-    expect(buildBackOnlineMessage({ ...base, recovery: 1 })).toContain('recovered after 1 fast exit')
-    expect(buildBackOnlineMessage({ ...base, recovery: 3 })).toContain('recovered after 3 fast exits')
-  })
-
-  test('only-available dashboards are shown (no LAN → Tailscale only)', () => {
-    const m = buildBackOnlineMessage({ ...base, lanIp: undefined })
-    expect(m).toContain('Dashboard: Tailscale http://100.101.102.103:4300')
-    expect(m).not.toContain('LAN')
+  test('no link, no unknown host', () => {
+    expect(buildBackOnlineMessage({ botName: 'helperbot', host: '?' })).toBe('✅ helperbot is back online')
   })
 })

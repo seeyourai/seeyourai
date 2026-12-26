@@ -67,10 +67,10 @@ describe('what a command loads before it runs', () => {
       // An agent's watchdog, for its whole life.
       watchdog: loads('src/cli.ts', 'src/cli/internal.ts', 'src/agents/index.ts', 'src/agent-settings/index.ts', 'src/host/launch-file.ts', 'src/session/app.ts'), // 478 (606)
     }
-    expect(runs.tick).toBeLessThan(715) // 682 with a job that waits for its AI plan (workers/job-limit.ts, plan-limit.ts); 690 with workers/switched-off.ts; 695 with the words of "Keep Tailscale connected" (keep-tailscale/view.ts); 711 with a filling disk (workers/disk-notice.ts) and the API keys a job may go on to (api-keys/)
+    expect(runs.tick).toBeLessThan(720) // 682 with a job that waits for its AI plan (workers/job-limit.ts, plan-limit.ts); 690 with workers/switched-off.ts; 695 with the words of "Keep Tailscale connected" (keep-tailscale/view.ts); 711 with a filling disk (workers/disk-notice.ts) and the API keys a job may go on to (api-keys/); 716 with who is told of trouble (lib/core/told-marker.ts, brain/secret-told.ts, sync-trouble.ts)
     expect(runs.replyFallback).toBeLessThan(140)
     expect(runs.mail).toBeLessThan(415) // 400 with the prompt that stayed in the input box (screen/unsent.ts, unsent-record.ts); 405 with the words of the tailscale command (cli/table/tailscale-cli.ts)
-    expect(runs.watchdog).toBeLessThan(515) // 500 with the drop-in for running out of memory (service/oom-policy.ts); 510 with signing in from another computer (ai-setup/account-sign-in.ts)
+    expect(runs.watchdog).toBeLessThan(525) // 500 with the drop-in for running out of memory (service/oom-policy.ts); 510 with signing in from another computer (ai-setup/account-sign-in.ts); 520 with who is told of trouble and which starts are news (brain/sync-trouble.ts, host/raise.ts, session/boot-online.ts)
   })
 
   test('each command loads its code, and the function it calls there is there', async () => {

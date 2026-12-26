@@ -70,6 +70,19 @@ All names below are examples (`demo-mac`, `helperbot`).
   proposes the exact change for you to approve, or makes a routine one and shows you a receipt with Undo.
   See below.
 
+## Housekeeping it is told of
+
+A Steward has no mail, so the framework tells it by a **card on its board** and a line in its main chat that names the card.
+While the card is open, the same trouble makes no second one. File names and error text on the card are quoted as data.
+
+- Files the sync leaves out of an agent's brain, when the agent was told a day ago and they are still there, or it cannot be asked
+  (locked down, switched off).
+- A brain that has not been pushed or saved for 30 minutes (see [SYNC.md](SYNC.md#when-a-push-or-a-save-fails)). The owner hears
+  too when it still fails a day later. Once it is fixed, the Steward runs `seeyourai agent sync <agent>`, which it may do without asking.
+
+The Steward settles it with the agent and tells you only if it needs your decision. With no Steward, one switched off, or a card
+that cannot be written, you are told instead. A Steward that is stopped still gets the card and reads it when it starts.
+
 ## Ask it about an agent
 
 Ask the Steward what another agent knows: "how does helperbot get the analytics data, and how does it

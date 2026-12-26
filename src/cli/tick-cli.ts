@@ -48,9 +48,9 @@ async function cmdTick(): Promise<void> {
         return chosenWeekUsed({ home: SEEYOURAI_HOME, env: process.env, claude: () => findHarnessBin('claude', process.env.PATH), now: Date.now })
       },
       // An update asked agents to restart onto the new code when idle (session/restart-after-update.ts).
-      restart: async ctx => {
+      restart: async (ctx, trouble) => {
         const { restartService, freshly } = await import('../session/control.ts')
-        await restartService(ctx, { fresh: freshly(ctx, resolveBot), watchdogCommand: WATCHDOG_COMMAND }, makeLogger(ctx.logFile, false))
+        await restartService(ctx, { fresh: freshly(ctx, resolveBot), watchdogCommand: WATCHDOG_COMMAND, ...(trouble ? { trouble } : {}) }, makeLogger(ctx.logFile, false))
       },
     })
   } catch (err) {
@@ -62,6 +62,9 @@ async function cmdTick(): Promise<void> {
     })
     throw err
   } finally {
+    // The one message after a restart of the computer, when nothing sent it (session/boot-online.ts).
+    const { bootOnlineOverdue } = await import('../session/app.ts')
+    await bootOnlineOverdue(SEEYOURAI_HOME, SELF_HARNESS).catch(e => log(`could not send that the computer restarted: ${e instanceof Error ? e.message : String(e)}`))
     // Stamp even on failure: the gap check is about the runtime being alive.
     await stampTick(SEEYOURAI_HOME, source).catch(() => {})
   }

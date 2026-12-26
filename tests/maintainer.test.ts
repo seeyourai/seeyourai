@@ -465,7 +465,7 @@ describe('pinned permissions', () => {
       ...MAINTAINER_READ_ALLOW,
       'Bash(seeyourai status)', 'Bash(seeyourai status:*)', 'Bash(seeyourai doctor)', 'Bash(seeyourai doctor --json)', 'Bash(seeyourai version)',
       'Bash(seeyourai daemon status)', 'Bash(seeyourai agent list)', 'Bash(seeyourai agent status:*)', 'Bash(seeyourai agent info:*)',
-      'Bash(seeyourai agent brain-check:*)', 'Bash(seeyourai agent restart:*)', 'Bash(seeyourai update --check)', 'Bash(seeyourai update)',
+      'Bash(seeyourai agent brain-check:*)', 'Bash(seeyourai agent restart:*)', 'Bash(seeyourai agent sync:*)', 'Bash(seeyourai update --check)', 'Bash(seeyourai update)',
       'Bash(seeyourai worker status)', 'Bash(seeyourai worker start)', 'Bash(seeyourai worker stop)',
       'Bash(seeyourai internal steward status)', 'Bash(seeyourai internal steward settings)', 'Bash(seeyourai internal steward settings:*)', 'Bash(seeyourai internal steward propose:*)',
       'Bash(seeyourai internal steward do:*)', 'Bash(seeyourai internal steward history)', 'Bash(seeyourai internal steward history:*)',
@@ -1639,7 +1639,7 @@ describe('an existing Steward after the rename', () => {
   })
 
   test('the Steward\'s allow and deny gain the new entries, and its old ones stay', () => {
-    for (const a of ['Bash(seeyourai internal steward status)', 'Bash(seeyourai internal steward settings)', 'Bash(seeyourai internal steward settings:*)', 'Bash(seeyourai internal steward brain:*)', 'Bash(seeyourai learn history:*)', 'Bash(seeyourai learn:*)']) {
+    for (const a of ['Bash(seeyourai agent sync:*)', 'Bash(seeyourai internal steward status)', 'Bash(seeyourai internal steward settings)', 'Bash(seeyourai internal steward settings:*)', 'Bash(seeyourai internal steward brain:*)', 'Bash(seeyourai learn history:*)', 'Bash(seeyourai learn:*)']) {
       expect(MAINTAINER_ALLOW).toContain(a)
       expect(MAINTAINER_ALLOW_ADDED).toContain(a)
     }

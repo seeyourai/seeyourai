@@ -4,6 +4,7 @@ import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AGENT_SESSION_ENV, exitIfNotAgentSession, isAgentSession } from '../src/lib/core/agent-session.ts'
+import { bootId } from '../src/lib/system/boot-id.ts'
 import { instanceEnv } from '../src/workers/instance.ts'
 import { resumeReminderCommand } from '../src/commands/bot-folder.ts'
 import { startChannelServer } from './channel-server.ts'
@@ -76,7 +77,7 @@ describe('internal <command> --help', () => {
       })
       return { out: await new Response(p.stdout).text(), code: await p.exited }
     }
-    return { run, told: () => Bun.file(join(dir, 'told')).exists(), state: () => readdir(join(bot, '.watchdog')) }
+    return { bot, run, told: () => Bun.file(join(dir, 'told')).exists(), state: () => readdir(join(bot, '.watchdog')) }
   }
 
   test('says what it is and does nothing: no restart message, no mark, no state', async () => {
@@ -92,6 +93,8 @@ describe('internal <command> --help', () => {
 
   test('without --help the restart message still goes out', async () => {
     const s = await session()
+    // Not the first start since this computer's own restart: that one waits for the others (a CI machine is minutes old).
+    await writeFile(join(s.bot, '.watchdog', 'boot_seen'), bootId() ?? '')
     expect((await s.run('notify-restart')).code).toBe(0)
     expect(await s.told()).toBe(true)
   }, 30000)

@@ -76,6 +76,9 @@ export function parseInetAddrs(text: string): string[] {
   return out
 }
 
+/** 169.254.0.0/16: what a port gives itself with no network. No other device can open it. */
+export const isLinkLocal = (ip: string): boolean => ip.startsWith('169.254.')
+
 export async function bhNetworkInfo(): Promise<NetworkInfo> {
   const hn = await execCapture(['hostname'])
 
@@ -97,8 +100,8 @@ export async function bhNetworkInfo(): Promise<NetworkInfo> {
     }
   }
 
-  // 100.64.0.0/10 is Tailscale's range; the first other address is the LAN one.
-  const lanIp = inetAddrs.find(ip => ip !== '127.0.0.1' && !ip.startsWith('100.')) || '?'
+  // 100.64.0.0/10 is Tailscale's range; the first other address is the LAN one, never a link-local one.
+  const lanIp = inetAddrs.find(ip => ip !== '127.0.0.1' && !ip.startsWith('100.') && !isLinkLocal(ip)) || '?'
   const tailscaleIp = inetAddrs.find(ip => ip.startsWith('100.')) || '?'
   return { hostname: hn.stdout || '?', lanIp, tailscaleIp }
 }

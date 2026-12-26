@@ -133,6 +133,14 @@ describe('start', () => {
     const r = await startBot('one', deps())
     expect(calls).toEqual([`new one ${dir} ${home}`])
     expect(r.did).toEqual(["Started session 'one'."])
+    // Asked for, so its owner is not told that it is back (session/planned-start.ts).
+    expect(existsSync(join(dir, '.watchdog', 'planned_start'))).toBe(true)
+  })
+
+  test('a start tmux cannot make leaves no marker to silence a later one', async () => {
+    const dir = declare('one')
+    await expect(startBot('one', deps({ newSession: async () => false }))).rejects.toThrow('could not start')
+    expect(existsSync(join(dir, '.watchdog', 'planned_start'))).toBe(false)
   })
 
   test('running already: nothing is started', async () => {

@@ -1,16 +1,18 @@
 // The brain sync never commits a new secret. Every token here is made up and built from parts at run time,
 // so no file in the repo holds anything a secret scanner would stop at.
 import { test, expect, describe, afterAll, setDefaultTimeout } from 'bun:test'
-import { lstat, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { mkdtemp } from './tmp.ts'
 import { execCapture } from '../src/lib/core/proc.ts'
 import { makeLogger } from '../src/lib/core/log.ts'
 import { jwts, openAiKeys, sureSecretKinds } from '../src/lib/core/mask-secrets.ts'
-import { formatHeld, whyHeldByName } from '../src/brain/brain-guard.ts'
+import { mayRepeat } from '../src/lib/core/told-marker.ts'
+import { formatHeld, type Held, whyHeldByName } from '../src/brain/brain-guard.ts'
+import { noteEdits, secretWaits, tellSecrets } from '../src/brain/secret-told.ts'
 import { secretByName, secretByNameInWork, secretInText, secretsInWork } from '../src/brain/secret-files.ts'
-import { autosync, computeGuard, currentHeld, watchdogSyncRepo, type SyncRun } from '../src/brain/sync.ts'
+import { autosync, autosyncIfDue, computeGuard, currentHeld, watchdogSyncRepo, type SyncRun } from '../src/brain/sync.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 
 // Real git repos and many git calls a test: more than the 5 s default on a busy computer.
@@ -388,7 +390,7 @@ describe('who hears about a held file', () => {
     let now = 1_800_000_000_000
     Object.assign(t.ctx.notice, {
       tellAgent: async (s: string, m: string) => { if (o.agent === false) return false; mail.push(`${s}\n${m}`); return true },
-      tellSteward: async (s: string, m: string) => { if (o.steward === false) return false; steward.push(`${s}\n${m}`); return true },
+      tellSteward: async (t: { title: string; what: string }) => { if (o.steward === false) return false; steward.push(`${t.title}\n${t.what}`); return true },
     })
     const log = makeLogger(join(t.brain, '..', 'log.txt'))
     return { ...t, mail, steward, later: async (hours: number) => { now += hours * HOUR; await autosync(t.ctx, log, () => now) } }
@@ -447,6 +449,139 @@ describe('who hears about a held file', () => {
     await put(t.botDir, 'avatar.vrm', 'x'.repeat(6 * 1024 * 1024)); await t.later(0); await t.later(25)
     expect((await currentHeld(t.ctx)).map(h => h.own)).toEqual(['avatar'])
     expect([t.mail, t.steward, t.told]).toEqual([[], [], []])
+  })
+})
+
+describe('a secret stays to be told until the owner heard of it', () => {
+  const T0 = 1_800_000_000_000, MIN = 60_000
+  async function rig() {
+    const t = await setup('helperbot')
+    const ok = { owner: false }
+    let tries = 0
+    t.ctx.notice.notify = async m => { tries++; if (ok.owner) t.told.push(m); return ok.owner }
+    const log = makeLogger(join(t.brain, '..', 'log.txt'))
+    const ticks = async (from: number, to: number, step = 10) => { for (let m = from; m <= to; m += step) await autosyncIfDue(t.ctx, log, () => T0 + m * MIN) }
+    return { ...t, ok, ticks, tries: () => tries }
+  }
+
+  test('a held one, and one in a commit: told once the owner can be reached, then never again', async () => {
+    const t = await rig()
+    await put(t.botDir, 'memory/note.md', 'one\n')
+    await t.commitAll()
+    await put(t.botDir, '.env', 'A=1\n')
+    await put(t.botDir, 'memory/note.md', `one\n${AWS}\n`)
+    await t.ticks(0, 20)
+    expect(t.tries()).toBeGreaterThan(3)
+    t.ok.owner = true
+    await t.ticks(30, 40)
+    await t.ticks(100, 100)
+    expect(t.told).toHaveLength(2)
+    expect(t.told.join()).toContain('.env (env file)')
+    expect(t.told.join()).toContain('memory/note.md (AWS key)')
+    expect(t.told.join()).not.toContain(AWS)
+  })
+
+  test('told although the file was taken away before the owner could be reached', async () => {
+    const t = await rig()
+    await put(t.botDir, '.env', 'A=1\n')
+    await t.ticks(0, 0)
+    await rm(join(t.botDir, '.env'))
+    t.ok.owner = true
+    await t.ticks(10, 20)
+    expect(t.told).toHaveLength(1)
+  })
+
+  test('a record that is empty or damaged is told of, and one from the future counts for nothing', async () => {
+    const t = await rig()
+    t.ok.owner = true
+    const file = join(t.ctx.stateDir, 'SECRETS_FOR_OWNER')
+    await put(t.botDir, '.env', 'A=1\n')
+    await t.ticks(0, 0)
+    expect(t.told).toHaveLength(1)
+    await writeFile(file, '')
+    await t.ticks(70, 70)
+    expect(t.told.slice(1).join()).toContain('.env (env file)')
+    expect(t.told.slice(1).join()).toContain('could not be read')
+    const before = t.told.length
+    await t.ticks(-50_000, -50_000)
+    expect(t.told).toHaveLength(before + 1)
+  })
+
+  test('it cannot be written down: a secret in an edit is not committed, a held one is told now and then', async () => {
+    const t = await rig()
+    t.ok.owner = true
+    await put(t.botDir, 'memory/note.md', 'one\n')
+    await t.commitAll()
+    await mkdir(join(t.ctx.stateDir, 'SECRETS_FOR_OWNER'))
+    await put(t.botDir, '.env', 'A=1\n')
+    // The clock alone says when: the first minute it does, and one it does not.
+    let say = 0
+    while (!mayRepeat(T0 + say * MIN)) say++
+    const held = () => t.told.filter(m => m.includes('.env (env file)')).length
+    await t.ticks(say, say)
+    expect(held()).toBe(1)
+    await put(t.botDir, 'memory/note.md', `one\n${AWS}\n`)
+    await t.ticks(say + 5, say + 5)
+    expect(held()).toBe(1)
+    expect(await git(t.brain, 'show', 'HEAD:helperbot/memory/note.md')).toBe('one')
+    await rm(join(t.ctx.stateDir, 'SECRETS_FOR_OWNER'), { recursive: true })
+    await t.ticks(say + 6, say + 7, 1)
+    expect(held()).toBe(2)
+    expect(t.told.filter(m => m.includes('memory/note.md (AWS key)'))).toHaveLength(1)
+    expect(await git(t.brain, 'show', 'HEAD:helperbot/memory/note.md')).toContain(AWS)
+  })
+
+  test('nobody reachable, or nothing to write in: tried again, never every minute', async () => {
+    const env: Held = { path: '.env', reason: 'a secret by its name: env file', secret: 'env file' }
+    for (const writable of [true, false]) {
+      const stateDir = await mkdtemp(join(tmpdir(), 'syai-secret-told-'))
+      temps.push(stateDir)
+      if (!writable) await mkdir(join(stateDir, 'SECRETS_FOR_OWNER'))
+      let tries = 0
+      for (let m = 0; m < 6 * 60; m++) {
+        await tellSecrets({ stateDir, now: T0 + m * MIN, log: async () => {}, sharedTold: new Set(), held: { all: [env], isShared: () => false }, tellOwner: async () => { tries++; return !writable } })
+      }
+      expect(tries).toBeGreaterThan(5)
+      expect(tries).toBeLessThan(40)
+    }
+  })
+
+  test.skipIf(process.getuid?.() === 0)('a record that is there and cannot be read is told of, never written over in silence', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'syai-secret-told-'))
+    temps.push(stateDir)
+    await noteEdits(stateDir, [{ path: 'a.md', kind: 'AWS key' }], T0)
+    await chmod(join(stateDir, 'SECRETS_FOR_OWNER'), 0)
+    expect(await secretWaits(stateDir, T0)).toBe(true)
+    await noteEdits(stateDir, [{ path: 'b.md', kind: 'AWS key' }], T0)
+    const told: string[] = []
+    await tellSecrets({ stateDir, now: T0, log: async () => {}, sharedTold: new Set(), tellOwner: async (_i, m) => { told.push(m); return true } })
+    expect(told.join()).toContain('could not be read')
+    expect(told.join()).toContain('b.md')
+  })
+
+  test('many at once: none is lost', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'syai-secret-told-'))
+    temps.push(stateDir)
+    const told: string[] = []
+    const tell = (now: number) => tellSecrets({ stateDir, now, log: async () => {}, sharedTold: new Set(), tellOwner: async (_i, m) => { told.push(m); return true } })
+    for (let i = 0; i < 40; i++) {
+      const now = T0 + i * 20 * MIN
+      await Promise.all([noteEdits(stateDir, [{ path: `a${i}.md`, kind: 'AWS key' }], now), tell(now), noteEdits(stateDir, [{ path: `b${i}.md`, kind: 'AWS key' }], now)])
+      await tell(now + 11 * MIN)
+      for (const f of [`a${i}.md`, `b${i}.md`]) expect([f, told.join().includes(f)]).toEqual([f, true])
+    }
+  })
+
+  test('one noted while the message for another goes out is not lost', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'syai-secret-told-'))
+    temps.push(stateDir)
+    const told: string[] = []
+    const tell = (now: number, during?: () => Promise<unknown>) => tellSecrets({ stateDir, now, log: async () => {}, sharedTold: new Set(), tellOwner: async (_i, m) => { await during?.(); told.push(m); return true } })
+    await noteEdits(stateDir, [{ path: 'a.md', kind: 'AWS key' }], T0)
+    await tell(T0, () => noteEdits(stateDir, [{ path: 'b.md', kind: 'AWS key' }], T0))
+    await tell(T0 + 11 * MIN)
+    expect(told).toHaveLength(2)
+    expect(told[1]).toContain('b.md')
   })
 })
 

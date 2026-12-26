@@ -17,7 +17,8 @@ import { loadGlobalConfig } from './global-config.ts'
 // operator notifications). `<host>` is resolved dynamically (tailnet name,
 // hostname fallback) so a machine rename follows automatically; nothing hardcoded.
 export function operatorIdentity(botName: string, host: string): string {
-  return `${botName}@${host}`
+  // A host that could not be told is left out, never shown as `?`.
+  return host && host !== '?' ? `${botName}@${host}` : botName
 }
 
 // A user's chat id is a positive integer; a group's or channel's is negative.

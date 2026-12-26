@@ -14,6 +14,7 @@ import { hasSession, killSession, newSession, currentSessionName } from '../lib/
 import { execCapture, sleep } from '../lib/core/proc.ts'
 import { assertSure, serviceFiles, type ForHome, type ServiceFile, assertUnitKeepsTmux, serviceLoaded, type Exec } from '../service/index.ts'
 import { assertSessionOurs } from '../lib/system/session-owner.ts'
+import { forgetPlannedStart, notePlannedStart } from './planned-start.ts'
 
 
 export interface RestartOpts {
@@ -28,6 +29,8 @@ export interface RestartOpts {
   /** Runs the watchdog. Used to start the session when no OS service owns the bot. */
   watchdogCommand?: string[]
   platform?: NodeJS.Platform
+  /** Set when seeyourai restarts it because something is wrong: the owner hears it is back, with these words. */
+  trouble?: string
   /** launchctl / systemctl. Never the real one in a test. */
   exec?: Exec
   /** Max time to wait for the session to come back before warning. */
@@ -114,7 +117,15 @@ export async function restartService(ctx: BotContext, opts: RestartOpts, log: Lo
     if (ctx.botEnvPath && !existsSync(ctx.botEnvPath)) throw new Error(`no such agent: ${ctx.botName}`)
     const now = await opts.fresh?.()
     if (now) await assertRestartable(now.ctx, log)
-    await bounce(now?.ctx ?? ctx, now ? { ...opts, ...now.service } : opts, log)
+    const live = now?.ctx ?? ctx
+    // Asked for, so the owner is not told that it is back (back-online.ts). A restart that fails takes this back.
+    await notePlannedStart(live.stateDir, opts.trouble ? { trouble: opts.trouble } : {})
+    try {
+      await bounce(live, now ? { ...opts, ...now.service } : opts, log)
+    } catch (e) {
+      await forgetPlannedStart(live.stateDir)
+      throw e
+    }
   })
 }
 

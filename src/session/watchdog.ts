@@ -2,6 +2,7 @@
 // bot repo, prepares the bot's folder (bot-folder.ts), and relaunches $BOT_CMD; the dialogs a
 // launch shows are answered by startup-prompts.ts.
 
+import { planAfterSwitch } from './planned-start.ts'
 import { disabledSays, isDisabled, type BotContext, moveAtLaunch } from '../agents/index.ts'
 import { launchCommand, readOwnResponsibility } from '../lib/bot/own-responsibility.ts'
 import { SELF_RUN } from '../cli/home.ts'
@@ -436,7 +437,8 @@ export async function runWatchdogLoop(ctx: BotContext, log: Logger, started?: St
     const startedAt = Date.now()
     let switched = false
     const ran = await launchOrWait(ctx, log, fastExits, told, undefined, { onSwitched: () => (switched = true), reload })
-    // Switched to typed delivery (delivery.ts): ended on purpose, so no backoff.
+    // Switched to typed delivery (delivery.ts): ended on purpose, so no backoff, and no news when it is back.
+    if (switched) await planAfterSwitch(ctx.stateDir, startedAt)
     const ranForMs = switched ? HEALTHY_UPTIME_MS : Date.now() - startedAt
 
     const decision = exitOutcome({ botDir: ctx.botDir, ran, ranForMs, fastExits, crashes })

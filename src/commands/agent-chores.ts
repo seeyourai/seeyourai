@@ -28,7 +28,7 @@ import { agentChannels } from '../channels/index.ts'
 /** Lets a test run the `when:` check itself. The real tick starts a detached worker and does not wait. */
 export interface TickHooks extends CheckHooks {
   /** Restarts this agent onto the new code. Absent = pending restarts wait. */
-  restart?: (ctx: BotContext) => Promise<void>
+  restart?: (ctx: BotContext, trouble?: string) => Promise<void>
   /** The agent's pane text, captured with escapes; the real tmux one when absent. Only read when a restart is pending or a hold for no input box was noted. */
   pane?: (ctx: BotContext) => Promise<string | null>
   /** The Claude Code version, for the no-input-box alert; `claude --version` when absent. */
@@ -224,7 +224,7 @@ export function agentChores(deps: DreamDeps, hooks?: TickHooks): Chore<BotContex
             claudeCode: true,
             log,
             alert: (msg, dedupKey) => (hooks.noBoxAlert ?? ((m, k) => ownerHere(ctx.seeyouraiHome, ctx.harnessDir).alert(m, { dedupKey: k, cooldownMs: 0, log })))(msg, dedupKey),
-            restart: () => restart(ctx),
+            restart: () => restart(ctx, 'It was restarted because a channel had stopped working.'),
           })
         }
       },
