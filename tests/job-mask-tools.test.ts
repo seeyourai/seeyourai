@@ -121,7 +121,7 @@ describe('the other tools', () => {
   })
 
   test('the brief of a helper', () => {
-    const p = helperPrompt({ id: 'j-0123456789' }, { commit: 'c'.repeat(40), base: 'b'.repeat(40), commits: 1 }, `${SECRETS}\n${PLAIN}`)
+    const p = helperPrompt({ id: 'j-0123456789' }, { commit: 'c'.repeat(40), base: 'b'.repeat(40), commits: 1 }, `${SECRETS}\n${PLAIN}`, 600)
     clean(p)
     for (const line of PLAIN.split('\n')) expect(p).toContain(`> ${line}`)
   })
