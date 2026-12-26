@@ -16,6 +16,7 @@ import { deviceKV } from '../chat-seen.ts'
 import { hasList, markSeenAt, MESSENGER_WORDS, messengerRoute, readSeenAt, seenAnywhere, type MemberAgent, type MessengerRoute } from '../messenger.ts'
 import { usePushSwitch } from '../usePush.ts'
 import { ChatThread, CHAT_BUTTON_SIZE } from '../components/ChatThread.tsx'
+import { ReachGate } from '../components/Unreachable.tsx'
 import { MemberPicture, MessengerList, type Tail } from '../components/MessengerList.tsx'
 import { Button } from '../components/ui/button.tsx'
 import { Switch } from '../components/ui/switch.tsx'
@@ -189,11 +190,13 @@ export function MessengerScreen({ me, failed = false, route, tails, seen }: {
         <h1 className="m-0 min-w-0 flex-1 truncate text-base font-semibold" data-testid="messenger-title">{title}</h1>
         <MessengerMenu />
       </header>
-      {route?.kind === 'chat' ? <MessengerChat key={route.agent.name} agent={route.agent} voice={me?.voice.transcribe === true} />
-        : route?.kind === 'list' ? <div className="min-h-0 flex-1 overflow-y-auto"><MessengerList agents={agents} tails={tails} seen={seen} /></div>
-        : route?.kind === 'none' ? <p className="m-0 p-4 text-sm text-muted-foreground" data-testid="messenger-empty">{MESSENGER_WORDS.noAgents}</p>
-        : failed ? <p className="m-0 p-4 text-sm text-muted-foreground" role="alert" data-testid="messenger-error">{MESSENGER_WORDS.loadFailed}</p>
-        : <p className="m-0 p-4 text-sm text-muted-foreground" role="status">{MESSENGER_WORDS.loading}</p>}
+      <ReachGate>
+        {route?.kind === 'chat' ? <MessengerChat key={route.agent.name} agent={route.agent} voice={me?.voice.transcribe === true} />
+          : route?.kind === 'list' ? <div className="min-h-0 flex-1 overflow-y-auto"><MessengerList agents={agents} tails={tails} seen={seen} /></div>
+          : route?.kind === 'none' ? <p className="m-0 p-4 text-sm text-muted-foreground" data-testid="messenger-empty">{MESSENGER_WORDS.noAgents}</p>
+          : failed ? <p className="m-0 p-4 text-sm text-muted-foreground" role="alert" data-testid="messenger-error">{MESSENGER_WORDS.loadFailed}</p>
+          : <p className="m-0 p-4 text-sm text-muted-foreground" role="status">{MESSENGER_WORDS.loading}</p>}
+      </ReachGate>
     </div>
   )
 }

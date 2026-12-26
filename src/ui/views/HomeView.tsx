@@ -27,8 +27,7 @@ import { Link } from '../components/bot-parts.tsx'
 import { OLD_VERSION_TEXT, UpdateReadyTag } from '../components/bot-badges.tsx'
 import { QrCode } from '../components/QrCode.tsx'
 import { PriorityChip } from '../components/BoardTab.tsx'
-import { computersAction } from '../app-computers.ts'
-import { computerLabel, homeLoad } from '../home-load.ts'
+import { homeLoad } from '../home-load.ts'
 import { HomeAppNotice } from '../components/AppNotice.tsx'
 import { AccessBanner, useAccess } from '../components/AccessBanner.tsx'
 import { BackgroundBanner } from '../components/BackgroundBanner.tsx'
@@ -38,6 +37,8 @@ import { HomePushOffer } from '../components/PushRow.tsx'
 import { Disclosure } from '../components/Disclosure.tsx'
 import { FleetWork, Head } from '../components/WorkSections.tsx'
 import { FleetBoard } from '../components/HomeBoard.tsx'
+import { UnreachableCard } from '../components/Unreachable.tsx'
+import { tryReach, useReach } from '../reach-page.ts'
 import { HomeFeed } from '../components/HomeFeed.tsx'
 import { HomeSearch } from '../components/HomeSearch.tsx'
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs.tsx'
@@ -304,22 +305,13 @@ export function HomeView() {
   // The first read of the list: loading, or (it failed, or the dashboard never answered) can't reach, with Retry.
   const [retryAt, setRetryAt] = useState<number | null>(null)
   const load = homeLoad(list, retryAt)
+  const reach = useReach()
   if (load.kind !== 'loaded' || !list.data) {
-    const switchComputer = typeof window === 'undefined' ? null : computersAction(window)
     return (
       <>
         <div className="ph"><h1>Home</h1><span className="sp" /><NewBot /></div>
         {load.kind === 'cant-reach'
-          ? (
-            <div className="empty" data-testid="home-cant-reach" role="status">
-              <p className="m-0 mb-1 font-semibold text-fg">Can't reach {computerLabel(typeof location === 'undefined' ? undefined : location.host)}</p>
-              <p className="m-0 mb-3 text-dim" title={load.error}>It did not answer. Check that it is on and that this device is on the same network, then try again.</p>
-              <div className="flex gap-2 justify-center flex-wrap">
-                <Button type="button" data-testid="home-retry" onClick={() => { setRetryAt(list.seq ?? 0); list.reload() }}>Retry</Button>
-                {switchComputer && <Button type="button" variant="outline" data-testid="home-switch-computer" onClick={switchComputer}>Switch computer</Button>}
-              </div>
-            </div>
-          )
+          ? <UnreachableCard lastAt={reach.lastAt} trying={reach.trying} detail={load.error} onRetry={() => { setRetryAt(list.seq ?? 0); list.reload(); tryReach() }} />
           : <Loading what="Loading your agents" />}
       </>
     )
@@ -348,7 +340,7 @@ export function HomeView() {
         : <div className="ph"><h1>Home</h1><span className="sp" /><NewBot /></div>}
       {/* With no agent of its own (newHere) there is nothing here to search. */}
       <SearchUnlessNew newHere={newHere} bots={list.data.bots}>
-        {list.error && <div className="mb-2.5"><ErrorBox error={`${list.error}. Showing the last good list.`} /></div>}
+        {list.error && !reach.down && <div className="mb-2.5"><ErrorBox error={`${list.error}. Showing the last good list.`} /></div>}
         <BackgroundBanner />
         <GapNotice />
         <AccessBanner access={access} onChanged={setAccess} />

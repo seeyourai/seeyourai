@@ -2,6 +2,7 @@
 // recent runs went (GET /api/schedules/detail). Under the title are its actions (components/ScheduleActions:
 // edit, run now, pause, delete); `Detail` draws them only when it is given them, so the facts read the same without.
 
+import { useReach } from '../reach-page.ts'
 import { scheduleLabel } from '../../schedules/names.ts'
 import { useState } from 'react'
 import { api, ApiError, type ScheduleDetail } from '../api.ts'
@@ -253,6 +254,7 @@ export function Detail({ d, actions, onChanged }: { d: ScheduleDetail; actions?:
 }
 
 export function ScheduleDetailView({ bot, name }: { bot: string; name: string }) {
+  const { down } = useReach()
   const state = usePoll(() => api.scheduleDetail(bot, name), 60_000, [bot, name])
   // Set once it is deleted: where the file was kept.
   const [removed, setRemoved] = useState<string | null>(null)
@@ -271,7 +273,7 @@ export function ScheduleDetailView({ bot, name }: { bot: string; name: string })
   }
   return (
     <>
-      {state.error && <div className="mb-2.5"><ErrorBox error="Can't reach the computer right now, retrying… (showing what was loaded before)" title={state.error} /></div>}
+      {state.error && !down && <div className="mb-2.5"><ErrorBox error="Can't reach the computer right now, retrying… (showing what was loaded before)" title={state.error} /></div>}
       <Detail d={state.data} onChanged={state.reload} actions={state.data.builtIn ? undefined : <ScheduleActions d={state.data} onChanged={state.reload} onRemoved={setRemoved} />} />
     </>
   )

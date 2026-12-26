@@ -1,6 +1,7 @@
 // The newest line of a thread, read from its end only.
 
 import { isDeleteLine, isEditLine } from './edits.ts'
+import { stripMarkdown } from '../lib/core/plain-words.ts'
 import { readTail } from '../lib/core/transcript.ts'
 import { spokenText } from '../journal/index.ts'
 import { listSegmentsSync } from '../lib/core/segments.ts'
@@ -83,7 +84,8 @@ function lastIn(st: LastState, text: string, truncated: boolean): void {
     if (typeof m.id === 'string' && deleted.has(m.id)) continue
     const msgText = m.direction === 'in' && typeof m.id === 'string' && edited.has(m.id) ? edited.get(m.id)! : m.text
     if (!st.last) {
-      const words = spokenText(m.direction, msgText).replace(/\s+/g, ' ').trim()
+      const spoken = spokenText(m.direction, msgText)
+      const words = (m.direction === 'out' ? stripMarkdown(spoken) : spoken).replace(/\s+/g, ' ').trim()
       st.last = {
         direction: m.direction,
         text: words.length > LAST_CHAT_CHARS ? `${words.slice(0, LAST_CHAT_CHARS - 1)}…` : words,

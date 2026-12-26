@@ -3,6 +3,7 @@
 // read from here. Pure, and imports only other pure modules, so the tests compile it (api.ts
 // reads `location`).
 
+import { stripMarkdown } from '../lib/core/plain-words.ts'
 import type { ChannelItem } from './chat-activity.ts'
 import { botTabHref } from '../lib/core/bot-tabs.ts'
 import { clock, relative } from './format.ts'
@@ -112,7 +113,7 @@ export function kindCounts(events: readonly ActivityEvent[]): [string, number][]
 export function telegramEvents(items: readonly ChannelItem[], bot: string): ActivityEvent[] {
   return items
     .filter(i => i.source === 'telegram')
-    .map(i => ({ ts: i.ts, bot, kind: 'telegram', text: `${i.direction === 'in' ? `${i.from || 'someone'} →` : `${bot} →`} ${i.text}` }))
+    .map(i => ({ ts: i.ts, bot, kind: 'telegram', text: `${i.direction === 'in' ? `${i.from || 'someone'} →` : `${bot} →`} ${i.direction === 'out' ? stripMarkdown(i.text) : i.text}` }))
 }
 
 /**
@@ -125,7 +126,7 @@ export function telegramEvents(items: readonly ChannelItem[], bot: string): Acti
 export function newestTelegramEvents(bots: readonly { bot: string; displayName?: string; lastActivity?: { source: string; direction: 'in' | 'out'; text: string; ts: string; who?: string } }[]): ActivityEvent[] {
   return bots.flatMap(b => {
     const a = b.lastActivity
-    return a && a.source === 'telegram' ? [{ ts: a.ts, bot: b.bot, kind: 'telegram', text: `${a.direction === 'in' ? `${a.who || 'someone'} →` : `${labelOf(b.bot, b.displayName)} →`} ${a.text}` }] : []
+    return a && a.source === 'telegram' ? [{ ts: a.ts, bot: b.bot, kind: 'telegram', text: `${a.direction === 'in' ? `${a.who || 'someone'} →` : `${labelOf(b.bot, b.displayName)} →`} ${a.direction === 'out' ? stripMarkdown(a.text) : a.text}` }] : []
   })
 }
 

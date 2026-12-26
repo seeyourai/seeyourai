@@ -306,3 +306,10 @@ describe('network audit: every address the messenger uses passes the member allo
     }
   })
 })
+
+describe('the list\'s line is plain words', () => {
+  test("an agent's Markdown is taken off; what the person typed stays", () => {
+    expect(previewLine('**Done.** See [notes](https://example.com)', 'out')).toBe('Done. See notes')
+    expect(previewLine('**me**', 'in')).toBe('You: **me**')
+  })
+})

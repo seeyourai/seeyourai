@@ -8,6 +8,7 @@ import type { PackageView } from '../link/package-view-types.ts'
 import type { KeepTailscale, KeepTailscaleStatus } from '../keep-tailscale/view.ts'
 import type { AiSetup, ClaudeAccountChange, ClaudeAccountsAnswer, ClaudeAccountView, LoginView, SignInAnswer, AuthInfo } from '../ai-setup/view.ts'
 import type { HarnessSwitchStatus, PreflightResult } from '../harness/view.ts'
+import { reportAnswer, reportNoAnswer } from './reach-page.ts'
 import { deadlineFor, fetchWithin, READ_DEADLINE_MS } from './fetch-deadline.ts'
 import type { ComputerInsights } from '../insights/view.ts'
 import type { QuietWatchInfo } from './quiet-watch-words.ts'
@@ -982,7 +983,10 @@ const inFlight = new Map<string, Promise<Response>>()
  * Raw `fetch` callers that read startup data use this too, so they get both.
  */
 export function readOnce(path: string, init: RequestInit = {}): Promise<Response> {
-  const go = () => fetchWithin((u, i) => fetch(u, i), path, withWindowKey({ cache: 'no-store', ...init }), READ_DEADLINE_MS)
+  const go = () => fetchWithin((u, i) => fetch(u, i), path, withWindowKey({ cache: 'no-store', ...init }), READ_DEADLINE_MS).then(
+    res => { reportAnswer(res.status); return res },
+    err => { if (!init.signal?.aborted) reportNoAnswer(); throw err },
+  )
   if (init.signal || (init.method ?? 'GET') !== 'GET') return go()
   // A 304 is only good to a caller that sent that tag, so the tag is part of which read this is.
   const key = `${path} ${new Headers(init.headers).get('if-none-match') ?? ''}`

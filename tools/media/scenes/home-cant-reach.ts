@@ -3,10 +3,10 @@
 
 import { shot, type Scene } from '../scene-kit.ts'
 
-const cantReach = `!!document.querySelector('[data-testid=home-cant-reach]') && !!document.querySelector('[data-testid=home-retry]')`
+const cantReach = `!!document.querySelector('[data-testid=cant-reach]') && !!document.querySelector('[data-testid=cant-reach-retry]')`
 
 export const scenes: Scene[] = [
-  shot('home-cant-reach-phone', "Home when the computer does not answer: \"Can't reach\" with a Retry button", 'bots', {
+  shot('home-cant-reach-phone', "Home when the computer does not answer: \"Can't reach\" with a Try again button", 'bots', {
     motion: 'reduce', size: [390, 844], path: '/', ready: cantReach,
     answer: { '**/api/bots': { error: "The computer didn't answer in time." } },
   }),

@@ -2,6 +2,7 @@
 // Pure, so tests read it without a DOM. A member has no sidebar and no pages: only `/` and `/m/<agent>`, drawn from
 // GET /api/me, the one list of agents the server gives a member.
 
+import { stripMarkdown } from '../lib/core/plain-words.ts'
 import type { MeInfo } from './api.ts'
 
 export type MemberAgent = MeInfo['agents'][number]
@@ -48,7 +49,7 @@ export const hasList = (agents: readonly unknown[]): boolean => agents.length > 
 /** A list row's second line: the last message, one line of plain words. */
 export function previewLine(text: string | undefined, direction: 'in' | 'out' | undefined, max = 90): string {
   if (!text) return 'No messages yet'
-  const flat = text.replace(/\s+/g, ' ').trim()
+  const flat = (direction === 'out' ? stripMarkdown(text) : text).replace(/\s+/g, ' ').trim()
   const cut = flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
   return direction === 'in' ? `You: ${cut}` : cut
 }

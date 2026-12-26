@@ -42,7 +42,7 @@ import { api, type ChannelItem, type ChatLine } from '../api.ts'
 import { createPortal } from 'react-dom'
 import { chatDrafts, shouldRefocusAfterSend } from '../chat-drafts.ts'
 import { takeHandOff } from '../chat-handoff.ts'
-import { splitCode } from '../chat-code.ts'
+import { splitCode, stripMarkdown } from '../chat-code.ts'
 import { composerButton, fieldHeight } from '../talk-chat.ts'
 import { LinkedText } from './LinkedText.tsx'
 import { CodeBlock } from './CodeBlock.tsx'
@@ -93,6 +93,9 @@ import { useComputer } from '../use-media.ts'
 import { ChatCapsContext, FixedStatusContext, useChatCaps, withCaps, type ChatCaps, type FixedStatus } from '../chat-caps.ts'
 import { isNote, outcomeStore, placeNotes } from '../permission-outcomes.ts'
 import { PermissionOutcome } from './PermissionPrompts.tsx'
+
+/** A message as the one line that quotes it: plain words. */
+const quoteLine = (text: string): string => replySnippet(stripMarkdown(text))
 
 /** One message body: text runs (code blocks set apart, addresses linked when `links`) and attachments, in order. */
 export function MessageBody({ bot, text, onOpen, onLoad, onBroken, links = false, markdown = false, fromAgent }: {
@@ -1472,7 +1475,7 @@ function ChatThreadBody({
     if (!replies || !l.replyTo) return undefined
     const t = held.get(l.replyTo)
     return t
-      ? { who: nameOf(t), snippet: replySnippet(lineText(t)) || '[empty]', gone: false }
+      ? { who: nameOf(t), snippet: quoteLine(lineText(t)) || '[empty]', gone: false }
       : { who: '', snippet: null, gone: gone.has(l.replyTo) }
   }
   const goToQuote = (id: string) => {
@@ -1989,7 +1992,7 @@ function ChatThreadBody({
         <div className="chat-replying chat-editing" role="status">
           <div className="chat-replying-text">
             <span className="chat-replying-who">Editing message</span>
-            <span className="chat-replying-snippet">{replySnippet(editing.text) || '[empty]'}</span>
+            <span className="chat-replying-snippet">{quoteLine(editing.text) || '[empty]'}</span>
           </div>
           <Button type="button" variant="ghost" size="icon-lg" className={`chat-replying-x ${ROUND} size-11 min-w-11 [&_svg]:size-5`} onClick={() => setEditing(null)} aria-label="Cancel edit" title="Cancel edit">
             <XIcon aria-hidden="true" />
@@ -2000,7 +2003,7 @@ function ChatThreadBody({
         <div className="chat-replying" role="status">
           <div className="chat-replying-text">
             <span className="chat-replying-who">Replying to {replyingTo.direction === 'in' ? 'yourself' : nameOf(replyingTo)}</span>
-            <span className="chat-replying-snippet">{replySnippet(lineText(replyingTo)) || '[empty]'}</span>
+            <span className="chat-replying-snippet">{quoteLine(lineText(replyingTo)) || '[empty]'}</span>
           </div>
           <Button type="button" variant="ghost" size="icon-lg" className={`chat-replying-x ${ROUND} size-11 min-w-11 [&_svg]:size-5`} onClick={() => setReplyingTo(null)} aria-label="Cancel reply" title="Cancel reply">
             <XIcon aria-hidden="true" />
@@ -2038,7 +2041,7 @@ function ChatThreadBody({
             <DialogTitle>Delete this message?</DialogTitle>
             <DialogDescription>
               It is removed from the chat, and {botLabel} is told you deleted it.
-              {confirmDelete && replySnippet(lineText(confirmDelete)) ? ` “${replySnippet(lineText(confirmDelete))}”` : ''}
+              {confirmDelete && quoteLine(lineText(confirmDelete)) ? ` “${quoteLine(lineText(confirmDelete))}”` : ''}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
