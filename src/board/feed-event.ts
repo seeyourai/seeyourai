@@ -6,7 +6,7 @@ export type FeedKind = 'added' | 'removed' | 'status' | 'title' | 'priority' | '
 export const FEED_KINDS: readonly FeedKind[] = ['added', 'removed', 'status', 'title', 'priority', 'assignee', 'labels', 'dependencies', 'reorder', 'note', 'description', 'idea', 'accepted', 'sent-back', 'learning']
 
 /** On a `learning` line: what became of it. Learning lines are not on the board's feed file; the feed route adds them (brain-care/learning-feed.ts). */
-export type LearningChange = 'learned' | 'auto' | 'kept' | 'undone' | 'proposed' | 'declined' | 'withdrawn' | 'flagged' | 'restored' | 'held' | 'dream'
+export type LearningChange = 'learned' | 'auto' | 'kept' | 'undone' | 'proposed' | 'declined' | 'withdrawn' | 'flagged' | 'restored' | 'held' | 'dream' | 'setting'
 
 /** Who made the change: the bot (its CLI), the person (the dashboard), or not known (found by a compare with no hint). */
 export type FeedBy = 'bot' | 'person' | 'unknown'
@@ -29,6 +29,8 @@ export interface FeedEvent {
   why?: string
   /** `learning` lines: what became of it. Its `title` is the one line, `from` the trigger and `text` the source (for the Why words). */
   change?: LearningChange
+  /** A `setting` line's record, when this reader may take the change back (brain-care/learning-feed.ts). */
+  undo?: string
   by: FeedBy
   /**
    * The agent's own live session wrote every word on this line, its card's title included (board/own-session.ts). Set when the

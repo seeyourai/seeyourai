@@ -202,3 +202,13 @@ export async function callerInstance(req: Request | number, home: string | undef
 export async function callerIsInstance(req: Request, home: string | undefined, d: InstanceCallerDeps = {}): Promise<boolean> {
   return (await callerInstance(req, home, d)) !== 'no'
 }
+
+/**
+ * Does the process that made this request run under a pane of this tmux session (an agent's own, from its declaration)? Only a
+ * trace that gets there is a yes: no panes, no connection, a tool that fails or a chain that cannot be followed is a no.
+ */
+export async function callerInPanes(req: Request, home: string, session: string, d: Pick<InstanceCallerDeps, 'pidOfPort' | 'procInfo'> & { panes?: (session: string) => Promise<number[]> } = {}): Promise<boolean> {
+  const panes = await (d.panes ?? panePids)(session)
+  const r = await callerInstance(req, home, { ...d, roots: async () => new Map(panes.map(p => [p, { id: session }])) })
+  return typeof r === 'object'
+}

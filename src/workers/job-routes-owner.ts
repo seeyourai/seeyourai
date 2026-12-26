@@ -56,7 +56,7 @@ import { fetchJobBundle, jobBundlePath } from './job-bundle.ts'
 import { jobOutputPath, servedType, shownKind } from './job-outputs.ts'
 import { contentDisposition, parseRange } from '../lib/core/http-file.ts'
 import { inviteWorker } from './worker-invite.ts'
-import { brainChangeRoutes } from '../brain-care/app.ts'
+import { askedByOwner, brainChangeRoutes } from '../brain-care/app.ts'
 import { isBrainChangePath } from '../brain-care/index.ts'
 import { homeOf, knownBots } from '../commands/route-kit.ts'
 import { cloudRows, sessionRefusal } from './cloud/index.ts'
@@ -72,6 +72,7 @@ import { unreachableFrom } from './repo-access.ts'
 import { workerAway } from './worker-away.ts'
 import { terminalDoor, terminalState } from './terminal-door.ts'
 import { aboutOf } from '../harness/which.ts'
+import { slotsAskRoutes } from './slots-ask.ts'
 import { parseAccountChange } from '../ai-setup/validate.ts'
 
 const cloudPlace = (o: JobRouteOpts) => ({ home: homeOf(o), authFolder: authDir(o.seeyouraiHome) })
@@ -189,6 +190,9 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     } else if (req.method !== 'GET') return no('GET or POST only', 405)
     return Response.json({ enabled: workerAutoUpdateOn(loadGlobalConfig(homeOf(o))) }, nostore)
   }
+  // An agent changes it because its owner asked, and the owner's Undo (slots-ask.ts).
+  const byAgent = await slotsAskRoutes(req, url, ctx, o, askedByOwner, clone)
+  if (byAgent) return byAgent
   const sl = /^\/api\/workers\/([^/]+)\/slots$/.exec(p)
   if (sl) {
     // How many jobs this worker runs at once, and whether it takes any: the owner's session only. 1 to MAX_WORKER_SLOTS; 0 switches it off.

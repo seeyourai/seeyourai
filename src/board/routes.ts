@@ -27,7 +27,7 @@ import { runUsage } from './usage-run.ts'
 import { mailAt } from '../mail/index.ts'
 import type { RemoteServices } from '../computers/index.ts'
 import { errorText, homeOf, knownBots, remoteBotIn } from '../commands/route-kit.ts'
-import { requireFull, type RouteCtx } from '../access/index.ts'
+import { isOwnerSession, requireFull, type RouteCtx } from '../access/index.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 import { etagMatches } from '../lib/core/etag.ts'
 import { localHost } from '../plan/cost.ts'
@@ -165,7 +165,7 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
       if (fm && ctx.via === 'host' && isMaintainerBot(homeOf(o), refs[0]!.name)) return no('this is a computer\'s Steward: only its owner reads it, on that computer\'s own dashboard', 403)
       const feeds: FeedEvent[][] = await Promise.all(refs.map(r => loadFeed(r!.dir, r!.name, now, { limit, before, id })))
       // What each agent learned joins the lines, in time order (not on one card's page): read, never written.
-      if (!id) feeds.push(...await Promise.all(refs.map(r => learningFeed(homeOf(o), r!.name, before))))
+      if (!id) feeds.push(...await Promise.all(refs.map(r => learningFeed(homeOf(o), r!.name, before, isOwnerSession(ctx)))))
       const events = mergeFeeds(feeds, limit)
       return Response.json({ ...(fm ? { bot: refs[0]!.name } : {}), events, ...(events.length === limit ? { next: events[events.length - 1]!.ts } : {}) }, nostore)
     } catch (err) {

@@ -1159,6 +1159,18 @@ shows "2 of up to 10 running · memory 41% · CPU 12%"). A change reaches the wo
 An update or restart of the worker waits until **all** its jobs are done; the start-up self-check is
 unchanged. An older worker release keeps running one job at a time.
 
+**Or ask your agent.** Tell it "set demo-linux to 8 jobs at once" and it can make that one change for you:
+
+```sh
+seeyourai worker slots demo-linux auto --cap 8 --said "set demo-linux to 8 jobs at once"
+seeyourai worker slots this-computer 4 --said "<your exact words>"      # also cloud.<account>
+```
+
+- The service on this computer decides, not the command. The command must run in the agent's own session; the agent is yours alone (not locked down, on no other person's list); and the words are in a message you typed to that agent, in its web chat or your private Telegram chat, in the last 24 hours. A job, a copy of an agent, a device and another computer are refused.
+- Only the number at once (and `auto` or `--cap`) and `--in-use`, in the ranges the page offers. Never 0, never switching a computer on, never the memory, CPU or disk limits. One agent makes at most 10 such changes in 24 hours.
+- **Activity** says it in one line ("helperbot set demo-linux to at most 8 jobs at once, as you asked"), with your words and, for your signed-in Owner session, **Undo**. Undo puts the earlier setting back, unless it was changed since.
+- It is not checked that your words mean this very change: Activity and Undo are for that.
+
 ### While someone is using the computer
 
 A worker takes at most 3 jobs while a person is using its computer, so that it stays quick for them.

@@ -11,6 +11,8 @@ export { formatStaleLinks, staleRuntimeLinks } from './skill-links.ts'
 export { runBrainCli } from './changes-cli.ts'
 export { brainChangeRoutes } from './changes-routes.ts'
 export { runLearnCli } from './learn-cli.ts'
+// Did the owner ask this agent for it (for what an agent may do on their words).
+export { type Asked, askedByOwner } from './owner-asked.ts'
 // Dreaming.
 export { dreamRead, formatDreamRead } from './dream-extract.ts'
 export { formatDreamPlan, gatherDreamPlan } from './dream-plan.ts'
