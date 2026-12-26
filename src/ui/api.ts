@@ -2086,6 +2086,8 @@ export const api = {
   setWorkerAutoUpdate: (enabled: boolean) => postJSON<{ enabled: boolean }>('/api/workers/auto-update', { enabled }),
   /** How many jobs a worker runs at once (1 to 10). Changing it is the owner's. */
   setWorkerCapacity: (name: string, patch: Partial<WorkerCapacitySetting>) => postJSON<{ slots: number; capacity: WorkerCapacitySetting; text: string }>(`/api/workers/${encodeURIComponent(name)}/slots`, patch),
+  /** Takes back a change to jobs at once an agent made on the owner's words (the owner's session only). */
+  undoSlotsAsked: (id: string) => postJSON<{ ok: true }>(`/api/workers/slots-asked/${encodeURIComponent(id)}/undo`, {}),
   /** May jobs nobody placed go to this computer (a worker, or `this-computer`)? Changing it is the owner's. */
   setAutoRoute: (name: string, enabled: boolean) => postJSON<{ worker: string; autoRoute: boolean }>(`/api/workers/${encodeURIComponent(name)}/auto-route`, { enabled }),
   workerRestart: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/restart`, {}),

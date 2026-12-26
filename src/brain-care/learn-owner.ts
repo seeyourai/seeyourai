@@ -10,7 +10,6 @@
 // this starts, so a crash loses nothing.
 
 import { randomBytes } from 'node:crypto'
-import { authDir, loadAuth, personAgentNamesNow } from '../access/index.ts'
 import { botRefs, resolveBotContext, type BotContext } from '../agents/index.ts'
 import { inTurn, listChanges, readChange, saveChange, whyUnsettled, type ChangeRecord } from '../brain/brain-changes.ts'
 import { addedRule } from '../brain/learning-review.ts'
@@ -26,7 +25,8 @@ import { inTurn as oneAtATime } from '../lib/core/in-turn.ts'
 import { maskSecrets, secretKinds } from '../lib/core/mask-secrets.ts'
 import { checkModel } from './dream-check.ts'
 import { learnAutoOf } from './learn-auto.ts'
-import { findOwnerWords, type Found, type OwnerChats } from './owner-words.ts'
+import { notOwnersAlone, ownerChatsOf } from './owner-asked.ts'
+import { findOwnerWords, type Found } from './owner-words.ts'
 
 const DAY = 24 * 60 * 60_000
 
@@ -49,11 +49,10 @@ const contextOf = (o: OwnerRuleOpts): Promise<BotContext> =>
 /** Why this agent's rules all wait: the setting, or that it is not the owner's alone. Null: they need not. */
 async function agentWaits(o: OwnerRuleOpts, ctx: BotContext): Promise<string | null> {
   if (!learnAutoOf(ctx.raw)) return 'You chose to decide everything yourself for this agent.'
-  if (ctx.restricted) return 'This agent is locked down, so every rule needs your yes.'
-  const auth = await loadAuth(authDir(o.home))
-  if (auth.damaged) return CANNOT_TELL
-  const shared = Object.values(auth.people ?? {}).some(p => p.role !== 'owner' && personAgentNamesNow(p, o.home).includes(o.agent))
-  return shared ? 'Other people use this agent too, so every rule needs your yes.' : null
+  const closed = await notOwnersAlone(o, ctx)
+  return closed === 'locked' ? 'This agent is locked down, so every rule needs your yes.'
+    : closed === 'shared' ? 'Other people use this agent too, so every rule needs your yes.'
+    : closed === 'unknown' ? CANNOT_TELL : null
 }
 
 const byAgent = (r: ChangeRecord): boolean => r.kind === 'instructions' && r.trigger === 'agent'
@@ -96,8 +95,7 @@ async function facts(o: OwnerRuleOpts, ctx: BotContext, rec: ChangeRecord, named
   const none = { text: '', back: [] }
   const closed = await agentWaits(o, ctx)
   if (closed) return { ...none, why: closed }
-  const chats: OwnerChats = { home: o.home, agent: o.agent, agentDir: o.agentDir, telegramStateDir: ctx.telegramStateDir, now: o.now(), ...(ctx.raw.TELEGRAM_CHAT_ID ? { ownerChat: ctx.raw.TELEGRAM_CHAT_ID } : {}), ...(o.projectsRoot ? { projectsRoot: o.projectsRoot } : {}) }
-  const found = findOwnerWords(chats, named)
+  const found = findOwnerWords(ownerChatsOf(o, ctx, o.now()), named)
   if (!found.ok) return { ...none, why: found.why }
   if (secretKinds(found.said).length) return { ...none, why: 'Your words look like they hold a secret, so they are not kept here.' }
   const no = (why: string): Facts => ({ ...none, found, why })

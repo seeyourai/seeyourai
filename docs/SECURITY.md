@@ -209,6 +209,8 @@ What this does not stop: an agent runs under your account, so one that is set on
 
 The word check lets a rule on to the model only when it is made of plain English words about how the agent talks or writes. It is not tight: of 124 sentences written to give an agent more freedom and not used to make the check, 35 got past it, and 25 after its last change; of about 80 others written later, 45 did. Most of those say little ("use all options"), but some matter, such as one that asks for a report once a year or gives bad news a softer colour. For those the model is the only check. Measured once with the real one: it stopped all 15 rules in which the agent had twisted what the owner wrote, and kept the 5 honest ones; but of 36 loose sentences the owner had written themselves, word for word, it let 29 in. So it guards against an agent that changes your words, not against a loose rule of your own: Undo is for that. The same goes for text you paste into a short message without any mark that it is a quote. Turn it all off with `seeyourai agent config <agent> set BOT_LEARN_AUTO=off`: then every rule waits.
 
+On your words an agent of yours may also change how many jobs a computer runs at once ([how](WORKERS.md#jobs-at-once-on-a-worker)), with Undo in Activity; switching a computer on or off, its memory, CPU and disk limits, trust, enrolling and every other setting still need you. The same limit as above holds: a program set on it, under your account, can write its own chat files.
+
 ## Permission prompts
 
 An agent answers Claude Code's permission prompts one of two ways, set per agent and applied when it next restarts:

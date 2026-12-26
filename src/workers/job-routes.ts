@@ -36,6 +36,8 @@
 //   programs and a limited device must not grant trust):
 //   POST /api/workers/invite {name} → {link, command, expiresAt}
 //   POST /api/workers/<name>/slots {slots}                  how many jobs a worker runs at once (owner only, 1-10)
+//   POST /api/workers/<name>/slots-ask {agent, said, …}    an agent, on its owner's words; <name> may be this-computer or cloud.<account> (workers/slots-ask.ts)
+//   POST /api/workers/slots-asked/<id>/undo                 the owner's session only: put back what that changed
 //   POST /api/workers/<name>/auto-route {enabled}            may jobs nobody placed go there; <name> may be this-computer (owner only)
 //   GET  /api/workers/cloud-sign-ins                        the Claude sign-ins of this computer, the owner only (workers/cloud/routes.ts)
 //   POST /api/workers/cloud.<account>/(routine|settings|repo|cleared|remove)   a Claude cloud account, the owner's changes (workers/cloud/routes.ts)

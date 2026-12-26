@@ -173,6 +173,8 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   // As the computer's own figures (GET /api/workers sends them to an Owner session only); the route asks for that too.
   { minScope: 'owner', methods: '*', match: /^\/api\/workers\/[^/]+\/busy$/, label: 'how busy a computer is' },
   { minScope: 'owner', methods: '*', match: /^\/ws\/worker-terminal\/.+$/, label: 'worker terminal websocket' },
+  // Takes back a change to jobs at once that an agent made on the owner's words (the route asks for an Owner session too).
+  { minScope: 'owner', methods: ['POST'], match: /^\/api\/workers\/slots-asked\/s-[0-9a-f]{8}\/undo$/, label: 'undo an agent\'s change to jobs at once' },
   { minScope: 'full', methods: '*', match: new RegExp(`^/api/bot/${BOT}/send-command$`), label: 'agent send-command (tmux)' },
 
   // Instances (clones of an agent that run a process): the list (id, agent, task, title, card, state, where) is what a

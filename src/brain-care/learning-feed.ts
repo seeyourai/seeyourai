@@ -18,6 +18,7 @@ import { ownEditRows, type OwnEditRow } from '../brain/own-edits.ts'
 import { dreamLogPath } from '../brain/dream-log-file.ts'
 import type { ActivityEvent } from '../commands/activity.ts'
 import type { FeedEvent, LearningChange } from '../board/view.ts'
+import { readSlotsAsked, slotsAskedWords } from '../lib/core/slots-asked.ts'
 
 /** What became of a change, for the row's badge. */
 export type LearningState = 'proposed' | 'learned' | 'declined' | 'withdrawn' | 'flagged' | 'held' | 'dream' | 'edited'
@@ -126,6 +127,11 @@ export async function learningFeedEvents(home: string, bot: string): Promise<Fee
     }
   } catch { /* a bad name or an unreadable queue: no rows from it */ }
   for (const d of dreamFeedEvents(home, bot)) out.push(d)
+  // How many jobs a computer runs at once, changed by this agent because the owner asked (workers/slots-ask.ts). A damaged record shows no line.
+  for (const r of await readSlotsAsked(home) ?? []) {
+    if (r.agent !== bot) continue
+    out.push({ ...fe(bot, r.at, 'setting', slotsAskedWords(r), { text: r.said }), id: `learning-setting-${r.id}`, ...(r.undoneAt === undefined ? { undo: r.id } : {}) })
+  }
   return out.sort((a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0))
 }
 
@@ -136,7 +142,7 @@ function dreamFeedEvents(home: string, bot: string): FeedEvent[] {
   })
 }
 
-/** Learning lines for the feed route: the newest first, older than `before` when given. */
-export async function learningFeed(home: string, bot: string, before?: string): Promise<FeedEvent[]> {
-  return (await learningFeedEvents(home, bot)).filter(e => !before || e.ts < before)
+/** Learning lines for the feed route: the newest first, older than `before` when given. `owner`: the reader may press Undo. */
+export async function learningFeed(home: string, bot: string, before?: string, owner = false): Promise<FeedEvent[]> {
+  return (await learningFeedEvents(home, bot)).filter(e => !before || e.ts < before).map(e => owner || e.undo === undefined ? e : (({ undo: _, ...rest }) => rest)(e))
 }

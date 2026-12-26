@@ -83,12 +83,14 @@ export function sentenceOf(e: FeedEvent, statuses: readonly string[] = []): Sent
 
 const LEARNING_LEADS: Record<LearningChange, string> = {
   learned: 'Learned: ', auto: 'Learned on its own: ', kept: 'Kept after review: ', undone: 'An undo: ', proposed: 'Proposed (to review): ',
-  declined: 'Declined: ', withdrawn: 'Withdrawn by whoever proposed it: ', flagged: 'Taken back: ', restored: 'Restored: ', held: 'A change is held for your review. ', dream: 'Nightly dream: ',
+  declined: 'Declined: ', withdrawn: 'Withdrawn by whoever proposed it: ', flagged: 'Taken back: ', restored: 'Restored: ', held: 'A change is held for your review. ', dream: 'Nightly dream: ', setting: '',
 }
 
 /** What an agent learned, in the same shape as a card line: green when it was saved; its Why in the Memory tab's words. */
 function learningSentence(e: FeedEvent): Sentence {
   const change = e.change ?? 'learned'
+  // A setting the agent changed on the owner's words: the line says it all, and the words stand under it.
+  if (change === 'setting') return { lead: '', tail: '', strong: true, tone: 'done', ...(e.text ? { text: `“${e.text}”` } : {}) }
   const dropped = change === 'declined' && e.to?.startsWith('dropped-') ? e.to.slice('dropped-'.length) : null
   const lead = dropped ? (dropped === 'agent' ? 'Dropped by the agent: ' : dropped === 'owner' ? 'Dropped by you: ' : 'Dropped: ')
     : change === 'held' && e.to === 'agent-sorts' ? 'A note is held until the agent sorts it. '
@@ -174,7 +176,8 @@ export function groupByDay(events: readonly FeedEvent[], now: Date): DayGroup[] 
 // ---------------------------------------------------------------- links
 
 /** Where a line's title goes: that card's page. A learning line goes to that agent's Memory & learning tab. A card that is gone, or was only an idea, has no page, so the title goes to the board. */
-export function cardHref(e: Pick<FeedEvent, 'bot' | 'id' | 'kind'>): string {
+export function cardHref(e: Pick<FeedEvent, 'bot' | 'id' | 'kind' | 'change'>): string {
+  if (e.change === 'setting') return '/machines'
   if (e.kind === 'learning') return botTabHref(e.bot, 'memory')
   return e.kind === 'removed' || e.kind === 'idea' || e.kind === 'sent-back' ? botTabHref(e.bot, 'board') : taskHref(e.bot, e.id)
 }

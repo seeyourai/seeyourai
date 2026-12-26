@@ -32,7 +32,7 @@ const stamp = (iso: string) => new Date(iso).toLocaleString([], { weekday: 'shor
 const clockOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
 /** One line; `details` are the lines it opens to (a button shows when there are some). */
-export function TimelineRow({ e, showBot, statuses, details = [] }: { e: FeedEvent; showBot: boolean; statuses?: readonly string[]; details?: readonly FeedEvent[] }) {
+export function TimelineRow({ e, showBot, statuses, details = [], onUndo, undoing }: { e: FeedEvent; showBot: boolean; statuses?: readonly string[]; details?: readonly FeedEvent[]; onUndo?: (id: string) => void; undoing?: string | null }) {
   const s = sentenceOf(e, statuses)
   const [open, setOpen] = useState(false)
   const listId = useId()
@@ -56,6 +56,7 @@ export function TimelineRow({ e, showBot, statuses, details = [] }: { e: FeedEve
       </div>
       {s.text && <blockquote className={QUOTE}><LinkedText text={s.text} links /></blockquote>}
       {s.why && <blockquote className={cn(QUOTE, "before:text-faint before:content-['Why:_']")}>{s.why}</blockquote>}
+      {e.undo && onUndo && <Button type="button" variant="outline" size="sm" className="mt-1 w-fit font-semibold text-primary max-desk:h-11 pointer-coarse:h-11" disabled={undoing === e.undo} onClick={() => onUndo(e.undo!)} data-testid="timeline-undo">Undo</Button>}
       {details.length > 0 && (
         <>
           <Button type="button" variant="ghost" size="sm" className="tl-expand -mx-1 -mb-1.5 mt-0.5 w-fit gap-1.5 px-1 text-sm hover:bg-transparent aria-expanded:bg-transparent" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)}>
@@ -80,7 +81,7 @@ export const EMPTY_TEXT = 'Changes to cards will show here: when an agent adds a
  * The list for lines already read. `cursor` is what "Load older" asks for (absent: there is no more),
  * `now` the time that "Today" is counted from (a test fixes it).
  */
-export function Timeline({ events, now, showBot, statuses, cursor, onMore, busy = false, error = null, everyLine = false }: {
+export function Timeline({ events, now, showBot, statuses, cursor, onMore, busy = false, error = null, everyLine = false, onUndo, undoing }: {
   events: readonly FeedEvent[]
   now: Date
   /** Name the bot on each line: when the lines are from several bots. */
@@ -93,6 +94,10 @@ export function Timeline({ events, now, showBot, statuses, cursor, onMore, busy 
   error?: string | null
   /** Every line is listed, none opened from another (one card's page); else the status changes, with Details. */
   everyLine?: boolean
+  /** Takes back a line that says it can be (its `undo`). */
+  onUndo?: (id: string) => void
+  /** The one on its way. */
+  undoing?: string | null
 }) {
   const shown = everyLine ? [...events] : statusEvents(events)
   const groups = groupByDay(shown, now)
@@ -109,7 +114,7 @@ export function Timeline({ events, now, showBot, statuses, cursor, onMore, busy 
             <Card className="gap-0 py-0">
               <ItemGroup className="gap-0">
                 {g.events.map((e, i) => <TimelineRow key={`${e.ts}/${e.bot}/${e.id}/${e.kind}/${i}`} e={e} showBot={showBot} statuses={statuses}
-                  details={everyLine ? undefined : detailsOf(events, e)} />)}
+                  onUndo={onUndo} undoing={undoing} details={everyLine || e.change === 'setting' ? undefined : detailsOf(events, e)} />)}
               </ItemGroup>
             </Card>
           </section>
@@ -127,6 +132,8 @@ export function Timeline({ events, now, showBot, statuses, cursor, onMore, busy 
  */
 export function TimelineView({ bot, statuses, id, version = 0 }: { bot?: string; statuses?: readonly string[]; id?: string; version?: number }) {
   const newest = usePoll(() => api.boardFeed(bot, { limit: PAGE, id }), 15_000, [bot, id, version])
+  const [undoing, setUndoing] = useState<string | null>(null)
+  const [notUndone, setNotUndone] = useState<string | null>(null)
   const [older, setOlder] = useState<BoardFeedPage | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -148,11 +155,18 @@ export function TimelineView({ bot, statuses, id, version = 0 }: { bot?: string;
       setBusy(false)
     }
   }
+  const undo = async (change: string) => {
+    setUndoing(change); setNotUndone(null)
+    try { await api.undoSlotsAsked(change); setOlder(null); newest.reload() }
+    catch (e) { setNotUndone(e instanceof Error ? e.message : String(e)) }
+    finally { setUndoing(null) }
+  }
   return (
     <>
+      {notUndone && <ErrorBox error={notUndone} />}
       {newest.error && (remote ? <RemoteNote>{newest.error} Showing the timeline as it was.</RemoteNote> : <ErrorBox error={`${newest.error}. Showing the last good timeline.`} />)}
       <Timeline events={joinPages(newest.data.events, older?.events ?? [])} now={new Date()} showBot={!bot} statuses={statuses}
-        cursor={cursor} onMore={more} busy={busy} error={error} everyLine={!!id} />
+        cursor={cursor} onMore={more} busy={busy} error={error} everyLine={!!id} onUndo={t => void undo(t)} undoing={undoing} />
     </>
   )
 }

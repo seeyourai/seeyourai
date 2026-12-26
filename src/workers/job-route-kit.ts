@@ -20,6 +20,7 @@ import type { TerminalOpen } from './terminal-rules.ts'
 import type { TerminalSwitch } from './terminal-switch.ts'
 import type { WorkerStewards } from './steward-hub.ts'
 import type { InstanceCallerDeps } from './job-caller.ts'
+import type { SlotsAskDeps } from './slots-ask.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
 import { isCloudWorker, switchedOffMovableWords, switchedOffWords } from '../lib/core/local-worker.ts'
 import { type CloudFetch, type CloudVoice, cloudLabelsOf, cloudWaitState, loadCloudAccounts, withCloudWaits } from './cloud/index.ts'
@@ -108,6 +109,8 @@ export interface JobRouteOpts {
   instanceCaller?: InstanceCallerDeps
   /** Is this request made from inside an instance (workers/job-caller.ts)? Tests pass a fake; the jobs guard prefers instanceCaller, which also names the clone. */
   fromInstance?: (req: Request) => Promise<boolean>
+  /** How the caller and the owner's words are looked up for an agent's change to jobs at once (slots-ask.ts); tests pass fakes. */
+  slotsAsk?: SlotsAskDeps
   /** git for the change queue's stale check; tests pass a fake. */
   brainGit?: BrainChangeOpts['brainGit']
   /** Does this computer have a usable browser (workers/browser-check.ts)? Tests pass a fake; absent = look. */

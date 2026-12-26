@@ -142,6 +142,7 @@ const rows: Row[] = [
   ['GET', '/api/terminal', false],
   ['GET', '/ws/terminal/x', false],
   ['POST', '/api/workers/demo-linux/terminal', false], ['POST', '/api/workers/demo-linux/terminal/end', false], ['GET', '/ws/worker-terminal/demo-linux', false],
+  ['POST', '/api/workers/slots-asked/s-0a1b2c3d/undo', false],
   ['GET', '/api/workers/demo-linux/busy', false], ['GET', '/api/workers/this-computer/busy?days=7', false],
   ['POST', '/mcp', false],
   ['GET', '/api/people', false],
@@ -207,7 +208,7 @@ describe("the 'member' level in scope-policy", () => {
   // One real path per ROUTE_SCOPE_RULES label: a new rule has to be given an example here.
   const EXAMPLES: Record<string, string> = {}
   const examples: [string, string][] = [
-    ['terminal API', '/api/terminal'], ['terminal access check', '/api/terminal-access'], ['terminal websocket', '/ws/terminal/x'], ['open a terminal on a worker', '/api/workers/demo-linux/terminal'], ['worker terminal websocket', '/ws/worker-terminal/demo-linux'], ['how busy a computer is', '/api/workers/demo-linux/busy'],
+    ['terminal API', '/api/terminal'], ['terminal access check', '/api/terminal-access'], ['terminal websocket', '/ws/terminal/x'], ['open a terminal on a worker', '/api/workers/demo-linux/terminal'], ['worker terminal websocket', '/ws/worker-terminal/demo-linux'], ['how busy a computer is', '/api/workers/demo-linux/busy'], ['undo an agent\'s change to jobs at once', '/api/workers/slots-asked/s-0a1b2c3d/undo'],
     ['agent send-command (tmux)', '/api/bot/helperbot/send-command'], ['instances list', '/api/instances'], ['end an instance', '/api/instances/i-0123abcd/end'],
     ['computers let in', '/api/access/hosts'], ['people the owner lets in', '/api/people'], ['access trust settings', '/api/access/pin'], ['device management', '/api/devices/approve'], ['fingerprint key status', '/api/devices/key/status'], ['fingerprint key enrol and proof', '/api/devices/key/enroll/begin'], ['remove a fingerprint key', '/api/devices/key/remove'],
     ["the agent's brain changes", '/api/brain-changes/c-0123abcd/accept'], ['memory held for the owner', '/api/brain-changes/held'], ["the owner's view of the brain", '/api/brain-view/note'], ['withdraw a proposed rule', '/api/brain-changes/c-0123abcd/withdraw'], ['a new version of a proposal', '/api/brain-changes/c-0123abcd/replace'], ["approve a schedule's check", '/api/schedules/check-approval'], ['passkey enrolment', '/auth/register/begin'],

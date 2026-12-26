@@ -34,7 +34,8 @@ import { runningOn } from './switched-off.ts'
 import { forgetWorkerSteward } from './steward-hub.ts'
 import { forgetBusyHistory } from './busy-history.ts'
 import { forgetTrustedComputer, normalizeComputerName, trustedComputersNow } from './trusted-computers.ts'
-import { cliOwnerRefusal } from '../agents/index.ts'
+import { cliOwnerRefusal, thisBot } from '../agents/index.ts'
+import { client } from './job-client.ts'
 import { inAgentSession } from '../lib/core/agent-session.ts'
 import { CLAUDE_USAGE, runClaudeAccounts } from './worker-claude-cli.ts'
 import { unreachableWords } from './lost-words.ts'
@@ -227,7 +228,40 @@ async function cloudLines(d: WorkerCliDeps): Promise<string[]> {
 
 const SLOTS_USAGE = `usage: seeyourai worker slots <worker> [N | 0 | auto] [--cap 1-${MAX_WORKER_SLOTS}] [--memory PCT] [--cpu PCT] [--disk GB] [--in-use 1-${MAX_WORKER_SLOTS} | off]\n` +
   `       seeyourai worker slots this-computer [0-${MAX_LOCAL_AT_ONCE} | auto]   |   seeyourai worker slots ${CLOUD_PREFIX}<account> [0-${CLOUD_LIMIT_MAX} | auto]\n` +
-  '       0 switches it off for jobs; a number or auto switches it on again.\n'
+  '       0 switches it off for jobs; a number or auto switches it on again.\n' +
+  '       An agent, when its owner asked: the number at once and --in-use, with --said "<their exact words>".\n'
+
+const ASK_USAGE = 'If your owner asked you to, say their words: seeyourai worker slots <computer> [N | auto] [--cap N] [--in-use N | off] --said "<their exact words>"'
+
+/** An agent's `slots … --said`: reads the words off the command and lets this computer's daemon decide (slots-ask.ts). */
+async function askSlots(rest: string[], d: WorkerCliDeps): Promise<number> {
+  const bad = () => { d.write(`seeyourai: ${ASK_USAGE}\n`); return 1 }
+  const body: Record<string, unknown> = {}
+  let name: string | undefined
+  for (let i = 0; i < rest.length; i++) {
+    const t = rest[i]!, next = rest[i + 1]
+    if (t === '--said' && next !== undefined) body.said = rest[++i]
+    else if (t === '--cap' && /^\d{1,3}$/.test(next ?? '')) body.cap = Number(rest[++i])
+    else if (t === '--in-use' && /^(off|\d{1,3})$/.test(next ?? '')) body.inUseCap = rest[++i] === 'off' ? 0 : Number(rest[i])
+    else if (t === 'auto' && name !== undefined) body.auto = true
+    else if (/^\d{1,3}$/.test(t) && name !== undefined && body.slots === undefined) body.slots = Number(t)
+    else if (t === '--this-computer' && name === undefined) name = LOCAL_WORKER
+    else if (!t.startsWith('-') && name === undefined) name = t.trim().toLowerCase()
+    else return bad()
+  }
+  if (!name || body.said === undefined) return bad()
+  const env = d.env ?? process.env
+  try {
+    const agent = env.BOT_NAME ?? (await thisBot(undefined, { home: d.home, env, cwd: process.cwd() })).name
+    const api = await client({ home: d.home, port: d.port ?? 4300, env, cwd: process.cwd(), write: d.write, ...(d.fetch ? { fetch: d.fetch } : {}), ...(d.owner ? { owner: d.owner } : {}) })
+    const r = await api('POST', `/api/workers/${encodeURIComponent(name)}/slots-ask`, { agent, ...body }) as { changed?: boolean; text?: string }
+    d.write(r.changed ? `Done: ${r.text}. Your owner sees it in Activity, with Undo.\n` : `${r.text}\n`)
+    return 0
+  } catch (e) {
+    d.write(`seeyourai: ${e instanceof Error ? e.message : String(e)}\n`)
+    return 1
+  }
+}
 
 /** How many jobs still run on a computer that was switched off. */
 const stillRunning = async (d: WorkerCliDeps, computer: string): Promise<number> => runningOn(await allJobsReader(d.home)(), computer)
@@ -321,8 +355,11 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
   const aDir = authDir(d.home)
   const now = d.now ?? Date.now
   const env = d.env ?? process.env
+  // An agent may set how many jobs run at once when its owner asked, naming their words: the daemon decides (slots-ask.ts).
+  if (inAgentSession(env) && verb === 'slots' && rest.includes('--said')) return await askSlots(rest, d)
   if (inAgentSession(env) && verb && (['invite', 'join', 'leave', 'approve', 'revoke', 'remove', 'rm', 'trust', 'untrust'].includes(verb) || ((verb === 'slots' || verb === 'auto-route') && rest.length > 1) || (verb === 'terminal' && rest[0] === 'on') || (verb === 'sandbox' && (rest[0] === 'install' || rest[0] === 'uninstall')) || (verb === 'local' && rest[0] !== undefined && rest[0] !== 'status') || (verb === 'auto-update' && (rest[0] === 'on' || rest[0] === 'off')))) {
     d.write(`${cliOwnerRefusal(env, true, 'change worker enrollment')}\n`)
+    if (verb === 'slots') d.write(`${ASK_USAGE}\n`)
     return 1
   }
   /** One or two lines about the job sandbox when it needs the owner. */
