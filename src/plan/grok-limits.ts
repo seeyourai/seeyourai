@@ -292,8 +292,10 @@ async function runGrokBilling(bin: string, env: Record<string, string>, timeoutM
     const lines = createInterface({ input: Readable.fromWeb(child.stdout) })
     try {
       // Closing stdin cancels Grok's in-flight lookups.
-      child.stdin.write(JSON.stringify(BILLING_REQUEST) + '\n')
-      child.stdin.flush()
+      try {
+        child.stdin.write(JSON.stringify(BILLING_REQUEST) + '\n')
+        await child.stdin.flush()
+      } catch { /* it ended without reading (a broken pipe): what it printed, if anything, is read below */ }
       for await (const line of lines) {
         let reply
         try { reply = asObj(JSON.parse(line)) } catch { continue }

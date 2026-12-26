@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { writeFakeCodex } from './fake-codex.ts'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { insightRoutes } from '../src/commands/insight-routes.ts'
-import { formatGrokLimits, grokLimits, grokUsageEnv, parseGrokUsage, type GrokPlanLimits } from '../src/plan/grok-limits.ts'
+import { formatGrokLimits, grokLimits, grokUsageEnv, parseGrokUsage, runGrokUsage, type GrokPlanLimits } from '../src/plan/grok-limits.ts'
 import { execCapture } from '../src/lib/core/proc.ts'
 import { mkdtempSync } from './tmp'
 
@@ -316,6 +316,20 @@ printf '%s\\n' '${SAMPLE_BILLING_JSON}'`,
     expect(stale.ageSeconds).toBe(65)
     expect(stale.error).toContain("couldn't read")
   })
+})
+
+test('a grok that ends without reading the request is "unavailable", not a broken pipe', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'syai-grok-pipe-'))
+  writeFakeGrok(dir, `exec 0<&-\ncat <<'EOF' >&2\n${CANT_SHOW_YET_MSG}\nEOF\nexit 1`)
+  // Held up after each start, as on a busy computer: the fake has ended before the request is written.
+  const real = Bun.spawn
+  const held = spyOn(Bun, 'spawn').mockImplementation(((...a: Parameters<typeof real>) => { const child = real(...a); Bun.sleepSync(150); return child }) as typeof real)
+  try {
+    await expect(runGrokUsage(join(dir, 'grok'), { env: { PATH: '/usr/bin:/bin', HOME: dir } })).rejects.toThrow('Grok plan usage unavailable')
+  } finally {
+    held.mockRestore()
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 describe('seeyourai limits CLI with fake grok', () => {
