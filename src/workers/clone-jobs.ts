@@ -9,6 +9,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { jobRecordIds } from './job-ids.ts'
+import { jobRecords, shortRecord } from './job-records.ts'
 import { isFinal, newJob, type Job, type JobClone, type JobStatus } from './job-store.ts'
 import type { Instance } from './instance.ts'
 import type { InstanceTool } from './instance-tool.ts'
@@ -115,7 +116,7 @@ export function cloneJobReader(home: string): () => Promise<Job[]> {
       if (fin) { out.push(fin); continue }
       const j = await readFile(cloneJobFile(home, id), 'utf8').then(t => JSON.parse(t) as Job).catch(() => null)
       if (!j) continue
-      if (j.clone && typeof j.clone.id === 'string') { out.push(j); if (isFinal(j.status)) finished.set(id, j) }
+      if (j.clone && typeof j.clone.id === 'string') { out.push(j); if (isFinal(j.status)) finished.set(id, shortRecord(j)) }
       else { notClone.add(id); others = true }
     }
     if (others) mine.maybe = mine.maybe.filter(id => !notClone.has(id))
@@ -145,34 +146,18 @@ export function allJobsReader(home: string, o: { since?: number } = {}): () => P
   }
 }
 
-interface KeptNumbers { jobs: Map<string, { ino: number; size: number; mtimeMs: number; job: Job }>; /** The look under way. */ turn: Promise<unknown> }
-const records = new Map<string, KeptNumbers>()
+/** Of a kept record, the same without what a list still has of its long parts. */
+const numbersOf = new WeakMap<Job, Job>()
 /**
- * Every job record without its long parts (prompt, result, the done call's summary, the package's file list), for adding up what jobs
- * cost or which are open. Kept for the whole process and read again when a file is another one or its size or time changed (an end can still be delivered late), so a page
- * that asks every minute costs a stat per job. In the folder's order. The objects are shared: never change one.
+ * Every job record without its long parts (prompt, result, the done call, the package), for adding up what jobs cost or which are open,
+ * in the folder's order. From the records this program keeps (job-records.ts), so a page that asks every minute reads only what changed.
+ * The objects are shared: never change one.
  */
-export function jobNumbers(home: string): Promise<Job[]> {
-  const folder = jobsFolder(home)
-  const k: KeptNumbers = records.get(folder) ?? { jobs: new Map(), turn: Promise.resolve() }
-  records.set(folder, k)
-  // One look at a time: a page asks for several reports at once, and each would read every record the first time.
-  const look = k.turn.then(() => lookAtNumbers(folder, k.jobs))
-  k.turn = look.catch(() => {})
-  return look
-}
-async function lookAtNumbers(folder: string, kept: KeptNumbers['jobs']): Promise<Job[]> {
-  const ids = await jobRecordIds(folder)
-  const present = new Set(ids)
-  for (const id of kept.keys()) if (!present.has(id)) kept.delete(id)
-  for (const id of ids) {
-    const st = await stat(join(folder, `${id}.json`)).catch(() => null)
-    const had = kept.get(id)
-    if (!st || (had && had.ino === st.ino && had.size === st.size && had.mtimeMs === st.mtimeMs)) continue
-    const j = await readFile(join(folder, `${id}.json`), 'utf8').then(t => JSON.parse(t) as Job).catch(() => null)
-    if (!j || typeof j.id !== 'string') continue
-    const { result: _result, doneCall: _doneCall, package: _package, ...rest } = j
-    kept.set(id, { ino: st.ino, size: st.size, mtimeMs: st.mtimeMs, job: { ...rest, prompt: '' } })
-  }
-  return ids.flatMap(id => kept.get(id)?.job ?? [])
+export async function jobNumbers(home: string): Promise<Job[]> {
+  return (await jobRecords(jobsFolder(home)).all()).flatMap(j => {
+    if (typeof j.id !== 'string') return []
+    let n = numbersOf.get(j)
+    if (!n) { const { result: _r, doneCall: _d, package: _p, ...rest } = shortRecord(j); numbersOf.set(j, n = { ...rest, prompt: '' }) }
+    return [n]
+  })
 }

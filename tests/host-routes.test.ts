@@ -99,7 +99,7 @@ async function full() {
     harnessDir: '/tmp/demo-harness', hasSession: async () => true, findComputers: async () => [], remotePeers: async () => [],
     botAdmin: { sessionCreated: async () => '2020-01-01T00:00:00.000Z' },
     setup: { login: { state: () => ({ state: 'idle' }), status: async () => ({ loggedIn: false }), keychainNote: () => undefined }, machine: { only: ['bun'] } },
-    jobs: { list: async () => jobs, get: async (id: string) => jobs.find(j => j.id === id) ?? null, events: async (id: string) => ({ job: jobs.find(j => j.id === id), events: [], next: 0 }) },
+    jobs: { list: async () => jobs, get: async (id: string) => jobs.find(j => j.id === id) ?? null, whole: async (some: unknown[]) => some, events: async (id: string) => ({ job: jobs.find(j => j.id === id), events: [], next: 0 }) },
     workQueue: { status: async () => ({ run: { options: { bot: 'caretaker' } }, words: 'Working', open: 1, committedUsd: 2, plan: 3 }) },
     instances: { list: async () => [instance('caretaker', 'i-0123abcd'), instance('helperbot', 'i-89abcdef')], version: () => 'v1', get: async () => null },
   } })

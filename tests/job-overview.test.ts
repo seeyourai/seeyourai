@@ -206,7 +206,9 @@ describe('GET /api/jobs/overview', () => {
       expect(more.running[0]!.jobs[0]!.step).toBe('one')
       expect(reads).toEqual([])
 
-      await fs.writeFile(join(jobsDir(r.home), 'j-old00007.json'), JSON.stringify({ ...old[7], prompt: 'changed', timeoutSec: 60, seq: 0, eventBytes: 0 }))
+      // Put in place with a rename, as every program that writes a record does.
+      await fs.writeFile(join(jobsDir(r.home), '.next.tmp'), JSON.stringify({ ...old[7], prompt: 'changed', timeoutSec: 60, seq: 0, eventBytes: 0 }))
+      await fs.rename(join(jobsDir(r.home), '.next.tmp'), join(jobsDir(r.home), 'j-old00007.json'))
       await r.ask()
       expect(reads).toEqual(['j-old00007.json'])
     } finally { for (const s of spies) s.mockRestore(); r.close() }

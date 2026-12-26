@@ -1,6 +1,7 @@
 // The all-in-one daemon: one HTTP server hosting the dashboard, the JSON API
 // (/api/*), /healthz and the MCP surface (/mcp). Meant to run under launchd/systemd.
 
+import { serviceMemory } from '../lib/system/own-memory.ts'
 import { type AccessProfile, type Admitted, ALARM_WHEN_DAYS_LEFT, checkHttpsOnly, checkShortSignIn, createGate, createRequestGuard, createSeenTracker, createTlsListener, drainOwnerNotices, ensureCert, ignoredWideningNote, loginOnlyFromEnv, type LoginOnlyOpts, loopbackRisks, markEnforced, notifierFromEnv, parseTrustedCidrs, peerAccessFromEnv, RENEW_WHEN_DAYS_LEFT, renewalLogLine, resetNote, settleAccessProfile, syncProfileMarker, TLS_WATCH_MS, type TlsListener, withFrameGuard } from '../access/app.ts'
 import { authDir, clientAddress, createHostVerifier, createNodeIdentifier, daemonProof, declaredHosts, ensureDaemonKey, type HostVerifier, isLoopback, isOwnOrigin, loadAuth, localTailnet, NONCE_RE, type OwnerNoticeSend, publicDashboardUrl, requireFullDevice, type RouteCtx, sessionTokenOf, signInMode, type Tailnet, terminalOn, terminalRefusalResponse, accessAt, accessIn } from '../access/index.ts'
 import { peerDashboardUrl, WINDOW_WS_PROTOCOL } from '../access/view.ts'
@@ -352,6 +353,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       void moveWaiting().catch(e => console.error('daemon: jobs: moving waiting jobs failed:', e)).finally(() => { moving = false })
     }
     void workerCommands.sweep().catch(e => console.error('daemon: worker management: sweep failed:', e))
+    serviceMemory.look()
     void workQueue?.tick()
   }, opts.jobSweepMs ?? 15_000)
   jobTimer.unref?.()

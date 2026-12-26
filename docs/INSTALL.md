@@ -165,6 +165,8 @@ Both run the same code, with the same checks. An agent made this way has Agent M
 
 Agents find programs on the PATH their watchdog gives them, which is not your shell's: `doctor` checks that one, and `EXTRA_PATH` in an agent's declaration adds to it.
 
+The dashboard service should stay under 512 MB of memory, however many jobs are kept. When it has been over that for 10 minutes, `doctor` and the *This computer* panel show a **Dashboard memory** line; otherwise there is none.
+
 **Setup** keeps no state of its own: each step is done when the machine says so (`claude auth status`, the models Ollama has, the agents declared). Without a terminal `seeyourai setup` prints what is missing and exits 1.
 
 - *Log in with Claude* runs `claude auth login` as you, in the dashboard's own session. You open its link on any device and paste the code back; it ends by itself after 10 minutes. An API account works too. A dashboard started over SSH on macOS may not get at the keychain; start it at the machine, or as the service the installer sets up.

@@ -16,7 +16,7 @@ export const SETTLED_MS = 50
 /** The same where the time is a whole number of milliseconds: a file system that keeps seconds, or every other second. */
 export const SETTLED_COARSE_MS = 3_000
 
-interface FolderStat { dev: bigint; ino: bigint; ctimeNs: bigint; mtimeNs: bigint }
+export interface FolderStat { dev: bigint; ino: bigint; ctimeNs: bigint; mtimeNs: bigint }
 interface Kept { at: FolderStat; /** Old enough when it was listed that a later change shows in its time. */ settled: boolean; /** When the look began (the monotonic clock). */ began: number; ids: readonly string[] }
 
 export interface JobIdsDeps {
@@ -25,12 +25,17 @@ export interface JobIdsDeps {
   now?: () => number
 }
 
-const sameFolder = (a: FolderStat, b: FolderStat): boolean => a.ino === b.ino && a.dev === b.dev && a.ctimeNs === b.ctimeNs && a.mtimeNs === b.mtimeNs
+export const sameFolder = (a: FolderStat, b: FolderStat): boolean => a.ino === b.ino && a.dev === b.dev && a.ctimeNs === b.ctimeNs && a.mtimeNs === b.mtimeNs
+/** The folder's own stamp: another one after any file was made, renamed or removed in it. */
+export const lookAtFolder = (dir: string): Promise<FolderStat> => stat(dir, { bigint: true })
+/** Did it last change so long ago that a later change shows in its time? */
+export const folderSettled = (at: FolderStat, clock = Date.now()): boolean =>
+  clock - Number(at.ctimeNs / 1_000_000n) >= (at.ctimeNs % 1_000_000n === 0n ? SETTLED_COARSE_MS : SETTLED_MS)
 const sameIds = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((id, i) => id === b[i])
 
 /** The kept names of every folder asked about. The program shares one (below); a test makes its own, with its own file system. */
 export function createJobIds(d: JobIdsDeps = {}) {
-  const look = d.stat ?? ((dir: string) => stat(dir, { bigint: true }))
+  const look = d.stat ?? lookAtFolder
   const list = d.list ?? ((dir: string) => readdir(dir))
   const now = d.now ?? Date.now
   const kept = new Map<string, Kept>()
@@ -55,8 +60,7 @@ export function createJobIds(d: JobIdsDeps = {}) {
       let ids: readonly string[] = names.filter(n => n.endsWith('.json')).map(n => n.slice(0, -5)).filter(id => JOB_ID_RE.test(id))
       // A record written again changes the folder and not the names: the same array says so.
       if (had && sameIds(had.ids, ids)) ids = had.ids
-      const age = clock - Number(at.ctimeNs / 1_000_000n)
-      kept.set(dir, { at, settled: age >= (at.ctimeNs % 1_000_000n === 0n ? SETTLED_COARSE_MS : SETTLED_MS), began, ids })
+      kept.set(dir, { at, settled: folderSettled(at, clock), began, ids })
       return ids
     },
     /** This program wrote this record: one the kept names lack is not left out for a caller that asked before (`since`). */

@@ -78,6 +78,12 @@ const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
 export function createInstanceService(o: InstanceDeps): InstanceService {
   const dir = dirOf(o.home)
   const version = o.version ?? (() => assets().build()?.version ?? repoVersion(assets().root()).version)
+  /** The same for the page, which asks every few seconds: from a source checkout each answer starts git three times. */
+  let shown: { at: number; version: string } | null = null
+  const versionShown = o.version ?? (() => {
+    if (!shown || performance.now() - shown.at > 60_000) shown = { at: performance.now(), version: version() }
+    return shown.version
+  })
   const now = o.now ?? Date.now
   const log = o.log ?? ((l: string) => process.stderr.write(`instances: ${l}\n`))
   const tmux = o.tmux ?? realInstanceTmux
@@ -1296,7 +1302,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     toolFor,
     restart,
     continue: continueClone,
-    version,
+    version: versionShown,
     list: async f => {
       const records = (await all()).filter(i => !f?.agent || i.agent === f.agent)
       const endedAt = (i: Instance) => i.ended ?? i.created
