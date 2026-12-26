@@ -54,7 +54,7 @@ function buildInstall(): Install {
     if (mode) chmodSync(join(home, rel), mode)
   }
   const secrets = [
-    'bots/helperbot.env', 'channels/helperbot/telegram/.env', 'job-credentials/anthropic-api-key',
+    'bots/helperbot.env', 'channels/helperbot/telegram/.env', 'job-credentials/anthropic-api-key', 'job-credentials/api-keys.json', 'job-credentials/api-key-use.json',
     'worker/worker-key.pem', 'tls/key.pem', 'auth/sessions.json',
   ]
   // settings and this computer
@@ -94,6 +94,8 @@ function buildInstall(): Install {
   w('local-jobs.json', '{"jobs":[]}\n')
   w('job-trusted-computers.json', '{"computers":[]}\n')
   w('job-credentials/anthropic-api-key', 'sk-example-not-a-key\n', 0o600)
+  w('job-credentials/api-keys.json', '{"keys":[{"key":"sk-example-not-a-key"}]}\n', 0o600)
+  w('job-credentials/api-key-use.json', '{"days":{}}\n', 0o600)
   w('worker/enrolment.json', '{"main":"demo-host"}\n')
   w('worker/worker-key.pem', '-----BEGIN EXAMPLE KEY-----\nAAAA\n-----END EXAMPLE KEY-----\n', 0o600)
   w('tls/cert.pem', '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n')

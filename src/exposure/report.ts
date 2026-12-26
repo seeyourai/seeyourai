@@ -223,6 +223,7 @@ const HOME_SECRETS: readonly { path: string; kind: string }[] = [
   { path: 'tls', kind: 'the HTTPS key and certificate' },
   { path: 'worker', kind: 'worker enrollment tokens' },
   { path: 'providers', kind: 'AI account sign-ins the framework uses' },
+  { path: 'job-credentials', kind: 'API keys for jobs' },
   { path: 'jobs', kind: 'job credentials and job output' },
   { path: 'brain.json', kind: 'where the brain repository is, and its remote' },
   { path: 'computers.json', kind: 'the other computers this one trusts' },
@@ -233,7 +234,7 @@ const NOT_BACKED_UP = [
   'bots/*.env (each agent\'s tokens and launch settings)',
   'channels/ (Telegram allowlists and message history)',
   'config (this computer\'s settings)',
-  'job and worker credentials (jobs/, worker/)',
+  'job and worker credentials, and the API keys for jobs (jobs/, worker/, job-credentials/)',
   'the HTTPS key (tls/)',
   'the keychain items the AI tools use (Claude Code\'s own sign-in, for one)',
 ]

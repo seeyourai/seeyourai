@@ -22,6 +22,7 @@ import type { JobService } from './job-files.ts'
 import { helperVerdict } from './job-helper.ts'
 import { prOf } from './job-notice.ts'
 import { JUST_ENDED_MS, PICK_UP_LIMITS, pickUpPrompt, pickUpRefusal, startsFrom, type Change } from './job-pick-up.ts'
+import { startedOnKey } from './job-payer.ts'
 import type { JobRouteOpts } from './job-route-kit.ts'
 import { createJob, jobAgentDecl } from './job-start.ts'
 import { isFinal, namedComputer, spanWords, type Job } from './job-store.ts'
@@ -153,7 +154,8 @@ function sameBody(first: Job, prompt: string, change: Change | null, origin: Job
     ...(first.card ? { card: first.card.id } : {}),
     ...(first.repo ? { repo: first.repo, ...at } : {}),
     harness: first.harness ?? 'claude',
-    runner: first.runner === 'agent-sdk' ? 'agent-sdk' : 'claude-code',
+    // One the system moved to a key was a job for the accounts, and is one again: who pays is asked anew (job-start.ts).
+    runner: startedOnKey(first) ? 'agent-sdk' : 'claude-code',
     ...(first.model ? { model: first.model } : first.tier ? { tier: first.tier } : {}),
     ...(first.needs ? { needs: first.needs } : {}),
     ...(first.allowHosts ? { allowHosts: first.allowHosts } : {}),

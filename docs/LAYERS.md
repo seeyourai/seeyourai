@@ -58,6 +58,7 @@ another door.
 | `agent-settings` | One agent's settings: its permissions, who pays, its program and model, its launch flags. | agents, ai-setup (index, view), channels (command, index), chat, harness (index, view, which), host, lib/bot, lib/claude |
 | `agents` | What an agent is: its declaration, its folders, its launch context, and the list of all of them. | agent-settings (defaults, launch), board, brain, brain-care (inbox), channels (command), harness (index, which), history, host (index, view), lib/system, reminders (view), schedules (names), service, session (view) |
 | `ai-setup` | The AI programs on a computer: which are installed, who is signed in, whether they still answer. | agent-settings (launch), agents, channels, commands (ask-daemon), harness (index, view), lib/system, plan |
+| `api-keys` | The owner's API keys for jobs: their order, what is used of each, and one handed to one run of a job. | access (index), ai-setup (view), commands (route-kit), harness (index) |
 | `backup` | One archive of an install, checked and restored. | core only |
 | `board` | The task board: cards, what changed on them, what they cost. | brain, lib/bot, lib/claude, plan (cost) |
 | `brain-care` | What keeps a brain good while the agent works: dreaming, taught rules, the memory inbox. | agent-settings (launch), agents, brain, commands (route-kit) |
@@ -93,7 +94,7 @@ another door.
 | `telegram` | The agent's own Telegram bot, as the rest of the program sees it. | chat (view), lib/claude |
 | `update` | Which code runs, and moving onto new code. | agents, service (ask-daemon, index) |
 | `voice` | Speech to text and text to speech. | agents (view), chat (view) |
-| `workers` | Jobs, and the computers that run them. | access, agent-settings (launch), agents (view), ai-setup (index, validate, view), board, brain, channels (command, index), chat (index, view), harness (index, which), lib/bot, lib/claude, lib/system, link, mail, plan (cost), update |
+| `workers` | Jobs, and the computers that run them. | access, agent-settings (launch), agents (view), ai-setup (index, validate, view), api-keys, board, brain, channels (command, index), chat (index, view), harness (index, which), lib/bot, lib/claude, lib/system, link, mail, plan (cost), update |
 
 ## Adding a module
 

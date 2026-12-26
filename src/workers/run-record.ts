@@ -85,6 +85,8 @@ export interface RunRecordJob {
   billing?: JobBilling
   /** The Claude account it ran on, on a computer that has more than one. */
   claudeAccount?: string
+  /** The API key of the owner's list that paid for it (src/api-keys): its name only. */
+  apiKey?: { name: string }
   /** What the runner reported it cost, in US dollars; absent = not known. */
   costUsd?: number
   /** What its tokens would cost at list price, worked out when the runner gave tokens and a model but no cost. Kept apart from costUsd, which is only ever what the runner said. */
@@ -119,9 +121,9 @@ export interface RunRecordJob {
   workerAway?: { lastSeen: number | null }
   /** Its worker is not heard from, or was lost and it is queued again (job-lost.ts), or its plan hit its limit or its sign-in had expired (job-limit.ts): lost-words.ts says it. */
   away?: { at: number }
-  interrupted?: { at: number; lost?: { worker: string; at: number }; limit?: { worker: string; at: number; times: number; most: number; signIn?: true; holds: readonly { worker: string; until?: number; signIn?: true }[] } }
+  interrupted?: { at: number; lost?: { worker: string; at: number }; limit?: { worker: string; at: number; times: number; most: number; signIn?: true; key?: 'credit' | 'wrong' | 'error' | 'cap'; keys?: number; holds: readonly { worker: string; until?: number; signIn?: true }[] } }
   /** The commits of its runs that ended on a plan limit or a refused sign-in, set aside. */
-  earlier?: { run: number; worker: string; at: number; commits: number; signIn?: true; lost?: true }[]
+  earlier?: { run: number; worker: string; at: number; commits: number; signIn?: true; lost?: true; key?: true }[]
   /** A job queued on this computer: why it has not started yet (no room on the machine). */
   waiting?: string
   /** Its worker's update is on its way: what the job waits for and what ends the wait, one line (derived when listed). */

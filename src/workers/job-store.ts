@@ -13,6 +13,7 @@ import { carriedVerdict, strictestCarried, type CarriedVerdict } from './job-ver
 import { maskTerminal } from './terminal-feed.ts'
 import { JOB_NEEDS, type JobNeed } from './needs.ts'
 import { breakTotal, costParts } from '../plan/cost.ts'
+import { type JobKey, type MayKey, offKey, startedOnKey } from './job-payer.ts'
 import { billingOfRunner, cleanTokens } from './job-runner.ts'
 import type { WorkKind } from '../lib/bot/work-kind.ts'
 import { cleanDiffStat, type DiffStat } from './diff-stat.ts'
@@ -168,7 +169,7 @@ export interface Job {
    * `lost` (workers/job-lost.ts): which one, when it was last heard from, and how many messages only the first run had read. Or its AI
    * plan hit a `limit` or its sign-in was refused (workers/job-limit.ts), which may happen twice in all.
    */
-  interrupted?: { at: number; limit?: JobLimited; lost?: { worker: string; at: number; gone?: number; /** Who ran it, as `claimedBy` was then: only that enrollment, trusted as it was, is told to hand over the folder it kept (job-lost.ts getsBefore). */ by?: { enrollment: string; trusted?: true }; /** Its worker said itself that it stopped. */ stopped?: true; /** The owner trusted that computer, as this enrollment, when it took the job and when it lost it; asked again when the job is taken anew. */ trusted?: true; enrollment?: string; /** When that worker, too old to end the first run itself, first asked for work again. */ back?: number; /** What that run may still deliver, once (job-lost.ts). */ first?: FirstRun } }
+  interrupted?: { at: number; /** It ran on one of the owner's API keys (job-payer.ts wasOnKey): only the accounts pay from there on. */ onKey?: true; limit?: JobLimited; lost?: { worker: string; at: number; gone?: number; /** Who ran it, as `claimedBy` was then: only that enrollment, trusted as it was, is told to hand over the folder it kept (job-lost.ts getsBefore). */ by?: { enrollment: string; trusted?: true }; /** Its worker said itself that it stopped. */ stopped?: true; /** The owner trusted that computer, as this enrollment, when it took the job and when it lost it; asked again when the job is taken anew. */ trusted?: true; enrollment?: string; /** When that worker, too old to end the first run itself, first asked for work again. */ back?: number; /** What that run may still deliver, once (job-lost.ts). */ first?: FirstRun } }
   /** The commits of its runs that ended on a plan limit or a refused sign-in, or lost their worker, set aside: `seeyourai job fetch <id> --run <n>`. Kept as long as the job's own. */
   earlier?: EarlierCommits[]
   /** When its agent package was made good again (job-limit.ts); absent = when the job was made. */
@@ -313,6 +314,10 @@ export interface Job {
   agentId?: string
   runner?: JobRunner
   billing?: JobBilling
+  /** It may run on one of the owner's API keys (job-payer.ts); absent = never. */
+  mayKey?: MayKey
+  /** The key of the owner's list that pays for the run it is in, or ended in. */
+  apiKey?: JobKey
   /** The name of the Claude account it ran on, on a computer that has more than one (ai-setup/claude-accounts.ts). */
   claudeAccount?: string
   /** What the runner reported it cost, in US dollars; absent = not known (never a guess). */
@@ -372,6 +377,9 @@ export interface JobLimited {
   /** The last of them was a refused sign-in, no limit; and how many of `times` were. */
   signIn?: true
   signIns?: number
+  /** The last of them was a run on an API key: an error of the API, or the cap of one job; and how many of these there were, not counted in `times`. */
+  key?: 'credit' | 'wrong' | 'error' | 'cap'
+  keys?: number
   holds: LimitHold[]
   /** It ends when it has not started by then. */
   most: number
@@ -384,7 +392,7 @@ export interface JobLimited {
   commitsLost?: true
 }
 
-export interface EarlierCommits { run: number; worker: string; at: number; commits: number; bytes: number; sha256: string; /** That run ended on a refused sign-in, not on a plan's limit. */ signIn?: true; /** That run lost its worker, which sent them after the job had started again. */ lost?: true }
+export interface EarlierCommits { run: number; worker: string; at: number; commits: number; bytes: number; sha256: string; /** That run ended on a refused sign-in, not on a plan's limit. */ signIn?: true; /** Its run on an API key was stopped. */ key?: true; /** That run lost its worker, which sent them after the job had started again. */ lost?: true }
 
 /**
  * The run of a job that lost its worker, once the job is queued again: its worker may have finished it all the same, and may send that
@@ -397,7 +405,7 @@ export interface FirstRun {
   enrollment: string
   trusted?: true
   /** The parts of the record that said how that run went, for when its end is the job's after all. */
-  was: Pick<Job, 'claimedAt' | 'startedAt' | 'placed' | 'mainNote' | 'moved' | 'unreached' | 'requeued' | 'interrupted'>
+  was: Pick<Job, 'claimedAt' | 'startedAt' | 'placed' | 'mainNote' | 'moved' | 'unreached' | 'requeued' | 'interrupted' | 'runner' | 'billing' | 'apiKey' | 'maxBudgetUsd' | 'maxTurns'>
   /** What it sent before its end, not the job's yet: `<id>.first.bundle` and `<id>.first.files/`. */
   bundle?: Job['bundle']
   files?: JobOutput[]
@@ -520,6 +528,7 @@ export function newJob(
     billing?: JobBilling
     maxBudgetUsd?: number
     maxTurns?: number
+    mayKey?: MayKey
     package?: JobPackage
     agentId?: string
     queue?: string
@@ -569,6 +578,7 @@ export function newJob(
     ...((o.billing ?? billingOfRunner(runner)) ? { billing: o.billing ?? billingOfRunner(runner) } : {}),
     ...(runner === 'agent-sdk' && o.maxBudgetUsd ? { maxBudgetUsd: o.maxBudgetUsd } : {}),
     ...(runner === 'agent-sdk' && o.maxTurns ? { maxTurns: o.maxTurns } : {}),
+    ...(o.mayKey ? { mayKey: o.mayKey } : {}),
     ...(o.package ? { package: o.package } : {}),
     ...(o.brainBase ? { brainBase: o.brainBase } : {}),
     ...(o.outside ? { outside: o.outside } : {}),
@@ -613,7 +623,7 @@ export function reachMovable(job: Job, worker: string): string | null {
   if (job.unreached) return 'it was moved for this once already'
   if (job.toolUse || job.doneCall || job.pack || job.bundle || job.files?.length) return 'its agent had started'
   if (job.takeOver) return 'its owner had taken it over'
-  if (job.runner === 'agent-sdk') return 'it is billed to an API key of the computer it was placed on'
+  if (startedOnKey(job)) return 'it is billed to an API key of the computer it was placed on'
   return pinned(job)
 }
 
@@ -652,7 +662,7 @@ export const requeueJob = (job: Job, to: string, placed: string, now: number): J
 
 /** The job as it is when queued on `to`: nothing of its first attempt's claim is kept. */
 export function moveJob(job: Job, to: string, placed: string, now: number): Job {
-  const { mainNote: _mn, jobKeyHash: _k, claimedBy: _c, claimedAt: _a, startedAt: _s, beatAt: _b, steerable: _st, lateOk: _l, heldAt: _h, terminal: _te, stopCommand: _sc, takeable: _ta, takeOver: _to, pausedMs: _p, away: _aw, ...rest } = job
+  const { mainNote: _mn, jobKeyHash: _k, claimedBy: _c, claimedAt: _a, startedAt: _s, beatAt: _b, steerable: _st, lateOk: _l, heldAt: _h, terminal: _te, stopCommand: _sc, takeable: _ta, takeOver: _to, pausedMs: _p, away: _aw, ...rest } = offKey(job)
   return { ...inNewLine(rest), worker: to, status: 'queued', seq: 0, placed: placed.slice(0, 240), moved: { from: job.worker, at: now } }
 }
 

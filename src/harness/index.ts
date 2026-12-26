@@ -48,7 +48,7 @@ export { applyProviderEnv, type BotProvider, declaredProjectsRoot, deniesReply, 
 export { DEFAULT_OLLAMA_URL, providerUrl } from './shared/model-server.ts'
 export { assertProviderLaunchable } from './claude-code/local-model-launch.ts'
 // The Claude Agent SDK's own key and state.
-export { readSdkKey, sdkAuthFileOf, sdkKeyConfigured } from './claude-sdk/key.ts'
+export { keyProblem, readSdkKey, sdkAuthFileOf, sdkKeyConfigured } from './claude-sdk/key.ts'
 export { sdkReadiness } from './claude-sdk/ready.ts'
 export { isWorkspaceId, parseSdkStatus, SDK_GENERATION, SDK_MODEL_KEY, SDK_STATUS, SDK_WORKSPACE_KEY, type SdkStatus, sdkStatusCurrent, workspaceHeader } from './claude-sdk/program.ts'
 export { CLAUDE_MODEL_LIST } from './shared/model-choices.ts'

@@ -67,7 +67,7 @@ import { isFirstInLine, pickable, pickUpCommand } from './job-lines.ts'
 import { lostLine, planHolds } from './lost-words.ts'
 import { pickUp } from './job-pick-up-start.ts'
 import { allowsApiKeyPlacement, createJob, jobAgentDecl, localJobsRefusedWords, memoryOf, onApiKey } from './job-start.ts'
-import { notOnOf, placeJob, placementCandidates, placementRequest } from './job-placement.ts'
+import { keysThere, notOnOf, placeJob, placementCandidates, placementRequest } from './job-placement.ts'
 import { notWords, ruledOut } from './placement.ts'
 import { unreachableFrom } from './repo-access.ts'
 import { workerAway } from './worker-away.ts'
@@ -878,6 +878,7 @@ async function previewPlacement(req: Request, ctx: RouteCtx, o: JobRouteOpts, cl
   if (noLocal) request.localRefused = noLocal
   const decl = await jobAgentDecl(o, askedBy)
   if (onApiKey(b, cardTask, decl)) request.onKey = true
+  else if (b.billing === undefined && allowsApiKeyPlacement(b, cardTask, decl?.BOT_HARNESS)) Object.assign(request, { mayKey: ownerSessionRefusal(ctx) === null && !clone ? 'owner' : 'agents', mayWait: true })
   if (budgeted && ownerSessionRefusal(ctx) === null && request.tier) {
     request.allowApiKey = allowsApiKeyPlacement(b, cardTask, decl?.BOT_HARNESS)
   }
@@ -915,11 +916,13 @@ async function sdkTerms(url: URL, o: JobRouteOpts): Promise<Response> {
   if (!pick.ok || pick.runner !== 'agent-sdk') return Response.json({ billed: false, ...builds }, nostore)
   const limits = jobLimits({ ...(cardTask ? { card: cardTask } : {}), ...(decl ? { decl } : {}), owner: await readOwnerLimits(homeOf(o)) })
   const worker = (cardTask && cardWorker(cardTask)) || LOCAL_WORKER
-  let keyFrom: 'agent' | 'jobs' | 'none' | 'worker' = 'worker'
+  let keyFrom: 'agent' | 'jobs' | 'none' | 'worker' | 'list' = 'worker'
   let problem: string | undefined
   if (decl) { try { agentAllowsJobsFrom(decl, undefined) } catch (e) { problem = e instanceof Error ? e.message : String(e) } } // the real rule (BOT_JOBS_FROM=*), not a vague "no key"
   if (worker === LOCAL_WORKER) {
     keyFrom = await findJobApiKey({ home: homeOf(o), agent: ref.name, local: true }).then(f => (f ? (f.from === 'this computer' ? 'jobs' : 'agent') : 'none'), (e: unknown) => { problem ??= e instanceof Error ? e.message : String(e); return 'none' as const })
+    // Before this computer's own jobs key, and instead of none: one of the owner's list.
+    if (!problem && keyFrom !== 'agent' && (await keysThere(o, 'owner')).get(LOCAL_WORKER) === 'can') keyFrom = 'list'
   }
   return Response.json({ billed: true, ...builds, ...limits, keyFrom, ...(problem ? { problem } : {}), ...(worker === LOCAL_WORKER ? {} : { worker }) }, nostore)
 }

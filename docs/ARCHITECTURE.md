@@ -119,7 +119,7 @@ journal, push notices, alerts, history, the canvas and pictures.
 Jobs and the workers that run them, instances (a second copy of an agent), the owner's other computers, and the
 portal.
 
-- Modules: `workers`, `instances`, `computers`, `portal`.
+- Modules: `workers`, `api-keys`, `instances`, `computers`, `portal`.
 - Needs: AI programs, Keeping agents on, Safety, Reaching the owner, Link, Schedules, Brain.
 - Swap or leave off: a worker loop starts only when `<home>/worker/primary.json` exists
   ([workers/worker-service.ts](../src/workers/worker-service.ts)). Jobs on this computer are off until turned on
@@ -240,7 +240,7 @@ that every folder in `src/` is in exactly one section, so a new module cannot be
 | Keeping agents on | `agents`, `agent-settings`, `new-agent`, `session`, `screen`, `service`, `clock`, `update`, `host`, `lib/bot` | 24,000 |
 | Reaching the owner | `chat`, `channels`, `mail`, `telegram`, `buzz`, `voice`, `journal`, `notifications`, `owner`, `history`, `canvas`, `pictures`, `lib/gateway`, `lib/channels` | 22,500 |
 | Schedules and board | `schedules`, `calendar`, `board` | 12,100 |
-| Helpers on other computers | `workers`, `instances`, `computers`, `portal` | 24,200 |
+| Helpers on other computers | `workers`, `api-keys`, `instances`, `computers`, `portal` | 24,200 |
 | Safety | `access`, `permissions`, `exposure` | 10,600 |
 | Dashboard | `ui`, `reports` | 50,100 |
 | Shared browser and computer info | `browser`, `insights` | 4,600 |

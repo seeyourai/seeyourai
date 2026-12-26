@@ -13,6 +13,8 @@ import { localTime } from '../lib/core/dates.ts'
 import { askedBefore, freshRun, lostRefusal, secondStartBrief } from './job-lost.ts'
 import { dialsOf, KEPT_DAYS, MAX_QUEUE_TTL_MS, namedComputer, spanWords, type EarlierCommits, type Job, type JobLimited } from './job-store.ts'
 import { computerLabel } from '../lib/core/local-worker.ts'
+import { type MayKey, offKey } from './job-payer.ts'
+import { goOnRefusal } from './job-restart.ts'
 import { cleanReset, type PlanLimit } from './plan-limit.ts'
 
 /** How many times one job is queued again for this. */
@@ -34,37 +36,50 @@ export function limitReport(job: Job, body: { status?: unknown; planLimit?: unkn
 }
 
 /** Why it is not queued again by itself; null when it is. */
-export function limitRefusal(job: Job, now: number): string | null {
+export function limitRefusal(job: Job, now: number, how?: PlanLimit): string | null {
   const was = job.interrupted?.limit
-  if (was && was.times >= LIMIT_TIMES) {
+  if (how?.key) { if (job.interrupted?.onKey) return 'its run on an API key was stopped once before' }
+  else if (was && was.times >= LIMIT_TIMES) {
     return !was.signIns ? `its plan hit its limit ${LIMIT_TIMES} times before`
       : was.signIns >= was.times ? `the sign-in it ran on had expired ${LIMIT_TIMES} times before`
       : `it was queued again ${LIMIT_TIMES} times before, for a plan at its limit and for an expired sign-in`
   }
   // Its commits came just before this report, as they always do: they are set aside, and no reason.
-  const { bundle: _b, ...rest } = job
-  return lostRefusal(rest, now, true) // its package is made good again when it is taken (job-files.ts claimNext)
+  const { bundle: _b, ...rest } = offKey(job)
+  // Its package is made good again when it is taken (job-files.ts claimNext). A reviewer whose key stopped goes on too: the job that waits for it still does.
+  if (!how?.key) return lostRefusal(rest, now, true)
+  // Files it left come before the report too, also of a run that failed: they go with that run (job-files.ts queueLimitedJob).
+  const { files: _f, ...without } = rest
+  return goOnRefusal(without, now, true)
 }
+
+/**
+ * Whose keys may pay for this waiting job? Null: none, only the accounts. A key's run may stop where one on the plan does not (its cap, an
+ * error of the API), so a key goes only to a job that would then start again: not one that had its run on a key, that was given hosts, or
+ * that was started again once before. Nor one that was sent a message while it waited: only a run on an account reads those.
+ */
+export const mayHaveKey = (job: Job): MayKey['by'] | null =>
+  job.mayKey && !job.said && !limitRefusal({ ...job, status: 'running' }, 0, { key: 'cap' }) ? job.mayKey.by : null
 
 /** Its commits, as they are kept: the run they are from, how it ended, and what `job fetch --run` needs. Null when it sent none. */
 export function setAside(job: Job, limit: PlanLimit): EarlierCommits | null {
   const b = job.bundle
-  return b ? { run: (job.earlier?.at(-1)?.run ?? 0) + 1, worker: job.worker, at: b.at, commits: b.commits, bytes: b.bytes, sha256: b.sha256, ...(limit.signIn ? { signIn: true as const } : {}) } : null
+  return b ? { run: (job.earlier?.at(-1)?.run ?? 0) + 1, worker: job.worker, at: b.at, commits: b.commits, bytes: b.bytes, sha256: b.sha256, ...(limit.signIn ? { signIn: true as const } : limit.key ? { key: true as const } : {}) } : null
 }
 
 /** The job, waiting again. `account`, `accountId`: the Claude account that refused, when that computer has more than one. The rest as for queueLost (job-lost.ts). */
 export function queueLimited(job: Job, now: number, limit: PlanLimit, o: { unread: number; account?: string; accountId?: string; commitsLost?: boolean; trusted?: string }): Job {
   const { job: fresh, gone } = freshRun(job, now, o.unread)
-  const { bundle: _b, ...rest } = fresh
+  const { bundle: _b, files: _f, ...rest } = fresh
   const was = job.interrupted?.limit
   const aside = setAside(job, limit)
   const signIns = (was?.signIns ?? 0) + (limit.signIn ? 1 : 0)
   return {
     ...rest, ...(aside ? { earlier: [...(job.earlier ?? []), aside] } : {}),
     interrupted: {
-      at: now, limit: {
-        worker: job.worker, at: now, times: (was?.times ?? 0) + 1, ...(limit.signIn ? { signIn: true as const } : {}), ...(signIns ? { signIns } : {}), most: now + MAX_QUEUE_TTL_MS,
-        holds: [...(was?.holds ?? []).filter(h => h.worker !== job.worker), { worker: job.worker, at: now, ...(limit.signIn ? { signIn: true as const } : limit.resetsAt === undefined ? {} : { until: limit.resetsAt }), ...(o.account ? { account: o.account } : {}), ...(o.accountId ? { accountId: o.accountId } : {}) }],
+      ...rest.interrupted!, limit: {
+        worker: job.worker, at: now, times: (was?.times ?? 0) + (limit.key ? 0 : 1), ...(limit.key ? { key: limit.key } : {}), ...(limit.key || was?.keys ? { keys: (was?.keys ?? 0) + (limit.key ? 1 : 0) } : {}), ...(limit.signIn ? { signIn: true as const } : {}), ...(signIns ? { signIns } : {}), most: now + MAX_QUEUE_TTL_MS,
+        holds: limit.key ? was?.holds ?? [] : [...(was?.holds ?? []).filter(h => h.worker !== job.worker), { worker: job.worker, at: now, ...(limit.signIn ? { signIn: true as const } : limit.resetsAt === undefined ? {} : { until: limit.resetsAt }), ...(o.account ? { account: o.account } : {}), ...(o.accountId ? { accountId: o.accountId } : {}) }],
         ...(gone ? { gone } : {}), ...(aside ? { commits: aside.commits } : {}), ...(o.commitsLost ? { commitsLost: true as const } : {}),
         ...(o.trusted ? { trusted: true as const, enrollment: o.trusted } : {}),
       },
@@ -104,11 +119,14 @@ export function signInSeen(setup: Meter, now: number, o: { after?: number; prove
 /** Has it one start by itself left? That one is not spent on a sign-in that is only said to be there. */
 export const lastStart = (job: Pick<Job, 'interrupted'>): boolean => (job.interrupted?.limit?.times ?? 0) >= LIMIT_TIMES
 
+/** Which time this is, for one stopped by its plan or sign-in. */
+const countWords = (l: JobLimited): string => l.key ? '' : ` (${l.times} of at most ${LIMIT_TIMES} times)`
 const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`
 
 /** Where and when it goes on, in full. */
 function goesOn(job: Job): string {
-  const { holds, most, worker, at } = job.interrupted!.limit!
+  const { holds, most, worker, at, key } = job.interrupted!.limit!
+  if (key) return `It goes on with a Claude account that has room, on no API key any more, and ends failed if it has not started by ${localTime(most)} (${spanWords(most - at)}).`
   const hold = holds.find(h => h.worker === worker)
   const until = hold?.until
   const back = until === undefined ? 'its tool did not say when the plan is back, so it waits until the meter there shows room'
@@ -125,25 +143,26 @@ function goesOn(job: Job): string {
 }
 
 /** What stopped it, as a sentence begins. */
-const stoppedBy = (l: JobLimited): string => l.signIn ? `The sign-in on ${computerLabel(l.worker)} had expired at ${localTime(l.at)}` : `The AI plan of ${computerLabel(l.worker)} hit its limit at ${localTime(l.at)}`
+const stoppedBy = (l: JobLimited): string => l.key === 'cap' ? `It ran on an API key and reached what one job may use there, at ${localTime(l.at)}` : l.key ? `${l.key === 'credit' ? 'The API key it ran on had no credit left' : l.key === 'wrong' ? 'The API key it ran on was refused by Anthropic as a wrong key' : 'Its run on an API key ended on an error from Anthropic'} at ${localTime(l.at)}` : l.signIn ? `The sign-in on ${computerLabel(l.worker)} had expired at ${localTime(l.at)}` : `The AI plan of ${computerLabel(l.worker)} hit its limit at ${localTime(l.at)}`
 
 /** The line on its card and in its log. */
 export function limitNote(job: Job): string {
   const l = job.interrupted!.limit!
-  return `${stoppedBy(l)}. The job has not failed: it is queued again (${l.times} of at most ${LIMIT_TIMES} times) and starts from the beginning. ${goesOn(job).replace('\n', ' ')}`
+  return `${stoppedBy(l)}. The job has not failed: it is queued again${countWords(l)} and starts from the beginning. ${goesOn(job).replace('\n', ' ')}`
 }
 
-/** What the agent is mailed when its job waits. Its real end is mailed as always. `commitsLost`: what its worker said of commits that could not be sent. */
-export function limitMail(job: Job, commitsLost?: string): string[] {
+/** What the agent is mailed when its job waits. Its real end is mailed as always. `commitsLost`: what its worker said of commits that could not be sent. `files`: how many it had sent. */
+export function limitMail(job: Job, commitsLost?: string, files = 0): string[] {
   const l = job.interrupted!.limit!
   const kept = l.commits ? job.earlier?.at(-1) : undefined
   return [
-    `${stoppedBy(l)}, while it ran this job. The job has not failed: it is queued again by itself (${l.times} of at most ${LIMIT_TIMES} times), and starts from the beginning.`,
+    `${stoppedBy(l)}, while it ran this job. The job has not failed: it is queued again by itself${countWords(l)}, and starts from the beginning.`,
     '',
     goesOn(job),
     ...(kept ? [`The ${count(kept.commits, 'commit')} it had made ${kept.commits === 1 ? 'is' : 'are'} kept here: ${earlierCommand(job.id, kept.run)}. The next run does not have them. What it had not committed is gone.`]
       : commitsLost ? [`Its commits did not come back. Its worker said: ${JSON.stringify(commitsLost)}`]
       : job.repo ? ['It had sent no commits back; what it had not committed is gone.'] : []),
+    ...(files ? [`The ${count(files, 'file')} it had sent back ${files === 1 ? 'is' : 'are'} gone with that run: the next one sends its own.`] : []),
     ...(l.gone ? [`${count(l.gone, 'message')} you sent it while it ran went to that run only: say again what still counts (seeyourai job say ${job.id} "...").`] : []),
     '',
     `You get the usual mail when it ends. Where it is now: seeyourai job status ${job.id}`,
@@ -151,7 +170,7 @@ export function limitMail(job: Job, commitsLost?: string): string[] {
 }
 
 /** How the run of commits that were set aside ended. */
-export const endWords = (e: { signIn?: true; lost?: true }): string => e.lost ? 'its worker was lost' : e.signIn ? 'its sign-in had expired' : 'its plan hit its limit'
+export const endWords = (e: { signIn?: true; lost?: true; key?: true }): string => e.lost ? 'its worker was lost' : e.key ? 'its run on an API key was stopped' : e.signIn ? 'its sign-in had expired' : 'its plan hit its limit'
 export const earlierCommand = (id: string, run: number): string => `seeyourai job fetch ${id} --run ${run}`
 /** One line for each run whose commits were set aside. */
 export const earlierLines = (job: Pick<Job, 'id' | 'earlier'>): string[] =>
@@ -161,7 +180,7 @@ export const earlierLines = (job: Pick<Job, 'id' | 'earlier'>): string[] =>
 function limitBrief(job: Pick<Job, 'questions' | 'interrupted' | 'repo'>): string {
   const l = job.interrupted!.limit!
   return [
-    `THIS IS A NEW START OF THE SAME TASK: ${l.signIn ? `the AI tool on the computer that worked on it (${l.worker}) was no longer signed in` : `the AI plan of the computer that worked on it (${l.worker}) reached its limit`} before it was done.`,
+    `THIS IS A NEW START OF THE SAME TASK: ${l.key === 'cap' ? 'its run on an API key reached the cap of one job' : l.key ? 'its run on an API key ended on an error of the API' : l.signIn ? `the AI tool on the computer that worked on it (${l.worker}) was no longer signed in` : `the AI plan of the computer that worked on it (${l.worker}) reached its limit`} before it was done.`,
     '- Nothing of that earlier work is here, no file and no commit: begin from the start.',
     ...(l.commits ? [`- That run had made ${count(l.commits, 'commit')}. The agent that asked can get at ${l.commits === 1 ? 'it' : 'them'}, you cannot: do the work again, and do not say that ${l.commits === 1 ? 'it is' : 'they are'} in your result.`]
       : l.commitsLost ? [`- That run's commits could not be sent back. They may still be on ${l.worker} for ${KEPT_DAYS} days, where you cannot get at them: do the work again.`]

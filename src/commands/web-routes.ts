@@ -20,6 +20,8 @@ import { type RosterOpts, botRefs, resolveBotRef, shortcutTarget } from '../agen
 import type { RemotePeer, RemoteServices, RemoteServicesOpts } from '../computers/index.ts'
 import { botNames, dashboardSpeech, speechRoutes, voiceRoutes, type SpeechDeps, type SpeechSetup } from '../voice/app.ts'
 import { createVoiceService, type VoiceService } from '../voice/index.ts'
+import { apiKeyRoutes, apiKeysAt } from '../api-keys/index.ts'
+import { ownerAlertSender } from '../owner/index.ts'
 import { aiSetupRoutes, claudeAccountRoutes } from '../ai-setup/app.ts'
 import { chosenWeekUsed, localAiSetupReader } from '../ai-setup/index.ts'
 import type { AiSetup } from '../ai-setup/view.ts'
@@ -65,7 +67,7 @@ import { releaseNotesRoutes, type ReleaseNotesDeps } from './release-notes-route
 import { queueRoutes } from './queue-routes.ts'
 import { createWorkQueue, type WorkQueue } from './work-queue.ts'
 import {
-  type BusyHistory, claudeAccountUsers, copyHooks, createJobService, createMainDashboard, type MainDashboardDeps, createWorkerCommandService, createWorkerStewards, jobNotifier, type JobRouteOpts, jobRoutes, loadLocalJobs, type LocalJobRunner, startQueuedJob, listWaitWords, waitStateOf, weekUsedOf, workerUpdate, type WorkerCommandService,
+  type BusyHistory, claudeAccountUsers, copyHooks, createJobService, createMainDashboard, type MainDashboardDeps, createWorkerCommandService, createWorkerStewards, jobNotifier, type JobRouteOpts, jobRoutes, loadLocalJobs, type LocalJobRunner, startQueuedJob, listWaitWords, waitStateOf, accountsOn, keyComputers, oldJobsKey, weekUsedOf, workerUpdate, type WorkerCommandService,
   TELL_MAIN_ADDRESS, type TerminalRelay, type WorkerEndpoint, type WorkerServiceControl, type WorkerStewards, withWorkerStewards, WORKER_WORDS, workerStewardChat,
 } from '../workers/app.ts'
 import { createJobMail, type JobService, loadWorkers, LOCAL_WORKER, readOwnerLimits, workersAt } from '../workers/index.ts'
@@ -260,6 +262,8 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   jobs.bindCopies?.(copyHooks(jobOpts))
   jobs.bindUpdates?.(worker => workerUpdate(jobOpts, worker))
   jobs.bindWaits?.((computer, busy, repo) => waitStateOf(jobOpts, computer, busy, repo))
+  jobs.bindKeys?.({ accounts: computer => accountsOn(jobOpts, computer), tell: ownerAlertSender({ push, seeyouraiHome: homeOf(opts), ...(opts.botsDir ? { botsDir: opts.botsDir } : {}), title: 'API keys', url: '/usage', log: (l: string) => console.error(`daemon: ${l}`) }) })
+  const keyRoutes = apiKeyRoutes({ desk: apiKeysAt(homeOf(opts)), computers: () => keyComputers(jobOpts), oldKey: oldJobsKey(homeOf(opts)) })
   jobs.bindListWords?.(job => listWaitWords(jobOpts, job))
   return async (req, ctx = {}) => {
     const url = new URL(req.url)
@@ -379,6 +383,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     return (
       (await aiSetupRoutes(req, url, ctx, { read: readAiSetup, computers: remote.computers, fetch: opts.remoteFetch })) ??
       (await accountRoutes(req, url, ctx, {})) ??
+      (await keyRoutes(req, url, ctx, {})) ??
       (await computerInsightsRoutes(req, url, ctx, { cache: insights, home: homeOf(opts), computers: remote.computers, fetch: opts.remoteFetch })) ??
       (await insightRoutes(req, url, ctx, { ...opts, remote, withStewards: bots => withWorkerStewards(bots, ctx, stewards) })) ??
       (await historyRoutes(req, url, ctx, opts)) ??

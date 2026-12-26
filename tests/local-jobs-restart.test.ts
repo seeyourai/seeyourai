@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtemp } from './tmp.ts'
 import { authDir } from '../src/access/auth-store.ts'
+import { apiKeysAt } from '../src/api-keys/index.ts'
 import { createJobService } from '../src/workers/job-files.ts'
 import { createLocalJobRunner, defaultGroupMembers, type LocalJobRunnerOpts } from '../src/workers/local-jobs-service.ts'
 import { LOCAL_WORKER, loadLocalJobs, saveLocalJobs } from '../src/workers/local-jobs.ts'
@@ -643,4 +644,43 @@ for i in $(seq 200); do [ -f "$b/res-aaaaaaaaaaaaaaaa.json" ] && break; sleep 0.
       expect(await keptFile(pc.home, id).catch(() => 'gone')).toBe(blocked ? 'not committed' : 'gone')
     }, 30_000)
   }
+})
+
+describe("a job here on one of the owner's API keys", () => {
+  test('it gets the key with the job, for that run alone; after a kill the key file is gone, the job starts again on no key, and all it had set aside counts', async () => {
+    const pc = await computer()
+    const desk = apiKeysAt(pc.home)
+    const here = [{ id: LOCAL_WORKER, name: LOCAL_WORKER, here: true as const }]
+    const secret = 'sk-ant-fake-example-key-0001'
+    await desk.change({ do: 'add', name: 'one', key: secret, amountUsd: 20, computers: [LOCAL_WORKER] }, here)
+    const w = working()
+    const file = (id: string) => join(runDir(pc.home), `${id}.key`)
+    let sent: WorkerJobPayload | undefined
+    const first = pc.dashboard(async (job, link, d) => {
+      sent = structuredClone(job)
+      await mkdir(runDir(pc.home), { recursive: true })
+      await writeFile(file(job.id), secret)
+      return w.runJob(job, link, d)
+    })
+    first.jobs.bindKeys({ accounts: async () => ({ list: [{ id: 'first', name: 'main', signedIn: false, usage: null, readAt: null }], next: false }), tell: async () => {} })
+    await first.runner.startIfReady()
+    const id = await make(first, { mayKey: { by: 'owner', maxBudgetUsd: 2, maxTurns: 40 } })
+    await w.started
+    expect(sent).toMatchObject({ id, runner: 'agent-sdk', maxBudgetUsd: 2, maxTurns: 40, apiKey: { key: secret } })
+    expect(await readFile(join(pc.home, 'jobs', `${id}.json`), 'utf8')).not.toContain(secret)
+    await pc.kill()
+    // Of a worker's own job on this computer: not ours to take.
+    await writeFile(file('j-0123456789'), 'another')
+
+    let again: WorkerJobPayload | undefined
+    const next = pc.dashboard((job, link, d) => { again = structuredClone(job); return second().runJob(job, link, d) })
+    next.jobs.bindKeys({ accounts: async () => ({ list: [{ id: 'first', name: 'main', signedIn: true, usage: null, readAt: null }], next: false }), tell: async () => {} })
+    await next.runner.startIfReady()
+    await until(async () => isFinal((await next.jobs.get(id))!.status), 'the job to end')
+    // As one on the plan does: once more, from the work it had, and on the account.
+    expect((await next.jobs.get(id))!.status).toBe('done')
+    expect([again?.id, again?.runner, again?.apiKey, again?.maxBudgetUsd]).toEqual([id, undefined, undefined, undefined])
+    expect(await readdir(runDir(pc.home))).toEqual(['j-0123456789.key'])
+    expect((await desk.view(here)).keys[0]).toMatchObject({ usedUsd: 2, running: 0 })
+  })
 })

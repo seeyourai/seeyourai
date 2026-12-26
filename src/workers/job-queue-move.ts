@@ -23,8 +23,8 @@ import { jobNameOf } from '../harness/which.ts'
 import { computerLabel, LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { reviewsThere } from './job-helper.ts'
 import { mostNow } from './in-use.ts'
-import { lastStart, roomSeen, signInSeen } from './job-limit.ts'
-import { placementLook } from './job-placement.ts'
+import { lastStart, mayHaveKey, roomSeen, signInSeen } from './job-limit.ts'
+import { keysThere, placementLook } from './job-placement.ts'
 import { configOf, type JobRouteOpts } from './job-route-kit.ts'
 import { asBefore, setupGoesToo } from './job-setup-move.ts'
 import { stillRunsHere } from './job-start.ts'
@@ -189,8 +189,10 @@ async function chooser(o: JobRouteOpts, open: readonly Job[], now: number, claud
     const refuses = await plansRefusing(o, (job.helper && open.find(p => p.id === job.parent)) || job, now, claude)
     // One whose sign-in was ever refused is not tried where nobody knows whether there is one, also when its own computer was let go since.
     const signIn = !job.helper && !!job.interrupted?.limit?.signIns
+    const by = mayHaveKey(job)
+    const keys = by ? await keysThere(o, by) : null
     const free: string[] = []
-    for (const c of room.keys()) if (other(c) && !await refuses(c) && (!signIn || signInSeen((await claude(c)).setup, now, { proven: lastStart(job) }))) free.push(c)
+    for (const c of room.keys()) if (other(c) && (keys?.get(c) === 'can' || (!await refuses(c) && (!signIn || signInSeen((await claude(c)).setup, now, { proven: lastStart(job) }))))) free.push(c)
     if (!free.length && !home) return null
     // Its computer is gone (revoked: the sweep ends the job; hidden: the owner's business), or takes it any moment.
     const here = all.find(c => c.computer === job.worker)
@@ -202,7 +204,7 @@ async function chooser(o: JobRouteOpts, open: readonly Job[], now: number, claud
     const since = Math.max(job.requeued?.at ?? job.interrupted?.at ?? job.createdAt, job.unreached?.at ?? 0, ...(job.interrupted?.limit?.holds ?? []).map(h => h.worker === job.worker && h.until ? h.until + NOT_TAKEN_MS : 0))
     const soon = hereHasRoom && now - since < NOT_TAKEN_MS
     if (soon && !early) return null
-    const may = async (c: string) => (!job.helper || reviewsThere(all.find(x => x.computer === c)!)) && await allowedOn(o, job, c)
+    const may = async (c: string) => (!job.helper || reviewsThere(all.find(x => x.computer === c)!, keys?.get(c) === 'can')) && await allowedOn(o, job, c)
     const fit: string[] = []
     for (const c of free) if (await may(c)) fit.push(c)
     let beside: { cap?: number } | null = null

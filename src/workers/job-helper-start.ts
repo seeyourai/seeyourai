@@ -1,5 +1,5 @@
 // Starting a helper (workers/job-helper.ts) through the same path every job takes (job-start.ts createJob), with an agent's
-// rights and no more: no web, no setup command of its own, no extra hosts, no API key.
+// rights and no more: no web, no setup command of its own, no extra hosts. An API key pays for it only by the rule for every job an agent starts, never because one pays for the job it is for.
 
 import { authDir } from '../access/index.ts'
 import { homeOf } from '../commands/route-kit.ts'
@@ -7,9 +7,9 @@ import { computerLabel } from '../lib/core/local-worker.ts'
 import { helperPrompt, reviewsThere, type CopyHooks } from './job-helper.ts'
 import { hasRoomNow, plansRefusing } from './job-queue-move.ts'
 import type { JobRouteOpts } from './job-route-kit.ts'
-import { placementCandidates } from './job-placement.ts'
+import { keysThere, placementCandidates } from './job-placement.ts'
 import { ruledOut, type PlacementCandidate } from './placement.ts'
-import { createJob, jobAgentDecl, stillRunsHere } from './job-start.ts'
+import { allowsApiKeyPlacement, createJob, jobAgentDecl, stillRunsHere } from './job-start.ts'
 import { planHolds, type Job } from './job-store.ts'
 import { cannotReach } from './repo-access.ts'
 import { computerTrustedFor } from './trusted-computers.ts'
@@ -29,24 +29,32 @@ export async function placeReviewer(o: JobRouteOpts, parent: Job, not: readonly 
   const open = await o.jobs.list()
   const now = (o.now ?? Date.now)()
   const refuses = await plansRefusing(o, parent, now)
+  const keys = await payerOpen(o, parent) ? await keysThere(o, 'agents') : null
   const cut = parent.repo ? await cannotReach(homeOf(o), parent.repo, now) : null
-  const able: { c: PlacementCandidate; room: boolean; beside: boolean; cut: boolean }[] = []
+  const able: { c: PlacementCandidate; room: boolean; beside: boolean; cut: boolean; plan: boolean }[] = []
   for (const c of await placementCandidates(o)) {
-    if (not.includes(c.computer) || ruledOut(parent.notOn, c.computer) || !reviewsThere(c) || await refuses(c.computer)) continue
+    if (not.includes(c.computer) || ruledOut(parent.notOn, c.computer) || !reviewsThere(c, keys?.get(c.computer) === 'can')) continue
+    const refused = await refuses(c.computer)
+    if (refused && keys?.get(c.computer) !== 'can') continue
     if (c.local ? !(local ? local.enabled : c.available) || !await stillRunsHere(o, 'trusted') : !c.available) continue
     if (!await computerTrustedFor(homeOf(o), c.computer, enrolled.get(c.computer))) continue
     const home = c.computer === parent.worker
     if (home && (c.local ? local?.maxAtOnce ?? Infinity : c.slots ?? 1) <= 1) continue
     // One with a job already waiting has no room to give away, unless that one waits for its plan.
     const queue = open.some(j => j.worker === c.computer && j.status === 'queued' && !j.clone && !j.instance && !planHolds(j, j.worker, now))
-    able.push({ c, room: !queue && (c.local ? c.available : !!await hasRoomNow(o, c, open)), beside: home && (c.local ? !!local?.reviewerRoom : !!await hasRoomNow(o, c, open, true)), cut: !!cut?.has(c.computer) })
+    able.push({ c, room: !queue && (c.local ? c.available : !!await hasRoomNow(o, c, open)), beside: home && (c.local ? !!local?.reviewerRoom : !!await hasRoomNow(o, c, open, true)), cut: !!cut?.has(c.computer), plan: !refused && reviewsThere(c) })
   }
   // One that could not reach the repo's host a moment ago comes last, but sooner there than nowhere.
-  able.sort((a, b) => Number(a.cut) - Number(b.cut) || Number(b.room) - Number(a.room) || (a.room ? 0 : Number(b.beside) - Number(a.beside))
+  // Then one with an account to pay for it, as for any job: a key costs money.
+  able.sort((a, b) => Number(a.cut) - Number(b.cut) || Number(b.plan) - Number(a.plan) || Number(b.room) - Number(a.room) || (a.room ? 0 : Number(b.beside) - Number(a.beside))
     || Number(!!a.c.local) - Number(!!b.c.local) || a.c.busy / (a.c.slots ?? 1) - b.c.busy / (b.c.slots ?? 1) || a.c.computer.localeCompare(b.c.computer))
   const best = able[0]
   return best ? { computer: best.c.computer, why: `${computerLabel(best.c.computer)}, ${best.room ? 'which has room' : best.beside ? 'beside the job that waits for it' : 'until a trusted computer has room'}` } : null
 }
+
+/** May one of the owner's keys pay for a reviewer of this job? By the rule for every job, and never when somebody chose how `parent` is paid. */
+const payerOpen = async (o: JobRouteOpts, parent: Job): Promise<boolean> =>
+  (!!parent.mayKey || (parent.harness ?? 'claude') !== 'claude') && allowsApiKeyPlacement({}, undefined, (await jobAgentDecl(o, parent.agent))?.BOT_HARNESS)
 
 export function copyHooks(o: JobRouteOpts): CopyHooks {
   return {
@@ -68,7 +76,7 @@ export function copyHooks(o: JobRouteOpts): CopyHooks {
           ...(parent.package?.memory === 'agent' ? {} : { memory: [NO_MEMORY] }),
           ...(a.tier ? { tier: a.tier } : (parent.harness ?? 'claude') !== 'claude' ? {} : parent.tier ? { tier: parent.tier } : parent.model ? { model: parent.model } : {}),
         },
-        helperOf: { parent: parent.id, placed: place.why, ...(parent.notOn ? { notOn: parent.notOn } : {}), commit: pack.commit, base: pack.base, commits: pack.commits, sha256: pack.sha256 },
+        helperOf: { parent: parent.id, placed: place.why, ...(await payerOpen(o, parent) ? { payerOpen: true as const } : {}), ...(parent.notOn ? { notOn: parent.notOn } : {}), commit: pack.commit, base: pack.base, commits: pack.commits, sha256: pack.sha256 },
       })
       const b = (await res.json().catch(() => null)) as { job?: Job; error?: string } | null
       return res.ok && b?.job ? { ok: true, job: b.job } : { ok: false, error: b?.error ?? `refused (${res.status})`, status: res.ok ? 500 : res.status }

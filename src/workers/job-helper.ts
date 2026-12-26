@@ -7,6 +7,7 @@
 import { verdictOf, withCarried, type Verdict } from './job-verdict.ts'
 import { mailWords, quoted } from './job-tools.ts'
 import type { PlacementCandidate } from './placement.ts'
+import { startedOnKey } from './job-payer.ts'
 import { isFinal, MAX_RESULT_BYTES, MAX_TIMEOUT_S, startsOver, type Job } from './job-store.ts'
 
 export const HELPER_LIMITS = {
@@ -76,7 +77,7 @@ export function copyRefusal(job: Job, o: { trusted: boolean; restricted: boolean
   if (!job.agent) return 'only a job that works for an agent may do this'
   if (!o.trusted) return 'only for a job the owner or the owner\'s agent started, on a computer the owner marked trusted (never one on input from outside)'
   if (o.restricted) return 'the agent this job works for is restricted, so its jobs may not do this'
-  if (job.runner === 'agent-sdk') return 'not for a job billed to an API key'
+  if (startedOnKey(job)) return 'not for a job that was started on an API key'
   return null
 }
 
@@ -100,9 +101,9 @@ export function helperTime(parent: Job, now: number, minutes?: number): { ok: tr
   return { ok: true, timeoutSec, waitSec: Math.max(1, Math.floor((left - Math.min(HELPER_LIMITS.usefulS, timeoutSec)) / 60)) * 60 }
 }
 
-/** Could a reviewer run on this computer at all, full or not? Claude Code with credit there, signed in, and not kept for jobs that name it. Trust is asked apart. */
-export const reviewsThere = (c: PlacementCandidate): boolean =>
-  !c.notAuto && c.harnesses.includes('claude') && !c.outOfCredit?.claude && !c.claudeOff && !c.signedOut?.claude
+/** Could a reviewer run on this computer at all, full or not? Claude Code with credit there, signed in, and not kept for jobs that name it. `key`: an API key can pay for it there. Trust is asked apart. */
+export const reviewsThere = (c: PlacementCandidate, key = false): boolean =>
+  !c.notAuto && c.harnesses.includes('claude') && (key || (!c.outOfCredit?.claude && !c.claudeOff && !c.signedOut?.claude))
 
 /** What the reviewer is told. The frame is ours; what the job that wrote the change says is quoted as data inside it. */
 export function helperPrompt(parent: Pick<Job, 'id'>, pack: { commit: string; base: string; commits: number }, task: string): string {

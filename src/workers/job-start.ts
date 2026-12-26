@@ -10,7 +10,7 @@ import { botEnvPath, botsDirOf } from '../lib/core/declared.ts'
 import { readFile } from 'node:fs/promises'
 import { parseEnvFile } from '../lib/core/env-file.ts'
 import { readOwnerLimits } from './job-limits.ts'
-import { cardRunner, chooseRunner, isRunnerChoice, jobLimits, RUNNER_CHOICES, type RunnerChoice } from './job-runner.ts'
+import { CAP_MAX_TURNS, cardRunner, chooseRunner, isRunnerChoice, jobLimits, RUNNER_CHOICES, type RunnerChoice } from './job-runner.ts'
 import { boardOf } from '../board/index.ts'
 import { HUMAN, isDone, isHuman, type BoardTask } from '../lib/core/board-model.ts'
 import { kindOfLabels, normalizeKind, WORK_KINDS } from '../lib/bot/work-kind.ts'
@@ -22,6 +22,7 @@ import { CLOUD_REFUSAL, cloudStartCheck, cloudWorkerName, loadCloudAccounts } fr
 import { relatedCardsOf } from './package-cards.ts'
 import { gatherRecentMessages } from './recent-messages.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES, PackageError, parseMemoryList } from '../link/agent-package.ts'
+import { offKey } from './job-payer.ts'
 import { loadAllowedHosts, validateAllowHosts } from './allow-hosts.ts'
 import { loadTrustedRepos } from './trusted-repos.ts'
 import { computerTrustedFor, jobTrustedThere, normalizeComputerName, onOutsideInput, OWNER_AGENT_OUTSIDE } from './trusted-computers.ts'
@@ -44,7 +45,7 @@ import { WORKER_NAME_RE } from './worker-tokens.ts'
 import { ALL_ACCOUNTS_OFF } from '../ai-setup/view.ts'
 import { homeOf, knownBots } from '../commands/route-kit.ts'
 import { JobRouteOpts, body, configOf, dashboardHand, jobView, primaryName, requireOwnerTerminal, withWorkerAway } from './job-route-kit.ts'
-import { needsOf, notOnOf, placeJob, placementCandidates, placementRequest, tierRoutesOf } from './job-placement.ts'
+import { keysThere, needsOf, notOnOf, placeJob, placementCandidates, placementRequest, tierRoutesOf } from './job-placement.ts'
 
 /**
  * What an owner's queue run is allowed (commands/work-queue.ts): the owner started it from an owner session and its limits
@@ -72,7 +73,7 @@ export const outsideOf = (ctx: RouteCtx, queueRun: boolean, label?: string): str
   label ?? (queueRun || ownerSessionRefusal(ctx) === null ? undefined : OWNER_AGENT_OUTSIDE)
 
 /** `helperOf`: this is a helper of that job, on those commits (job-helper-start.ts; never from a request). */
-type CreateJobOpts = { parsed?: Record<string, unknown>; grant?: QueueGrant; clone?: CloneCaller | undefined; helperOf?: { parent: string; notOn?: string[]; /** Why it is on this computer: nobody named it, so it may move while it waits (job-queue-move.ts). */ placed: string } & HelperOf
+type CreateJobOpts = { parsed?: Record<string, unknown>; grant?: QueueGrant; clone?: CloneCaller | undefined; helperOf?: { parent: string; notOn?: string[]; /** Why it is on this computer: nobody named it, so it may move while it waits (job-queue-move.ts). */ placed: string; /** Nobody chose how the job it is for is paid. */ payerOpen?: true } & HelperOf
   /** This goes on from a finished job (job-pick-up-start.ts; never from a request): the body it was made of, already the same as that job's, and what stands on the new record whoever asks. */
   pickUp?: { body: Record<string, unknown>; first: Job; start?: GoesOnFrom; ownerDecides?: string } }
 
@@ -251,6 +252,15 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
   const askedWhat = placementRequest(b)
   const agentDecl = await jobAgentDecl(o, askedBy)
   if (onApiKey(b, cardTask, agentDecl)) askedWhat.onKey = true
+  // One of the owner's API keys may pay when the accounts are out: only where nobody chose how it is paid, and never for outside input.
+  const keyBy = ownerCanPlaceApiKey && !helperOf ? 'owner' as const : 'agents' as const
+  // The runner of a reviewer and a job that goes on from another is ours, not a choice: nobody chose when nobody did for that first job.
+  const ours = !!helperOf?.payerOpen || !!pickUp?.first.mayKey
+  // Never for a card of the queue: what its run may spend on a key is the owner's own number, and is for the cards that ask for one.
+  const mayKey = !grant && !isCloudWorker(worker) && b.billing === undefined && !onOutsideInput(outside) && allowsApiKeyPlacement(ours ? { ...b, runner: undefined } : b, cardTask, agentDecl?.BOT_HARNESS)
+  // One with hosts never gets a key (job-limit.ts mayHaveKey), so none is counted on for it.
+  const keyPays = mayKey && !(Array.isArray(b.allowHosts) && b.allowHosts.length)
+  if (keyPays) Object.assign(askedWhat, { mayKey: keyBy, mayWait: true as const })
   if (ownerCanPlaceApiKey && allowsApiKeyPlacement(b, cardTask, agentDecl?.BOT_HARNESS)) askedWhat.allowApiKey = true
   const tellPlanLimits = async (placement: Placement) => {
     if (!auto || !placement.planSkips?.length) return
@@ -297,16 +307,20 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
     if (attempt >= 4) return no('the placement kept changing while the job was prepared: try again', 409, { reason: 'no-placement' })
     const start = await prepareJobStart(req, ctx, o, {
       b, parsed, grant, clone, worker: placed?.computer ?? worker, placed, needs, askedBy, startedBy,
-      startedByOwner, label, outside, prompt, timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, labelRepo, labelModel, agentDecl, mayMove: !!placed || !!helperOf, helper: !!helperOf, goesOn: !!pickUp,
+      startedByOwner, label, outside, prompt, timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, labelRepo, labelModel, agentDecl, ...(keyPays ? { mayKey: keyBy } : {}), mayMove: !!placed || !!helperOf, helper: !!helperOf, goesOn: !!pickUp,
     })
     if (start instanceof Response) return start
     if (grant?.planFull && (start.harness ?? 'claude') === 'claude' && start.runner !== 'agent-sdk') {
       const why = await grant.planFull(start.worker)
       if (why) return no(why, 409, { reason: PLAN_FULL })
     }
+    if (mayKey && start.runner === undefined && !start.billing && !isCloudWorker(start.worker) && (start.harness ?? 'claude') === 'claude') {
+      // The spending cap holds the money; without the owner's word its turns are not cut to the default: on an account it would have had no end either.
+      start.mayKey = { by: keyBy, ...jobLimits({ ...(cardTask ? { card: cardTask } : {}), ...(agentDecl ? { decl: agentDecl } : {}), owner: { maxTurns: CAP_MAX_TURNS, ...await readOwnerLimits(homeOf(o)) } }) }
+    }
     if (localOk) start.localOk = localOk
     if (ruled.not.length) start.notOn = ruled.not
-    if (helperOf) { const { parent, notOn, placed: why, ...helper } = helperOf; Object.assign(start, { parent, helper, placed: placedWords(why), localOk: 'trusted' as const, asked: start.asked?.filter(a => a !== 'host'), ...(notOn?.length ? { notOn } : {}) }) }
+    if (helperOf) { const { parent, notOn, placed: why, payerOpen: _p, ...helper } = helperOf; Object.assign(start, { parent, helper, placed: placedWords(why), localOk: 'trusted' as const, asked: start.asked?.filter(a => a !== 'host'), ...(notOn?.length ? { notOn } : {}) }) }
     if (pickUp) { goesOn(start, pickUp.first, pickUp.start); if (pickUp.ownerDecides) start.ownerDecides = pickUp.ownerDecides }
     if (!auto) return finish(await o.jobs.create(start))
     if (start.buildPackage) {
@@ -348,7 +362,9 @@ export function onApiKey(b: Record<string, unknown>, card: Parameters<typeof cho
 }
 
 /** What a job that goes on from `first` has of it besides its body: who it belongs to, and no cap looser than it had. */
-function goesOn(start: JobStart, first: Job, from: GoesOnFrom | undefined): void {
+function goesOn(start: JobStart, before: Job, from: GoesOnFrom | undefined): void {
+  // The cap of a key that the system chose was that run's alone.
+  const first = offKey(before)
   const least = (a: number | undefined, b: number | undefined) => (a === undefined || b === undefined ? a ?? b : Math.min(a, b))
   start.continues = first.id
   if (from) start.start = from
@@ -389,6 +405,8 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
   agentDecl: Record<string, string> | undefined
   /** Nobody named its computer, so its package names none. */
   mayMove: boolean
+  /** Who started it, when one of the owner's API keys may pay for it. */
+  mayKey?: 'owner' | 'agents'
   helper: boolean
   goesOn: boolean
 }): Promise<JobStart | Response> {
@@ -509,8 +527,10 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
   if (harness && !placed) {
     const c = (await placementCandidates(o)).find(x => x.computer === worker)
     // A job on an API key uses none of the accounts.
-    if (harness === 'claude' && !onApiKey(b, cardTask, agentDecl) && c?.claudeOff) return no(`${worker === LOCAL_WORKER ? 'this computer' : worker} takes no Claude Code jobs: ${ALL_ACCOUNTS_OFF}. Switch one on, on that computer's page`, 409, { reason: 'accounts-off' })
-    const why = harness === 'claude' && onApiKey(b, cardTask, agentDecl) ? undefined : c?.outOfCredit?.[harness]
+    // Nor does one that a key of the owner's list can pay for there, now or later: it waits for the first that is back.
+    const keyed = harness === 'claude' && p.mayKey !== undefined && (await keysThere(o, p.mayKey)).has(worker)
+    if (harness === 'claude' && !keyed && !onApiKey(b, cardTask, agentDecl) && c?.claudeOff) return no(`${worker === LOCAL_WORKER ? 'this computer' : worker} takes no Claude Code jobs: ${ALL_ACCOUNTS_OFF}. Switch one on, on that computer's page`, 409, { reason: 'accounts-off' })
+    const why = keyed || (harness === 'claude' && onApiKey(b, cardTask, agentDecl)) ? undefined : c?.outOfCredit?.[harness]
     if (why) return no(`${HARNESS_NAMES[harness]} on ${worker === LOCAL_WORKER ? 'this computer' : worker} has no credit left (${why}): pick another tool or computer, or wait for it`, 409, { reason: 'out-of-credit' })
   }
   // The runner: what was asked, the card's label, the agent's "Runs on", auto placement, then Claude Code.

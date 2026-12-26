@@ -30,7 +30,7 @@ import { stewardLoop } from './steward-loop.ts'
 import { createWorkerTerminal, dialPrimary } from './worker-terminal.ts'
 import { attachTo, openShell } from './terminal-shell.ts'
 import { switchAllows, terminalSwitch } from './terminal-switch.ts'
-import { MACHINE_EVERY_MS, REPORT_EVERY_MS, WORKER_RETRY_MS, allowHostsOf, appendManageLog, currentHarnessVersion, isWorkerPaused, pollDeadlineMs, retry, setWorkerPaused } from './worker-kit.ts'
+import { MACHINE_EVERY_MS, REPORT_EVERY_MS, WORKER_RETRY_MS, allowHostsOf, appendManageLog, currentHarnessVersion, isWorkerPaused, pollDeadlineMs, retry, sentKeyOf, setWorkerPaused } from './worker-kit.ts'
 
 /** What a job is taken to still need on disk while it is young: its clone, its packages and what it builds arrive over its first minutes. */
 export const JOB_DISK_BYTES = 3 * 1024 ** 3
@@ -336,7 +336,7 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
       const deadline = pollDeadline()
       d.onJobLoop?.('sent')
       try {
-        res = await f(`${primary.url}/api/worker/next?wait=${cutOff ? 0 : may === 'reviewer' ? Math.min(waitS, 5) : waitS}${may === 'reviewer' ? '&only=reviewer' : ''}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': `package,package-v2,job-tools,sdk-runner,instance,steer,web-tools,browser-preflight,late-delivery,helper-start,terminal,take-over,with-main,second-start,pick-up${none ? ',nothing-late' : ''}` } })
+        res = await f(`${primary.url}/api/worker/next?wait=${cutOff ? 0 : may === 'reviewer' ? Math.min(waitS, 5) : waitS}${may === 'reviewer' ? '&only=reviewer' : ''}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': `package,package-v2,job-tools,sdk-runner,instance,steer,web-tools,browser-preflight,late-delivery,helper-start,terminal,take-over,with-main,second-start,pick-up,api-key${none ? ',nothing-late' : ''}` } })
       } catch (e) {
         cutOff = true
         d.onJobLoop?.('failed')
@@ -369,7 +369,7 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
       d.onConnected?.()
       if (res.status === 204) continue
       const b = (await res.json().catch(() => null)) as {
-        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; withMain?: unknown; allowHosts?: unknown; web?: unknown; needs?: unknown; setup?: unknown; trustedComputer?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown; terminal?: unknown; takeOver?: unknown; files?: unknown; late?: unknown; unfinished?: unknown; start?: unknown; before?: unknown }
+        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; withMain?: unknown; allowHosts?: unknown; web?: unknown; needs?: unknown; setup?: unknown; trustedComputer?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; apiKey?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown; terminal?: unknown; takeOver?: unknown; files?: unknown; late?: unknown; unfinished?: unknown; start?: unknown; before?: unknown }
       } | null
       const j = b?.job
       if (!res.ok || !j || typeof j.id !== 'string' || !JOB_ID_RE.test(j.id) || typeof j.prompt !== 'string' || typeof j.jobKey !== 'string') {
@@ -422,6 +422,7 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
         ...(harness ? { harness } : {}),
         ...(typeof j.model === 'string' ? { model: j.model } : {}),
         ...(j.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...(typeof j.maxBudgetUsd === 'number' ? { maxBudgetUsd: j.maxBudgetUsd } : {}), ...(typeof j.maxTurns === 'number' ? { maxTurns: j.maxTurns } : {}) } : {}),
+        ...(j.apiKey === undefined ? {} : { apiKey: sentKeyOf(j.apiKey) }),
         ...(typeof j.agent === 'string' ? { agent: j.agent } : {}),
         ...(packageOf(j.package) ? { package: packageOf(j.package)! } : {}),
         ...(j.steerable === true ? { steerable: true } : {}),

@@ -2,6 +2,7 @@
 
 import type { TailscaleParts } from '../keep-tailscale/index.ts'
 import type { GroupMembers } from './job-groups.ts'
+import type { KeyError } from './plan-limit.ts'
 import type { CarriedVerdict } from './job-verdict.ts'
 import type { Tailnet } from '../access/index.ts'
 import { probeCert } from './worker-trust.ts'
@@ -258,7 +259,7 @@ export interface JobLink {
   report(batch: { seq: number; events: JobEvent[]; /** How a take over stands here (workers/take-over.ts). */ takeOver?: TakeOverReport }): Promise<{ cancel: boolean; /** The cancel is the job's own time limit. */ timedOut?: true; /** The owner has taken the job over: what they want of it. */ takeOver?: TakeOverOrder; /** The owner asked to end this one running command (its tool call's id), at that time. */ stopCommand?: { id: string; at: number } } | 'revoked' | 'gone'>
   /** A batch of what the job's terminal shows (workers/terminal-feed.ts), apart from its events; only used when the job came with `terminal`. */
   terminal?: SendTerminal
-  finish(body: { status: string; result: string; resultCut?: true; /** job-verdict.ts */ rawVerdict?: CarriedVerdict; billing?: 'plan' | 'api-key'; /** The name of the Claude account it ran on (ai-setup/claude-accounts.ts), when that computer has more than one. */ claudeAccount?: string; /** Its id. */ claudeAccountId?: string; reason?: string; commitsLost?: string; diffStat?: DiffStat; filesLeft?: OutputLeftOut[]; /** `--with-main`: why main is not in the job's branch (main-note.ts). */ mainNote?: string; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns'; /** The AI plan it ran on hit a limit (plan-limit.ts), and when it is back, when the tool said so. */ planLimit?: { resetsAt?: number }; /** The sign-in it ran on was refused (plan-limit.ts). Apart from `planLimit`: a primary that does not know it ends the job as before. */ signInRefused?: true; /** This computer got no connection to the host of the job's repo, so no agent started (repo.ts HostUnreachable). */ unreachable?: true }): Promise<void>
+  finish(body: { status: string; result: string; resultCut?: true; /** job-verdict.ts */ rawVerdict?: CarriedVerdict; billing?: 'plan' | 'api-key'; /** The name of the Claude account it ran on (ai-setup/claude-accounts.ts), when that computer has more than one. */ claudeAccount?: string; /** Its id. */ claudeAccountId?: string; reason?: string; commitsLost?: string; diffStat?: DiffStat; filesLeft?: OutputLeftOut[]; /** `--with-main`: why main is not in the job's branch (main-note.ts). */ mainNote?: string; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns'; /** The AI plan it ran on hit a limit (plan-limit.ts), and when it is back, when the tool said so. */ planLimit?: { resetsAt?: number }; /** The error of the API that its run on the key it came with ended on, and whether that key got it any real answer (plan-limit.ts). */ keyError?: KeyError; keyAnswered?: true; /** The sign-in it ran on was refused (plan-limit.ts). Apart from `planLimit`: a primary that does not know it ends the job as before. */ signInRefused?: true; /** This computer got no connection to the host of the job's repo, so no agent started (repo.ts HostUnreachable). */ unreachable?: true }): Promise<void>
   /** The job's agent package, fetched with the job's key; null when the primary has none for it. Only asked when the job names one. */
   fetchPackage?(): Promise<Buffer | null>
   /** A repo job's commits (a git bundle file, workers/job-bundle.ts) sent before the end; the primary checks them and keeps them with the job. */
@@ -274,6 +275,9 @@ export interface JobLink {
   /** A live instance's inbox: messages after number `after` (waiting up to `waitS`), or `ended` when the primary says the job is over (`timedOut`: by its time limit). An instance has one, and a job that takes `job say`. */
   inbox?(after: number, waitS: number, signal?: AbortSignal, turnDone?: boolean): Promise<{ messages: { n: number; text: string; files?: InboxFile[] }[]; ended: boolean; timedOut?: true } | 'revoked' | 'gone'>
 }
+
+/** A key with the workspace it needs, if any. */
+export interface SentKey { key: string; workspaceId?: string }
 
 export interface WorkerJobPayload {
   id: string
@@ -300,6 +304,8 @@ export interface WorkerJobPayload {
   /** An Agent SDK job's caps (spend and turns); the worker clamps them and falls back to the defaults. */
   maxBudgetUsd?: number
   maxTurns?: number
+  /** The API key the main computer sends for this one run, out of the owner's list; taken out of here as soon as the job starts. 'unreadable': one came that cannot be used. */
+  apiKey?: SentKey | 'unreadable'
   /** The agent the job is for (its key is looked up by this name, on this computer only). */
   agent?: string
   /** The agent package the job comes with: its hash is checked on arrival. */

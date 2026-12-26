@@ -110,14 +110,14 @@ export function queueLost(job: Job, now: number, o: { at: number; unread: number
   const first = !o.stopped && job.lateOk && job.jobKeyHash && job.claimedBy ? firstRun(job, now) : null
   return {
     ...rest,
-    interrupted: { at: now, ...(limit ? { limit: { ...limit, most: now + MAX_QUEUE_TTL_MS } } : {}), lost: { worker: job.worker, at: o.at, ...(job.claimedBy ? { by: job.claimedBy } : {}), ...(gone ? { gone } : {}), ...(o.stopped ? { stopped: true as const } : {}), ...(first ? { first } : {}), ...(o.trusted ? { trusted: true as const, enrollment: o.trusted } : {}) } },
+    interrupted: { ...rest.interrupted!, ...(limit ? { limit: { ...limit, most: now + MAX_QUEUE_TTL_MS } } : {}), lost: { worker: job.worker, at: o.at, ...(job.claimedBy ? { by: job.claimedBy } : {}), ...(gone ? { gone } : {}), ...(o.stopped ? { stopped: true as const } : {}), ...(first ? { first } : {}), ...(o.trusted ? { trusted: true as const, enrollment: o.trusted } : {}) } },
   }
 }
 
 function firstRun(job: Job, now: number): FirstRun {
-  const { claimedAt, startedAt, placed, mainNote, moved, unreached, requeued, interrupted } = job
+  const { claimedAt, startedAt, placed, mainNote, moved, unreached, requeued, interrupted, runner, billing, apiKey, maxBudgetUsd, maxTurns } = job
   const { enrollment, trusted } = job.claimedBy!
-  return { at: now, keyHash: job.jobKeyHash!, enrollment, ...(trusted ? { trusted } : {}), was: JSON.parse(JSON.stringify({ claimedAt, startedAt, placed, mainNote, moved, unreached, requeued, interrupted })) as FirstRun['was'] }
+  return { at: now, keyHash: job.jobKeyHash!, enrollment, ...(trusted ? { trusted } : {}), was: JSON.parse(JSON.stringify({ claimedAt, startedAt, placed, mainNote, moved, unreached, requeued, interrupted, ...(apiKey ? { runner, billing, apiKey, maxBudgetUsd, maxTurns } : {}) })) as FirstRun['was'] }
 }
 
 /**

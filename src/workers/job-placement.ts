@@ -4,6 +4,8 @@ import { cloudWorkerName, loadCloudAccounts } from './cloud/accounts.ts'
 import { workerBehind, workerUnfit } from './worker-fit.ts'
 import { localVersionOf, workerUpdateOf } from './worker-updating.ts'
 import { authDir } from '../access/index.ts'
+import { apiKeysAt } from '../api-keys/index.ts'
+import { keyPassed } from '../ai-setup/view.ts'
 import { findJobApiKey } from './job-key.ts'
 import { normalizeJobHarness } from './job-command.ts'
 import { readAutoMode, readTierRoutes, TIER_ROUTES, type TierRoutes } from './model-tiers.ts'
@@ -99,6 +101,23 @@ export function placementLook(o: JobRouteOpts, config: Record<string, string>) {
   }
 }
 
+/** How a computer is chosen for the owner's API keys: a worker by its enrollment, and only one that says it takes a key with a job. */
+async function keyIds(o: JobRouteOpts): Promise<Map<string, string>> {
+  const ids = new Map([[LOCAL_WORKER, LOCAL_WORKER]])
+  for (const w of (await loadWorkers(authDir(o.seeyouraiHome))).workers) if (o.jobs.takesKeys?.(w.name)) ids.set(w.name, w.tokenHash)
+  return ids
+}
+
+/** What the owner's API keys can do for a job on each computer now, for whoever starts it. A computer without one that is meant for it is not in there. */
+export async function keysThere(o: JobRouteOpts, by: 'owner' | 'agents'): Promise<Map<string, 'can' | 'waits'>> {
+  const out = new Map<string, 'can' | 'waits'>()
+  for (const [name, id] of await keyIds(o)) {
+    const keys = await apiKeysAt(homeOf(o)).offered(id, by)
+    if (keys.length) out.set(name, keys.some(k => !keyPassed(k)) ? 'can' : 'waits')
+  }
+  return out
+}
+
 type Snapshot = Awaited<ReturnType<typeof placementSnapshot>>
 
 /** The key an open job counts under on a plan's computer. */
@@ -123,7 +142,8 @@ async function placeIn(o: JobRouteOpts, request: PlacementRequest, config: Recor
   const at = (o.now ?? Date.now)()
   const blind = request.repo ? await cannotRead(homeOf(o), request.repo, at) : null
   const cut = request.repo ? await cannotReach(homeOf(o), request.repo, at) : null
-  const candidates = blind?.size || cut?.size ? snapshot.candidates.map(c => ({ ...c, ...(blind?.has(c.computer) ? { noRepoAccess: true as const } : {}), ...(cut?.has(c.computer) ? { noHost: true as const } : {}) })) : snapshot.candidates
+  const keys = request.mayKey ? await keysThere(o, request.mayKey) : null
+  const candidates = blind?.size || cut?.size || keys?.size ? snapshot.candidates.map(c => ({ ...c, ...(keys?.has(c.computer) ? { key: keys.get(c.computer)! } : {}), ...(blind?.has(c.computer) ? { noRepoAccess: true as const } : {}), ...(cut?.has(c.computer) ? { noHost: true as const } : {}) })) : snapshot.candidates
   const p = pickPlacement(request, candidates, routes, snapshot.auto)
   if (p.ok || p.invalid || !cut?.size) return p
   // Rather not on a computer that could not reach the host a moment ago, but sooner there than nowhere: a short fault must not stop every job for 10 minutes.
@@ -267,6 +287,8 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
   for (const job of open) {
     // One waiting on a computer that is switched off starts nothing there, so it holds no plan.
     if (isFinal(job.status) || (job.status === 'queued' && offNow.has(job.worker))) continue
+    // On a key of the owner's list: no plan, and not this budget either.
+    if (job.apiKey) continue
     if (keyPlan && job.runner === 'agent-sdk') {
       openJobs.set(keyPlan.id, (openJobs.get(keyPlan.id) ?? 0) + 1)
       continue

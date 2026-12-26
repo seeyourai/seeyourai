@@ -271,11 +271,11 @@ export function parseApiKeyBudget(raw: string): { budget: ApiKeyBudget | null } 
 
 export const API_KEY_PLAN_ID = 'api-key'
 
-export function apiKeyPlan(budget: ApiKeyBudget, jobs: readonly Pick<Job, 'billing' | 'createdAt' | 'costUsd'>[],
+export function apiKeyPlan(budget: ApiKeyBudget, jobs: readonly Pick<Job, 'billing' | 'createdAt' | 'costUsd' | 'apiKey'>[],
   computers: readonly string[], settings: PlanSettings, now: number): Plan | null {
   const { amountUsd, startsAt, expiresAt } = budget
   if (startsAt === undefined || now < startsAt || now >= expiresAt) return null
-  const spent = jobs.reduce((sum, job) => job.billing === 'api-key' && job.createdAt >= startsAt && job.createdAt <= now
+  const spent = jobs.reduce((sum, job) => job.billing === 'api-key' && !job.apiKey && job.createdAt >= startsAt && job.createdAt <= now
     ? sum + (job.costUsd ?? 0) : sum, 0)
   // Keep floating-point noise from admitting another job at a decimal cap.
   const pct = Number((spent / amountUsd * 100).toFixed(12))
