@@ -6,3 +6,4 @@
 // Its shapes and the rules for "almost full" are in ./view.ts (no files, for the page); the route and the notice are in ./app.ts.
 
 export { createInsightsCache, type InsightsCache, measureUsage, type UsageResult } from './measure.ts'
+export { walkSize } from './walk-size.ts'

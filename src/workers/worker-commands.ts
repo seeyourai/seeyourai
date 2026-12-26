@@ -3,6 +3,7 @@
 // Live commands exist only in the daemon that accepted the owner's request.
 // Cached inventory and the audit trail can survive daemon restarts.
 
+import { type JobSpace, parseJobSpace } from './job-space-view.ts'
 import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import { createHmac, randomBytes } from 'node:crypto'
 import { join } from 'node:path'
@@ -41,6 +42,8 @@ export interface WorkerInfo {
   /** "Use the next one when one is out" is on there; absent from an older worker, which has no order. */
   claudeNext?: boolean
   agents: WorkerAgentInfo[]
+  /** What its job folders take and keep (job-space.ts); absent from an older worker, and until it has been measured. */
+  jobSpace?: JobSpace
   uptimeSec: number
   collectedAt: number
   /** The worker's check of the release it runs (worker-self-check.ts); absent from an older worker. */
@@ -78,7 +81,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     const { totalBytes, freeBytes } = record(v)
     return number(totalBytes) && number(freeBytes) ? { totalBytes, freeBytes } : null
   }
-  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, claudeAccounts, claudeNext, agents, uptimeSec, collectedAt, selfCheck, commands, terminal, keepTailscale, browser, gpu, jobsApiKey, memoryAvailableBytes, load1, cpuBusy, inUse } = record(value)
+  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, claudeAccounts, claudeNext, agents, uptimeSec, collectedAt, selfCheck, commands, terminal, keepTailscale, browser, gpu, jobsApiKey, memoryAvailableBytes, load1, cpuBusy, inUse, jobSpace } = record(value)
   const { platform, release, arch } = record(os)
   const mem = bytes(memory)
   const storage = bytes(disk)
@@ -105,6 +108,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
   // Lenient too: a list that is not short plain names is left out (the worker is then taken as knowing none).
   const known = Array.isArray(commands) && commands.length <= 32 && commands.every(c => typeof c === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(c))
     ? commands as string[] : undefined
+  const space = parseJobSpace(jobSpace)
   const used = parseInUse(inUse)
   const term = record(terminal)
   const shell = typeof term.user === 'string' && isLogName(term.user) && ['on', 'off', 'default'].includes(term.setting as string)
@@ -113,7 +117,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
   return { version, os: { platform, release, arch }, cpuCores, memory: mem, disk: storage,
     harnesses: { claude, antigravity, grok, codex, ollama }, ...(setup ? { aiSetup: setup } : {}), ...(accounts ? { claudeAccounts: accounts, ...(typeof claudeNext === 'boolean' ? { claudeNext } : {}) } : {}), agents: agentInfo, uptimeSec, collectedAt, ...(check ? { selfCheck: check } : {}),
     ...(known ? { commands: known } : {}), ...(shell ? { terminal: shell } : {}), ...(keep === null || isKeepTailscale(keep) ? { keepTailscale: { setting: keep } } : {}), ...(typeof browser === 'boolean' ? { browser } : {}), ...(typeof gpu === 'boolean' ? { gpu } : {}),
-    ...(jobsApiKey === true ? { jobsApiKey } : {}),
+    ...(jobsApiKey === true ? { jobsApiKey } : {}), ...(space ? { jobSpace: space } : {}),
     ...(number(memoryAvailableBytes) ? { memoryAvailableBytes } : {}), ...(number(load1) ? { load1 } : {}),
     ...(number(cpuBusy) && cpuBusy <= 1 ? { cpuBusy } : {}), ...(used || inUse === null ? { inUse: used } : {}) }
 }

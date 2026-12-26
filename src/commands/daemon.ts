@@ -15,9 +15,10 @@ import { hostDoor } from '../host/index.ts'
 import { localAiSetupReader } from '../ai-setup/index.ts'
 import { assets, compiledBinary, launcherOf } from '../lib/core/assets.ts'
 import { join } from 'node:path'
+import { statfs } from 'node:fs/promises'
 import { daemonUnit, createDaemonTick, everyMinute, spawnTick, type DaemonTick, createBackgroundWatch, isInstalledCopy, type BackgroundWatch } from '../service/index.ts'
 import { CRON_WAITS, daemonServiceInstalled, installDaemonService, retireTickJob } from '../service/app.ts'
-import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, computerTrustedFor, createBusyHistory, keepBusyHistory, createCloudRunner, CLOUD_TICK_MS, type CloudRunner, createLocalJobRunner, createWorkerAutoUpdater, createTerminalRelay, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, lastInputAgo, loadApprovals, type LocalJobRunner, type MachineSample, matchWorkerTerminalWs, moveOnRepoRefusal, moveOnUnreachable, moveWaitingJobs, notePeerPort, OFFICIAL_RELEASE_SOURCE, pageSocket, probeCert, probedEndpoint, type RelayPeer, type RelaySocket, RESERVED_WORKER_NAMES, terminalAudit, workerAutoUpdateOn, workerEndpoint, workerOfAddress, workerSocket, workerStewardSocket, type WorkerServiceOpts } from '../workers/app.ts'
+import { BUNDLE_MAX_BYTES, checkComputerDisks, diskComputers, cloneGraceMs, cloneMaxWaitMs, computerTrustedFor, createBusyHistory, keepBusyHistory, createCloudRunner, CLOUD_TICK_MS, type CloudRunner, createLocalJobRunner, createWorkerAutoUpdater, createTerminalRelay, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, lastInputAgo, loadApprovals, type LocalJobRunner, type MachineSample, matchWorkerTerminalWs, moveOnRepoRefusal, moveOnUnreachable, moveWaitingJobs, notePeerPort, OFFICIAL_RELEASE_SOURCE, pageSocket, probeCert, probedEndpoint, type RelayPeer, type RelaySocket, RESERVED_WORKER_NAMES, terminalAudit, workerAutoUpdateOn, workerEndpoint, workerOfAddress, workerSocket, workerStewardSocket, type WorkerServiceOpts } from '../workers/app.ts'
 import { isWorkerPath, workersAt, createJobMail } from '../workers/index.ts'
 import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { botsDirOf } from '../lib/core/declared.ts'
@@ -43,7 +44,7 @@ import { resolveBotRef } from '../agents/index.ts'
 import { ownerAlertSender, ownerHere, ownerNoticeSender } from '../owner/index.ts'
 import { alertClock } from '../lib/core/alert-clock.ts'
 import { startTailscaleKeeper } from '../keep-tailscale/index.ts'
-import { checkLowDisk } from '../insights/app.ts'
+import { checkLowDisk, toldLowDisk } from '../insights/app.ts'
 import { machineWatchdogDir } from '../lib/core/clock-stamp.ts'
 import { cloneTerminalTarget, sdkAgents, terminalTarget } from './terminal-routes.ts'
 import { extendHold } from '../lib/core/hold-timeout.ts'
@@ -284,7 +285,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const stewards = opts.stewards ?? localWorkerStewards(opts, workerCommands)
   // How busy each computer is: this one read here every minute, a worker's with its own calls (workers/busy-history.ts).
   const busyHistory = opts.busyHistory ?? (opts.seeyouraiHome ? createBusyHistory({ home: opts.seeyouraiHome, authDirPath: authDir(opts.seeyouraiHome) }) : undefined)
-  const busyKeeper = busyHistory && opts.readMachine !== false ? keepBusyHistory({ history: busyHistory, jobs, ...(opts.readMachine ? { machine: opts.readMachine } : {}) }) : undefined
+  const busyKeeper = busyHistory && opts.readMachine !== false ? keepBusyHistory({ history: busyHistory, jobs, ...(opts.readMachine ? { machine: opts.readMachine } : {}), ...(opts.seeyouraiHome ? { diskFree: () => statfs(opts.seeyouraiHome!).then(s => Number(s.bavail) * Number(s.bsize)) } : {}) }) : undefined
   // The owner's terminals on the workers: the sessions and their limits (workers/terminal-relay.ts); the sockets are below.
   const workerTerminals = createTerminalRelay({
     audit: line => { console.error(`daemon: ${line}`); return terminalAudit(homeOf(opts), line) },
@@ -1035,6 +1036,16 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
         home, insights,
         send: async message => (await ownerHere(home, opts.harnessDir ?? assets().root()).tell(message)) ?? false,
       }).catch(err => console.error('daemon: low disk check failed:', err))
+    }
+    // Every computer's disk, this one's and the workers', by the busy history (workers/disk-notice.ts).
+    if (!beside && busyHistory && opts.seeyouraiHome) {
+      void checkComputerDisks({
+        dir: machineWatchdogDir(home),
+        computers: () => diskComputers(opts.seeyouraiHome!),
+        points: name => busyHistory.points(name, 1),
+        send: async message => (await ownerHere(home, opts.harnessDir ?? assets().root()).tell(message)) ?? false,
+        toldElsewhere: async name => name === LOCAL_WORKER && await toldLowDisk(home),
+      }).catch(err => console.error('daemon: computer disk check failed:', err))
     }
     if (!beside) void background?.tick().catch(err => console.error('daemon: background running check failed:', err))
     if (!beside) void quietWatchTick(remote.computers, quietWatch).catch(err => console.error('daemon: quiet watch failed:', err))

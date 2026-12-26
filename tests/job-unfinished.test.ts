@@ -443,6 +443,19 @@ describe('the worker\'s side', () => {
     expect(await readFile(join(r.home, 'jobs', '.kept', ID, 'half.txt'), 'utf8')).toBe('half\n')
   }, 30_000)
 
+  test('the kept checkout loses at once what can be made again', async () => {
+    const r = await run(`echo node_modules/ >> .git/info/exclude; mkdir -p node_modules/pkg; echo x > node_modules/pkg/index.js; echo A=1 > .env\n${waits}`)
+    expect(await readFile(join(r.home, 'jobs', '.kept', ID, 'half.txt'), 'utf8')).toBe('half\n')
+    expect(await lstat(join(r.home, 'jobs', '.kept', ID, 'node_modules')).catch(() => null)).toBeNull()
+    expect(await git(join(r.home, 'jobs', '.kept', ID), 'log', '-1', '--format=%s')).toContain('more')
+  }, 30_000)
+
+  test('a checkout that cannot be moved aside is left where it is, never deleted with the work in it', async () => {
+    const r = await run(`echo taken > "$OUT/jobs/.kept"; echo A=1 > .env\n${waits}`)
+    expect(String(r.ended[0]!.result)).toContain('could not be kept')
+    expect(await readFile(join(r.home, 'jobs', ID, 'half.txt'), 'utf8')).toBe('half\n')
+  }, 30_000)
+
   test('a folder with a .git of its own is left out: the rest comes back, and it says which and where it is kept', async () => {
     const r = await run(`mkdir -p tool/.git; echo mine > tool/work.txt\n${waits}`)
     expect(r.bundles).toMatchObject([{ commits: 1 }, { commits: 2, unfinished: true }])

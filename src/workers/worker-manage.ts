@@ -126,6 +126,8 @@ function workerTerminalInfo(home: string): Pick<WorkerInfo, 'terminal'> {
 
 export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
   const info = await computerInfo(d)
+  const jobSpace = d.jobSpace?.()
+  if (jobSpace) info.jobSpace = jobSpace
   if (!d.inUseSince) return info
   const since = d.inUseSince()
   return { ...info, inUse: since === null ? null : { since } }

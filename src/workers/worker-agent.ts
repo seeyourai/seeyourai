@@ -16,13 +16,15 @@ import { JOB_ID_RE } from './job-store.ts'
 import { ensureSelfCheck, readSelfCheck, type SelfCheckRun } from './worker-self-check.ts'
 import { COMMAND_NONCE_RE, parseCommandClaim, WORKER_CMD_ID_RE } from './worker-commands.ts'
 import { keptRoot, removeJobDir, workerJobsRoot } from './workspace.ts'
+import { jobSpaceCache, measureJobSpace } from './job-space.ts'
+import { workerReposRoot } from './repo.ts'
 import { asideLate, deliverLate, dropAllLate, LATE_FIRST_WAIT_MS, lateEnrollment, nothingLate } from './late-delivery.ts'
 import { autoRoom, MACHINE_HEADER, machineHeader, readMachine } from './local-jobs.ts'
 import { parseCapacityHeader, type WorkerCapacity } from './worker-tokens.ts'
 import { jobSlotsHeld, MAX_JOB_SLOTS, tryAllJobSlots, tryJobSlot } from './worker-maintenance.ts'
 import { JobLink, PrimaryFile, RunDeps, RunOutcome, WorkerJobPayload } from './worker-types.ts'
 import { IDENTITY_DEADLINE_MS, boundedIdentity, latePrimarySender, loadPrimary, primaryFetch, primaryLink, refusals } from './worker-primary.ts'
-import { beforeOf, clearEarlierRun, endLeftRunning, packageOf, startOf, runJob, sweepLeftovers, trackAsking, workerJobGroups } from './worker-run-job.ts'
+import { beforeOf, clearEarlierRun, endLeftRunning, packageOf, startOf, runJob, sweepLeftovers, tidyBusy, trackAsking, workerJobGroups } from './worker-run-job.ts'
 import { limitsInUse } from './in-use.ts'
 import { LOOK_AT_PERSON_MS, watchPerson } from './person-here.ts'
 import { reportWorkerInfo, runManagementCommand } from './worker-manage.ts'
@@ -61,6 +63,8 @@ export async function roomForAnotherJob(o: {
   log: (line: string) => void
   state: { diskSaid: boolean }
   freeDiskBytes: () => Promise<number | null>
+  /** Short of disk: clear what ended jobs left, now, before saying there is no room. */
+  makeRoom?: () => Promise<void>
   machine: () => Promise<Awaited<ReturnType<typeof readMachine>>>
 }): Promise<boolean | 'reviewer'> {
   if (o.running >= o.slots) return false
@@ -75,8 +79,12 @@ export async function roomForAnotherJob(o: {
   o.starts.push(...young)
   const recent = young.filter(x => t - x < 60_000)
   if (o.running > 0) {
-    const disk = await o.freeDiskBytes()
+    let disk = await o.freeDiskBytes()
     const promised = Math.min(young.length, o.running) * JOB_DISK_BYTES
+    if (disk !== null && disk - promised < cap.minFreeDiskGb * 1024 ** 3 && o.makeRoom) {
+      await o.makeRoom()
+      disk = await o.freeDiskBytes()
+    }
     if (disk !== null && disk - promised < cap.minFreeDiskGb * 1024 ** 3) {
       if (!o.state.diskSaid) { o.log(`not taking another job: ${(disk / 1024 ** 3).toFixed(1)} GB of disk is free${promised ? `, and the jobs that just started may still take ${promised / 1024 ** 3} GB: that is` : ','} under the ${cap.minFreeDiskGb} GB the owner asked to keep`); o.state.diskSaid = true }
       return false
@@ -103,8 +111,13 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
   // Each program of a job is written down while it runs, so that a worker that comes back after a kill ends what the old one left (job-groups.ts).
   const groups = workerJobGroups(d0, log)
   const person = watchPerson({ ago: d0.lastInput ?? (async () => null), now: d0.now ?? Date.now })
+  /** Jobs and clones that run here or wait, by id: their folders are never touched. */
+  const here = new Set<string>()
+  const busy = (): ReadonlySet<string> => here
+  const space = jobSpaceCache(() => measureJobSpace({ roots: [d0.jobsRoot ?? workerJobsRoot(d0.home)], running: here, copies: workerReposRoot(d0.home), now: d0.now }), { now: d0.now })
   const d: RunDeps = {
     ...d0,
+    jobSpace: space.get,
     inUseSince: person.since,
     onState: s => {
       if ((s.state === 'setup-started' || s.state === 'started') && s.pid) {
@@ -116,6 +129,7 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
   }
   /** runJob, once nothing is left of an earlier run of that job here. */
   const runClear = async (job: WorkerJobPayload, link: JobLink, rd: RunDeps): Promise<'ok' | 'revoked'> => {
+    await tidying
     const why = await clearEarlierRun(rd, groups, job.id, log)
     if (why) {
       log(`job ${job.id}: not started: ${why}`)
@@ -135,6 +149,14 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
   if (jobSlotsHeld(d.home) === 0) await sweepLeftovers(d, log, groups)
   else await endLeftRunning(d, groups)
 
+  /** False until the self-check is over: it runs a job of its own, which holds no slot. */
+  let checked = !d.selfCheck
+  /** The housekeeping under way while jobs run: one at a time, and no job starts in the middle of it. */
+  let tidying: Promise<void> | null = null
+  const tidy = (): Promise<void> => (tidying ??= tidyBusy(d, log, groups, busy, checked && jobSlotsHeld(d.home) <= running.size)
+    .catch(e => log(`housekeeping failed: ${e instanceof Error ? e.message : String(e)}`))
+    .finally(() => { tidying = null; space.stale() }))
+
   const loopAc = new AbortController()
   const onParentAbort = () => loopAc.abort(d.signal?.reason)
   d.signal?.addEventListener('abort', onParentAbort)
@@ -148,10 +170,11 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
   const stopReports = (d.reportEvery ?? ((fn: () => void) => { const t = setInterval(fn, REPORT_EVERY_MS); return () => clearInterval(t) }))(() => {
     if (loopAc.signal.aborted) return
     if (d.manage) void reportWorkerInfo(primary, d)
-    if (instancesRunning() > 0) return
-    // Every slot held while it sweeps (none free: a job runs, so nothing is touched), so no job can start in the middle of it.
-    const release = tryAllJobSlots(d.home)
-    if (!release) return
+    // Every slot held while the whole sweep runs, so no job can start in the middle of it. With a job or a clone running,
+    // only what ended jobs left is looked at (tidy).
+    if (tidying) return
+    const release = instancesRunning() > 0 ? null : tryAllJobSlots(d.home)
+    if (!release) { void tidy(); return }
     void sweepLeftovers(d, log, groups).catch(e => log(`housekeeping failed: ${e instanceof Error ? e.message : String(e)}`)).finally(release)
   })
 
@@ -283,7 +306,14 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
     running: running.size, blocked: asking.size, reviewed: reviewersOnly ? reviewed.size : 0, slots, inUseMost: await mostInUse(), capacity, starts, now: d.now ?? Date.now, log, state: room,
     freeDiskBytes: () => statfs(d.home).then(s => Number(s.bsize) * Number(s.bavail)).catch(() => null),
     machine: () => (d.machine ?? readMachine)().catch(() => null),
+    makeRoom: async () => {
+      // Looked for again and again while the disk is short: once a minute is enough.
+      if (now() - madeRoomAt < 60_000) return
+      madeRoomAt = now()
+      await tidy()
+    },
   })
+  let madeRoomAt = -Infinity
   let started = 0
   const takeSlot = () => tryJobSlot(d.home, MAX_JOB_SLOTS, running.size === 0)
   const slotFree = () => { const r = takeSlot(); r?.(); return r !== null }
@@ -300,7 +330,7 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
           log(`self-check passed on v${currentHarnessVersion(d)} after an update; the pause from the failed check on v${before.version} is lifted`)
         }
         if (d.manage && !loopAc.signal.aborted) void reportWorkerInfo(primary, d)
-        if (verdict.ok) break
+        if (verdict.ok) { checked = true; break }
         // Held: no job is claimed, but the command loop still answers (`resume`, `info`) until the owner clears the pause; then it checks again.
         while (!loopAc.signal.aborted && await isWorkerPaused(d.home)) {
           d.onJobLoop?.('held')
@@ -387,9 +417,10 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
           ...(typeof j.agent === 'string' ? { agent: j.agent } : {}), ...(packageOf(j.package) ? { package: packageOf(j.package)! } : {}),
         }
         d.onJobLoop?.('instance-start')
+        here.add(ip.id)
         const run = runClear(ip, primaryLink(primary, ip, d), { ...d, primaryNodeId: primary.primaryNodeId, signal: loopAc.signal, onState: s => d.onState?.({ ...s, instance: true }) })
           .then(out => { if (out === 'revoked') setOutcome({ stopped: 'revoked' }) }, e => log(`instance ${j.instance}: ${e instanceof Error ? e.message : String(e)}`))
-          .finally(() => { instances.delete(run); d.onJobLoop?.('instance-end') })
+          .finally(() => { instances.delete(run); here.delete(ip.id); d.onJobLoop?.('instance-end') })
         instances.add(run)
         continue
       }
@@ -431,6 +462,7 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
         ...(j.takeOver === true ? { takeOver: true as const } : {}),
         ...(beforeOf(j.before) ? { before: beforeOf(j.before)! } : {}),
       }
+      here.add(payload.id)
       const earlier = runs.get(payload.id)
       const mine = new AbortController()
       const run: Promise<void> = (async () => {
@@ -456,13 +488,20 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
         const msg = err instanceof Error ? err.message : String(err)
         log(`job ${payload.id} failed unexpectedly: ${msg}`)
         await primaryLink(primary, payload, d).finish({ status: 'failed', result: `the worker hit an unexpected error: ${msg}`, reason: 'worker error', exitCode: null }).catch(() => {})
-      }).finally(() => { running.delete(run); if (runs.get(payload.id)?.run === run) runs.delete(payload.id); if (d.manage && !loopAc.signal.aborted) void reportWorkerInfo(primary, d) })
+      }).finally(() => {
+        running.delete(run)
+        if (runs.get(payload.id)?.run === run) { runs.delete(payload.id); here.delete(payload.id) }
+        // At a job's end, what it (or an earlier one) left goes at once.
+        if (!loopAc.signal.aborted) void tidy()
+        if (d.manage && !loopAc.signal.aborted) void reportWorkerInfo(primary, d)
+      })
       running.add(run)
       runs.set(payload.id, { run, stop: () => mine.abort() })
     }
     } finally {
       // Stopping: each job was told by loopAc and ends itself; none is left behind.
       await Promise.allSettled([...running])
+      await tidying
     }
   }
 

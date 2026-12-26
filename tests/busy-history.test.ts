@@ -8,6 +8,7 @@ import { join, relative } from 'node:path'
 import { createBackup } from '../src/backup/index.ts'
 import { botRefs } from '../src/agents/index.ts'
 import { busyHistoryDir, busyHistoryPath, createBusyHistory, forgetBusyHistory, keepBusyHistory, MAX_FILE_BYTES, readBusyPoints } from '../src/workers/busy-history.ts'
+import { parseWorkerInfo } from '../src/workers/worker-commands.ts'
 import { BUSY_MAX_POINTS, BUSY_SLOT_MS, type BusyAnswer } from '../src/workers/busy-view.ts'
 import { jobRoutes } from '../src/workers/job-routes.ts'
 import { LOCAL_WORKER, MACHINE_HEADER, machineHeader, type MachineSample, parseMachineHeader, saveLocalJobs } from '../src/workers/local-jobs.ts'
@@ -214,6 +215,18 @@ describe('the routes', () => {
     }
     return { ...r, busy, call, says }
   }
+
+  test('a computer\'s page has what its job folders take: a worker\'s from its report, this computer\'s from its runner', async () => {
+    const r = await routes()
+    const space = { bytes: 5, partial: false, running: { n: 0, bytes: 0 }, kept: { n: 1, bytes: 5 }, other: { n: 0, bytes: 0 }, measuredAt: T0 }
+    const base = { version: '1.0.0', os: { platform: 'Linux', release: '1', arch: 'x64' }, cpuCores: 4, memory: { totalBytes: 8, freeBytes: 4 }, disk: null, harnesses: { claude: true, antigravity: false, grok: false, codex: false, ollama: false }, agents: [], uptimeSec: 1, collectedAt: T0 }
+    expect(parseWorkerInfo({ ...base, jobSpace: space })!.jobSpace).toEqual(space)
+    // An older worker says nothing of it, and a figure that is not one is left out: the report still counts.
+    expect(parseWorkerInfo(base)!.jobSpace).toBeUndefined()
+    expect(parseWorkerInfo({ ...base, jobSpace: { bytes: 'lots' } })).not.toBeNull()
+    const mine = await jobRoutes(new Request(`http://127.0.0.1:4300/api/workers/${LOCAL_WORKER}/busy`), new URL(`http://127.0.0.1:4300/api/workers/${LOCAL_WORKER}/busy`), OWNER as never, { ...r.opts(), busy: r.busy, localJobs: { space: () => space } } as never)
+    expect(((await mine!.json()) as BusyAnswer).jobSpace).toEqual(space)
+  })
 
   test('a worker says its figures with its own call; its page has them with its limits and its jobs', async () => {
     const r = await routes()

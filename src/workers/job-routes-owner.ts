@@ -318,11 +318,13 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     const local = w ? null : await loadLocalJobs(homeOf(o))
     const c = w ? workerCapacity(w) : null
     const connected = !w || !o.workerCommands || (await o.workerCommands.cachedInfo(name, w.tokenHash)).connected
+    const jobSpace = w ? (await o.workerCommands?.cachedInfo(name, w.tokenHash))?.info?.jobSpace : o.localJobs?.space?.()
     const answer: BusyAnswer = {
       now: connected ? o.busy.now(name) : null,
       jobs: (await o.jobs.list({ worker: name })).filter(takesSlot).length,
       atOnce: c ? c.cap : local!.enabled ? local!.maxAtOnce : null,
       limits: c ? (c.auto ? { cpuPct: c.cpuPct, memoryPct: c.memoryPct } : null) : local!.enabled ? { cpuPct: local!.cpuPct, memoryPct: local!.memoryPct } : null,
+      ...(jobSpace ? { jobSpace } : {}),
       points: await o.busy.points(name, url.searchParams.get('days') === '7' ? 7 : 1),
     }
     return Response.json(answer, nostore)

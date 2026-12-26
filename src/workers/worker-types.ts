@@ -1,5 +1,6 @@
 // The shapes the worker's pieces pass around: what it keeps of its primary, its dependencies, the job it is handed.
 
+import type { JobSpace } from './job-space-view.ts'
 import type { TailscaleParts } from '../keep-tailscale/index.ts'
 import type { GroupMembers } from './job-groups.ts'
 import type { CarriedVerdict } from './job-verdict.ts'
@@ -99,6 +100,8 @@ export interface RunDeps {
   gitExec?: GitExec
   /** Git for looking through a finished instance's folder for work to keep (tests only; production runs it in the sandbox, workers/unsaved-work.ts). */
   scanGit?: BundleGit
+  /** What this worker's job folders take, for its report (job-space.ts); set by the worker's run. */
+  jobSpace?: () => JobSpace | undefined
   /** The most a job's commits may weigh (tests). */
   maxBundleBytes?: number
   /** Own limit for each clone or fetch of a job's repo (default 15 min). */

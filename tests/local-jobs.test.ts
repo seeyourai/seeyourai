@@ -11,7 +11,7 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { needs } from './helpers/capabilities.ts'
-import { chmod, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, realpath, rm, symlink, writeFile, utimes, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir, createSession, loadAuth, saveAuth } from '../src/access/auth-store.ts'
@@ -858,7 +858,7 @@ describe('a setup allowed when a job on this computer was made, and not when it 
 
 describe('the leftover sweep never touches a job that runs', () => {
   /** A runner whose jobs make their folder and record their group, then wait for `release`; the sweep's group lookup waits for `lookup`. */
-  async function gated(o: { lookupGate?: Promise<void> } = {}) {
+  async function gated(o: { lookupGate?: Promise<void>; others?: Promise<void> } = {}) {
     const home = await temp('sweep-race')
     await saveLocalJobs(home, { enabled: true })
     const jobs = createJobService({ home, authDirPath: authDir(home), botDir: async () => null, localEnabled: async () => true })
@@ -867,6 +867,7 @@ describe('the leftover sweep never touches a job that runs', () => {
     const killed: number[] = []
     const logs: string[] = []
     let dir = ''
+    let first = ''
     const runner = createLocalJobRunner({
       home, jobs, waitS: 0, pause: yieldTurn, botDirs: async () => [], machine: async () => ROOMY, log: l => { logs.push(l) },
       groupMembers: async pgid => { await o.lookupGate; return [{ pid: pgid + 1, cwd: dir ? await realpath(dir).catch(() => dir) : null }] },
@@ -877,7 +878,7 @@ describe('the leftover sweep never touches a job that runs', () => {
         await writeFile(join(dir, 'work.txt'), 'in progress')
         d.onState?.({ job: job.id, state: 'started', pid: 5151 })
         started.resolve(job.id)
-        await release.promise
+        await (o.others && job.id !== first ? o.others : release.promise)
         // Its folder is still its own: a sweep in the middle would have removed it.
         await readFile(join(dir, 'work.txt'), 'utf8')
         await link.finish({ status: 'done', result: 'Done', exitCode: 0 })
@@ -886,6 +887,7 @@ describe('the leftover sweep never touches a job that runs', () => {
     })
     const made = await jobs.create({ worker: LOCAL_WORKER, prompt: 'example task' })
     if (!made.ok) throw new Error(made.error)
+    first = made.job.id
     return { home, jobs, runner, id: made.job.id, started, release, killed, logs, dir: () => dir }
   }
 
@@ -905,6 +907,34 @@ describe('the leftover sweep never touches a job that runs', () => {
       t.release.resolve()
       await until(async () => (await t.jobs.get(t.id))!.status === 'done', 'the job to end')
     } finally { t.release.resolve(); await t.runner.stop() }
+  })
+
+  test('while a job runs, a kept folder past its time and what an ended job left in another slot still go', async () => {
+    const others = Promise.withResolvers<void>()
+    const t = await gated({ others: others.promise })
+    try {
+      // One at a time, so that the second job below is still waiting when the runner looks.
+      await t.runner.configure({ maxAtOnce: 1 })
+      await t.runner.startIfReady()
+      await t.started.promise
+      const left = join(t.home, 'local-jobs', 'run-3', 'j-leftleftle')
+      const old = join(t.home, 'local-jobs', 'run-3', '.kept', 'j-oldoldoldo')
+      const queued = join(t.home, 'local-jobs', 'run-3', 'j-waitswaits')
+      // The earlier folder of a job that waits to go on stays, whatever its age.
+      const waiting = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'another example task' })
+      if (!waiting.ok) throw new Error(waiting.error)
+      const earlier = join(t.home, 'local-jobs', 'run-3', '.kept', waiting.job.id)
+      for (const d of [left, old, queued, earlier]) { await mkdir(d, { recursive: true }); await writeFile(join(d, 'f'), 'x') }
+      await writeFile(join(t.home, 'jobs', 'j-waitswaits.json'), '{"not": "readable as a job')
+      const before = new Date(Date.now() - 4 * 24 * 3600_000)
+      await utimes(old, before, before)
+      await utimes(earlier, before, before)
+      // A job's end is what makes the runner look again.
+      t.release.resolve()
+      await until(async () => !(await stat(left).catch(() => null)) && !(await stat(old).catch(() => null)), 'the tidy')
+      expect(await stat(queued).then(() => true, () => false)).toBe(true)
+      expect(await stat(earlier).then(() => true, () => false)).toBe(true)
+    } finally { t.release.resolve(); others.resolve(); await t.runner.stop() }
   })
 
   test('a job claimed while a sweep is under way starts only when the sweep is over', async () => {

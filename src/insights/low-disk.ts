@@ -32,6 +32,14 @@ export async function almostFullBytes(home: string): Promise<number> {
   return (typeof gb === 'number' && Number.isFinite(gb) && gb >= 0 ? gb : NEARLY_FULL_GB) * 1024 ** 3
 }
 
+/** Has the owner heard that this computer's disk is low, and not recovered since? */
+export async function toldLowDisk(home: string): Promise<boolean> {
+  try {
+    const s = await readState(join(machineWatchdogDir(home), 'low-disk-notice.json'))
+    return s.notifiedWhileLow || s.notifiedNearlyFull === true
+  } catch { return false }
+}
+
 async function readState(path: string): Promise<NoticeState> {
   try {
     return JSON.parse(await readFile(path, 'utf8'))

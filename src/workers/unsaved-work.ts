@@ -32,7 +32,7 @@ const none: UnsavedWork = { keep: false, why: '' }
 const lastLine = (s: string) => s.split('\n').map(l => l.trim()).filter(Boolean).slice(-1).join(' ').slice(0, 200)
 
 /** Repositories (folders holding a `.git`) under `dir`, never following a link; `tooMuch` when the bound was hit. */
-async function findRepos(dir: string): Promise<{ repos: string[]; tooMuch: boolean; unreadable: string | null }> {
+export async function findRepos(dir: string): Promise<{ repos: string[]; tooMuch: boolean; unreadable: string | null }> {
   const repos: string[] = []
   let seen = 0
   let tooMuch = false

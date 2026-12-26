@@ -9,7 +9,7 @@ import { api } from '../api.ts'
 import { busyDots, busyPaths, busyRuns, busyTicks, busyX, busyY, dotAt, dotWords, jobsTop, type BusyDot, type BusyFigure, type Plot } from '../busy-chart.ts'
 import { bytes } from '../format.ts'
 import { usePoll } from '../hooks.ts'
-import { busySentence, cpuFull, memoryFull, type BusyAnswer, type BusyDays, type BusyNow } from '../../workers/view.ts'
+import { busySentence, cpuFull, jobSpaceLines, memoryFull, type BusyAnswer, type BusyDays, type BusyNow } from '../../workers/view.ts'
 import { ErrorBox } from './basics.tsx'
 import { Section } from './Section.tsx'
 
@@ -190,6 +190,11 @@ export function BusyView({ data, days, now }: { data: BusyAnswer; days: BusyDays
     <div className="flex flex-col gap-2 desk:gap-3">
       <p className="m-0 text-sm" data-testid="busy-sentence">{sentence}</p>
       <Tiles data={data} />
+      {data.jobSpace && (
+        <div className="text-sm text-dim [overflow-wrap:anywhere]" data-testid="job-space">
+          {jobSpaceLines(data.jobSpace).map(line => <p key={line} className="m-0">{line}</p>)}
+        </div>
+      )}
       <BusyGraphs data={data} days={days} now={now} summary={sentence} />
     </div>
   )

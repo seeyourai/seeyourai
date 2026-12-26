@@ -9,6 +9,7 @@ import { dirname, join, sep } from 'node:path'
 import { isFinal, JOB_ID_RE, type JobStatus } from './job-store.ts'
 import { jobEnvFile, jobEnvScript, jobTmpDir } from './job-command.ts'
 import { BEFORE_DIR_NAME } from './job-restart.ts'
+import { removeCheckFolder } from './check-cleanup.ts'
 
 export const workerJobsRoot = (home: string): string => join(home, 'jobs')
 
@@ -69,8 +70,9 @@ export async function refuseRemoval(home: string, id: string, botDirs: readonly 
 export async function removeJobDir(home: string, id: string, botDirs: readonly string[], rootDir?: string): Promise<{ removed: boolean; why?: string }> {
   const why = await refuseRemoval(home, id, botDirs, rootDir)
   if (why) return { removed: false, why }
-  // rm does not follow symlinks inside the folder: it removes the links themselves.
-  await rm(join(rootDir ?? workerJobsRoot(home), id), { recursive: true, force: true })
+  // It does not follow symlinks inside the folder: it removes the links themselves. Folders a job's tools made read-only (some
+  // package caches do) are opened first: a plain rm fails on them, and the folder would stay for ever.
+  try { await removeCheckFolder(join(rootDir ?? workerJobsRoot(home), id)) } catch (e) { return { removed: false, why: `it could not be deleted (${e instanceof Error ? e.message : String(e)})` } }
   return { removed: true }
 }
 
@@ -80,7 +82,7 @@ export const KEEP_MS = 3 * 24 * 60 * 60 * 1000
 export const KEEP_MAX_FOLDERS = 5
 
 /** Has the job of this kept folder (or of its second name, `<id>old1`) not ended? Known where the job records are; a worker has none. A record that cannot be read may be of an open job. */
-async function stillOpen(home: string, name: string): Promise<boolean> {
+export async function stillOpen(home: string, name: string): Promise<boolean> {
   const text = await readFile(join(home, 'jobs', `${name.replace(/old\d$/, '')}.json`), 'utf8').catch((e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? null : ''))
   if (text === null) return false
   try { return !isFinal((JSON.parse(text) as { status: JobStatus }).status) } catch { return true }
@@ -91,7 +93,7 @@ async function stillOpen(home: string, name: string): Promise<boolean> {
  * removeJobDir (exact folder, same refusals as a job's own). One whose job has not ended stays, however old: the job goes on from it
  * (it can wait for long, for a computer that is switched off). Returns the ids removed.
  */
-export async function pruneKept(home: string, botDirs: readonly string[], o: { rootDir?: string; now?: number; maxAgeMs?: number; max?: number } = {}): Promise<string[]> {
+export async function pruneKept(home: string, botDirs: readonly string[], o: { rootDir?: string; now?: number; maxAgeMs?: number; max?: number; /** Jobs that run here: their folders stay. */ skip?: ReadonlySet<string> } = {}): Promise<string[]> {
   const kroot = keptRoot(home, o.rootDir)
   if ((await lstat(kroot).catch(() => null))?.isSymbolicLink()) return []
   const names = (await readdir(kroot).catch(() => [] as string[])).filter(n => JOB_ID_RE.test(n))
@@ -106,7 +108,7 @@ export async function pruneKept(home: string, botDirs: readonly string[], o: { r
   const gone: string[] = []
   for (const [i, it] of items.entries()) {
     if (now - it.at <= (o.maxAgeMs ?? KEEP_MS) && i < max) continue
-    if (await stillOpen(home, it.id)) continue
+    if (o.skip?.has(it.id.replace(/old\d$/, '')) || await stillOpen(home, it.id)) continue
     const r = await removeJobDir(home, it.id, botDirs, kroot)
     if (r.removed) gone.push(it.id)
   }

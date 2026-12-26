@@ -141,7 +141,7 @@ the agent reads it.
 - The worker can also run its own declared agents, whose sessions and memory are
   separate from jobs.
 
-**Where jobs live, and what is cleaned.** The job's folder is its checkout only; the small records (`<id>.json`, `<id>.events.jsonl`, `<id>.terminal.jsonl`) sit beside it in `<home>/jobs/`, so `job status` and `job logs` never need the checkout. The worker removes the folder when the job ends, and with it the job's Claude Code session, which is kept only while the job runs so that you can [take it over](#hand-it-a-job). A folder it kept because its commits could not be sent (`.kept/`) is removed after 3 days, and any leftover folder from a stopped run is removed too: on start, then every 10 minutes while no job or instance is running (each removal is one log line). The worker is not told when you run `job fetch`, so age is the rule there. On the primary, an ended job older than 30 days moves its record, events and terminal to `<home>/jobs-archive/`: `job list` and the dashboard show only recent jobs, and `job status <id>` and `job logs <id>` still find an archived one.
+**Where jobs live.** The job's folder is its checkout only; the small records (`<id>.json`, `<id>.events.jsonl`, `<id>.terminal.jsonl`) sit beside it in `<home>/jobs/`, so `job status` and `job logs` never need the checkout. What is removed, what stays and for how long is in one place: [What a computer keeps, and for how long](#what-a-computer-keeps-and-for-how-long).
 
 ## Before you start
 
@@ -1112,6 +1112,23 @@ and which sets the three variables. The job can read the script but not change i
 `.seeyourai-tmp` (git-ignored) also holds Claude Code's own temp files and the job's package caches, and is the temp folder of
 jobs run by other programs.
 
+## What a computer keeps, and for how long
+
+A computer cleans up after its jobs by itself, also while it is never idle. This is done at a job's end and on the loops that run anyway (a worker's report every 10 minutes; on the main computer, about every 10 minutes while it runs jobs of its own).
+
+| What | Where | How long |
+| --- | --- | --- |
+| A job's checkout, its package and its temp folder | `<home>/jobs/<id>`, `.package/<id>`, the temp folder above (on the main computer `<home>/local-jobs/`) | Deleted when the job ends and its work is delivered. What a stopped run left goes at the next job's end or report, while other jobs run. A folder with git work in it is kept instead. |
+| A kept checkout: work that did not reach the main computer | `.kept/<id>` | 3 days, at most 5 (a sixth removes the oldest). One whose job has not ended stays. The git work stays whole; what can be made again goes at once (below). |
+| Shared copies of repos | `<home>/worker/repos` | Not removed. |
+| The record, commits and files of a job | `<home>/jobs` on the main computer | 30 days, then the record moves to `<home>/jobs-archive`; commits and files are kept for two weeks. |
+
+- **What can be made again** is, in a kept checkout: what the setup step downloaded, the job's temp folder and its package caches, and folders named `node_modules`, `dist`, `build`, `target`, `.next`, `.turbo`, `.gradle`, `__pycache__`, `.venv` or `venv`. A named folder goes only when git says it is ignored, holds no tracked file and has no repository inside. Where git cannot be run safely (no sandbox, or settings in the checkout that would run a program), it stays.
+- **Never removed by the program:** work that did not reach the main computer (before its 3 days); a folder of a job or clone that runs or waits; a folder whose name is not a job's; anything outside the framework's folders; anything reached through a symbolic link. When in doubt it stays.
+- **Short of disk,** a worker does this cleaning at once before it says it has no room. It does not shorten the 3 days.
+- **What you see.** A computer's own page says how much its jobs folder holds (and, for a worker, its repo copies) and what is kept. The figures are measured at most every 30 minutes, and after a cleaning. A worker on an older release sends none.
+- **A disk notice** goes to you once when a computer has under 20 GB free, or will be full within about two days at the pace of the last day. It comes again only after the computer had 25 GB free and was no longer filling.
+
 ## Jobs at once on a worker
 
 How many jobs a worker takes at once is the owner's setting, kept on the primary per worker. A worker
@@ -1171,7 +1188,7 @@ The **Computers** list shows each computer's CPU and memory over the last 5 minu
 
 ![How busy a computer has been: CPU, memory and jobs over the last 24 hours](media/machines-busy-phone.webp)
 
-- **What is kept:** for every 5 minutes, the average and the highest CPU, the average memory and the most jobs at once. Only figures: never the name of a job, a program or a person.
+- **What is kept:** for every 5 minutes, the average and the highest CPU, the average memory, the most jobs at once and the free disk. Only figures: never the name of a job, a program or a person.
 - **How long and how much:** 7 days, so at most 2,016 lines. The oldest goes first. That is under 100 KB for each computer, and a file over 1 MB is never read or written.
 - **Where:** `<home>/computer-history/<name>.ndjson` on the primary, one JSON object a line, readable by you only. It is not in the brain (so never in git), a backup or what a job is sent.
 - **How it gets there:** a worker sends its own reading about once a minute with a call it makes anyway. The primary keeps the last 5 minutes in memory and writes the file once per 5 minutes, so a crash loses those 5 minutes at most.

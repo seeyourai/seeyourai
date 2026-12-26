@@ -1,6 +1,8 @@
 // How busy a computer is, for the pages: the shape of its figures, when it counts as full, and the one sentence about its
 // history. Pure (no files, no Node). What keeps the history is busy-history.ts.
 
+import type { JobSpace } from './job-space-view.ts'
+
 /** One point of the history covers this long. */
 export const BUSY_SLOT_MS = 5 * 60_000
 /** The most points kept for one computer: 7 days of them. */
@@ -22,6 +24,8 @@ export interface BusyPoint {
   m?: number
   /** The most jobs running at once. */
   j: number
+  /** Disk free, in GB to one decimal; absent when no reading of it came in those 5 minutes. */
+  d?: number
 }
 
 /** A computer now: the average of its readings of the last 5 minutes. */
@@ -42,6 +46,8 @@ export interface BusyAnswer {
   atOnce: number | null
   /** Where it stops taking new jobs; null when it goes by a fixed number of jobs. */
   limits: { cpuPct: number; memoryPct: number } | null
+  /** What its job folders take and keep; absent from an older worker, and until it has been measured. */
+  jobSpace?: JobSpace
   /** Oldest first. A time with no point is a time with no figures: it was off, asleep or not connected. */
   points: BusyPoint[]
 }

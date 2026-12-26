@@ -6,7 +6,7 @@
 // (workers/local-jobs.ts autoRoom), checked each time a job would start; a job waiting for room says why (status().waiting).
 
 import type { RunDeps } from './worker-types.ts'
-import { runJob } from './worker-run-job.ts'
+import { runJob, tidyBusy } from './worker-run-job.ts'
 import type { JobLink } from './worker-types.ts'
 import { unlockForRemoval } from '../link/agent-package.ts'
 import { sweepChecks } from './check-cleanup.ts'
@@ -18,7 +18,9 @@ import { localTailnet } from '../access/index.ts'
 import { JOB_TMP_NAME, normalizeJobHarness } from './job-command.ts'
 import { listCommandTmps, removeCommandTmp } from './job-tmp.ts'
 import type { JobService } from './job-files.ts'
-import { keepJobDir, keptRoot, pruneKept, putBackBefore, removeJobDir } from './workspace.ts'
+import { keepJobDir, keptRoot, pruneKept, putBackBefore, removeJobDir, stillOpen } from './workspace.ts'
+import { jobSpaceCache, measureJobSpace } from './job-space.ts'
+import type { JobSpace } from './job-space-view.ts'
 import { interruptedBrief } from './job-restart.ts'
 import { startsOverBrief } from './job-limit.ts'
 import { KEEP_DAYS, type KeptCheckout } from './job-bundle.ts'
@@ -70,6 +72,8 @@ export interface LocalJobRunner {
   active(): boolean
   /** What an earlier dashboard left: what its jobs left running is killed, the work of a job that had not ended is kept, the other folders go. Run before starting. */
   sweepLeftovers(): Promise<void>
+  /** How much room the job folders here take and what is kept (job-space.ts); undefined until the first measure is done. */
+  space?(): JobSpace | undefined
 }
 
 export interface LocalJobRunnerOpts {
@@ -106,6 +110,8 @@ export interface LocalJobRunnerOpts {
   tellRetry?: (fn: () => void) => () => void
 }
 
+/** How often the job folders are tidied while the dashboard runs (and after each job). */
+const TIDY_EVERY_MS = 10 * 60_000
 /** The most a stopping dashboard waits for its jobs' programs to end. */
 export const STOP_WAIT_MS = 3_000
 
@@ -160,6 +166,9 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
   /** The last look while it is fresh, for a page that asks every few seconds. */
   const lately = async (c: LocalJobsConfig): Promise<Look> =>
     last && nowMs() - last.at < LOOK_REUSE_MS ? last.look : roomNow(c)
+
+  const runRoots = () => Array.from({ length: LOCAL_SLOTS }, (_, i) => localRunRoot(o.home, i))
+  const space = jobSpaceCache(() => measureJobSpace({ roots: runRoots(), running, records: join(o.home, 'jobs'), now: nowMs }), { now: nowMs })
 
   /** The job's side of the wire: this computer's own job service, as the worker's calls would reach it. */
   const linkFor = (id: string, jobKey: string): JobLink => ({
@@ -332,6 +341,28 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
     tellLater()
   }
 
+  /**
+   * While the dashboard runs: kept folders past their time go, the others lose their heavy parts, and what an ended job left in a
+   * slot no job holds goes (git work is kept, as ever). The start's sweep needs an idle computer; this one does not.
+   */
+  const tidy = async (): Promise<void> => {
+    const botDirs = await (o.botDirs ?? (() => defaultBotDirs(o.home)))()
+    for (const [i, root] of runRoots().entries()) {
+      const st = await lstat(root).catch(() => null)
+      if (!st?.isDirectory()) continue
+      // Open, unreadable or marked to stay: not ours to touch. (A kept folder of an open job is safe by stillOpen.)
+      const held = new Set<string>()
+      for (const id of await readdir(root).catch(() => [] as string[])) {
+        if (JOB_ID_RE.test(id) && (await stillOpen(o.home, id) || untold.has(id) || (await o.jobs.get(id))?.leftAt)) held.add(id)
+      }
+      await tidyBusy({ home: o.home, botDirs, jobsRoot: root, ...(o.deps?.tmpBase ? { tmpBase: o.deps.tmpBase } : {}), ...(o.deps?.scanGit ? { scanGit: o.deps.scanGit } : {}) } as RunDeps, log, groups, () => new Set([...held, ...running]), !active.has(i))
+    }
+    space.stale()
+  }
+  /** When the last one was (a start has just swept), and whether a job ended since. */
+  let tidiedAt = nowMs()
+  let ended = false
+
   const extraPrivateFor = async (index: number): Promise<string[]> => {
     const h = await realpath(o.home).catch(() => o.home)
     return [join(h, 'jobs'), ...Array.from({ length: LOCAL_SLOTS }, (_, i) => i).filter(i => i !== index).map(i => join(h, 'local-jobs', `run-${i}`))]
@@ -392,6 +423,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
     } finally {
       running.delete(job.id)
       active.delete(index)
+      ended = true
       wakeUp()
     }
   }
@@ -408,6 +440,12 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
   /** Takes a job when there is a free folder and room on the machine (Auto), checked at the moment it would start. */
   const dispatch = async (signal: AbortSignal) => {
     while (!signal.aborted) {
+      // Here and not beside: no job is claimed while it works.
+      if (ended || nowMs() - tidiedAt >= TIDY_EVERY_MS) {
+        ended = false
+        tidiedAt = nowMs()
+        await tidy().catch(e => log(`housekeeping failed: ${e instanceof Error ? e.message : String(e)}`))
+      }
       const c = await loadLocalJobs(o.home)
       // Switched off with jobs still running: they go on, and nothing is asked for.
       if (!c.enabled) {
@@ -521,5 +559,6 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
     pending: id => !ready || (id !== undefined && untold.has(id)),
     active: () => ac !== null,
     sweepLeftovers,
+    space: () => space.get(),
   }
 }
