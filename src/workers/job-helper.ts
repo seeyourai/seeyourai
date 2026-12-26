@@ -102,7 +102,7 @@ export function helperTime(parent: Job, now: number, minutes?: number): { ok: tr
 
 /** Could a reviewer run on this computer at all, full or not? Claude Code with credit there, signed in, and not kept for jobs that name it. Trust is asked apart. */
 export const reviewsThere = (c: PlacementCandidate): boolean =>
-  !c.notAuto && c.harnesses.includes('claude') && !c.outOfCredit?.claude && !c.signedOut?.claude
+  !c.notAuto && c.harnesses.includes('claude') && !c.outOfCredit?.claude && !c.claudeOff && !c.signedOut?.claude
 
 /** What the reviewer is told. The frame is ours; what the job that wrote the change says is quoted as data inside it. */
 export function helperPrompt(parent: Pick<Job, 'id'>, pack: { commit: string; base: string; commits: number }, task: string): string {

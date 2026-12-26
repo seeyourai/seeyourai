@@ -2,16 +2,19 @@
 // page on. It signs in to the dashboard here as the owner (asOwner) and calls the same routes the page does, so what may be
 // changed, and by whom, is decided in one place (ai-setup/claude-account-routes.ts).
 
-import type { ClaudeAccountsAnswer, ClaudeAccountView, LoginView } from '../ai-setup/view.ts'
+import { accountPassed, type ClaudeAccountChange, type ClaudeAccountsAnswer, type ClaudeAccountView, type LoginView } from '../ai-setup/view.ts'
 
-export const CLAUDE_USAGE = 'usage: seeyourai worker claude [add <name> | login <name> | use <name> | remove <name>]   this computer\'s Claude accounts (the owner, at its terminal)\n'
+export const CLAUDE_USAGE = 'usage: seeyourai worker claude [add [name] | login <name> | use <name> | on <name> | off <name> | next on|off | remove <name>]\n  this computer\'s Claude accounts, in the order new jobs and clones use them (the owner, at its terminal)\n  use: put it first   on, off: use it or not   next: go on to the next one when one is out\n'
 
 type Call = (path: string, data?: object, timeout?: number) => Promise<Response>
 type Out = { ok: true } | { ok: false; error: string }
 const PIN_TRIES = 3
 
 const stateWords = (a: ClaudeAccountView): string => a.signedIn === null ? 'sign-in unknown' : a.signedIn ? `signed in${a.plan ? `, ${a.plan} plan` : ''}` : 'not signed in'
-export const accountLine = (a: ClaudeAccountView): string => `  ${a.primary ? '*' : ' '} ${a.name}: ${stateWords(a)}${a.primary ? ' (new jobs and clones here use it)' : ''}`
+export const accountLine = (a: ClaudeAccountView, now = Date.now()): string => {
+  const why = a.on === false || a.signedIn === false ? null : accountPassed(a, now)
+  return `  ${a.primary ? '*' : ' '} ${a.name}: ${a.on === false ? 'off, ' : ''}${stateWords(a)}${why ? `, ${why}` : ''}${a.primary ? ' (new jobs and clones here use it)' : ''}`
+}
 
 export async function runClaudeAccounts(args: string[], d: {
   write: (s: string) => void
@@ -22,7 +25,7 @@ export async function runClaudeAccounts(args: string[], d: {
 }): Promise<number> {
   const [verb, ...rest] = args
   const name = rest.join(' ').trim()
-  if (verb !== undefined && (!['add', 'login', 'use', 'remove'].includes(verb) || !name)) { d.write(CLAUDE_USAGE); return 1 }
+  if (verb !== undefined && (!['add', 'login', 'use', 'on', 'off', 'next', 'remove'].includes(verb) || (!name && verb !== 'add') || (verb === 'next' && name !== 'on' && name !== 'off'))) { d.write(CLAUDE_USAGE); return 1 }
   const pause = d.pause ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)))
   const r = await d.owner(async (call, renew) => {
     const send = async <T>(path: string, data?: object): Promise<T> => {
@@ -32,25 +35,28 @@ export async function runClaudeAccounts(args: string[], d: {
       return body
     }
     try {
-      if (verb === 'add') await send('/api/claude-accounts', { name })
-      let { accounts } = await send<ClaudeAccountsAnswer>('/api/claude-accounts')
+      let answer = verb === 'add' ? await send<ClaudeAccountsAnswer>('/api/claude-accounts', name ? { name } : {}) : await send<ClaudeAccountsAnswer>('/api/claude-accounts')
+      const added = verb === 'add' ? answer.accounts.at(-1) : undefined
+      const change = async (c: ClaudeAccountChange) => { answer = await send<ClaudeAccountsAnswer>('/api/claude-accounts/change', c) }
       const find = (): ClaudeAccountView => {
-        const a = accounts.find(x => x.name.toLowerCase() === name.toLowerCase())
+        const a = added ?? answer.accounts.find(x => x.name.toLowerCase() === name.toLowerCase())
         if (!a) throw new Refused(`there is no Claude account called '${name}' here`)
         return a
       }
-      if (verb === 'use' || verb === 'remove') {
+      if (verb === 'use' || verb === 'on' || verb === 'off') await change({ do: verb, id: find().id })
+      if (verb === 'next') await change({ do: 'next', on: name === 'on' })
+      if (verb === 'remove') {
         const a = find()
-        ;({ accounts } = await send<ClaudeAccountsAnswer>(`/api/claude-accounts/${a.id}/${verb}`, {}))
-        if (verb === 'remove') d.write(`${a.name} is off the list. Its files stay on this computer, its sign-in included.\n`)
+        answer = await send<ClaudeAccountsAnswer>(`/api/claude-accounts/${a.id}/remove`, {})
+        d.write(`${a.name} is off the list. Its files stay on this computer, its sign-in included.\n`)
       }
       if (verb === 'add' || verb === 'login') {
         const a = find()
         if (a.first) throw new Refused(`${a.name} is this computer's own Claude sign-in: run seeyourai setup`)
         await signIn(a.id)
-        ;({ accounts } = await send<ClaudeAccountsAnswer>('/api/claude-accounts'))
+        answer = await send<ClaudeAccountsAnswer>('/api/claude-accounts')
       }
-      d.write(`Claude accounts on this computer:\n${accounts.map(accountLine).join('\n')}\n`)
+      d.write(`Claude accounts on this computer, in order:\n${answer.accounts.map(a => accountLine(a)).join('\n')}\n${answer.accounts.length > 1 ? `Use the next one when one is out: ${answer.next ? 'on' : 'off'}\n` : ''}${answer.accounts.every(a => !a.on) ? 'Every account is off: no Claude jobs and no new clones start here.\n' : ''}`)
       return { ok: true }
 
       async function signIn(id: string): Promise<void> {

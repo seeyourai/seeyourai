@@ -59,7 +59,7 @@ const HARMLESS: Record<string, string[]> = {
   'workers and jobs in general: computers, hosts and repos, no agent of this one': [
     '/api/jobs/allowed-hosts', '/api/jobs/credit', '/api/jobs/trusted-computers', '/api/jobs/trusted-repos', '/api/local-jobs', '/api/queue/*', '/api/queue/stop',
     '/api/worker-service', '/api/worker-service/*', '/api/worker-service/join', '/api/worker-service/start', '/api/worker-service/stop', '/api/workers', '/api/workers/*', '/api/workers/*/commands/*',
-    ...['agent', 'approve', 'auto-route', 'busy', 'cancel-invite', 'claude-account', 'keep-tailscale', 'decline', 'info', 'inspect', 'restart', 'resume', 'revoke', 'slots', 'update'].map(v => `/api/workers/*/${v}`), ...['routine', 'settings', 'repo', 'cleared', 'remove'].map(v => `/api/workers/cloud.*/${v}`), '/api/workers/auto-update', '/api/workers/candidates', '/api/workers/invite',
+    ...['agent', 'approve', 'auto-route', 'busy', 'cancel-invite', 'claude-account', 'claude-accounts', 'keep-tailscale', 'decline', 'info', 'inspect', 'restart', 'resume', 'revoke', 'slots', 'update'].map(v => `/api/workers/*/${v}`), ...['routine', 'settings', 'repo', 'cleared', 'remove'].map(v => `/api/workers/cloud.*/${v}`), '/api/workers/auto-update', '/api/workers/candidates', '/api/workers/invite',
   ],
   'a worker\'s own routes, which need its token': [
     '/api/worker/*', '/api/worker/commands/*', '/api/worker/commands/*/finish', ...['bundle', 'events', 'file', 'finish', 'inbox', 'pack', 'package', 'start', 'terminal', 'tool'].map(v => `/api/worker/jobs/*/${v}`),
@@ -71,7 +71,7 @@ const HARMLESS: Record<string, string[]> = {
     '/api/speech', '/api/speech/cancel', '/api/speech/setup', '/api/voice', '/api/voice/*', '/api/voice/speak', '/api/peers', '/api/peers/forget', '/api/peers/hide', '/api/peers/unhide', '/api/peers/watch',
   ],
   'this computer\'s Claude accounts: names and plan use, never an email; every change, and what runs on one, is for the owner\'s signed-in session only': [
-    '/api/claude-accounts', ...['first', 'a-*'].flatMap(id => ['use', 'remove', 'login', 'login/code', 'login/cancel', 'login/clear'].map(v => `/api/claude-accounts/${id}/${v}`)),
+    '/api/claude-accounts', '/api/claude-accounts/change', ...['first', 'a-*'].flatMap(id => ['use', 'remove', 'login', 'login/code', 'login/cancel', 'login/clear'].map(v => `/api/claude-accounts/${id}/${v}`)),
   ],
   'the health checks: a fault on an agent names that agent, and nothing more': ['/api/machine'],
   'a default for every agent, the model and effort of the Steward too: never what it may do': ['/api/install-defaults'],

@@ -24,7 +24,7 @@ import { boundInspect, INSPECT_LOG_LINES, INSPECT_LOG_READ_BYTES, lastLines, typ
 import { semverOrder } from '../lib/core/semver-order.ts'
 import { execCapture } from '../lib/core/proc.ts'
 import { hasSession } from '../lib/system/tmux.ts'
-import { type AccountStatusOpts, AI_TOOL_BINS, chooseClaudeAccount, claudeAccountViews, localAiSetupReader, withoutAccounts } from '../ai-setup/index.ts'
+import { type AccountStatusOpts, AI_TOOL_BINS, changeClaudeAccounts, claudeAccountViews, localAiSetupReader, usesNextAccount, withoutAccounts } from '../ai-setup/index.ts'
 import type { AiSetup, AiToolId } from '../ai-setup/view.ts'
 import { listBots } from '../agents/index.ts'
 import { jobEnv, startUpdateJob } from '../update/index.ts'
@@ -178,7 +178,7 @@ async function computerInfo(d: RunDeps): Promise<WorkerInfo> {
       ollama: Boolean(aiSetup.tools.find(t => t.id === 'ollama')?.installed || workerToolBin(d, 'ollama')),
     },
     aiSetup,
-    ...(claudeAccounts ? { claudeAccounts } : {}),
+    ...(claudeAccounts ? { claudeAccounts, claudeNext: usesNextAccount(d.home) } : {}),
     agents: bots.map(b => ({ name: b.name, status: b.status })),
     uptimeSec: Math.floor(uptime()),
     collectedAt: now(),
@@ -403,12 +403,13 @@ export async function runManagementCommand(
         const r = await d.terminal.open(order)
         return finish(r.ok ? { ok: true, result: { opened: true } } : { ok: false, error: r.error })
       }
-      case 'claude-account': {
+      case 'claude-account':
+      case 'claude-accounts': {
         // The primary's owner asked, over the signed command path; a running job stays on the account it started with.
-        const r = await chooseClaudeAccount(accountStatusOf(d), cmd.account)
-        if (!r.ok) return finish({ ok: false, error: r.why === 'signed-out' ? 'claude_account_signed_out' : 'claude_account_unknown' })
+        const r = await changeClaudeAccounts(accountStatusOf(d), cmd.kind === 'claude-account' ? { do: 'use', id: cmd.account } : cmd.change)
+        if (!r.ok) return finish({ ok: false, error: ({ 'signed-out': 'claude_account_signed_out', unknown: 'claude_account_unknown', changed: 'claude_account_changed', name: 'claude_account_name' } as const)[r.why] })
         await reportWorkerInfo(primary, d)
-        return finish({ ok: true, result: { account: cmd.account } })
+        return finish({ ok: true, result: cmd.kind === 'claude-account' ? { account: cmd.account } : { changed: true } })
       }
       case 'keep-tailscale': {
         // The primary's owner asked, over the signed command path. Off acts at once and disconnects nothing.

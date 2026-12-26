@@ -41,6 +41,7 @@ import { sendPlanNotices } from '../plan/app.ts'
 import type { CloneCaller } from './job-caller.ts'
 import { LOCAL_HARNESSES, LOCAL_WORKER } from './local-jobs.ts'
 import { WORKER_NAME_RE } from './worker-tokens.ts'
+import { ALL_ACCOUNTS_OFF } from '../ai-setup/view.ts'
 import { homeOf, knownBots } from '../commands/route-kit.ts'
 import { JobRouteOpts, body, configOf, dashboardHand, jobView, primaryName, requireOwnerTerminal, withWorkerAway } from './job-route-kit.ts'
 import { needsOf, notOnOf, placeJob, placementCandidates, placementRequest, tierRoutesOf } from './job-placement.ts'
@@ -249,6 +250,7 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
   const needs = vn.needs
   const askedWhat = placementRequest(b)
   const agentDecl = await jobAgentDecl(o, askedBy)
+  if (onApiKey(b, cardTask, agentDecl)) askedWhat.onKey = true
   if (ownerCanPlaceApiKey && allowsApiKeyPlacement(b, cardTask, agentDecl?.BOT_HARNESS)) askedWhat.allowApiKey = true
   const tellPlanLimits = async (placement: Placement) => {
     if (!auto || !placement.planSkips?.length) return
@@ -337,6 +339,12 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
     }
     placed = result.retry
   }
+}
+
+/** Does an API key pay for it, before a computer is picked? The request, the card's label and the agent's "Runs on" can each say so. */
+export function onApiKey(b: Record<string, unknown>, card: Parameters<typeof chooseRunner>[0]['card'], agent: Record<string, string> | undefined): boolean {
+  const p = chooseRunner({ asked: isRunnerChoice(b.runner) ? b.runner : undefined, card, agentHarness: agent?.BOT_HARNESS })
+  return p.ok && p.runner === 'agent-sdk'
 }
 
 /** What a job that goes on from `first` has of it besides its body: who it belongs to, and no cap looser than it had. */
@@ -500,7 +508,9 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
   // A tool named (or implied) with no credit left on the computer it would run on: fail now with the meter's reason, not after a start.
   if (harness && !placed) {
     const c = (await placementCandidates(o)).find(x => x.computer === worker)
-    const why = c?.outOfCredit?.[harness]
+    // A job on an API key uses none of the accounts.
+    if (harness === 'claude' && !onApiKey(b, cardTask, agentDecl) && c?.claudeOff) return no(`${worker === LOCAL_WORKER ? 'this computer' : worker} takes no Claude Code jobs: ${ALL_ACCOUNTS_OFF}. Switch one on, on that computer's page`, 409, { reason: 'accounts-off' })
+    const why = harness === 'claude' && onApiKey(b, cardTask, agentDecl) ? undefined : c?.outOfCredit?.[harness]
     if (why) return no(`${HARNESS_NAMES[harness]} on ${worker === LOCAL_WORKER ? 'this computer' : worker} has no credit left (${why}): pick another tool or computer, or wait for it`, 409, { reason: 'out-of-credit' })
   }
   // The runner: what was asked, the card's label, the agent's "Runs on", auto placement, then Claude Code.

@@ -11,15 +11,16 @@ import { type InUse, parseInUse } from './in-use.ts'
 import { inspectRefusal, parseWorkerInspect } from './worker-inspect.ts'
 import { failureReason } from './worker-update-failure.ts'
 
-export type WorkerCommandKind = 'info' | 'update' | 'restart' | 'agent' | 'resume' | 'inspect' | 'claude-account' | 'keep-tailscale' | 'terminal'
+export type WorkerCommandKind = 'info' | 'update' | 'restart' | 'agent' | 'resume' | 'inspect' | 'claude-account' | 'claude-accounts' | 'keep-tailscale' | 'terminal'
 
 /**
  * The commands a worker says it knows beyond the first set (info, update, restart, agent, resume), in its info
  * report. The primary sends one of these only to a worker that listed it: an older worker would not
  * read the offer at all, so it is told to update instead of left waiting. `terminal-steward` is no command of its own: it says that
- * a `terminal` order may name the Steward here.
+ * a `terminal` order may name the Steward here. `claude-accounts` changes the list of accounts (order, on or off, names); `claude-account`,
+ * from before there was an order, uses one first.
  */
-export const WORKER_EXTRA_COMMANDS = ['inspect', 'claude-account', 'keep-tailscale', 'terminal', 'terminal-steward'] as const
+export const WORKER_EXTRA_COMMANDS = ['inspect', 'claude-account', 'claude-accounts', 'keep-tailscale', 'terminal', 'terminal-steward'] as const
 export type WorkerCommandStatus = 'queued' | 'running' | 'done' | 'failed'
 
 export interface WorkerAgentInfo {
@@ -37,6 +38,8 @@ export interface WorkerInfo {
   aiSetup?: AiSetup
   /** Its Claude accounts, by name, with no email; absent from an older worker. */
   claudeAccounts?: ClaudeAccountView[]
+  /** "Use the next one when one is out" is on there; absent from an older worker, which has no order. */
+  claudeNext?: boolean
   agents: WorkerAgentInfo[]
   uptimeSec: number
   collectedAt: number
@@ -90,7 +93,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     const { totalBytes, freeBytes } = record(v)
     return number(totalBytes) && number(freeBytes) ? { totalBytes, freeBytes } : null
   }
-  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, claudeAccounts, agents, uptimeSec, collectedAt, selfCheck, commands, terminal, keepTailscale, browser, gpu, jobsApiKey, memoryAvailableBytes, load1, cpuBusy, inUse } = record(value)
+  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, claudeAccounts, claudeNext, agents, uptimeSec, collectedAt, selfCheck, commands, terminal, keepTailscale, browser, gpu, jobsApiKey, memoryAvailableBytes, load1, cpuBusy, inUse } = record(value)
   const { platform, release, arch } = record(os)
   const mem = bytes(memory)
   const storage = bytes(disk)
@@ -123,7 +126,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     ? { user: term.user, setting: term.setting as TerminalSwitch } : undefined
   const keep = record(keepTailscale).setting
   return { version, os: { platform, release, arch }, cpuCores, memory: mem, disk: storage,
-    harnesses: { claude, antigravity, grok, codex, ollama }, ...(setup ? { aiSetup: setup } : {}), ...(accounts ? { claudeAccounts: accounts } : {}), agents: agentInfo, uptimeSec, collectedAt, ...(check ? { selfCheck: check } : {}),
+    harnesses: { claude, antigravity, grok, codex, ollama }, ...(setup ? { aiSetup: setup } : {}), ...(accounts ? { claudeAccounts: accounts, ...(typeof claudeNext === 'boolean' ? { claudeNext } : {}) } : {}), agents: agentInfo, uptimeSec, collectedAt, ...(check ? { selfCheck: check } : {}),
     ...(known ? { commands: known } : {}), ...(shell ? { terminal: shell } : {}), ...(keep === null || isKeepTailscale(keep) ? { keepTailscale: { setting: keep } } : {}), ...(typeof browser === 'boolean' ? { browser } : {}), ...(typeof gpu === 'boolean' ? { gpu } : {}),
     ...(jobsApiKey === true ? { jobsApiKey } : {}),
     ...(number(memoryAvailableBytes) ? { memoryAvailableBytes } : {}), ...(number(load1) ? { load1 } : {}),
@@ -144,6 +147,8 @@ export type WorkerCommandSpec =
   | { kind: 'claude-account'; account: string }
   /** Its "Keep Tailscale connected" (keep-tailscale): one of the three words. */
   | { kind: 'keep-tailscale'; keep: KeepTailscale }
+  /** Any change to that list. */
+  | { kind: 'claude-accounts'; change: ClaudeAccountChange }
   /** The owner's terminal (terminal-relay.ts): connect back for this one session, with this one-time secret, and give it a shell, or this computer's own Steward. */
   | ({ kind: 'terminal' } & TerminalOrder)
 
@@ -158,6 +163,8 @@ export interface WorkerCommand {
   account?: string
   /** What "Keep Tailscale connected" is to be. */
   keep?: KeepTailscale
+  /** The change to its Claude accounts. */
+  change?: ClaudeAccountChange
   /** A terminal's order. It holds the secret, so publicWorkerCommand leaves it out. */
   order?: TerminalOrder
   /** An update to this exact release (worker auto-update), from this release source. */
@@ -185,8 +192,8 @@ export const WORKER_CMD_ID_RE = /^c-[a-f0-9]{10}$/
 export const COMMAND_NONCE_RE = /^[a-f0-9]{32}$/
 export { COMMAND_TIMEOUT_MS, commandErrorWords } from './worker-command-words.ts'
 import { COMMAND_TIMEOUT_MS } from './worker-command-words.ts'
-import { parseAiSetup, parseClaudeAccounts } from '../ai-setup/validate.ts'
-import type { AiSetup, ClaudeAccountView, WorkerHarnessInfo } from '../ai-setup/view.ts'
+import { parseAccountChange, parseAiSetup, parseClaudeAccounts } from '../ai-setup/validate.ts'
+import type { AiSetup, ClaudeAccountChange, ClaudeAccountView, WorkerHarnessInfo } from '../ai-setup/view.ts'
 import { BOT_NAME_RE } from '../agents/view.ts'
 import { isKeepTailscale, type KeepTailscale } from '../keep-tailscale/view.ts'
 import { STEWARD_REFUSALS } from '../host/view.ts'
@@ -213,9 +220,10 @@ export async function readSeen(home: string): Promise<Record<string, number>> {
 export const commandAuditPath = (home: string): string => join(commandsDir(home), 'audit.log')
 export const newCommandId = (): string => `c-${randomBytes(5).toString('hex')}`
 
-export function describeCommand(c: Pick<WorkerCommand, 'kind' | 'agent' | 'action' | 'version' | 'account' | 'keep'>): string {
+export function describeCommand(c: Pick<WorkerCommand, 'kind' | 'agent' | 'action' | 'version' | 'account' | 'keep' | 'change'>): string {
   if (c.kind === 'agent') return `agent ${c.action ?? ''} ${c.agent ?? ''}`.trim()
   if (c.kind === 'claude-account') return `claude-account ${c.account ?? ''}`.trim()
+  if (c.kind === 'claude-accounts') return `claude-accounts ${c.change?.do ?? ''} ${c.change && 'id' in c.change ? c.change.id : ''}`.trim()
   if (c.kind === 'keep-tailscale') return `keep-tailscale ${c.keep ?? ''}`.trim()
   if (c.kind === 'update' && c.version) return `update to v${c.version}`
   return c.kind
@@ -228,10 +236,11 @@ export const OFFICIAL_RELEASE_SOURCE = 'official'
 
 const CLAUDE_ACCOUNT_ID_RE = /^(?:first|a-[0-9a-f]{8})$/
 
-/** Why the primary will not send `claude-account` to a worker, from what it last reported; null = it may. */
-function accountRefusal(worker: string, info: Pick<WorkerInfo, 'version' | 'commands'> | null): string | null {
+/** Why the primary will not send `claude-account` or `claude-accounts` to a worker, from what it last reported; null = it may. */
+function accountRefusal(worker: string, info: Pick<WorkerInfo, 'version' | 'commands'> | null, kind: 'claude-account' | 'claude-accounts'): string | null {
   if (!info) return `${worker} has not reported to this computer yet, so its Claude account cannot be changed from here`
-  return info.commands?.includes('claude-account') ? null
+  if (info.commands?.includes(kind)) return null
+  return info.commands?.includes('claude-account') ? `${worker} is on an older release (v${info.version}): from here you can only choose the account it uses first. Update it first: seeyourai worker update ${worker}`
     : `${worker} is on an older release (v${info.version}) that holds one Claude account. Update it first: seeyourai worker update ${worker}`
 }
 
@@ -257,7 +266,7 @@ export function isCommandFinal(s: WorkerCommandStatus): boolean {
 
 export type WorkerCommandClaim = { id: string } & WorkerCommandSpec
 export const WORKER_BUSY = 'busy, a job is running'
-const commandErrors = ['command_failed', 'invalid_info', 'worker_revoked', 'command_timed_out', 'worker_not_connected', 'authorization_failed', 'worker_paused', WORKER_BUSY, 'downgrade_refused', 'foreign_release_source', 'command_cancelled', 'claude_account_unknown', 'claude_account_signed_out', 'tailscale_missing', 'terminal_off', 'terminal_untrusted', 'terminal_busy', 'terminal_failed', ...STEWARD_REFUSALS] as const
+const commandErrors = ['command_failed', 'invalid_info', 'worker_revoked', 'command_timed_out', 'worker_not_connected', 'authorization_failed', 'worker_paused', WORKER_BUSY, 'downgrade_refused', 'foreign_release_source', 'command_cancelled', 'claude_account_unknown', 'claude_account_signed_out', 'claude_account_changed', 'claude_account_name', 'tailscale_missing', 'terminal_off', 'terminal_untrusted', 'terminal_busy', 'terminal_failed', ...STEWARD_REFUSALS] as const
 export type WorkerCommandError = typeof commandErrors[number]
 
 export function workerCommandError(value: unknown): WorkerCommandError {
@@ -279,6 +288,10 @@ export function parseCommandSpec(value: unknown): WorkerCommandSpec | null {
   if (kind === 'keep-tailscale') {
     const { keep } = value as Record<string, unknown>
     return isKeepTailscale(keep) ? { kind, keep } : null
+  }
+  if (kind === 'claude-accounts') {
+    const change = parseAccountChange((value as { change?: unknown }).change)
+    return change && { kind, change }
   }
   if (kind === 'terminal') {
     const { session, secret, cols, rows, trusted, by, open } = value as Record<string, unknown>
@@ -313,7 +326,7 @@ const orderParts = (o: TerminalOrder) => [o.session, o.secret, o.cols, o.rows, o
 
 export function commandProof(enrollment: string, nonce: string, claim: WorkerCommandClaim, deliveryNonce: string): string {
   return createHmac('sha256', enrollment).update(JSON.stringify(['worker-command-v2', nonce, deliveryNonce, claim.id, claim.kind,
-    claim.kind === 'agent' ? [claim.agent, claim.action] : claim.kind === 'claude-account' ? [claim.account] : claim.kind === 'keep-tailscale' ? [claim.keep] : claim.kind === 'terminal' ? orderParts(claim) : claim.kind === 'update' && claim.version ? [claim.version, claim.source ?? ''] : []])).digest('base64url')
+    claim.kind === 'agent' ? [claim.agent, claim.action] : claim.kind === 'claude-account' ? [claim.account] : claim.kind === 'claude-accounts' ? [claim.change] : claim.kind === 'keep-tailscale' ? [claim.keep] : claim.kind === 'terminal' ? orderParts(claim) : claim.kind === 'update' && claim.version ? [claim.version, claim.source ?? ''] : []])).digest('base64url')
 }
 
 export function publicWorkerCommand({ enrollment: _, deliveryNonce: _nonce, order: _order, ...command }: WorkerCommand): Omit<WorkerCommand, 'enrollment' | 'deliveryNonce' | 'order'> {
@@ -464,9 +477,9 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
       const spec = parsed.kind === 'terminal' ? { kind, order: rest as TerminalOrder } : parsed
       const enrolled = (await loadWorkers(o.authDirPath)).workers.find(w => w.name === worker)
       if (!enrolled) return { ok: false, error: `no worker called '${worker}' (seeyourai worker list)`, status: 404 }
-      if (spec.kind === 'inspect' || spec.kind === 'claude-account' || spec.kind === 'keep-tailscale' || spec.kind === 'terminal') {
+      if (spec.kind === 'inspect' || spec.kind === 'claude-account' || spec.kind === 'claude-accounts' || spec.kind === 'keep-tailscale' || spec.kind === 'terminal') {
         const info = (await loadCachedInfo(worker, enrolled.tokenHash))?.info ?? null
-        const refused = spec.kind === 'inspect' ? inspectRefusal(worker, info) : 'order' in spec ? terminalRefusal(worker, info, spec.order) : spec.kind === 'keep-tailscale' ? keepRefusal(worker, info) : accountRefusal(worker, info)
+        const refused = spec.kind === 'inspect' ? inspectRefusal(worker, info) : 'order' in spec ? terminalRefusal(worker, info, spec.order) : spec.kind === 'keep-tailscale' ? keepRefusal(worker, info) : accountRefusal(worker, info, spec.kind)
         if (refused) return { ok: false, error: refused, status: 409 }
       }
       let id = newCommandId()
@@ -510,6 +523,7 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
           c.kind !== claim.kind || (claim.kind === 'agent' && (c.agent !== claim.agent || c.action !== claim.action)) ||
           (claim.kind === 'claude-account' && c.account !== claim.account) ||
           (claim.kind === 'keep-tailscale' && c.keep !== claim.keep) ||
+          (claim.kind === 'claude-accounts' && JSON.stringify(c.change) !== JSON.stringify(claim.change)) ||
           // A pinned update must come back as sent. An older worker reads no version and takes the newest official release.
           (claim.kind === 'update' && claim.version !== undefined && (c.version !== claim.version || c.source !== claim.source)) ||
           isCommandFinal(c.status) || now() - (c.startedAt ?? c.createdAt) >= COMMAND_TIMEOUT_MS ||

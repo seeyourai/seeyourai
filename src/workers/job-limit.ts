@@ -52,8 +52,8 @@ export function setAside(job: Job, limit: PlanLimit): EarlierCommits | null {
   return b ? { run: (job.earlier?.at(-1)?.run ?? 0) + 1, worker: job.worker, at: b.at, commits: b.commits, bytes: b.bytes, sha256: b.sha256, ...(limit.signIn ? { signIn: true as const } : {}) } : null
 }
 
-/** The job, waiting again. `account`: the Claude account that refused, when that computer has more than one. The rest as for queueLost (job-lost.ts). */
-export function queueLimited(job: Job, now: number, limit: PlanLimit, o: { unread: number; account?: string; commitsLost?: boolean; trusted?: string }): Job {
+/** The job, waiting again. `account`, `accountId`: the Claude account that refused, when that computer has more than one. The rest as for queueLost (job-lost.ts). */
+export function queueLimited(job: Job, now: number, limit: PlanLimit, o: { unread: number; account?: string; accountId?: string; commitsLost?: boolean; trusted?: string }): Job {
   const { job: fresh, gone } = freshRun(job, now, o.unread)
   const { bundle: _b, ...rest } = fresh
   const was = job.interrupted?.limit
@@ -64,7 +64,7 @@ export function queueLimited(job: Job, now: number, limit: PlanLimit, o: { unrea
     interrupted: {
       at: now, limit: {
         worker: job.worker, at: now, times: (was?.times ?? 0) + 1, ...(limit.signIn ? { signIn: true as const } : {}), ...(signIns ? { signIns } : {}), most: now + MAX_QUEUE_TTL_MS,
-        holds: [...(was?.holds ?? []).filter(h => h.worker !== job.worker), { worker: job.worker, at: now, ...(limit.signIn ? { signIn: true as const } : limit.resetsAt === undefined ? {} : { until: limit.resetsAt }), ...(o.account ? { account: o.account } : {}) }],
+        holds: [...(was?.holds ?? []).filter(h => h.worker !== job.worker), { worker: job.worker, at: now, ...(limit.signIn ? { signIn: true as const } : limit.resetsAt === undefined ? {} : { until: limit.resetsAt }), ...(o.account ? { account: o.account } : {}), ...(o.accountId ? { accountId: o.accountId } : {}) }],
         ...(gone ? { gone } : {}), ...(aside ? { commits: aside.commits } : {}), ...(o.commitsLost ? { commitsLost: true as const } : {}),
         ...(o.trusted ? { trusted: true as const, enrollment: o.trusted } : {}),
       },

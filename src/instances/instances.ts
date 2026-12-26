@@ -23,7 +23,7 @@ import { isRestrictedBot } from '../lib/core/restricted.ts'
 import { boardOf, type BoardAction } from '../board/index.ts'
 import { STOPPED_LABEL, isStoppedByYou } from '../lib/core/board-model.ts'
 import { normalizeKind } from '../lib/bot/work-kind.ts'
-import { AGENT_NAME_OK, agentTool, answerHoldsSecret, asksForSecret, type BrainLookup, bridgeRunner, checkRename, cloneJobFile, cloneMail, cloneMailRefusal, cloneMcpConfig, cloneSandboxLine, cloneStartedLine, commitsReadyLine, createJobMail, createTmuxLauncher, creditOf, FORK_ID_RE, gatherRecentMessages, inProgressLane, type Instance, INSTANCE_ID_RE, INSTANCE_TOOL_LABEL, INSTANCE_TOOL_NAMES, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceKickoff, instanceOfJob, instanceSession, type InstanceTool, isFinal, isRunnerChoice, type Job, jobLimits, LOCAL_WORKER, lookupAgentOf, lookupLog, lowCreditOf, maskWhole, MAX_RUNNING_PER_AGENT, newCloneJob, newJobId, NOTE_EVERY_MS, onOutsideInput, otherToolArgs, otherToolEnv, parseContextFrom, parseInstanceTool, parseTier, parseToolCall, pickPlacement, type Placement, proposalMail, quoted, readOwnerLimits, readTierRoutes, relatedCardsOf, RUNNER_CHOICES, runLookup, SECRET_NOT_SENT, secretReminder, SecretTextError, settledBy, signedOutOf, stateFor, stopHookSettings, TASK_MAX, TIER_ROUTES, TOOL_LIMITS, toolRefusal, type ToolResult, toolServerCommand, TYPED_MAX, typedMessage, unknownTierText, validateRepoRef, validateRepoUrl, waitingWords, withInstance, WORKER_NAME_RE, jobsAt, workersAt, loadLocalJobs } from '../workers/index.ts'
+import { AGENT_NAME_OK, agentTool, answerHoldsSecret, asksForSecret, type BrainLookup, bridgeRunner, checkRename, cloneJobFile, cloneMail, cloneMailRefusal, cloneMcpConfig, cloneSandboxLine, cloneStartedLine, commitsReadyLine, createJobMail, createTmuxLauncher, accountSignals, creditOf, FORK_ID_RE, gatherRecentMessages, inProgressLane, type Instance, INSTANCE_ID_RE, INSTANCE_TOOL_LABEL, INSTANCE_TOOL_NAMES, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceKickoff, instanceOfJob, instanceSession, type InstanceTool, isFinal, isRunnerChoice, type Job, jobLimits, LOCAL_WORKER, lookupAgentOf, lookupLog, lowCreditOf, maskWhole, MAX_RUNNING_PER_AGENT, newCloneJob, newJobId, NOTE_EVERY_MS, onOutsideInput, otherToolArgs, otherToolEnv, parseContextFrom, parseInstanceTool, parseTier, parseToolCall, pickPlacement, type Placement, proposalMail, quoted, readOwnerLimits, readTierRoutes, relatedCardsOf, RUNNER_CHOICES, runLookup, SECRET_NOT_SENT, secretReminder, SecretTextError, settledBy, signedOutOf, stateFor, stopHookSettings, TASK_MAX, TIER_ROUTES, TOOL_LIMITS, toolRefusal, type ToolResult, toolServerCommand, TYPED_MAX, typedMessage, unknownTierText, validateRepoRef, validateRepoUrl, waitingWords, withInstance, WORKER_NAME_RE, jobsAt, workersAt, loadLocalJobs } from '../workers/index.ts'
 import { computerLabel, switchedOffCloneWords } from '../lib/core/local-worker.ts'
 import { cloneTitle, nameClone } from '../workers/view.ts'
 import { capThreadText, cloneHref, isCloneDiagnostic, isServiceJobNote, sideFromJobNote } from './clone-chat.ts'
@@ -32,7 +32,7 @@ import { findHarnessBin } from '../harness/index.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES } from '../link/agent-package.ts'
 import { loadRecentChat, type ContextSpec } from './recent-chat-read.ts'
 import { RECENT_CHAT_PATH } from '../link/package-names.ts'
-import { claudeAccountDetails, claudeEnvFor, localAiSetupReader } from '../ai-setup/index.ts'
+import { claudeAccountDetails, claudeAccountNow, claudeEnvFor, localAiSetupReader } from '../ai-setup/index.ts'
 import { continueSeed, continueSeedSecret } from './clone-continue.ts'
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
@@ -305,10 +305,12 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const nowMs = now()
     const claudeOnly = !setup
     const installed = INSTANCE_TOOL_NAMES.filter(h => claudeOnly ? h === 'claude' : setup!.tools.some(t => jobNameOf(t.id) === h && t.installed))
-    const credit = creditOf(setup, nowMs), low = lowCreditOf(setup, nowMs), out = signedOutOf(setup)
+    const choice = account ? null : (() => { try { return claudeAccountNow(o.home, nowMs) } catch { return null } })() // its list cannot be read: the start says so
+    const { credit, ...claude } = accountSignals(choice, creditOf(setup, nowMs))
+    const low = lowCreditOf(setup, nowMs), out = signedOutOf(setup)
     const routes = (() => { try { return readTierRoutes(loadGlobalConfig(o.home)) } catch { return TIER_ROUTES } })()
     return pickPlacement({ tier, ...(harness ? { harness } : {}) }, [{
-      computer: 'this computer', local: true, available: true, harnesses: installed, busy: 0,
+      computer: 'this computer', local: true, available: true, harnesses: installed, busy: 0, ...claude,
       ...(Object.keys(credit).length ? { outOfCredit: credit } : {}), ...(Object.keys(low).length ? { lowCredit: low } : {}), ...(Object.keys(out).length ? { signedOut: out } : {}),
     }], routes)
   })
@@ -412,7 +414,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (tool === 'claude') {
       const from = o.env ?? process.env
       try {
-        on = await accountForClone({ home: o.home, env: from, declared: info.declared ?? {}, agentDir: info.dir, ...(info.botCmd ? { botCmd: info.botCmd } : {}), ...(a.forkSession ? { forkSession: a.forkSession } : {}), ...(a.account ? { accountId: a.account } : {}) })
+        on = await accountForClone({ home: o.home, env: from, declared: info.declared ?? {}, agentDir: info.dir, ...(info.botCmd ? { botCmd: info.botCmd } : {}), ...(a.forkSession ? { forkSession: a.forkSession } : {}), ...(a.account ? { accountId: a.account } : {}), ...(o.claudeBin ? { claude: () => o.claudeBin! } : {}), now })
         if (on?.account.dir) prepareCloneFolder(on.account.dir, from, info.dir)
       } catch (e) { return { ok: false as const, error: e instanceof Error ? e.message : String(e) } }
     }
@@ -848,7 +850,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const projects = cloneProjects(o.home, inst.claudeAccount?.id)
     if (!projects) return defaultPlanReset(failedAt)
     const { usage } = await claudeAccountDetails(
-      { home: o.home, env: o.env ?? process.env, claude: () => o.claudeBin ?? Bun.which('claude'), now }, { ...inst.claudeAccount!, dir: dirname(projects), primary: false })
+      { home: o.home, env: o.env ?? process.env, claude: () => o.claudeBin ?? Bun.which('claude'), now }, { ...inst.claudeAccount!, dir: dirname(projects), on: true, primary: false })
     const ends = (usage ?? []).filter(w => w.pct >= 100 && w.resetsAt).map(w => Date.parse(w.resetsAt!)).filter(t => t > now())
     return ends.length ? Math.max(...ends) : null
   }

@@ -43,10 +43,15 @@ export function outOfCreditReason(
   const resets = stops.map(w => (w.resetsAt ? Date.parse(w.resetsAt) : NaN)).filter(Number.isFinite)
   if (!resets.length || resets.length < stops.length) return 'out of credit'
   // Back when the LAST spent window resets.
-  const back = new Date(Math.max(...resets))
+  return `limit reached, back ${backWords(Math.max(...resets))}`
+}
+
+/** "Dec 15 22:34", on the clock of whoever reads it. */
+export function backWords(at: number): string {
+  const back = new Date(at)
   const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][back.getMonth()]
   const p = (n: number) => String(n).padStart(2, '0')
-  return `limit reached, back ${mon} ${back.getDate()} ${p(back.getHours())}:${p(back.getMinutes())}`
+  return `${mon} ${back.getDate()} ${p(back.getHours())}:${p(back.getMinutes())}`
 }
 
 /** Under this share left, a tool still works but a tier route that names it goes to the back. */

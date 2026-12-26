@@ -6,7 +6,7 @@ import type { ExposureReport } from '../exposure/view.ts'
 export type { ExposureReport }
 import type { PackageView } from '../link/package-view-types.ts'
 import type { KeepTailscale, KeepTailscaleStatus } from '../keep-tailscale/view.ts'
-import type { AiSetup, ClaudeAccountsAnswer, ClaudeAccountView, LoginView, AuthInfo } from '../ai-setup/view.ts'
+import type { AiSetup, ClaudeAccountChange, ClaudeAccountsAnswer, ClaudeAccountView, LoginView, AuthInfo } from '../ai-setup/view.ts'
 import type { HarnessSwitchStatus, PreflightResult } from '../harness/view.ts'
 import { deadlineFor, fetchWithin, READ_DEADLINE_MS } from './fetch-deadline.ts'
 import type { ComputerInsights } from '../insights/view.ts'
@@ -1809,8 +1809,9 @@ export const api = {
   setup: () => getJSON<SetupNow>('/api/setup'),
   setupOllama: () => getJSON<SetupOllama>('/api/setup/ollama'),
   claudeAccounts: () => getJSON<ClaudeAccountsAnswer>('/api/claude-accounts'),
-  addClaudeAccount: (name: string) => postJSON<ClaudeAccountsAnswer>('/api/claude-accounts', { name }),
-  useClaudeAccount: (id: string) => postJSON<ClaudeAccountsAnswer>(`/api/claude-accounts/${encodeURIComponent(id)}/use`, {}),
+  /** No name: it gets one. */
+  addClaudeAccount: (name?: string) => postJSON<ClaudeAccountsAnswer>('/api/claude-accounts', { ...(name ? { name } : {}) }),
+  changeClaudeAccounts: (change: ClaudeAccountChange) => postJSON<ClaudeAccountsAnswer>('/api/claude-accounts/change', change),
   removeClaudeAccount: (id: string) => postJSON<ClaudeAccountsAnswer>(`/api/claude-accounts/${encodeURIComponent(id)}/remove`, {}),
   claudeAccountLogin: (id: string) => postJSON<{ login: LoginView }>(`/api/claude-accounts/${encodeURIComponent(id)}/login`, {}),
   claudeAccountLoginCancel: (id: string) => postJSON<{ login: LoginView }>(`/api/claude-accounts/${encodeURIComponent(id)}/login/cancel`, {}),
@@ -2033,7 +2034,7 @@ export const api = {
     getJSON<JobsOverview & Named>(`/api/jobs/overview?${new URLSearchParams(Object.entries(f).filter(([, v]) => v).map(([k, v]) => [k, `${v}`]))}`).then(named),
   /** Run now on a card: the owner's hand. Moves the card to In Progress and queues its job; where it runs is the card's label or this computer. */
   /** Where a job would run, and why (workers/placement.ts): nothing is made. */
-  jobPlacement: (bot: string, card: string, asked: { tier?: string; model?: string }) =>
+  jobPlacement: (bot: string, card: string, asked: { tier?: string; model?: string; runner?: 'claude-code' | 'agent-sdk' }) =>
     postJSON<{ ok: true; computer: string; local?: boolean; label?: boolean; harness?: string; model?: string | null; tier?: string | null; reason: string; autoSkipped?: string[] } | { ok: false; why: string }>('/api/jobs/placement', { bot, card, ...asked }),
   /** Which tool is out of credit on which computer, from the meters already read (GET /api/jobs/credit). */
   jobCredit: () => getJSON<{ tools: { computer: string; local: boolean; harness: string; reason: string }[] }>('/api/jobs/credit'),
@@ -2087,6 +2088,8 @@ export const api = {
     postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/claude-account`, { account }),
   workerKeepTailscale: (name: string, keep: KeepTailscale) =>
     postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/keep-tailscale`, { keep }),
+  workerClaudeAccounts: (name: string, change: ClaudeAccountChange) =>
+    postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/claude-accounts`, change),
   workerCommand: (name: string, id: string, wait = 15) =>
     getJSON<{ command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/commands/${encodeURIComponent(id)}?wait=${wait}`),
   /** Add worker: a one-time join link (and the same as a terminal command) for the worker the owner names. */
@@ -2216,6 +2219,8 @@ export interface WorkerInstanceInfo {
   claudeAccounts?: ClaudeAccountView[]
   /** Its "Keep Tailscale connected" (null: not decided yet); absent without Tailscale and from an older worker. */
   keepTailscale?: { setting: KeepTailscale | null }
+  /** "Use the next one when one is out" is on there; absent from an older worker, which has no order. */
+  claudeNext?: boolean
   harnesses: { claude: boolean; antigravity: boolean; grok: boolean; codex: boolean; ollama: boolean }
   agents: { name: string; status: string }[]
   uptimeSec: number
@@ -2282,7 +2287,7 @@ export interface WorkerInspectResult {
 export interface WorkerManageCommand {
   id: string
   worker: string
-  kind: 'info' | 'update' | 'restart' | 'agent' | 'resume' | 'inspect' | 'claude-account' | 'keep-tailscale'
+  kind: 'info' | 'update' | 'restart' | 'agent' | 'resume' | 'inspect' | 'claude-account' | 'claude-accounts' | 'keep-tailscale'
   agent?: string
   action?: 'start' | 'stop'
   status: 'queued' | 'running' | 'done' | 'failed'

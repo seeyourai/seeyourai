@@ -84,7 +84,7 @@ export { TIER_ROUTES, parseTier, readTierRoutes, unknownTierText } from './model
 export { fetchOfficialCommit } from './official-release.ts'
 export { relatedCardsOf } from './package-cards.ts'
 export { type Placement, pickPlacement } from './placement.ts'
-export { creditOf, lowCreditOf, signedOutOf } from './placement-signals.ts'
+export { accountSignals, creditOf, lowCreditOf, signedOutOf } from './placement-signals.ts'
 export { planNotices } from './plan-notice.ts'
 export { type RecentChat, countFlag, parseContextFrom, recentChatSecret, recentChatText, selectRecentChat } from './recent-chat.ts'
 export { gatherRecentMessages, messagesLine, stateFor } from './recent-messages.ts'

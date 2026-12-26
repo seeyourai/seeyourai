@@ -16,8 +16,8 @@
 
 import { byMove } from './job-lines.ts'
 import { authDir } from '../access/index.ts'
-import { claudeAccounts, withoutAccounts } from '../ai-setup/index.ts'
-import type { AiSetup, ClaudeAccountView } from '../ai-setup/view.ts'
+import { claudeAccountNow, withoutAccounts } from '../ai-setup/index.ts'
+import type { AccountChoice, AiSetup, ClaudeAccountView } from '../ai-setup/view.ts'
 import { homeOf } from '../commands/route-kit.ts'
 import { jobNameOf } from '../harness/which.ts'
 import { computerLabel, LOCAL_WORKER } from '../lib/core/local-worker.ts'
@@ -30,6 +30,7 @@ import { asBefore, setupGoesToo } from './job-setup-move.ts'
 import { stillRunsHere } from './job-start.ts'
 import { MAX_QUEUE_MOVES, planHolds, startsOver, waitingMovable, type Job, type LimitHold } from './job-store.ts'
 import { loadLocalJobs } from './local-jobs.ts'
+import { workerAccountNow } from './placement-signals.ts'
 import { placedNote, updatingWords, type PlacementCandidate, type PlacementRequest } from './placement.ts'
 import { cannotReach, cannotRead } from './repo-access.ts'
 import { placedWords } from './run-record.ts'
@@ -89,22 +90,28 @@ async function computersWithRoom(o: JobRouteOpts, all: readonly PlacementCandida
 }
 
 /** The Claude sign-in of a computer, as far as it says: the account (masked, never stored), its meter, and which of its accounts new jobs use. */
-interface ClaudeThere { account?: string; setup: AiSetup | null; primary?: Pick<ClaudeAccountView, 'name' | 'first' | 'signedIn' | 'usage'> }
+interface ClaudeThere { account?: string; setup: AiSetup | null; /** `out`: every account there that is on is. */ primary?: Pick<ClaudeAccountView, 'id' | 'name' | 'first' | 'signedIn' | 'usage'> & { out?: true } }
 
 async function claudeOf(o: JobRouteOpts, computer: string): Promise<ClaudeThere> {
   let setup: AiSetup | null = null
   let primary: ClaudeThere['primary']
+  const used = (c: AccountChoice): ClaudeThere['primary'] => c.account ? { id: c.account.id, name: c.account.name, first: c.account.id === 'first', signedIn: c.account.signedIn, usage: c.account.usage as ClaudeAccountView['usage'], ...(c.out ? { out: true as const } : {}) } : undefined
   if (computer === LOCAL_WORKER) {
     const read = await o.readAiSetup?.().catch(() => null)
     setup = read ? withoutAccounts(read) : null
-    // Its meter is the primary's: that is the one read here.
+    // Its meter is that of the account used now: that is the one read here.
     const tool = setup?.tools.find(t => jobNameOf(t.id) === 'claude')
-    try { primary = claudeAccounts(homeOf(o)).filter(a => a.primary).map(a => ({ name: a.name, first: a.id === 'first', signedIn: !tool || tool.signedIn === 'unknown' ? null : tool.signedIn !== null, usage: tool?.usage ?? null }))[0] } catch { /* its list cannot be read: nothing is known */ }
+    try {
+      const c = claudeAccountNow(homeOf(o), (o.now ?? Date.now)())
+      primary = used(c)
+      if (primary && !c.next) primary = { ...primary, signedIn: !tool || tool.signedIn === 'unknown' ? null : tool.signedIn !== null, usage: tool?.usage ?? null }
+    } catch { /* its list cannot be read: nothing is known */ }
   } else {
     const w = (await loadWorkers(authDir(homeOf(o)))).workers.find(x => x.name === computer)
     const info = w ? (await o.workerCommands?.cachedInfo(w.name, w.tokenHash))?.info : null
     setup = info?.aiSetup ?? null
-    primary = info?.claudeAccounts?.find(a => a.primary)
+    const c = workerAccountNow(info, (o.now ?? Date.now)())
+    primary = c ? used(c) : info?.claudeAccounts?.find(a => a.primary)
   }
   const signedIn = setup?.tools.find(t => jobNameOf(t.id) === 'claude')?.signedIn
   const account = signedIn && signedIn !== 'unknown' ? signedIn.account?.trim().toLowerCase() : undefined
@@ -114,7 +121,8 @@ async function claudeOf(o: JobRouteOpts, computer: string): Promise<ClaudeThere>
 /** Has the plan that refused a job room again there, or is it signed in again (signInSeen; for the last start it has left, proven)? By its time alone when the tool named one (planHolds counts that), else by the meter. Or: is another account used there now, with room? */
 function backAgain(job: Job, hold: LimitHold, there: ClaudeThere, now: number): string | null {
   const p = there.primary
-  const other = !!p && (hold.account === undefined ? !p.first : p.name !== hold.account)
+  // One that is out as well is no other: with every account out the job waits, as with one.
+  const other = !!p && !p.out && (hold.accountId !== undefined ? p.id !== hold.accountId : hold.account === undefined ? !p.first : p.name !== hold.account)
   if (other && (!hold.signIn || (p.signedIn && (!lastStart(job) || !!p.usage?.length))) && !p.usage?.some(w => w.remainingPct <= 0 && !(Date.parse(w.resetsAt ?? '') <= now))) return `${computerLabel(hold.worker)} uses another Claude account now`
   if (hold.signIn) return !other && signInSeen(there.setup, now, { after: hold.at, proven: lastStart(job) }) ? `${computerLabel(hold.worker)} is signed in again` : null
   return hold.until === undefined && !other && roomSeen(there.setup, hold.at, now) ? `the AI plan of ${computerLabel(hold.worker)} has room again` : null

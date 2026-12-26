@@ -49,7 +49,7 @@ const OWNER_ONLY: Record<string, string> = {
   'POST /api/capacity/plan': 'asks every provider for its plan now',
   'POST /api/computer-names': 'renames a computer on this dashboard; the route asks for the owner\'s session',
   'POST /api/claude-accounts': 'adds a Claude account; like every call under it, the route asks for the owner\'s signed-in session',
-  'POST /api/claude-accounts/helperbot/use': 'which account pays for new jobs and clones',
+  'POST /api/claude-accounts/change': 'the order of the accounts, on or off, their names, and whether the next one is used',
   'POST /api/claude-accounts/helperbot/remove': 'takes an account off the list',
   'POST /api/claude-accounts/helperbot/login': 'starts a Claude sign-in',
   'POST /api/claude-accounts/helperbot/login/code': 'the code of a Claude sign-in',

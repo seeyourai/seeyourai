@@ -25,7 +25,8 @@ import { loadWorkers, workerCapacity } from './worker-tokens.ts'
 import { homeOf } from '../commands/route-kit.ts'
 import { JobRouteOpts, configOf } from './job-route-kit.ts'
 import { switchedOffNow } from './switched-off.ts'
-import { creditOf, lowCreditOf, signedOutOf } from './placement-signals.ts'
+import { accountSignals, creditOf, lowCreditOf, signedOutOf, workerAccountNow } from './placement-signals.ts'
+import { type AccountChoice, claudeAccountNow } from '../ai-setup/index.ts'
 import { aboutOfJob, jobNameOf } from '../harness/which.ts'
 
 /** The owner's tier routes (install-wide, in the global config), or the defaults. */
@@ -156,10 +157,12 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
   const localVersion = localVersionOf(o)
   const localSetup = await o.readAiSetup?.().catch(() => null)
   const localCredit = creditOf(localSetup, nowMs)
-  const withCredit = <T extends PlacementCandidate>(c: T, credit: Partial<Record<JobHarness, string>>, setup?: AiSetup | null): T => {
+  const localAccount = (() => { try { return claudeAccountNow(homeOf(o), nowMs) } catch { return null } })() // its list cannot be read: a job says so when it starts
+  const withCredit = <T extends PlacementCandidate>(c: T, meters: Partial<Record<JobHarness, string>>, setup: AiSetup | null | undefined, account: AccountChoice | null): T => {
+    const { credit, ...claude } = accountSignals(account, meters)
     const low = lowCreditOf(setup, nowMs)
     const out = signedOutOf(setup)
-    return { ...c, ...(Object.keys(credit).length ? { outOfCredit: credit } : {}), ...(Object.keys(low).length ? { lowCredit: low } : {}), ...(Object.keys(out).length ? { signedOut: out } : {}) }
+    return { ...c, ...claude, ...(Object.keys(credit).length ? { outOfCredit: credit } : {}), ...(Object.keys(low).length ? { lowCredit: low } : {}), ...(Object.keys(out).length ? { signedOut: out } : {}) }
   }
   const off = { available: false, unfit: true as const, unavailable: SWITCHED_OFF_WORDS }
   const localCfg = await loadLocalJobs(homeOf(o))
@@ -175,7 +178,7 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
   const busyOn = (w: string) => open.filter(j => j.worker === w && takesSlot(j)).length
   if (!o.localJobs) {
     // No runner to ask here (a daemon without one): this computer stays the default, and the job service says if it cannot take it.
-    out.push(withCredit({ computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: 0, available: true, ...localFacts, ...(localCfg.off ? off : {}) }, localCredit, localSetup))
+    out.push(withCredit({ computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: 0, available: true, ...localFacts, ...(localCfg.off ? off : {}) }, localCredit, localSetup, localAccount))
   } else {
     const st = await o.localJobs.status()
     // Auto: room on the machine now (null: it could not be read, so one job at a time).
@@ -185,7 +188,7 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
       available: st.enabled && free,
       ...(!st.enabled ? { unavailable: 'has jobs turned off' } : !free ? { unavailable: st.running.length >= st.maxAtOnce ? 'already runs as many jobs at once as it may' : 'has no room now (memory or CPU)' } : {}),
       ...(localCfg.off ? off : {}),
-    }, localCredit, localSetup))
+    }, localCredit, localSetup, localAccount))
   }
   report(out[0]!, localSetup)
   const aDir = authDir(o.seeyouraiHome)
@@ -225,7 +228,7 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
       ...(unfit ? { unavailable: unfit, unfit: true as const } : away ? { unavailable: away } : {}), ...(queueable && !unfit ? { queueable: true } : {}),
       // Over everything else about it: no last resort, no waiting in its queue, not waited for through an update.
       ...(w.off ? { ...off, behind: undefined, updating: undefined, queueable: undefined } : {}),
-    }, known ? creditOf(cached.info?.aiSetup, nowMs) : {}, known ? cached.info?.aiSetup : null))
+    }, known ? creditOf(cached.info?.aiSetup, nowMs) : {}, known ? cached.info?.aiSetup : null, known ? workerAccountNow(cached.info, nowMs) : null))
     report(out[out.length - 1]!, cached.info?.aiSetup)
     if (apiKey && known && hs?.claude && cached.info?.jobsApiKey === true) sdkComputers.push(w.name)
   }

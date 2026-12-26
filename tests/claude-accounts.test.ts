@@ -9,13 +9,16 @@ import { mkdtempSync } from './tmp.ts'
 import { claudeAccountRoutes, ClaudeLogin } from '../src/ai-setup/app.ts'
 import { normalizeUsage } from '../src/plan/limits.ts'
 import { claudeAccountMeter, meterOf, sessionPlanLeft } from '../src/ai-setup/claude-account-meter.ts'
-import { type AccountStatusOpts, chooseClaudeAccount, claudeAccountDetails, claudeAccountViews } from '../src/ai-setup/claude-account-status.ts'
-import { addClaudeAccount, checkAccountFolder, claudeAccounts, claudeEnvFor, MAX_CLAUDE_ACCOUNTS, primaryAccount, removeClaudeAccount, setPrimaryAccount } from '../src/ai-setup/claude-accounts.ts'
+import { type AccountStatusOpts, changeClaudeAccounts, claudeAccountDetails, claudeAccountViews } from '../src/ai-setup/claude-account-status.ts'
+import { addClaudeAccount, applyAccountChange, checkAccountFolder, claudeAccounts, claudeEnvFor, MAX_CLAUDE_ACCOUNTS, removeClaudeAccount } from '../src/ai-setup/claude-accounts.ts'
 import { createAiSetupReader } from '../src/ai-setup/read.ts'
 import { parseClaudeAccounts } from '../src/ai-setup/validate.ts'
 import type { ClaudeAccountsAnswer, ClaudeAccountView } from '../src/ai-setup/view.ts'
 import { accountLine, runClaudeAccounts } from '../src/workers/worker-claude-cli.ts'
 import { accountState } from '../src/ui/claude-account-words.ts'
+
+const primaryAccount = (home: string) => claudeAccounts(home).find(a => a.primary)!
+const setPrimaryAccount = (home: string, id: string) => applyAccountChange(home, { do: 'use', id })
 
 const homes: string[] = []
 const temp = () => { const d = realpathSync(mkdtempSync('claude-accounts-')); homes.push(d); return d }
@@ -57,7 +60,7 @@ const statusOpts = (home: string, claude: string | null, env: Record<string, str
 describe('the list', () => {
   test('no list: one account, this computer\'s own sign-in, and nothing about it changes', () => {
     const home = temp()
-    expect(claudeAccounts(home)).toEqual([{ id: 'first', name: 'main', dir: null, primary: true }])
+    expect(claudeAccounts(home)).toEqual([{ id: 'first', name: 'main', dir: null, on: true, primary: true }])
     const env = { PATH: '/bin', CLAUDE_CODE_OAUTH_TOKEN: 'fake', CLAUDE_CONFIG_DIR: '/elsewhere' }
     expect(claudeEnvFor(primaryAccount(home), env)).toBe(env)
     expect(readdirSync(home)).toEqual([])
@@ -229,7 +232,7 @@ describe('the owner\'s routes', () => {
     const a = r.add('second')
     const before = readFileSync(join(r.home, 'claude-accounts.json'), 'utf8')
     for (const [who, ctx] of NOT_OWNER) {
-      for (const [path, body] of [['', { name: 'third' }], [`/${a.id}/use`, {}], [`/${a.id}/remove`, {}], [`/${a.id}/login`, {}], [`/${a.id}/login/code`, { code: 'x' }], [`/${a.id}/login/cancel`, {}]] as const) {
+      for (const [path, body] of [['', { name: 'third' }], [`/${a.id}/use`, {}], ['/change', { do: 'off', id: 'first' }], ['/change', { do: 'next', on: true }], ['/change', { do: 'name', id: a.id, name: 'x' }], ['/change', { do: 'order', ids: [a.id, 'first'] }], [`/${a.id}/remove`, {}], [`/${a.id}/login`, {}], [`/${a.id}/login/code`, { code: 'x' }], [`/${a.id}/login/cancel`, {}]] as const) {
         expect([who, path, (await r.call('POST', `/api/claude-accounts${path}`, body, ctx)).status]).toEqual([who, path, 403])
       }
     }
@@ -256,7 +259,8 @@ describe('the owner\'s routes', () => {
     const added = await r.call('POST', '/api/claude-accounts', { name: 'second' })
     const id = added.body.accounts[1]!.id
     expect((await r.call('POST', '/api/claude-accounts', { name: 'second' })).status).toBe(409)
-    expect((await r.call('POST', `/api/claude-accounts/${id}/use`, {})).body.accounts.map(a => a.primary)).toEqual([false, true])
+    // Used first = first in the list.
+    expect((await r.call('POST', `/api/claude-accounts/${id}/use`, {})).body.accounts.map(a => [a.id, a.primary])).toEqual([[id, true], ['first', false]])
     expect((await r.call('POST', `/api/claude-accounts/${id}/remove`, {})).status).toBe(409)
     expect((await r.call('POST', '/api/claude-accounts/first/remove', {})).status).toBe(409)
     expect((await r.call('POST', '/api/claude-accounts/first/use', {})).status).toBe(200)
@@ -302,9 +306,10 @@ describe('the owner\'s routes', () => {
 test('nothing switches by itself: the only callers are the owner\'s route and the owner\'s command to a worker', () => {
   const src = join(import.meta.dir, '..', 'src')
   const files = (readdirSync(src, { recursive: true }) as string[]).filter(f => /\.tsx?$/.test(f))
+  // The list itself is written by the owner's hand alone; which account is used now is worked out from it (claude-account-order.test.ts).
   const using = (word: string) => files.filter(f => readFileSync(join(src, f), 'utf8').includes(`${word}(`)).sort()
-  expect(using('setPrimaryAccount')).toEqual(['ai-setup/claude-account-status.ts', 'ai-setup/claude-accounts.ts'])
-  expect(using('chooseClaudeAccount')).toEqual(['ai-setup/claude-account-routes.ts', 'ai-setup/claude-account-status.ts', 'workers/worker-manage.ts'])
+  expect(using('applyAccountChange')).toEqual(['ai-setup/claude-account-status.ts', 'ai-setup/claude-accounts.ts'])
+  expect(using('changeClaudeAccounts').filter(f => !f.startsWith('ui/'))).toEqual(['ai-setup/claude-account-routes.ts', 'ai-setup/claude-account-status.ts', 'workers/worker-manage.ts'])
 })
 
 describe('a report from another computer', () => {
@@ -475,6 +480,6 @@ describe('whose plan is read', () => {
 
 test('choosing an unknown account changes nothing', async () => {
   const home = temp()
-  expect(await chooseClaudeAccount(statusOpts(home, null), 'a-00000000')).toMatchObject({ ok: false, why: 'unknown' })
+  expect(await changeClaudeAccounts(statusOpts(home, null), { do: 'use', id: 'a-00000000' })).toMatchObject({ ok: false, why: 'unknown' })
   expect(existsSync(join(home, 'claude-accounts.json'))).toBe(false)
 })

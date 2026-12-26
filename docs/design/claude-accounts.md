@@ -1,7 +1,7 @@
 # Moving an always-on agent to another Claude account
 
-Status: design, not built. Built today: a computer holds several Claude accounts and the owner picks which one **new jobs and
-clones** use ([WORKERS.md](../WORKERS.md), "Several Claude accounts on one computer"). Always-on agents stay on the first.
+Status: design, not built. Built today: a computer holds several Claude accounts and the owner sets the order in which
+**new jobs and clones** use them ([WORKERS.md](../WORKERS.md), "Several Claude accounts on one computer"). Always-on agents stay on the first.
 
 ## What an agent has in its account's folder
 
@@ -32,7 +32,8 @@ The running process cannot move: it takes a restart.
 5. **Prove it, or go back.** If the channel is not up and a first turn not answered within a few minutes, restart it on the old
    account and tell the owner.
 
-No automatic move when a plan runs out: that is a separate decision for the owner.
+No automatic move when a plan runs out, also when new jobs and clones do go on to the next account: that is a separate
+decision for the owner.
 
 ## Open questions
 

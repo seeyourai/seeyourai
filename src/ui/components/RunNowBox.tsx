@@ -35,8 +35,8 @@ export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
   const credit = usePoll(() => api.jobCredit().catch(() => null), 60_000, [])
   const workers = usePoll(() => api.workers().catch(() => null), 30_000, [])
   const placement = usePoll(
-    () => api.jobPlacement(bot, task.id, wk === 'tier' ? { tier: kindValue } : wk === 'model' ? { model: kindValue } : {}).catch(() => null),
-    15_000, [bot, task.id, runWith, task.labels.join('|')],
+    () => api.jobPlacement(bot, task.id, { ...(wk === 'tier' ? { tier: kindValue } : wk === 'model' ? { model: kindValue } : {}), ...(runner ? { runner } : {}) }).catch(() => null),
+    15_000, [bot, task.id, runWith, runner, task.labels.join('|')],
   )
   const [busy, setBusy] = useState<'start' | 'cancel' | null>(null)
   const [error, setError] = useState<string | null>(null)

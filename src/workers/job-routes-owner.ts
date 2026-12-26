@@ -65,13 +65,14 @@ import { cloudLabelsPart, JobRouteOpts, body, configOf, jobView, primaryName, re
 import { isFirstInLine, pickable, pickUpCommand } from './job-lines.ts'
 import { lostLine, planHolds } from './lost-words.ts'
 import { pickUp } from './job-pick-up-start.ts'
-import { allowsApiKeyPlacement, createJob, jobAgentDecl, localJobsRefusedWords, memoryOf } from './job-start.ts'
+import { allowsApiKeyPlacement, createJob, jobAgentDecl, localJobsRefusedWords, memoryOf, onApiKey } from './job-start.ts'
 import { notOnOf, placeJob, placementCandidates, placementRequest } from './job-placement.ts'
 import { notWords, ruledOut } from './placement.ts'
 import { unreachableFrom } from './repo-access.ts'
 import { workerAway } from './worker-away.ts'
 import { terminalDoor, terminalState } from './terminal-door.ts'
 import { aboutOf } from '../harness/which.ts'
+import { parseAccountChange } from '../ai-setup/validate.ts'
 
 const cloudPlace = (o: JobRouteOpts) => ({ home: homeOf(o), authFolder: authDir(o.seeyouraiHome) })
 
@@ -375,7 +376,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     if (done.status === 'failed') return no(commandErrorWords(done.error, name) + warning, 502)
     return Response.json({ worker: name, inspect: done.result, command: publicWorkerCommand(done) }, nostore)
   }
-  const ca = /^\/api\/workers\/([^/]+)\/claude-account$/.exec(p)
+  const ca = /^\/api\/workers\/([^/]+)\/claude-account(s)?$/.exec(p)
   if (ca) {
     // Which account pays there: the owner's own signed-in session here, with sign-in required, and nobody else.
     const owner = requireOwnerSession(ctx)
@@ -384,9 +385,10 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     if (!o.workerCommands) return no('worker management is not available', 404)
     const name = decodeURIComponent(ca[1]!).trim().toLowerCase()
     if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
-    const account = (await body(req))?.account
-    if (typeof account !== 'string') return no('send {account}', 400)
-    const enq = await o.workerCommands.enqueue({ worker: name, kind: 'claude-account', account })
+    const sent = await body(req)
+    const change = ca[2] ? parseAccountChange(sent) : null
+    if (ca[2] ? !change : typeof sent?.account !== 'string') return no(ca[2] ? 'that is not a change to the Claude accounts' : 'send {account}', 400)
+    const enq = await o.workerCommands.enqueue(change ? { worker: name, kind: 'claude-accounts', change } : { worker: name, kind: 'claude-account', account: sent!.account as string })
     if (!enq.ok) return no(enq.error, enq.status)
     const { connected } = await o.workerCommands.cachedInfo(name, enq.command.enrollment)
     return Response.json({ ok: true, command: publicWorkerCommand(enq.command), connected }, { status: 202, ...nostore })
@@ -842,8 +844,9 @@ async function previewPlacement(req: Request, ctx: RouteCtx, o: JobRouteOpts, cl
   const request = placementRequest(b)
   const noLocal = await localJobsRefusedWords(req, ctx, o, undefined, clone)
   if (noLocal) request.localRefused = noLocal
+  const decl = await jobAgentDecl(o, askedBy)
+  if (onApiKey(b, cardTask, decl)) request.onKey = true
   if (budgeted && ownerSessionRefusal(ctx) === null && request.tier) {
-    const decl = await jobAgentDecl(o, askedBy)
     request.allowApiKey = allowsApiKeyPlacement(b, cardTask, decl?.BOT_HARNESS)
   }
   const pk = await placeJob(o, request, config, askedBy)

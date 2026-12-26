@@ -10,7 +10,8 @@ import { authDir } from '../src/access/auth-store.ts'
 import { localWorkQueue } from '../src/commands/web-routes.ts'
 import { normalizeUsage } from '../src/plan/limits.ts'
 import { claudeAccountUsers } from '../src/workers/claude-account-users.ts'
-import { addClaudeAccount, primaryAccount, removeClaudeAccount, setPrimaryAccount } from '../src/ai-setup/claude-accounts.ts'
+import type { ClaudeAccountChange } from '../src/ai-setup/view.ts'
+import { addClaudeAccount, applyAccountChange, claudeAccounts, removeClaudeAccount } from '../src/ai-setup/claude-accounts.ts'
 import { accountForClone, prepareCloneFolder } from '../src/instances/clone-account.ts'
 import { createInstanceService } from '../src/instances/instances.ts'
 import type { InstanceTmux } from '../src/instances/instance-types.ts'
@@ -28,6 +29,9 @@ import { runJob, sweepLeftovers } from '../src/workers/worker-run-job.ts'
 import { consumeInvite, createInvite } from '../src/workers/worker-tokens.ts'
 import { newWorkerKeys, spkiPin } from '../src/workers/worker-trust.ts'
 import type { JobLink, RunDeps, WorkerJobPayload } from '../src/workers/worker-types.ts'
+
+const primaryAccount = (home: string) => claudeAccounts(home).find(a => a.primary)!
+const setPrimaryAccount = (home: string, id: string) => applyAccountChange(home, { do: 'use', id })
 
 const homes: string[] = []
 afterAll(() => { for (const d of homes) rmSync(d, { recursive: true, force: true }) })
@@ -369,7 +373,11 @@ describe('the owner switches a worker\'s account from the main computer', () => 
       const req = new Request('http://127.0.0.1:4300/api/workers/demo-linux/claude-account', { method: 'POST', body: JSON.stringify({ account }) })
       return (await jobRoutes(req, new URL(req.url), ctx as never, { seeyouraiHome: home, jobs, identify: async () => null, workerCommands: commands, log: () => {} }))!
     }
-    return { commands, ask, token: got.worker.tokenHash }
+    const change = async (c: unknown, ctx: object = OWNER) => {
+      const req = new Request('http://127.0.0.1:4300/api/workers/demo-linux/claude-accounts', { method: 'POST', body: JSON.stringify(c) })
+      return (await jobRoutes(req, new URL(req.url), ctx as never, { seeyouraiHome: home, jobs, identify: async () => null, workerCommands: commands, log: () => {} }))!
+    }
+    return { commands, ask, change, token: got.worker.tokenHash }
   }
 
   test('only the owner\'s signed-in session, and only a worker that knows it', async () => {
@@ -389,6 +397,26 @@ describe('the owner switches a worker\'s account from the main computer', () => 
       // The worker must bring back exactly what was asked.
       expect(await p.commands.authorize('demo-linux', p.token, { id: offer.id, kind: 'claude-account', account: 'first' }, offer.deliveryNonce!)).toBe(false)
       expect(await p.commands.authorize('demo-linux', p.token, { id: offer.id, kind: 'claude-account', account: 'a-00000001' }, offer.deliveryNonce!)).toBe(true)
+    } finally { p.commands.close() }
+  })
+
+  test('any other change to its list: the same door, only to a release that knows it, and brought back exactly as asked', async () => {
+    const p = await primary()
+    const change = { do: 'order', ids: ['a-00000001', 'first'] }
+    try {
+      await p.commands.reportInfo('demo-linux', { ...INFO, commands: ['inspect', 'claude-account'] }, p.token)
+      const old = await p.change(change)
+      expect([old.status, (await old.json() as { error: string }).error]).toEqual([409, 'demo-linux is on an older release (v2026.12.1): from here you can only choose the account it uses first. Update it first: seeyourai worker update demo-linux'])
+      await p.commands.reportInfo('demo-linux', { ...INFO, commands: ['inspect', 'claude-account', 'claude-accounts'] }, p.token)
+      for (const ctx of [{ access: 'full', via: 'loopback', signIn: true }, { ...OWNER, signIn: false }, { ...OWNER, scope: 'full' }, { access: 'host', via: 'host', signIn: true }, { via: 'worker', signIn: true }]) expect((await p.change(change, ctx)).status).toBe(403)
+      for (const bad of [{}, { do: 'order', ids: ['/etc'] }, { do: 'remove', id: 'first' }]) expect((await p.change(bad)).status).toBe(400)
+      expect(await p.commands.claimNext('demo-linux', p.token, 0)).toBeNull()
+      expect((await p.change(change)).status).toBe(202)
+      const offer = (await p.commands.claimNext('demo-linux', p.token, 0))!
+      expect(offer).toMatchObject({ kind: 'claude-accounts', change })
+      const back = (ids: string[]) => p.commands.authorize('demo-linux', p.token, { id: offer.id, kind: 'claude-accounts', change: { do: 'order', ids } }, offer.deliveryNonce!)
+      expect(await back(['first', 'a-00000001'])).toBe(false)
+      expect(await back(change.ids)).toBe(true)
     } finally { p.commands.close() }
   })
 
@@ -435,5 +463,13 @@ describe('the owner switches a worker\'s account from the main computer', () => 
     expect(await tell(claim, true)).toMatchObject([{ ok: true }])
     expect(primaryAccount(c.home).id).toBe(c.second.id)
     expect(await tell({ ...claim, account: 'a-ffffffff' }, true)).toMatchObject([{ ok: false, error: 'claude_account_unknown' }])
+    // And any other change to the list.
+    const other = (change: ClaudeAccountChange, confirm = true) => tell({ id: 'c-0000000002', kind: 'claude-accounts', change }, confirm)
+    expect(await other({ do: 'off', id: c.second.id }, false)).toMatchObject([{ ok: false, error: 'authorization_failed' }])
+    expect(primaryAccount(c.home).id).toBe(c.second.id)
+    expect(await other({ do: 'off', id: c.second.id })).toMatchObject([{ ok: true }])
+    expect(primaryAccount(c.home).id).toBe('first')
+    expect(await other({ do: 'order', ids: ['first', 'a-ffffffff'] })).toMatchObject([{ ok: false, error: 'claude_account_changed' }])
+    expect(await other({ do: 'name', id: c.second.id, name: 'person@example.com' })).toMatchObject([{ ok: false, error: 'claude_account_name' }])
   })
 })

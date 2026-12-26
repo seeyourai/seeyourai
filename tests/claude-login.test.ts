@@ -348,3 +348,13 @@ test('its environment: no other credentials, no browser', () => {
   const e = loginEnv({ HOME: '/h', ANTHROPIC_AUTH_TOKEN: 'a', CLAUDE_CODE_OAUTH_TOKEN: 'b', CLAUDECODE: '1', CLAUDE_CONFIG_DIR: '/c', BROWSER: 'firefox' }, '/bin')
   expect(e).toEqual({ HOME: '/h', CLAUDE_CONFIG_DIR: '/c', PATH: '/bin', TERM: 'xterm-256color', BROWSER: 'true', CLAUDE_CODE_FULL_SIGN_IN_LINK: '1' })
 })
+
+test('a test without a stand-in never opens the real sign-in', async () => {
+  const was = process.env.SEEYOURAI_TEST_SANDBOX
+  process.env.SEEYOURAI_TEST_SANDBOX = '1'
+  try {
+    const l = new ClaudeLogin({})
+    expect(await l.start()).toEqual({ refused: 'No real sign-in from a test.' })
+    expect(l.state().state).toBe('idle')
+  } finally { if (was === undefined) delete process.env.SEEYOURAI_TEST_SANDBOX; else process.env.SEEYOURAI_TEST_SANDBOX = was }
+})

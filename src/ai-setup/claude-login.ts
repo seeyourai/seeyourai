@@ -226,6 +226,8 @@ export class ClaudeLogin {
   /** Starts one, unless this machine is signed in. `refused` = why none was started. */
   async start(): Promise<{ refused?: string }> {
     if (this.busy) return { refused: 'A sign-in is already going on.' }
+    // A test that forgot its stand-in would open Claude's real sign-in on the computer it runs on.
+    if (process.env.SEEYOURAI_TEST_SANDBOX && !this.d.which && !this.d.spawn) return { refused: 'No real sign-in from a test.' }
     const run = ++this.run
     const limit = this.d.limitMs ?? 10 * 60_000
     const now = this.d.now ?? Date.now

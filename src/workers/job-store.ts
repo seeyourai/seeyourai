@@ -360,7 +360,7 @@ export interface Job {
 export type LocalOk = 'owner' | 'trusted'
 
 /** A computer whose plan refused the job: it is not given to it again before `until` (the reset the tool named), or, without one, before its meter shows room. Or (`signIn`) its sign-in was refused: not before it says that it is signed in. */
-export interface LimitHold { worker: string; at: number; until?: number; signIn?: true; /** The name of the Claude account that refused, on a computer with more than one. */ account?: string }
+export interface LimitHold { worker: string; at: number; until?: number; signIn?: true; /** The name of the Claude account that refused, on a computer with more than one. */ account?: string; /** Its id, which a new name does not change; absent from an older worker. */ accountId?: string }
 
 /** Its AI plan hit a limit while it ran, or its sign-in was refused, and it was queued again (workers/job-limit.ts). */
 export interface JobLimited {

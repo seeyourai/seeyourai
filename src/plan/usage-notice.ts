@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDisabled } from '../agents/index.ts'
 import { harnessOf } from '../harness/which.ts'
-import { CREDIT_READING_MAX_AGE_MS, claudeAccounts, type ClaudeAccount, keptAccountMeter } from '../ai-setup/index.ts'
+import { CREDIT_READING_MAX_AGE_MS, claudeAccountNow, claudeAccounts, type ClaudeAccount, keptAccountMeter } from '../ai-setup/index.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { alertClock, formatLocal } from '../lib/core/alert-clock.ts'
 import { botsDirOf, readDeclared } from '../lib/core/declared.ts'
@@ -39,10 +39,10 @@ async function readingsOf(home: string, a: ClaudeAccount, now: number): Promise<
 }
 
 /**
- * Which of these agents use the account. The first account runs the always-on agents, the primary one every new job and clone,
+ * Which of these agents use the account. The first account runs the always-on agents, the one new work uses now every new job and clone,
  * and any account the agents with an open clone on it. An agent with its own token, key or provider uses none of them.
  */
-async function usersOf(home: string, a: ClaudeAccount, agents: Agent[]): Promise<Agent[]> {
+async function usersOf(home: string, a: ClaudeAccount, agents: Agent[], used: string | undefined): Promise<Agent[]> {
   const cloned = new Set<string>()
   for (const j of await jobsAt(home).clones()()) {
     const i = j.clone?.claudeAccount?.id === a.id && !isFinal(j.status) ? instanceOfJob(j) : null
@@ -53,7 +53,7 @@ async function usersOf(home: string, a: ClaudeAccount, agents: Agent[]): Promise
     if (harnessOf(env).harness.account !== 'claude-plan' || env.BOT_PROVIDER || env.CLAUDE_CODE_OAUTH_TOKEN || env.ANTHROPIC_API_KEY) return false
     const folder = env.BOT_CLAUDE_CONFIG_DIR || env.CLAUDE_CONFIG_DIR
     if (folder) return folder === a.dir
-    return a.dir === null || a.primary
+    return a.dir === null || a.id === used
   })
 }
 
@@ -68,6 +68,7 @@ export async function sendUsageNotices(o: { home: string; now?: number; log?: (l
     })
     const save = () => writeFileAtomic(path, `${JSON.stringify(state)}\n`, { mode: 0o600 })
     const agents = ((await readDeclared(botsDirOf(o.home), { sort: true, unreadable: 'skip' })) ?? []).filter(a => !isDisabled(a.env))
+    const used = claudeAccountNow(o.home, now).account?.id
     for (const account of claudeAccounts(o.home)) {
       const readings = await readingsOf(o.home, account, now)
       for (const [n, window] of WINDOWS.entries()) {
@@ -86,7 +87,7 @@ export async function sendUsageNotices(o: { home: string; now?: number; log?: (l
         const level = LEVELS.find(l => reading.pct >= l)
         if (!level) continue
         const entry = state[key] && state[key].level >= level ? state[key] : { level, reset, until: reset ?? now + window.ms, told: [] }
-        for (const agent of await usersOf(o.home, account, agents)) {
+        for (const agent of await usersOf(o.home, account, agents, used)) {
           if (entry.told.includes(agent.name)) continue
           const resets = reading.resetsAt ? `It resets ${formatLocal(reading.resetsAt, alertClock(agent.env))}.` : 'The meter did not report a reset time.'
           const text = `The Claude account “${account.name}” has used ${Math.floor(reading.pct)}% of its ${window.name} window. ${resets}\n`

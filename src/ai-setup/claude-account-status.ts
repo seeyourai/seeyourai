@@ -4,15 +4,19 @@ import { planLeft, type PlanLimits } from '../plan/index.ts'
 import type { ProviderLimitWindow } from '../plan/view.ts'
 import { scrubUsageEnv } from '../harness/index.ts'
 import { claudeAccountMeter, keepAccountMeter } from './claude-account-meter.ts'
-import { checkAccountFolder, type ClaudeAccount, ClaudeAccountError, claudeAccounts, claudeEnvFor, primaryAccount, setPrimaryAccount } from './claude-accounts.ts'
+import type { AccountChoice } from './account-choice.ts'
+import { accountStandings, claudeAccountNow, forgetRefusal, forgetStanding, keepAccountReading, readSince, type StandingAccount } from './claude-account-standing.ts'
+import { applyAccountChange, checkAccountFolder, type ClaudeAccount, ClaudeAccountError, ClaudeAccountListChanged, ClaudeAccountNameRefused, claudeAccounts, claudeEnvFor, usesNextAccount } from './claude-accounts.ts'
 import { type AuthStatus, ClaudeLogin } from './claude-login.ts'
-import type { ClaudeAccountView, ToolSetup } from './types.ts'
+import type { ClaudeAccountChange, ClaudeAccountView, ToolSetup } from './types.ts'
 
 type Details = Pick<ToolSetup, 'signedIn' | 'usage'>
 
 /** An added account's answer is kept this long: each reading starts Claude Code. */
 export const ACCOUNT_READ_TTL_MS = 5 * 60_000
 const VIEW_TTL_MS = 60_000
+/** Work that starts waits at most this long for a meter that does not answer; the account then counts as not known. */
+const START_WAIT_MS = 15_000
 
 export interface AccountStatusOpts {
   home: string
@@ -21,6 +25,8 @@ export interface AccountStatusOpts {
   /** The `claude` to ask; null = not installed. */
   claude: () => string | null
   now: () => number
+  /** START_WAIT_MS, in a test. */
+  waitMs?: number
 }
 
 function resetTimestamp(value: string | null): string | null {
@@ -79,22 +85,52 @@ async function readAdded(o: AccountStatusOpts, a: ClaudeAccount): Promise<Detail
 const kept = new Map<string, { at: number; value: Promise<Details> }>()
 
 /** Ask again next time: the account was just signed in, or taken off the list. */
-export function forgetAccountStatus(a: Pick<ClaudeAccount, 'dir'>): void { if (a.dir) kept.delete(a.dir) }
+export function forgetAccountStatus(home: string, a: Pick<ClaudeAccount, 'id' | 'dir'>): void {
+  if (a.dir) kept.delete(a.dir)
+  forgetStanding(home, a.id)
+}
+
+/** What was just read, kept for every process here: never who it is signed in as. */
+async function keeping(o: AccountStatusOpts, a: ClaudeAccount, read: Promise<Details>): Promise<Details> {
+  const d = await read
+  keepAccountReading(o.home, a.id, { signedIn: d.signedIn === 'unknown' ? null : d.signedIn !== null, usage: d.usage }, o.now())
+  return d
+}
 
 export async function claudeAccountDetails(o: AccountStatusOpts, a: ClaudeAccount): Promise<Details> {
   // A sandboxed test run never asks the real Claude Code of this machine.
   if (process.env.SEEYOURAI_TEST_SANDBOX === '1') return { signedIn: 'unknown', usage: null }
-  if (a.dir === null) return readFirst(o, a)
+  if (a.dir === null) return keeping(o, a, readFirst(o, a))
   const hit = kept.get(a.dir)
   if (hit && o.now() - hit.at < ACCOUNT_READ_TTL_MS) return hit.value
-  const value = readAdded(o, a)
+  const value = keeping(o, a, readAdded(o, a))
   kept.set(a.dir, { at: o.now(), value })
   return value
 }
 
+/**
+ * The account a job or a clone that starts now on this computer uses, or the reason there is none (account-choice.ts). Ask it once,
+ * when the work starts: what runs stays where it started. Only when the owner let it go on to the next one is anything asked of
+ * Claude Code first, for an account that was not read lately. Throws ClaudeAccountError when the list cannot be read.
+ */
+export async function claudeAccountForWork(o: AccountStatusOpts): Promise<AccountChoice<StandingAccount>> {
+  const on = claudeAccounts(o.home).filter(a => a.on)
+  if (usesNextAccount(o.home) && on.length > 1) {
+    const old = on.filter(a => !readSince(o.home, a.id, o.now() - ACCOUNT_READ_TTL_MS, o.now()))
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      Promise.all(old.map(a => claudeAccountDetails(o, a).catch(() => null))),
+      new Promise(r => { timer = setTimeout(r, o.waitMs ?? START_WAIT_MS) }),
+    ])
+    clearTimeout(timer)
+  }
+  return claudeAccountNow(o.home, o.now())
+}
+
 /** Percent used of the week of the account new jobs here run on; null = not known. */
 export async function chosenWeekUsed(o: AccountStatusOpts): Promise<number | null> {
-  const account = primaryAccount(o.home)
+  const { account } = await claudeAccountForWork(o)
+  if (!account) return null
   if (account.dir === null) {
     const r = await planLeft.claude({ ttlMs: 300_000, home: o.home })
     return r.ok ? r.sevenDay.pct : null
@@ -109,22 +145,47 @@ export async function claudeAccountOnPlan(o: AccountStatusOpts, a: ClaudeAccount
   return (await loginOf(o, a).status().catch(() => null))?.plan ? true : null
 }
 
-/** The owner's switch: new jobs and clones use this account from now on. Refused when Claude Code says it is signed out. Never called by anything but the owner's hand. */
-export async function chooseClaudeAccount(o: AccountStatusOpts, id: string): Promise<{ ok: true } | { ok: false; why: 'unknown' | 'signed-out'; error: string }> {
+export type AccountChangeResult = { ok: true } | { ok: false; why: 'unknown' | 'signed-out' | 'changed' | 'name'; error: string }
+
+/**
+ * The owner changes the list: the order, on or off, a name, or whether the next one is used when one is out. Refused when that
+ * would make new work use an account Claude Code says is signed out. Never called by anything but the owner's hand.
+ */
+export async function changeClaudeAccounts(o: AccountStatusOpts, c: ClaudeAccountChange): Promise<AccountChangeResult> {
   try {
-    const a = claudeAccounts(o.home).find(x => x.id === id)
-    if (!a) return { ok: false, why: 'unknown', error: 'there is no such Claude account on this computer' }
-    const said = process.env.SEEYOURAI_TEST_SANDBOX === '1' ? null : (await loginOf(o, a).status().catch(() => null))?.loggedIn
-    if (said === false) return { ok: false, why: 'signed-out', error: `${a.name} is not signed in: sign it in first, then use it` }
-    setPrimaryAccount(o.home, id)
+    const all = claudeAccounts(o.home)
+    if ('id' in c && !all.some(a => a.id === c.id)) return { ok: false, why: 'unknown', error: 'there is no such Claude account on this computer' }
+    // With "next" off, new work uses the first one that is on: which would that be after the change?
+    const next = c.do === 'next' ? c.on : usesNextAccount(o.home)
+    const order = c.do === 'order' ? c.ids.map(id => all.find(a => a.id === id)) : all
+    const to = c.do === 'use' ? all.find(a => a.id === c.id)
+      : next || c.do === 'name' ? undefined
+      : order.find(a => a && (c.do === 'on' && a.id === c.id || a.on && !(c.do === 'off' && a.id === c.id)))
+    // One that is used already stays as it is, except when "next" goes off: until then a signed-out first one was passed over.
+    if (to && (c.do === 'use' || c.do === 'next' || !to.primary)) {
+      const said = process.env.SEEYOURAI_TEST_SANDBOX === '1' ? null : (await loginOf(o, to).status().catch(() => null))?.loggedIn
+      if (said === false) return { ok: false, why: 'signed-out', error: c.do === 'off' || c.do === 'next' ? `${to.name} would be used then, and it is not signed in: sign it in, or switch it off first` : `${to.name} is not signed in: sign it in first, then use it` }
+    }
+    applyAccountChange(o.home, c)
+    if (c.do === 'use' || c.do === 'on') forgetRefusal(o.home, c.id)
     return { ok: true }
   } catch (e) {
-    if (e instanceof ClaudeAccountError) return { ok: false, why: 'unknown', error: e.message }
+    if (e instanceof ClaudeAccountError) return { ok: false, why: e instanceof ClaudeAccountListChanged ? 'changed' : e instanceof ClaudeAccountNameRefused ? 'name' : 'unknown', error: e.message }
     throw e
   }
 }
 
-/** Every account as the dashboard shows it: never an email, a folder or anything of the sign-in itself. */
+/** Who each account is signed in as, by id, when Claude Code says. For the owner's own signed-in session on this computer's dashboard, and nothing else: never in a log, a report or a record. */
+export async function claudeAccountEmails(o: AccountStatusOpts, details: (a: ClaudeAccount) => Promise<Details> = a => claudeAccountDetails(o, a)): Promise<Record<string, string>> {
+  const out: Record<string, string> = {}
+  await Promise.all(claudeAccounts(o.home).map(async a => {
+    const { signedIn } = await details(a).catch((): Details => ({ signedIn: 'unknown', usage: null }))
+    if (signedIn && signedIn !== 'unknown' && signedIn.account) out[a.id] = signedIn.account
+  }))
+  return out
+}
+
+/** Every account as the dashboard shows it: never an email, a folder or anything of the sign-in itself. `emails` is apart, for the owner's page alone. */
 export function claudeAccountViews(o: AccountStatusOpts, read: typeof claudeAccountDetails = claudeAccountDetails) {
   let first: { at: number; value: Promise<Details> } | undefined
   const details = (a: ClaudeAccount): Promise<Details> => {
@@ -132,13 +193,22 @@ export function claudeAccountViews(o: AccountStatusOpts, read: typeof claudeAcco
     if (!first || o.now() - first.at >= VIEW_TTL_MS) first = { at: o.now(), value: read(o, a) }
     return first.value
   }
-  return async (): Promise<ClaudeAccountView[]> => Promise.all(claudeAccounts(o.home).map(async a => {
-    const { signedIn, usage } = await details(a).catch((): Details => ({ signedIn: 'unknown', usage: null }))
-    return {
-      id: a.id, name: a.name, first: a.dir === null, primary: a.primary,
-      signedIn: signedIn === 'unknown' ? null : signedIn !== null,
-      plan: signedIn && signedIn !== 'unknown' ? signedIn.plan : null,
-      usage,
-    }
-  }))
+  const views = async (): Promise<ClaudeAccountView[]> => {
+    const said = new Map(await Promise.all(claudeAccounts(o.home).map(async a => [a.id, await details(a).catch((): Details => ({ signedIn: 'unknown', usage: null }))] as const)))
+    // What was just read is kept by now: the choice is made from that, as it is for work that starts.
+    const now = o.now()
+    const used = claudeAccountNow(o.home, now).account?.id
+    return accountStandings(o.home, now).map(a => {
+      const { signedIn, usage } = said.get(a.id) ?? { signedIn: 'unknown', usage: null }
+      return {
+        id: a.id, name: a.name, first: a.dir === null, primary: a.id === used, on: a.on,
+        signedIn: signedIn === 'unknown' ? null : signedIn !== null,
+        plan: signedIn && signedIn !== 'unknown' ? signedIn.plan : null,
+        // One that did not answer now still shows its last reading, with its time.
+        usage: usage ?? (signedIn === null ? null : a.usage as ClaudeAccountView['usage']), readAt: usage && !a.readAt ? new Date(now).toISOString() : signedIn === null ? null : a.readAt ?? null,
+        ...(a.refused ? { refused: a.refused } : {}),
+      }
+    })
+  }
+  return Object.assign(views, { emails: () => claudeAccountEmails(o, details) })
 }
