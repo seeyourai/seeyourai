@@ -1204,7 +1204,8 @@ The **Computers** list shows each computer's CPU and memory over the last 5 minu
 
 ![How busy a computer has been: CPU, memory and jobs over the last 24 hours](media/machines-busy-phone.webp)
 
-- **What is kept:** for every 5 minutes, the average and the highest CPU, the average memory and the most jobs at once. Only figures: never the name of a job, a program or a person.
+- **What is kept:** for every 5 minutes, the average and the highest CPU, the average memory, the most jobs at once and the free disk. Only figures: never the name of a job, a program or a person.
+- **A disk notice** goes to you once when a computer, this one or a worker, has under 20 GB free, or will be full within about two days at the pace of the last day and also at that of the last 3 hours and of the last one (so one big download that is over says nothing). It comes again only after the computer had 25 GB free and was no longer on the way to being full.
 - **How long and how much:** 7 days, so at most 2,016 lines. The oldest goes first. That is under 100 KB for each computer, and a file over 1 MB is never read or written.
 - **Where:** `<home>/computer-history/<name>.ndjson` on the primary, one JSON object a line, readable by you only. It is not in the brain (so never in git), a backup or what a job is sent.
 - **How it gets there:** a worker sends its own reading about once a minute with a call it makes anyway. The primary keeps the last 5 minutes in memory and writes the file once per 5 minutes, so a crash loses those 5 minutes at most.

@@ -22,6 +22,8 @@ export interface BusyPoint {
   m?: number
   /** The most jobs running at once. */
   j: number
+  /** Disk free, in GB to one decimal; absent when no reading of it came in those 5 minutes. */
+  d?: number
 }
 
 /** A computer now: the average of its readings of the last 5 minutes. */

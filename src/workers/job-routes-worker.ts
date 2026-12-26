@@ -93,8 +93,8 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
   // a minute, and placement refused jobs that should have queued behind it.
   o.workerCommands?.touchWorker(enrollment)
   /** Its reading, with the jobs running there now, for the graph on its page. The call does not wait for it. */
-  const noteBusy = (machine: MachineSample): void => {
-    if (o.busy) void o.jobs.list({ worker }).then(js => o.busy!.note(worker, { machine, jobs: js.filter(takesSlot).length }, enrollment)).catch(() => {})
+  const noteBusy = (machine: MachineSample, diskFreeBytes?: number): void => {
+    if (o.busy) void o.jobs.list({ worker }).then(js => o.busy!.note(worker, { machine, jobs: js.filter(takesSlot).length, ...(diskFreeBytes !== undefined ? { diskFreeBytes } : {}) }, enrollment)).catch(() => {})
   }
   const steward = await workerStewardSide(req, url, { worker, enrollment }, o.stewards)
   if (steward) return steward
@@ -161,7 +161,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
     if (!info) return no('expected worker info', 400)
     await o.workerCommands.reportInfo(worker, info, enrollment)
     const machine = sampleOf(info)
-    if (machine) noteBusy(machine)
+    if (machine) noteBusy(machine, info.disk?.freeBytes)
     // The worker's plan meter samples (meter numbers and a masked account label only) join this computer's history under its name.
     try { planMeterAt(homeOf(o)).receiveSamples(worker, (raw as { planMeter?: unknown } | null)?.planMeter) } catch { /* a missed sample is not a failed report */ }
     // Its own 10-minute cost buckets (numbers only) let the meter see usage on that computer. An old worker sends none.
