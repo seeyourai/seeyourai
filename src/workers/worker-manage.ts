@@ -24,7 +24,7 @@ import { boundInspect, INSPECT_LOG_LINES, INSPECT_LOG_READ_BYTES, lastLines, typ
 import { semverOrder } from '../lib/core/semver-order.ts'
 import { execCapture } from '../lib/core/proc.ts'
 import { hasSession } from '../lib/system/tmux.ts'
-import { type AccountStatusOpts, AI_TOOL_BINS, changeClaudeAccounts, claudeAccountViews, localAiSetupReader, usesNextAccount, withAccountNames, withoutAccounts } from '../ai-setup/index.ts'
+import { type AccountSignIns, accountSignIns, type AccountStatusOpts, AI_TOOL_BINS, changeClaudeAccounts, claudeAccountViews, localAiSetupReader, usesNextAccount, withAccountNames, withoutAccounts } from '../ai-setup/index.ts'
 import type { AiSetup, AiToolId } from '../ai-setup/view.ts'
 import { listBots } from '../agents/index.ts'
 import { jobEnv, startUpdateJob } from '../update/index.ts'
@@ -118,6 +118,17 @@ function workerToolBin(d: RunDeps, id: AiToolId): string | null {
 
 const workerAccountViews = new WeakMap<WorkerManageDeps | RunDeps, ReturnType<typeof claudeAccountViews>>()
 const accountStatusOf = (d: RunDeps): AccountStatusOpts => ({ home: d.home, env: d.env, userHome: d.userHome, claude: () => workerToolBin(d, 'claude-code'), now: d.now ?? Date.now })
+
+/** The Claude sign-ins the primary's owner does on this worker, while its loop runs (worker-agent.ts). An account added or signed in is reported at once. */
+export const workerSignIns = (primary: PrimaryFile, d: RunDeps): AccountSignIns => accountSignIns({
+  ...accountStatusOf(d), ...(d.signInParts ? { login: d.signInParts } : {}),
+  changed: () => {
+    // What was read before is out of date.
+    workerAccountViews.delete(d.manage ?? d)
+    workerAiSetupReaders.delete(d.manage ?? d)
+    void reportWorkerInfo(primary, d)
+  },
+})
 
 /** Which user a terminal here would be, and this computer's own switch, so the primary's page can say so before it asks. */
 function workerTerminalInfo(home: string): Pick<WorkerInfo, 'terminal'> {
@@ -339,15 +350,19 @@ export async function runManagementCommand(
   nonce: string,
   primary: PrimaryFile,
   d: RunDeps,
-  log: (l: string) => void,
+  say: (l: string) => void,
 ): Promise<'revoked' | void> {
+  // The code of a sign-in is in no line of this worker's log, whatever went wrong and whoever words it.
+  const code = cmd.kind === 'claude-login' && cmd.signIn.do === 'code' ? cmd.signIn.code : null
+  const codeless = (l: string) => code === null ? l : l.replaceAll(code, '[code]')
+  const log = (l: string) => say(codeless(l))
   // A terminal writes its own two lines, at its start and its end (worker-terminal.ts).
   const audited = cmd.kind === 'terminal' || await auditManagement(d.home, cmd, 'started', (d.now ?? Date.now)(), log)
   const finish = (result: ManagementResult) => finishManagement(d.home, primary, cmd, nonce, result, d, log, !audited)
   try { await authorizeWorkerCommand(d.home, primary, cmd, nonce, d) }
   catch (e) {
-    // Why, in this worker's own log: "could not confirm" on the card is several different things.
-    if (!(e instanceof WorkerPausedError)) log(`id=${cmd.id} authorization failed: ${oneLine(e instanceof Error ? e.message : String(e), 200)}`)
+    // Why, in this worker's own log: "could not confirm" on the card is several different things. Without the code before it is cut short, or half a code would stay.
+    if (!(e instanceof WorkerPausedError)) log(`id=${cmd.id} authorization failed: ${oneLine(codeless(e instanceof Error ? e.message : String(e)), 200)}`)
     const outcome = await finish({ ok: false, error: e instanceof WorkerPausedError ? 'worker_paused' : 'authorization_failed' })
     // After leaving, or when talking to an older primary, the refusal may not be recorded.
     if (outcome !== 'revoked') await retry(WORKER_RETRY_MS, d.signal, d.pause)
@@ -410,6 +425,12 @@ export async function runManagementCommand(
         if (!r.ok) return finish({ ok: false, error: ({ 'signed-out': 'claude_account_signed_out', unknown: 'claude_account_unknown', changed: 'claude_account_changed', name: 'claude_account_name' } as const)[r.why] })
         await reportWorkerInfo(primary, d)
         return finish({ ok: true, result: cmd.kind === 'claude-account' ? { account: cmd.account } : { changed: true } })
+      }
+      case 'claude-login': {
+        // The primary's owner asked, over the signed command path. Only the link goes back, and how it stands: the sign-in stays here.
+        if (!d.signIn) return finish({ ok: false, error: 'command_failed' })
+        const r = await d.signIn.run(cmd.signIn)
+        return finish(r.ok ? { ok: true, result: r.report } : { ok: false, error: ({ unknown: 'claude_account_unknown', name: 'claude_account_name', full: 'claude_account_full', ended: 'claude_login_ended', failed: 'command_failed' } as const)[r.why] })
       }
       case 'keep-tailscale': {
         // The primary's owner asked, over the signed command path. Off acts at once and disconnects nothing.

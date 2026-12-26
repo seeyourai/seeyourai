@@ -60,6 +60,8 @@ export interface WorkerServiceOpts {
   runLoop?: typeof runWorker
   /** Tests: another shell and connection for the owner's terminal. */
   terminalParts?: RunDeps['terminalParts']
+  /** Tests: a made-up Claude Code for the sign-ins the owner does from the primary. */
+  signInParts?: RunDeps['signInParts']
   /** This computer's Steward, for the primary's owner (the daemon gives it). */
   steward?: RunDeps['steward']
 }
@@ -219,6 +221,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
           ...o.manage,
         },
         ...(o.terminalParts ? { terminalParts: o.terminalParts } : {}),
+        ...(o.signInParts ? { signInParts: o.signInParts } : {}),
         onTerminal: t => { if (current()) terminal = t },
         onConnected: () => { if (current()) lastError = null },
         onJobLoop: e => {

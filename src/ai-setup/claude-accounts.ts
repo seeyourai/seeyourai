@@ -14,12 +14,11 @@ import { randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
-import type { ClaudeAccountChange } from './types.ts'
+import { type ClaudeAccountChange, MAX_CLAUDE_ACCOUNTS } from './types.ts'
 
 export const FIRST_ACCOUNT = 'first'
 const FIRST_NAME = 'main'
-/** A few, not a pool: the owner signs each one in by hand. */
-export const MAX_CLAUDE_ACCOUNTS = 4
+export { MAX_CLAUDE_ACCOUNTS }
 export const CLAUDE_ACCOUNT_ID_RE = /^(?:first|a-[0-9a-f]{8})$/
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 _-]{0,23}$/
 

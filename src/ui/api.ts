@@ -6,7 +6,7 @@ import type { ExposureReport } from '../exposure/view.ts'
 export type { ExposureReport }
 import type { PackageView } from '../link/package-view-types.ts'
 import type { KeepTailscale, KeepTailscaleStatus } from '../keep-tailscale/view.ts'
-import type { AiSetup, ClaudeAccountChange, ClaudeAccountsAnswer, ClaudeAccountView, LoginView, AuthInfo } from '../ai-setup/view.ts'
+import type { AiSetup, ClaudeAccountChange, ClaudeAccountsAnswer, ClaudeAccountView, LoginView, SignInAnswer, AuthInfo } from '../ai-setup/view.ts'
 import type { HarnessSwitchStatus, PreflightResult } from '../harness/view.ts'
 import { deadlineFor, fetchWithin, READ_DEADLINE_MS } from './fetch-deadline.ts'
 import type { ComputerInsights } from '../insights/view.ts'
@@ -2101,6 +2101,9 @@ export const api = {
     postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/keep-tailscale`, { keep }),
   workerClaudeAccounts: (name: string, change: ClaudeAccountChange) =>
     postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/claude-accounts`, change),
+  /** One step of a Claude sign-in on a worker. A start makes a new one (its id is in the answer) and ends any other there. */
+  workerClaudeSignIn: (name: string, step: { do: 'start'; account: string } | { do: 'start'; add: string } | { do: 'code'; login: string; code: string } | { do: 'look' | 'cancel'; login: string }) =>
+    postJSON<SignInAnswer>(`/api/workers/${encodeURIComponent(name)}/claude-login`, step),
   workerCommand: (name: string, id: string, wait = 15) =>
     getJSON<{ command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/commands/${encodeURIComponent(id)}?wait=${wait}`),
   /** Add worker: a one-time join link (and the same as a terminal command) for the worker the owner names. */
@@ -2228,6 +2231,8 @@ export interface WorkerInstanceInfo {
   aiSetup?: AiSetup
   /** Its Claude accounts, by name; absent from an older worker. */
   claudeAccounts?: ClaudeAccountView[]
+  /** What it can be asked beyond the first set of commands; absent from an older worker. */
+  commands?: string[]
   /** Its "Keep Tailscale connected" (null: not decided yet); absent without Tailscale and from an older worker. */
   keepTailscale?: { setting: KeepTailscale | null }
   /** "Use the next one when one is out" is on there; absent from an older worker, which has no order. */

@@ -8,7 +8,7 @@ import type { AccountChoice } from './account-choice.ts'
 import { accountName, accountStandings, claudeAccountNow, forgetRefusal, forgetStanding, keepAccountName, keepAccountReading, readSince, type StandingAccount } from './claude-account-standing.ts'
 import { CREDIT_READING_MAX_AGE_MS } from './credit.ts'
 import { applyAccountChange, checkAccountFolder, type ClaudeAccount, ClaudeAccountError, ClaudeAccountListChanged, ClaudeAccountNameRefused, claudeAccounts, claudeEnvFor, usesNextAccount } from './claude-accounts.ts'
-import { type AuthStatus, ClaudeLogin } from './claude-login.ts'
+import { type AuthStatus, ClaudeLogin, type LoginDeps } from './claude-login.ts'
 import type { ClaudeAccountChange, ClaudeAccountView, ToolSetup } from './types.ts'
 
 type Details = Pick<ToolSetup, 'signedIn' | 'usage'>
@@ -45,11 +45,12 @@ function claudeWindows(limits: PlanLimits): ProviderLimitWindow[] {
   return [window('5-hour', '', limits.fiveHour), window('7-day', '', limits.sevenDay)]
 }
 
-const loginOf = (o: AccountStatusOpts, a: ClaudeAccount) => new ClaudeLogin({
+/** The sign-in of one account here, asked about or done. */
+export const loginOf = (o: AccountStatusOpts, a: Pick<ClaudeAccount, 'dir'>, more: LoginDeps = {}): ClaudeLogin => new ClaudeLogin({
   which: o.claude,
   path: async () => o.env.PATH ?? '',
   botsEnv: async () => scrubUsageEnv(o.env),
-  ...(a.dir ? { configDir: a.dir } : {}),
+  ...(a.dir ? { configDir: a.dir } : {}), ...more,
 })
 
 /** Who this account is signed in as, asked of Claude Code now, in `o.env` (the caller's to clean). null: it could not be asked. The email is for a comparison, or for the owner's own signed-in session to choose from: never pass it to anyone else. */

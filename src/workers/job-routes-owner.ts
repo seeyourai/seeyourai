@@ -1,6 +1,7 @@
 // This computer's side of the job routes, /api/jobs and /api/workers: what the owner and this computer's own agents call.
 
 import { isKeepTailscale } from '../keep-tailscale/view.ts'
+import { claudeSignInDoor } from './claude-sign-in-door.ts'
 import { weekByWorker } from './job-week.ts'
 import { hasLegacyPrimary } from './worker-primary.ts'
 import { authDir, fromThisComputer, isFullSession, isOwnerSession, localTailnet, ownerSessionRefusal, requireFreshProof, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from '../access/index.ts'
@@ -413,6 +414,8 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     const { connected } = await o.workerCommands.cachedInfo(name, enq.command.enrollment)
     return Response.json({ ok: true, command: publicWorkerCommand(enq.command), connected }, { status: 202, ...nostore })
   }
+  const signIn = await claudeSignInDoor(req, url, ctx, o, homeOf(o))
+  if (signIn) return signIn
   const term = await terminalDoor(req, url, ctx, o, homeOf(o))
   if (term) return term
   const wm = /^\/api\/workers\/([^/]+)\/(update|restart|agent|resume)$/.exec(p)

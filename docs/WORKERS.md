@@ -1023,8 +1023,14 @@ first one that is on. Turn on **Use the next one when one is out** and they go o
   wait or fail there, also when the next account has room for it. When an earlier account has room again, new work goes back to it.
 - **When every one is out,** the computer is out, and says which account is back first. **When every one is off,** it takes no
   Claude jobs and starts no new clones, and says so. Always-on agents go on, on the first account.
-- **A worker's accounts** show on its page on the main computer, and you can order, switch and rename them there. Adding and
-  signing in happens on the worker itself, and only its own dashboard shows the emails: they are never sent in full to the main computer.
+- **A worker's accounts** show on its page on the main computer, and you can order, switch, rename, add and sign them in there.
+  Only the worker's own dashboard shows the emails in full: the main computer gets a masked one (`se•••nd@example.com`).
+- **Signing in on a worker from the main dashboard.** Press **Add an account**, or **Sign in** on one that is signed out. The worker
+  starts Claude Code's own sign-in and sends back its link. Open it on any device, sign in, and paste the code on the page. Claude
+  Code on the worker finishes it, and the sign-in stays there. One dashboard sign-in at a time on a computer: a new one ends the one before,
+  and each ends by itself after 10 minutes. A worker on an older release has to be updated first.
+- **A Mac worker** keeps sign-ins in its keychain, which macOS opens when somebody logs in at its screen. If it is closed, the page
+  says so: log in at that Mac's screen, then start again. After a restart a Mac is not connected at all until then.
 - **The email** is shown to you alone, signed in with sign-in required. No agent, job, log or record gets it.
 - **An older release** on the same computer uses the first account that is on and never switches. With every account off it says
   the list is damaged and starts no Claude jobs or clones. If it changes the list, your order and switches are lost: every

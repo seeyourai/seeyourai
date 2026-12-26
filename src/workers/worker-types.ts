@@ -30,6 +30,7 @@ import type { InboxFile } from './job-files.ts'
 import { type OutputLeftOut } from './job-outputs.ts'
 import type { MachineSample } from './local-jobs.ts'
 import type { AiSetup } from '../ai-setup/view.ts'
+import type { AccountSignIns, LoginDeps } from '../ai-setup/index.ts'
 import type { DialTerminal, WorkerTerminal } from './worker-terminal.ts'
 import type { OpenShell } from './terminal-shell.ts'
 import type { StewardSession } from '../host/view.ts'
@@ -194,6 +195,10 @@ export interface RunDeps {
   onTerminal?: (t: WorkerTerminal | null) => void
   /** Tests: another shell and connection for it, and its clock. */
   terminalParts?: { shell?: OpenShell; attach?: (s: StewardSession) => OpenShell; dial?: DialTerminal; every?: (fn: () => void) => () => void }
+  /** The Claude sign-ins the owner does here from the primary, while the loop runs (worker-agent.ts makes it). */
+  signIn?: AccountSignIns
+  /** Tests: a made-up Claude Code for them (a test run has none by itself). */
+  signInParts?: LoginDeps & { waitMs?: number }
   /** Management command handlers (executed outside the job sandbox). */
   manage?: WorkerManageDeps
   /** Call `fn` every so often to serve the job's tool calls (default every 200 ms); returns how to stop. A test calls it by hand. */

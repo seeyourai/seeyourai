@@ -25,7 +25,7 @@ import { IDENTITY_DEADLINE_MS, boundedIdentity, latePrimarySender, loadPrimary, 
 import { beforeOf, clearEarlierRun, endLeftRunning, packageOf, startOf, runJob, sweepLeftovers, trackAsking, workerJobGroups } from './worker-run-job.ts'
 import { limitsInUse } from './in-use.ts'
 import { LOOK_AT_PERSON_MS, watchPerson } from './person-here.ts'
-import { reportWorkerInfo, runManagementCommand } from './worker-manage.ts'
+import { reportWorkerInfo, runManagementCommand, workerSignIns } from './worker-manage.ts'
 import { stewardLoop } from './steward-loop.ts'
 import { createWorkerTerminal, dialPrimary } from './worker-terminal.ts'
 import { attachTo, openShell } from './terminal-shell.ts'
@@ -172,7 +172,9 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
       return typeof s === 'string' ? s : (d.terminalParts?.attach ?? attachTo)(s)
     },
   })
-  const endTerminal = () => { void terminal.end('worker-stopped') }
+  // A Claude sign-in the owner does from the primary: it ends with this run too, and leaves no process.
+  const signIn = workerSignIns(primary, d)
+  const endTerminal = () => { signIn.end(); void terminal.end('worker-stopped') }
   loopAc.signal.addEventListener('abort', endTerminal)
   if (d.manage) d.onTerminal?.(terminal)
 
@@ -523,7 +525,7 @@ export async function runWorker(d0: RunDeps): Promise<RunOutcome> {
         continue
       }
       if (loopAc.signal.aborted) return
-      const finish = await runManagementCommand(claim, nonce, primary, { ...d, signal: loopAc.signal, terminal }, log)
+      const finish = await runManagementCommand(claim, nonce, primary, { ...d, signal: loopAc.signal, terminal, signIn }, log)
       if (finish === 'revoked') { setOutcome({ stopped: 'revoked' }); return }
     }
   }

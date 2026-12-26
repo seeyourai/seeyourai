@@ -1,11 +1,11 @@
 // "Claude accounts" on a computer's page: each account signed in there in the order the owner set, on or off, what is left of its
 // plan, and which one new jobs and clones use now. Only the owner changes it; it goes on to the next account by itself only with
-// that switch on. This computer's accounts are added and signed in here (/api/claude-accounts), and only here is it shown who
-// each one is; a worker's are shown from its report and changed over its connection.
+// that switch on. This computer's accounts are added and signed in over /api/claude-accounts, and only here is it shown in full who
+// each one is; a worker's are shown from its report, and changed, added and signed in over its connection (WorkerSignIn.tsx).
 
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react'
 import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react'
-import type { ClaudeAccountChange, ClaudeAccountView } from '../../ai-setup/view.ts'
+import { type ClaudeAccountChange, type ClaudeAccountView, MAX_CLAUDE_ACCOUNTS } from '../../ai-setup/view.ts'
 import { api, type WorkerInstance, type WorkerManageCommand } from '../api.ts'
 import { accountsStop, accountState, moved } from '../claude-account-words.ts'
 import { useAccess, usePoll } from '../hooks.ts'
@@ -17,6 +17,7 @@ import { Link } from './bot-parts.tsx'
 import { ClaudeSignIn, signingIn } from './ClaudeSignIn.tsx'
 import { Section } from './Section.tsx'
 import { UsageBars } from './UsageBars.tsx'
+import { useWorkerSignIn, WorkerSignIn } from './WorkerSignIn.tsx'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -121,6 +122,16 @@ export function Accounts({ accounts, next, emails = {}, busy = false, change, ch
   )
 }
 
+function AddAccount({ name, setName, busy, add }: { name: string; setName: (n: string) => void; busy: boolean; add: () => void }) {
+  return (
+    <form className="flex gap-2" onSubmit={e => { e.preventDefault(); add() }}>
+      <Input value={name} placeholder="A name, if you want one" aria-label="Name of the account to add" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={24}
+        className="min-h-11 min-w-0 flex-1" disabled={busy} onChange={e => setName(e.target.value)} data-testid="claude-account-name" />
+      <Button type="submit" variant="outline" className="min-h-11" disabled={busy}>Add an account</Button>
+    </form>
+  )
+}
+
 export function ClaudeAccounts() {
   const may = mayCall(useAccess(), 'GET', '/api/claude-accounts')
   return may ? <Local /> : null
@@ -170,11 +181,7 @@ function Local() {
         )}
       </Accounts>
       {canChange ? accounts.length < data.max && (
-        <form className="flex gap-2" onSubmit={e => { e.preventDefault(); void add() }}>
-          <Input value={name} placeholder="A name, if you want one" aria-label="Name of the account to add" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={24}
-            className="min-h-11 min-w-0 flex-1" disabled={busy} onChange={e => setName(e.target.value)} data-testid="claude-account-name" />
-          <Button type="submit" variant="outline" className="min-h-11" disabled={busy}>Add an account</Button>
-        </form>
+        <AddAccount name={name} setName={setName} busy={busy} add={() => void add()} />
       ) : <div className="tiny faint" data-testid="claude-accounts-why">Only the owner, signed in here with Require sign-in on, can change this.</div>}
       {said && <div role="status" className="tiny text-ok">{said}</div>}
       {failed && <ErrorBox error={failed} />}
@@ -204,8 +211,14 @@ function Local() {
 export function WorkerClaudeAccounts({ worker, isOwner, onChanged }: { worker: WorkerInstance; isOwner: boolean; onChanged: () => void }) {
   const [waiting, setWaiting] = useState<string | null>(null)
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
-  const accounts = worker.info?.claudeAccounts
-  if (!accounts) return null
+  const [name, setName] = useState('')
+  const signIn = useWorkerSignIn(worker.name, onChanged)
+  const at = signIn.now
+  // Just signed in from here: said at once, not when the worker's next report comes.
+  const accounts = worker.info?.claudeAccounts?.map(a => at?.view.state === 'done' && a.id === at.account.id ? { ...a, signedIn: true, plan: at.who?.plan ?? a.plan } : a)
+  // The sign-in from here is a release newer than the accounts themselves.
+  const old = !!worker.info && !worker.info.commands?.includes('claude-login')
+  if (!accounts && !old) return null
   const next = worker.info?.claudeNext
   const send = async (ask: () => Promise<{ command: WorkerManageCommand; connected?: boolean }>, done: string): Promise<boolean> => {
     setNote(null); setWaiting('Switching…')
@@ -216,14 +229,30 @@ export function WorkerClaudeAccounts({ worker, isOwner, onChanged }: { worker: W
     } catch (e) { setNote({ ok: false, text: e instanceof Error ? e.message : String(e) }); return false } finally { setWaiting(null); onChanged() }
   }
   const older = next === undefined
+  const may = isOwner && !old
+  // One that was just added is not in the worker's report yet.
+  const listed = !!at && !!accounts?.some(a => a.id === at.account.id)
   return (
-    <Section title="Claude accounts" note={`${accounts.length}`} testid="claude-accounts">
-      <Accounts accounts={accounts} next={next} busy={waiting !== null}
+    <Section title="Claude accounts" note={accounts ? `${accounts.length}` : undefined} testid="claude-accounts">
+      {accounts && <Accounts accounts={accounts} next={next} busy={waiting !== null}
         change={isOwner && !older ? (c, done) => send(() => api.workerClaudeAccounts(worker.name, c), done) : undefined}
-        actions={a => isOwner && older && !a.primary && (
-          <Button variant="outline" size="sm" className="min-h-11" disabled={waiting !== null || a.signedIn === false} onClick={() => void send(() => api.workerClaudeAccount(worker.name, a.id), `New jobs and clones on ${worker.name} use ${a.name} now.`)}>Use this one first</Button>
-        )} />
-      <div className="tiny faint">Accounts are added and signed in on {worker.name} itself: on this page of its own dashboard, or at its terminal with <code>seeyourai worker claude add</code>. The email of each is shown on that dashboard only.</div>
+        actions={a => (
+          <>
+            {may && a.signedIn !== true && at?.account.id !== a.id && <Button variant="outline" size="sm" className="min-h-11" disabled={signIn.busy} aria-label={`Sign in ${a.name}`} onClick={() => signIn.open(a)}>Sign in</Button>}
+            {isOwner && older && !a.primary && (
+              <Button variant="outline" size="sm" className="min-h-11" disabled={waiting !== null || a.signedIn === false} onClick={() => void send(() => api.workerClaudeAccount(worker.name, a.id), `New jobs and clones on ${worker.name} use ${a.name} now.`)}>Use this one first</Button>
+            )}
+          </>
+        )}>
+        {a => at?.account.id === a.id && <WorkerSignIn worker={worker.name} signIn={signIn} />}
+      </Accounts>}
+      {at && !listed && <WorkerSignIn worker={worker.name} signIn={signIn} named />}
+      {may && accounts && accounts.length < MAX_CLAUDE_ACCOUNTS && !(at && signingIn(at.view)) && (
+        <AddAccount name={name} setName={setName} busy={signIn.busy} add={() => void signIn.add(name.trim()).then(ok => { if (ok) setName('') })} />
+      )}
+      {signIn.failed && <ErrorBox error={signIn.failed} />}
+      {old && <div className="text-sm text-dim wrap-anywhere" data-testid="claude-accounts-old">Update {worker.name} to add or sign in an account from here: it runs v{worker.info!.version}, which cannot do that yet. Until then, do it at its terminal: <code>seeyourai worker claude add</code></div>}
+      {!old && <div className="tiny faint">Sign-ins stay on {worker.name}. The email of each account is shown in full on its own dashboard only.</div>}
       {waiting && <div role="status" className="tiny muted">{waiting}</div>}
       {note && <div role="status" className={note.ok ? 'tiny text-ok' : 'tiny text-err'}>{note.text}</div>}
     </Section>

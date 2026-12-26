@@ -22,6 +22,8 @@ export function commandErrorWords(error: string | undefined, worker: string, rea
     case 'tailscale_missing': return `Tailscale is not on ${worker} any more`
     case 'claude_account_changed': return `the Claude accounts of ${worker} have changed: look at them again, then set the order`
     case 'claude_account_name': return `that name cannot be used on ${worker}: it takes up to 24 letters, digits, spaces, dashes or underscores, and no name twice`
+    case 'claude_account_full': return `${worker} holds as many Claude accounts as a computer can`
+    case 'claude_login_ended': return `this sign-in on ${worker} is over, or a newer one was started: start again`
     case 'terminal_off': return `the terminal is turned off on ${worker}. Turn it on there, at that computer: seeyourai worker terminal on`
     case 'terminal_untrusted': return `${worker} opens a terminal only while this computer marks it trusted. Mark it trusted, or allow it there: seeyourai worker terminal on`
     case 'terminal_busy': return `a terminal is already open on ${worker}: end it first`

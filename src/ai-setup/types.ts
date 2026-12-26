@@ -72,6 +72,37 @@ export interface LoginView {
   endsAt?: number
 }
 
+/** A few, not a pool: the owner signs each one in by hand. */
+export const MAX_CLAUDE_ACCOUNTS = 4
+
+/**
+ * What the owner asks of a sign-in on another of their computers (account-sign-in.ts). `login` names one sign-in, made up for each
+ * start: a page that still shows an earlier one can neither answer nor end a later one. `add`: a new account with this name ('' = it gets one).
+ */
+export type SignInOrder =
+  | { do: 'start'; login: string; account: string }
+  | { do: 'start'; login: string; add: string }
+  | { do: 'code'; login: string; code: string }
+  | { do: 'look' | 'cancel'; login: string }
+
+/** How that sign-in stands, as the computer it runs on says it. Never the code, nothing of the sign-in itself, and no whole email. */
+export interface SignInReport {
+  login: string
+  account: { id: string; name: string }
+  state: LoginState
+  /** Only while waiting: Claude's own sign-in page. */
+  url?: string
+  problem?: string
+  detail?: string
+  /** Until it ends by itself: a time left, not a time, because two computers' clocks differ. */
+  leftMs?: number
+  /** Once signed in: who, masked as in the AI setup report, and the plan. */
+  who?: { account: string | null; plan: string | null }
+}
+
+/** The same, for the owner's page. */
+export interface SignInAnswer extends Pick<SignInReport, 'login' | 'account' | 'who'> { view: LoginView }
+
 /** GET /api/claude-accounts. */
 export interface ClaudeAccountsAnswer {
   accounts: ClaudeAccountView[]
