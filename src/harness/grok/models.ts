@@ -9,6 +9,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { applyGrokEnv } from './program.ts'
 import { createModelListCache, withModelFlag, type ModelChoice } from '../shared/model-choices.ts'
+import { findHarnessBin } from '../shared/find-bin.ts'
 
 /**
  * `grok models` prints "Default model: <id>" and then one line a model, `  * <id> (default)` or
@@ -39,7 +40,7 @@ export function createGrokModelCache(run: () => Promise<string>, now: () => numb
 export async function runGrokModels(timeoutMs = 20_000, o: { env?: Record<string, string | undefined>; bin?: string | null } = {}): Promise<string> {
   const base = o.env ?? process.env
   const path = [base.PATH, join(homedir(), '.local', 'bin')].filter(Boolean).join(':')
-  const bin = o.bin ?? Bun.which('grok', { PATH: path })
+  const bin = o.bin ?? findHarnessBin('grok', base.PATH)
   if (!bin) throw new Error('grok is not installed on this computer')
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(base)) if (v !== undefined) env[k] = v

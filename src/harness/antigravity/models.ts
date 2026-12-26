@@ -9,6 +9,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createModelListCache, isModelId, MODELS_EVERY_MS, withModelFlag, type ModelChoice, type ModelList } from '../shared/model-choices.ts'
+import { findHarnessBin } from '../shared/find-bin.ts'
 
 export type AgyModel = ModelChoice
 export type AgyModelList = ModelList
@@ -42,7 +43,7 @@ export function createAgyModelCache(run: () => Promise<string>, now: () => numbe
 export async function runAgyModels(timeoutMs = 20_000, o: { env?: Record<string, string | undefined>; bin?: string | null } = {}): Promise<string> {
   const base = o.env ?? process.env
   const path = [base.PATH, join(homedir(), '.local', 'bin')].filter(Boolean).join(':')
-  const bin = o.bin ?? Bun.which('agy', { PATH: path })
+  const bin = o.bin ?? findHarnessBin('agy', base.PATH)
   if (!bin) throw new Error('agy is not installed on this computer')
   const child = Bun.spawn([bin, 'models'], { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env: { ...base, PATH: path, AGY_CLI_DISABLE_AUTO_UPDATE: '1' } })
   const timer = setTimeout(() => child.kill(), timeoutMs)
