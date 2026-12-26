@@ -31,7 +31,7 @@ export const busyHistoryDir = (home: string): string => join(home, 'computer-his
 export const busyHistoryPath = (home: string, computer: string): string => join(busyHistoryDir(home), `${computer}.ndjson`)
 
 /** One reading of a computer, with the jobs running there then. */
-export interface BusyReading { machine: MachineSample; jobs: number }
+export interface BusyReading { machine: MachineSample; jobs: number; /** Disk free on the computer's home volume, when this reading has it. */ diskFreeBytes?: number }
 
 export interface BusyHistory {
   /** A reading of this computer or of a worker. `enrollment`: the worker's, so one enrolled again under a name starts anew. */
@@ -47,9 +47,9 @@ const pct = (v: unknown): v is number => typeof v === 'number' && Number.isInteg
 
 function parsePoint(line: string): BusyPoint | null {
   try {
-    const { t, c, h, m, j } = JSON.parse(line) as Record<string, unknown>
+    const { t, c, h, m, j, d } = JSON.parse(line) as Record<string, unknown>
     if (typeof t !== 'number' || !Number.isSafeInteger(t) || t <= 0 || typeof j !== 'number' || !Number.isInteger(j) || j < 0 || j > 99) return null
-    return { t, ...(pct(c) ? { c } : {}), ...(pct(h) ? { h } : {}), ...(pct(m) ? { m } : {}), j }
+    return { t, ...(pct(c) ? { c } : {}), ...(pct(h) ? { h } : {}), ...(pct(m) ? { m } : {}), j, ...(typeof d === 'number' && Number.isFinite(d) && d >= 0 ? { d } : {}) }
   } catch { return null }
 }
 
@@ -84,7 +84,7 @@ async function knownComputers(authDirPath: string): Promise<Set<string> | null> 
 }
 
 /** The readings of the 5 minutes under way. */
-interface Open { slot: number; cpu: number[]; memory: number[]; jobs: number }
+interface Open { slot: number; cpu: number[]; memory: number[]; jobs: number; disk?: number }
 interface Computer { enrollment?: string; open: Open | null; recent: { at: number; cpu?: number; memory: number; total: number; cores: number }[] }
 
 const average = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0) / xs.length
@@ -95,6 +95,7 @@ function pointOf(o: Open): BusyPoint {
     ...(o.cpu.length ? { c: Math.round(average(o.cpu)), h: Math.round(Math.max(...o.cpu)) } : {}),
     ...(o.memory.length ? { m: Math.round(average(o.memory)) } : {}),
     j: Math.min(99, o.jobs),
+    ...(o.disk !== undefined ? { d: Math.round(o.disk / 1024 ** 3 * 10) / 10 } : {}),
   }
 }
 
@@ -102,7 +103,7 @@ function pointOf(o: Open): BusyPoint {
 function joined(a: BusyPoint, b: BusyPoint): BusyPoint {
   const mean = (x?: number, y?: number) => x === undefined ? y : y === undefined ? x : Math.round((x + y) / 2)
   const c = mean(a.c, b.c), m = mean(a.m, b.m)
-  return { t: a.t, ...(c !== undefined ? { c, h: Math.max(a.h ?? c, b.h ?? c) } : {}), ...(m !== undefined ? { m } : {}), j: Math.max(a.j, b.j) }
+  return { t: a.t, ...(c !== undefined ? { c, h: Math.max(a.h ?? c, b.h ?? c) } : {}), ...(m !== undefined ? { m } : {}), j: Math.max(a.j, b.j), ...(b.d ?? a.d) !== undefined ? { d: b.d ?? a.d } : {} }
 }
 
 /** `points` with `p` as the newest. Points at or after it were written by a clock that was ahead and has been set back: they go, or time would run backwards. */
@@ -138,7 +139,7 @@ export function createBusyHistory(o: { home: string; authDirPath: string; now?: 
   })
 
   return {
-    note: async (computer, { machine, jobs }, enrollment) => {
+    note: async (computer, { machine, jobs, diskFreeBytes }, enrollment) => {
       const use = usageOf({ memory: { totalBytes: machine.totalMemBytes, freeBytes: machine.availableMemBytes }, cpuCores: machine.cores, load1: machine.load1, cpuBusy: machine.cpuBusy })
       if (!use || !WORKER_NAME_RE.test(computer)) return
       const at = now()
@@ -150,6 +151,8 @@ export function createBusyHistory(o: { home: string; authDirPath: string; now?: 
       if (use.cpuPct !== null) c.open.cpu.push(use.cpuPct)
       c.open.memory.push(use.memoryPct)
       c.open.jobs = Math.max(c.open.jobs, jobs)
+      // The newest: what is left now, not an average.
+      if (diskFreeBytes !== undefined && Number.isFinite(diskFreeBytes) && diskFreeBytes >= 0) c.open.disk = diskFreeBytes
       c.recent = [...c.recent.filter(r => r.at <= at && at - r.at < BUSY_SLOT_MS), { at, ...(use.cpuPct !== null ? { cpu: use.cpuPct } : {}), memory: use.memoryPct, total: machine.totalMemBytes, cores: machine.cores }]
       if (over) await write(computer, over)
     },
@@ -192,14 +195,15 @@ export function createBusyHistory(o: { home: string; authDirPath: string; now?: 
 }
 
 /** The dashboard's part: a reading of this computer every minute, and the sweep. */
-export function keepBusyHistory(o: { history: BusyHistory; jobs: Pick<JobService, 'list'>; machine?: () => Promise<MachineSample | null>; everyMs?: number }): { cancel: () => void; /** A stopping dashboard: what is not written yet is written. */ stop: () => Promise<void> } {
+export function keepBusyHistory(o: { history: BusyHistory; jobs: Pick<JobService, 'list'>; machine?: () => Promise<MachineSample | null>; everyMs?: number; /** Disk free here, in bytes (the home volume); absent = not kept. */ diskFree?: () => Promise<number | null> }): { cancel: () => void; /** A stopping dashboard: what is not written yet is written. */ stop: () => Promise<void> } {
   let looking = false
   const look = async () => {
     if (looking) return
     looking = true
     try {
       const machine = await (o.machine ?? readMachine)().catch(() => null)
-      if (machine) await o.history.note(LOCAL_WORKER, { machine, jobs: (await o.jobs.list({ worker: LOCAL_WORKER })).filter(takesSlot).length })
+      const disk = await o.diskFree?.().catch(() => null)
+      if (machine) await o.history.note(LOCAL_WORKER, { machine, jobs: (await o.jobs.list({ worker: LOCAL_WORKER })).filter(takesSlot).length, ...(typeof disk === 'number' ? { diskFreeBytes: disk } : {}) })
       await o.history.sweep()
     } catch { /* the next look tries again */ } finally { looking = false }
   }
