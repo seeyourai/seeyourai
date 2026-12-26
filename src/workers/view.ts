@@ -2,7 +2,7 @@
 
 export { BUSY_SLOT_MS, busySentence, type BusyAnswer, type BusyDays, type BusyNow, type BusyPoint, COLLECTING, cpuFull, memoryFull } from './busy-view.ts'
 export { heldInUse, inUseWords, limitsInUse } from './in-use.ts'
-export { CLOUD_LABEL_MAX, CLOUD_LIMIT_MAX, CLOUD_SET_UP, CLOUD_UNREADABLE, CLOUD_UNREADABLE_HELP, unusableWords, clearWarnings, type CloudAccountRow, cloudCreditWords, cloudJobsWords, type CloudSessionToClear, repoName, ROUTINE_TEXT, sessionMessageWords, toClearWords } from './cloud/view.ts'
+export { CLOUD_LABEL_MAX, CLOUD_LIMIT_MAX, CLOUD_SET_UP, CLOUD_TEST_TASK, CLOUD_UNREADABLE, CLOUD_UNREADABLE_HELP, unusableWords, clearWarnings, type CloudAccountRow, cloudCreditWords, cloudJobsWords, type CloudSessionToClear, repoName, ROUTINE_TEXT, ROUTINES_PAGE, sessionMessageWords, toClearWords } from './cloud/view.ts'
 export { cardWorker } from './card-where.ts'
 export { cloneStartedLine, cloneTitle, nameClone, isCloneStartedText } from './instance-title.ts'
 export { diffStatSummary } from './diff-stat.ts'

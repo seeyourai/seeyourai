@@ -326,13 +326,13 @@ flow('g. a Claude cloud account from a phone: each refusal says why and keeps wh
     expect(await box('token').getAttribute('type')).toBe('password')
     for (const [k, v] of Object.entries(typed)) await box(k).fill(v)
 
-    // The token pasted into the wrong box is not kept in the browser: a reload brings back the harmless fields only, Cancel nothing.
+    // The token put into the wrong box is not kept in the browser and the address there stays: a reload brings back the harmless fields only, Cancel nothing.
     const stored = () => page.evaluate<string>('JSON.stringify([{ ...sessionStorage }, { ...localStorage }])')
     await box('address').fill(TOKEN)
     expect((await stored()).includes(TOKEN), 'the token was stored').toBe(false)
     await page.reload()
     await page.getByTestId('add-cloud').click()
-    expect([await box('label').inputValue(), await box('repo').inputValue(), await box('address').inputValue(), await box('token').inputValue()]).toEqual([typed.label, typed.repo, '', ''])
+    expect([await box('label').inputValue(), await box('repo').inputValue(), await box('address').inputValue(), await box('token').inputValue()]).toEqual([typed.label, typed.repo, typed.address, ''])
     await page.getByRole('button', { name: 'Cancel' }).click()
     await page.getByTestId('add-cloud').click()
     expect([await box('label').inputValue(), await box('repo').inputValue()]).toEqual(['', ''])

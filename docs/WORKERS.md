@@ -665,15 +665,24 @@ turned on it can spend money past it while what is left of the plan is not known
 
 Set up, once per account and repo (private GitHub repos only):
 
-1. Install the Claude app on GitHub for that one repo, and protect its default branch.
-2. On claude.ai, choose "New task" and make it for the repo (the model and environment are chosen there). Under
-   "Instructions" write "Do what the text sent with this run says." Under "Advanced settings", open "Connectors" and remove
-   them all: they are included by default.
-3. Under "Trigger", add "API", and copy the "Fire URL" and the token ("token shown once").
-4. On the dashboard, signed in as the owner: **Computers**, "Add Claude cloud". The same steps are there, and the fields: the
-   email of the plan (with any other label no message can go to its jobs, and its [credit](#cloud-credit) is not known), a short name, the repo, the Fire URL, the token and
-   the model you chose. A repo whose default branch is not protected (or cannot be protected on your GitHub plan) is refused
-   until you say you accept that: a session could then push to it. More repos are added on the account's page.
+1. On GitHub, install the Claude app for that one repo, and protect its default branch.
+2. In a web browser (the Claude app has no API trigger), open claude.ai/code/routines, choose "New task" and pick the repo, model and environment.
+3. Under "Instructions" write "Do what the text sent with this run says." Under "Advanced settings" > "Connectors", remove them all.
+4. Under "Trigger", add "API". Copy the curl example, then the token ("token shown once").
+
+Then on the dashboard, signed in as the owner: **Computers**, **Add Claude cloud**. The same steps are there, and the fields:
+
+- **Repo**: type it, or tap one this dashboard already knows (from another account, or your trusted repos).
+- **Fire URL**: paste it, or the whole curl example. The address is taken from it, and the token too when the example holds it.
+- **Token**: shown once on claude.ai. It is kept on the dashboard's computer only.
+- **Email of that Claude account**: it shows how much of the plan is used, so it must be that exact email. Tap one this
+  computer is signed in as, or type it. You may leave it empty: the [credit](#cloud-credit) is then not known, and no
+  message can go to a running job.
+- **Short name** (made from the email when you leave it empty) and the **model** you chose.
+
+A repo whose default branch is not protected (or cannot be protected on your GitHub plan) is refused until you say you
+accept that: a session could then push to it. More repos are added on the account's page. That page also has **Send a test
+job**: a small job that adds one file on a branch of its own, to see that it all works. It uses a little of the plan.
 
 Or at a terminal: `seeyourai worker cloud add main --repo https://github.com/example/shop --address <Fire URL>`. It asks for the
 token. `--label you@example.com` is the email of the plan (messages to a job need it), `--model <name>` records the model, and

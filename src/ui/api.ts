@@ -34,6 +34,7 @@ import type { CanvasState } from '../canvas/index.ts'
 import { registerBots, registerComputer, registerNames, registerPictures } from './bot-identity.ts'
 import type { ChannelItem } from './chat-activity.ts'
 import type { BusyAnswer, BusyDays, BusyNow } from '../workers/view.ts'
+import { CLOUD_TEST_TASK } from '../workers/view.ts'
 export type { ChannelItem }
 import type { ActivityEvent } from './activity-rows.ts'
 import type { SkillSourcesReport } from '../skills/view.ts'
@@ -2016,6 +2017,9 @@ export const api = {
   setQuietWatch: (name: string, on: boolean) => postJSON<{ ok: true; name: string; on: boolean }>('/api/peers/watch', { name, on }),
   workers: () => getJSON<WorkersResponse>('/api/workers').then(r => { if (r.cloud) setCloudLabels(Object.fromEntries(r.cloud.map(c => [c.name, c.label]))); return r }),
   /** A Claude cloud account (workers/cloud/routes.ts), by its name as a computer (`cloud.<account>`). Changing one is the owner's; the token only ever goes in. */
+  cloudSignIns: () => getJSON<{ emails: string[] }>('/api/workers/cloud-sign-ins'),
+  /** A small job that shows a repo of a cloud account works, started by the owner's own hand. */
+  testCloudRepo: (name: string, repo: string) => postJSON<{ job: Job }>('/api/jobs', { on: name, repo, prompt: CLOUD_TEST_TASK }),
   addCloudRepo: (name: string, b: { repo: string; address: string; token: string; label?: string; model?: string; mainNotProtected?: boolean }) => postJSON<{ ok: true }>(`/api/workers/${encodeURIComponent(name)}/routine`, b),
   setCloudAccount: (name: string, b: { maxAtOnce: number } | { label: string }) => postJSON<{ ok: true }>(`/api/workers/${encodeURIComponent(name)}/settings`, b),
   setCloudRepo: (name: string, repo: string, on: boolean) => postJSON<{ ok: true }>(`/api/workers/${encodeURIComponent(name)}/repo`, { repo, on }),

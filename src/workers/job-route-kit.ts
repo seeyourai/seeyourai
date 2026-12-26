@@ -95,7 +95,7 @@ export interface JobRouteOpts {
   /** Where workers reach this computer and the certificate pin, for a join link; absent = no worker port here. */
   workerEndpoint?: WorkerEndpoint
   /** How a repo of a Claude cloud account is asked about at GitHub (cloud/routes.ts); tests pass fakes. */
-  cloud?: { fetch?: CloudFetch; githubToken?: () => Promise<string | null>; /** Writes into a session. */ voice?: CloudVoice }
+  cloud?: { fetch?: CloudFetch; githubToken?: () => Promise<string | null>; signInEmails?: () => Promise<string[]>; /** Writes into a session. */ voice?: CloudVoice }
   /** Tailscale, for the names Add worker suggests; tests pass a fake. */
   tailnet?: Tailnet
   /** Does the tailnet list this machine online, as computer discovery last read it (computers/services.ts)? Undefined = not known. */
