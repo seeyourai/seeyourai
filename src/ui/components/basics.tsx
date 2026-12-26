@@ -3,6 +3,7 @@
 // data when a refresh fails), and the plain lines a bot on another computer's tabs show.
 
 import type { ReactNode } from 'react'
+import { useReach } from '../reach-page.ts'
 import { CONFIRM_READ_TEXT, confirmReadNow, hasReadToConfirm } from '../owner-signin.ts'
 
 export function Stat({ n, k, tone }: { n: ReactNode; k: string; tone?: 'ok' | 'warn' | 'err' }) {
@@ -75,6 +76,8 @@ export function Panel<T>({ state, children, what, remote = false }: {
   /** Read from another computer: a failure is its plain line (ReadError). */
   remote?: boolean
 }) {
+  // Unreachable is said once, over the page (Unreachable.tsx).
+  const said = useReach().down && !remote
   if (!state.data) {
     if (state.error) return <ReadError error={state.error} remote={remote} />
     if (state.loading) return <Loading what={what} />
@@ -82,7 +85,7 @@ export function Panel<T>({ state, children, what, remote = false }: {
   }
   return (
     <>
-      {state.error && <div className="mb-2.5">{remote ? <RemoteNote>{state.error} Showing what it said last.</RemoteNote> : <ErrorBox error="Can't reach the computer right now, retrying… (showing what was loaded before)" title={state.error} />}</div>}
+      {state.error && !said && <div className="mb-2.5">{remote ? <RemoteNote>{state.error} Showing what it said last.</RemoteNote> : <ErrorBox error="Can't reach the computer right now, retrying… (showing what was loaded before)" title={state.error} />}</div>}
       {children(state.data)}
     </>
   )

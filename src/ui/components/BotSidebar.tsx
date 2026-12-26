@@ -25,6 +25,7 @@ import { NavIcon } from '../nav-icons.tsx'
 import { useBotList } from '../useBotList.ts'
 import { useSharedPoll } from '../shared-poll.ts'
 import { computerLabel, hostLabel } from '../../lib/core/local-worker.ts'
+import { useReach } from '../reach-page.ts'
 import { useAllClones } from '../useClones.ts'
 import { CLONES_RETRYING, cloneHref, cloneLine, cloneName, cloneStatus, groupClones } from '../clones.ts'
 import { jobListOf, jobsSummaryText, jobWhereLine, jobsByAgent, type AgentJob } from '../agent-jobs.ts'
@@ -315,6 +316,8 @@ function Places({ route }: { route: SidebarRoute }) {
 /** The column: agents, pages, and Account (unlock owner actions, Sign out) in the Other section. */
 export function BotSidebar({ route: page }: { route: SidebarRoute }) {
   const { computers, factsOf, needCount, list } = useBotList()
+  // Said once, over the page (Unreachable.tsx).
+  const unreachable = useReach().down
   const scope = useSessionScope()
   useBotNames()
   const { isMobile, setOpenMobile, open } = useSidebar()
@@ -429,7 +432,7 @@ export function BotSidebar({ route: page }: { route: SidebarRoute }) {
                   </>
                 )}
                 {bg.error && <p role="alert" className="m-0 px-2 pt-1 text-xs text-warn" data-testid="groups-error">{bg.error}</p>}
-                {cloneList.error && <p role="status" className="m-0 px-2 pt-1 text-xs text-warn group-data-[collapsible=icon]:hidden" data-testid="clones-error" title={cloneList.error}>{CLONES_RETRYING}</p>}
+                {cloneList.error && !unreachable && <p role="status" className="m-0 px-2 pt-1 text-xs text-warn group-data-[collapsible=icon]:hidden" data-testid="clones-error" title={cloneList.error}>{CLONES_RETRYING}</p>}
                 {!grouped && <SidebarMenu>{here.awake.map(row)}</SidebarMenu>}
                 {/* A computer with no agents of its own yet: New agent is a row in words, not the small plus. */}
                 {newHere && <SidebarMenu><NewAgentRow onPick={close} current={route.kind === 'new'} /></SidebarMenu>}

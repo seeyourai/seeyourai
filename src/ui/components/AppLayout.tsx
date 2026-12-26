@@ -26,6 +26,7 @@ import { BotSidebar, sidebarOpenFrom } from './BotSidebar.tsx'
 import { BotTopbar } from './BotTopbar.tsx'
 import { ListSplit } from './ListSplit.tsx'
 import { NavMenu } from './NavMenu.tsx'
+import { ReachGate } from './Unreachable.tsx'
 import { OpenInAppBar } from './OpenInApp.tsx'
 import { PullToRefresh } from './PullToRefresh.tsx'
 import { Wordmark } from './Wordmark.tsx'
@@ -148,7 +149,7 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
   const talkShell = route.tab === 'talk'
   useVisibleViewport(embed ? 'none' : chatShell ? 'chat' : talkShell ? 'talk' : 'none')
   // In the agent canvas's frame (embed.ts): the page, with none of the dashboard's own navigation around it.
-  if (embed) return <div className="shell embed"><div className="app min-w-0">{children}</div></div>
+  if (embed) return <div className="shell embed"><div className="app min-w-0"><ReachGate>{children}</ReachGate></div></div>
   // Setup: one thing to do, so no list and no menu; the brand leads Home.
   if (route.kind === 'setup') {
     return (
@@ -160,7 +161,7 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
             <span className="spacer" />
             {signOut && <SignOut onSignOut={signOut} />}
           </header>
-          {children}
+          <ReachGate>{children}</ReachGate>
         </div>
       </div>
     )
@@ -192,7 +193,7 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
 
             <PageHead route={route} />
 
-            {children}
+            <ReachGate>{children}</ReachGate>
           </div>
           </ListSplit>
           <CallFloat onTalk={talkShell} embed={embed} />

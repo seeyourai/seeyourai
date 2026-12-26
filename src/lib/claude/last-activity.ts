@@ -7,6 +7,7 @@
 // (like model-cache.ts) that a request only `touch`es: at most once a minute it schedules a
 // refresh AFTER the response, and only re-reads when the newest transcript's size or mtime moved.
 
+import { stripMarkdown } from '../core/plain-words.ts'
 import { ACTIVITY_MAX_FILES, readChannelActivity, type ChannelItem } from './channel-activity.ts'
 
 export type ActivitySource = 'web' | 'telegram' | 'buzz' | 'mail' | 'schedule'
@@ -45,7 +46,8 @@ const ms = (iso: string | undefined): number => {
 /** A channel item as a last-activity line. A mail shows its subject, else its body. */
 export function fromChannelItem(i: ChannelItem): LastActivity {
   const who = i.direction === 'in' ? i.from : i.source === 'mail' ? i.to : undefined
-  const text = oneLine(i.source === 'mail' && i.subject ? i.subject : i.text)
+  const said = i.source === 'mail' && i.subject ? i.subject : i.text
+  const text = oneLine(i.direction === 'out' ? stripMarkdown(said) : said)
   return { source: i.source, direction: i.direction, text: text || '…', ts: i.ts, ...(who ? { who } : {}) }
 }
 

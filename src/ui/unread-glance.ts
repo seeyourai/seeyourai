@@ -3,6 +3,7 @@
 // chat-seen.ts's mark (when this device last saw each agent's chat), so a message is unread here exactly
 // when Home and the menu count it. Pure over injected data and a KV; the page fetches the lines.
 
+import { stripMarkdown } from '../lib/core/plain-words.ts'
 import { cloneKey, markSeen, readSeen } from './chat-seen.ts'
 import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
 import type { ReadMark } from '../notifications/view.ts'
@@ -40,7 +41,7 @@ export function previewOf(line: Pick<GlanceLine, 'text' | 'decision'>, bot = '')
     else if (p.kind === 'image') pictures++
     else files++
   }
-  text = text.replace(/\s+/g, ' ').trim()
+  text = stripMarkdown(text).replace(/\s+/g, ' ').trim()
   if (text) bits.push(text)
   if (pictures) bits.push(pictures > 1 ? `📷 ${pictures} pictures` : '📷 picture')
   if (files) bits.push(files > 1 ? `📎 ${files} files` : '📎 file')

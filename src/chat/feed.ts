@@ -57,6 +57,7 @@ import {
 import { cloneHref, cloneTitle } from '../instances/view.ts'
 import { INSTANCE_ID_RE } from '../instances/index.ts'
 import { resolveBotRef, declaredBot } from '../agents/index.ts'
+import { plainWords } from '../lib/core/plain-words.ts'
 import { authDir, loadAuth, signInMode } from '../access/index.ts'
 import { capturePane } from '../lib/system/tmux.ts'
 import { passesMode, priorityOf, readNotifyModes, type MessagePriority, type NotifyMode, type ReadMark, type ReadMarks, markCovers, readMarksOf } from '../notifications/index.ts'
@@ -70,7 +71,7 @@ export interface FeedItem {
   thread: string
   id: string
   ts: string
-  /** The words, attachment lines taken out, cut to FEED_TEXT_CHARS. May be '' (a picture alone). */
+  /** The words as plain text (no Markdown), attachment lines taken out, cut to FEED_TEXT_CHARS. May be '' (a picture alone). */
   text: string
   /** The first attachment's kind, when the message carries one. */
   attachment?: 'image' | 'file' | 'audio' | 'video'
@@ -180,7 +181,7 @@ export function feedItemOf(bot: string, thread: string, rec: unknown): Omit<Feed
   if (typeof r.text !== 'string' || !r.text.trim() || typeof r.id !== 'string' || !r.id) return null
   if (isHarnessNotice(r) || r.system === true) return null
   const first = splitMarkers(bot, r.text).find(p => p.kind !== 'text')
-  let words = stripMarkers(r.text).replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+  let words = plainWords(stripMarkers(r.text)).replace(/\n{3,}/g, '\n\n').trim()
   if (words.length > FEED_TEXT_CHARS) words = `${words.slice(0, FEED_TEXT_CHARS - 1)}…`
   return {
     bot, botLabel: bot, thread, id: r.id, ts: typeof r.ts === 'string' ? r.ts : '', text: words,
