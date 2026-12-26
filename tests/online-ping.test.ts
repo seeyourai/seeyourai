@@ -1,5 +1,5 @@
-// Back-online ping dedup: a deliberate/operator restart must ALWAYS ping (even
-// inside the anti-spam cooldown), a genuine crash loop must still be throttled,
+// Back-online ping dedup: a start nobody planned (no marker) pings even
+// inside the anti-spam cooldown (boot-online.test.ts has the planned ones), a genuine crash loop must still be throttled,
 // and every suppression must leave a log line. Otherwise a deploy
 // restart landing inside a self-restart's 15-min cooldown loses its ping —
 // and "no ping" gets misread as "no restart".
@@ -39,7 +39,7 @@ describe('decideOnlinePing', () => {
   test('deliberate restart (fastExits=0) pings EVEN inside the cooldown window', async () => {
     await setRecentPing() // a ping went out moments ago (e.g. a self-restart)
     await setFastExits(0) // ...but this launch is a fresh watchdog / healthy run
-    const d = await decideOnlinePing(ctx)
+    const d = await decideOnlinePing(ctx, { boot: null })
     expect(d.ping).toBe(true) // <- the fix: the deploy restart still pings
     expect(d.suppressed).toBe(false)
   })
@@ -47,7 +47,7 @@ describe('decideOnlinePing', () => {
   test('crash loop (fastExits>0) inside the cooldown is throttled AND logged', async () => {
     await setRecentPing()
     await setFastExits(3)
-    const d = await decideOnlinePing(ctx)
+    const d = await decideOnlinePing(ctx, { boot: null })
     expect(d.ping).toBe(false)
     expect(d.suppressed).toBe(true)
     // never invisible: a suppression leaves a log line naming the reason + count
@@ -59,30 +59,30 @@ describe('decideOnlinePing', () => {
 
   test('crash loop with no recent ping still fires once (start of the streak)', async () => {
     await setFastExits(2) // in a loop, but nothing pinged recently
-    const d = await decideOnlinePing(ctx)
+    const d = await decideOnlinePing(ctx, { boot: null })
     expect(d.ping).toBe(true)
     expect(d.suppressed).toBe(false)
     // and it stamped the marker, so the NEXT loop relaunch is throttled
     await setFastExits(3)
-    const d2 = await decideOnlinePing(ctx)
+    const d2 = await decideOnlinePing(ctx, { boot: null })
     expect(d2.ping).toBe(false)
     expect(d2.suppressed).toBe(true)
   })
 
   test('deliberate ping stamps the marker so an immediate following crash loop is deduped', async () => {
     await setFastExits(0)
-    expect((await decideOnlinePing(ctx)).ping).toBe(true) // pings + stamps
+    expect((await decideOnlinePing(ctx, { boot: null })).ping).toBe(true) // pings + stamps
     await stat(join(dir, 'last_online_ping')) // marker exists now
     await setFastExits(1) // a crash loop begins right after
-    const d = await decideOnlinePing(ctx)
+    const d = await decideOnlinePing(ctx, { boot: null })
     expect(d.ping).toBe(false) // deduped against the deliberate ping
     expect(d.suppressed).toBe(true)
   })
 
   test('two deliberate restarts back-to-back both ping (no wall-clock suppression)', async () => {
     await setFastExits(0)
-    expect((await decideOnlinePing(ctx)).ping).toBe(true)
+    expect((await decideOnlinePing(ctx, { boot: null })).ping).toBe(true)
     await setFastExits(0) // operator bounces it again immediately (fresh watchdog)
-    expect((await decideOnlinePing(ctx)).ping).toBe(true) // still pings — this is what the operator needs
+    expect((await decideOnlinePing(ctx, { boot: null })).ping).toBe(true) // still pings — this is what the operator needs
   })
 })

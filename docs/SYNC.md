@@ -37,8 +37,27 @@ each commit it leaves out any new file that is a secret (below), or an untracked
 5 MB, or sits in a folder seeyourai owns for state: `.watchdog`, `attachments` and `canvas` at the top of
 the agent's folder, or `node_modules` anywhere.
 Ordinary folder names such as `data` or `logs` are not held by name. Held files are not deleted or moved. Each is written to the agent's log once, and the agent itself gets a mail about the new ones, at most one per sync
-(the count and the first few paths), because they are its own to move. When one is still held a day later, this computer's
-[Steward](STEWARD.md) is told, once. The owner hears only of a held secret, and of files neither the agent nor a Steward could be told about.
+(the count and the first few paths), because they are its own to move. Files that were held before an agent was ever told are
+told to it too. When one is still held a day after the agent was told, this computer's
+[Steward](STEWARD.md) gets a card about it, once. A locked-down or switched-off agent is not asked: the Steward gets the card at once. The owner hears only of a held secret, and of files neither the agent nor a Steward could be told about.
+
+## When a push or a save fails
+
+Most failures are over in a minute (a restart, a network that was away), so nobody is told until one has lasted **30 minutes
+without a success**. Then the [Steward](STEWARD.md#housekeeping-it-is-told-of) gets a card. The owner is told when there is no
+Steward (or it is switched off, or the card could not be written), and when it **still fails a day after** the Steward was
+told, because memory that is not backed up is then really at risk. A secret in a commit goes to the owner at once.
+A message that could not be sent does not count: it is tried again, at most every ten minutes.
+
+A conflict with the remote that nobody has settled counts as a failed push too: the agent is asked to settle it, and may be stopped or busy.
+
+**When in doubt, somebody is told.** Who was told is kept in small files in the agent's state folder. One that is empty, damaged or from the
+future (the clock was set back) counts as "nobody was told yet". When such a file cannot be written (a full disk), the owner is told anyway, and again about
+once an hour, because nothing can remember that they were.
+
+**A secret waits for you.** A held secret, and one that an edit to a tracked file takes into git, stays to be told until a message to the owner went out,
+also when the file is gone by then. The edit's is written down before the commit; when that is not possible, nothing is committed and it counts as a
+failed save. After the update that brings this, secrets that were held already are told once more.
 The rest of the sync carries on. Files git already tracks keep syncing their edits, and a file moved to a new path (same content as a
 tracked file that went missing in the same sync) is committed as the move, except when it takes a secret's name on the way (`.env.example` to `.env`). When the new copy of a moved file is held (git sees the move, or the content or the file name is the same), the old one is kept on the remote too until you resolve it, for a day at most; listing the old path in `.brain-allow` ends it at once. A note moved, renamed and edited in one go is not recognised: its old copy leaves the newest version, and git history keeps it.
 When several agents share the repository, a shared note moved into one agent's folder and held there keeps its old copy only in that agent's syncs: another agent's sync can commit the deletion. `history/` (below) is its
@@ -49,11 +68,11 @@ Then, for secrets, by one gate right before the commit ([src/brain/commit-gate.t
 it reads what git would store, whoever staged it and whenever. A new secret is taken out of git's index (the file on disk
 stays as it is), a tracked link replaced by a plain file counts as new, and so does a staged file over 5 MB, which is
 too big to look inside. The finished commit is compared with what the gate saw: if a git hook or the agent slipped a secret
-in at that moment, the commit is taken back. If the gate cannot do its work, nothing is committed, the owner is told once,
+in at that moment, the commit is taken back. If the gate cannot do its work, nothing is committed, it counts as a [failed save](#when-a-push-or-a-save-fails),
 and the next tick tries again. A rebase of the sync's own that was cut short (the
 computer went off) is taken back by the next sync, unless something was changed or committed in it since. While any other merge or rebase is unfinished the sync does nothing at all;
-the owner is told when that has lasted an hour, and how to finish it (`git rebase --continue` or `git merge --continue`), and also when
-git cannot stage or commit for an hour.
+that too is a failed save once it has lasted 30 minutes, and the message says how to finish it (`git rebase --continue` or
+`git merge --continue`). So is git being unable to stage or commit.
 
 A commit can only be taken back while it is the last one. If another landed on top of one that holds a secret, the owner is
 told, and no agent in that repository pushes anything until the secret is out of the history. To get it out, take the file
@@ -63,7 +82,7 @@ next sync then pushes. For a false alarm, delete `.git/seeyourai-do-not-push`.
 **No file on disk is lost to a rebase.** Git's own autostash deletes an uncommitted file that stands where a tracked file or
 folder was (a folder `keys/` replaced by a file `keys`). The sync looks for those first, and then merges the remote's
 commits instead, which does not touch them. When that is not possible either (a git older than 2.38, or the remote has a file in
-that very place) it does not push, tries again on the next tick, and tells the owner after an hour.
+that very place) it does not push, tries again on the next tick, and counts it as a [failed push](#when-a-push-or-a-save-fails).
 
 **Secrets** are held by name: `.env` and `.env.*` (not `.env.example`, `.env.sample`, `.env.template`), `<name>.env` (not `example.env` and the like),
 private keys and key stores (`*.pem`, `*.p12`, `*.pfx`, `*.key`, `*.keystore`, `*.jks`, `*.ppk`,

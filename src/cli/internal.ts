@@ -292,6 +292,12 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
     return
   }
 
+  // Started by the first agent that is up after the computer restarted (session/back-online.ts).
+  if (sub === 'boot-online') {
+    await (await import('../session/app.ts')).runBootOnline(SEEYOURAI_HOME, SELF_HARNESS, args[1] ?? die('usage: seeyourai internal boot-online <boot id>'))
+    return
+  }
+
   // Session-start hooks that announce or steer: only in the agent's own session, never in plain Claude Code in its folder.
   if ((sub === 'notify-restart' || sub === 'schedules-context') && !isAgentSession(process.env)) return
 

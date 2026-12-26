@@ -7,4 +7,4 @@
 // Pairing, leaving and the daemon's check-ins are in ./app.ts.
 
 export { describePortal, readPortalState, readPrivateKey } from './checkin.ts'
-export { describeRegistry, readRecord, readRegistryConfig, readShare } from './registry.ts'
+export { describeRegistry, readRecord, readRegistryConfig, readShare, REGISTRY_DASHBOARD_URL_KEY } from './registry.ts'

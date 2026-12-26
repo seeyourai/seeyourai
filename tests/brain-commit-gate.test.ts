@@ -433,21 +433,25 @@ for (const [how, save] of [
   test('a gate that cannot decide is told once a streak', async () => {
     const t = await setup()
     await put(t.bot, 'ok.md', 'fine\n')
-    const broken = () => withGit(t, '[ "$verb" = cat-file ] && exit 1', () => save(t.ctx, t.log))
-    await broken()
-    await broken()
+    let clock = Date.now()
+    const broken = (later: number) => { clock += later; return withGit(t, '[ "$verb" = cat-file ] && exit 1', () => save(t.ctx, t.log, () => clock)) }
+    await broken(0)
+    expect(t.told).toHaveLength(0) // not for a moment's trouble
+    await broken(HOUR)
+    await broken(60_000)
     expect(t.told).toHaveLength(1)
     expect(t.told[0]).toContain('NOT being saved')
     expect(await marker(t.ctx, 'SAVE_FAILED')).toBe(true)
-    await save(t.ctx, t.log)
+    await save(t.ctx, t.log, () => clock)
     expect(await marker(t.ctx, 'SAVE_FAILED')).toBe(false)
     expect(await t.pushed()).toContain('agents/helperbot/ok.md')
     await put(t.bot, 'ok.md', 'again\n')
-    await broken()
+    await broken(0)
+    await broken(HOUR)
     expect(t.told).toHaveLength(2)
   })
 
-  test('changes git cannot stage are told after an hour', async () => {
+  test('changes git cannot stage are told once they have lasted', async () => {
     const t = await setup()
     await put(t.bot, 'ok.md', 'fine\n')
     await put(t.brain, '.git/index.lock', '')
@@ -571,7 +575,7 @@ for (const [how, save] of [
     expect(await t.pushed()).toContain('agents/helperbot/ok.md')
   })
 
-  test('an unfinished rebase is left as it is, and told after an hour', async () => {
+  test('an unfinished rebase is left as it is, and told once it has lasted', async () => {
     const t = await setup()
     await put(t.brain, 'shared/n.md', 'one\n')
     await t.commitAll()
@@ -655,6 +659,26 @@ test('a sync that saved nothing does not count as a good one: the next tick trie
   expect(await lastOk()).not.toBeNull()
   expect(await t.pushed()).toContain('agents/helperbot/ok.md')
 })
+
+for (const [name, stuck] of [['nobody takes it up', false], ['the agent began to settle it and stopped', true]] as const) {
+  test(`a conflict with the remote reaches the Steward, and the owner a day later: ${name}`, async () => {
+    const t = await setup()
+    const steward: string[] = []
+    t.ctx.notice.tellSteward = async c => { steward.push(c.title); return true }
+    await put(t.brain, 'shared/n.md', 'one\n')
+    await t.commitAll()
+    const far = join(t.root, 'far')
+    await execCapture(['git', 'clone', '-q', t.origin, far])
+    await config(far)
+    await put(far, 'shared/n.md', 'far\n')
+    await git(far, 'commit', '-qam', 'far'); await git(far, 'push', '-q', 'origin', 'main')
+    await put(t.brain, 'shared/n.md', 'near\n')
+    const T0 = 1_800_000_000_000
+    if (stuck) await put(t.ctx.stateDir, 'RECONCILE_INPROGRESS', '')
+    for (const hours of [0, 1, 20, 26, 50]) await autosyncIfDue(t.ctx, t.log, () => T0 + hours * 3600_000)
+    expect([steward.length, t.told.length]).toEqual([1, 1])
+  }, 30_000)
+}
 
 // A few hundred random steps by two agents and another computer. After every sync: no secret in any commit on the
 // remote, every ordinary note of the agent that synced (and the shared ones) there as it is on disk, and every

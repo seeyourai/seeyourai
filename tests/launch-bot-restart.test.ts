@@ -308,6 +308,8 @@ needs('tmux').describe('restartService', () => {
     expect(logs.some(l => l.includes('session killed'))).toBe(true)
     expect(await hasSession(session)).toBe(false)
     expect(logs.some(l => l.includes('did not come back'))).toBe(true)
+    // It failed, so nothing is left to silence the "back online" of whatever brings it up.
+    expect(await Bun.file(join(ctx.stateDir, 'planned_start')).exists()).toBe(false)
   }, 10_000)
 
   test('leaves a bot running whose provider declaration its launch would refuse', async () => {

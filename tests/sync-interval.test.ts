@@ -77,6 +77,13 @@ describe('the tick and the restart', () => {
     await autosyncIfDue(ctx, async () => {}, () => 5_000_000)
     expect(await lastOk(dir)).toBeNull()
   })
+  test('the clock is set back: a last good save in the future is none, so it saves now', async () => {
+    const dir = await mkdtemp('/tmp/sync-every-')
+    const ctx = await ctxIn(dir)
+    await autosyncIfDue(ctx, async () => {}, () => 9_000_000_000)
+    await autosyncIfDue(ctx, async () => {}, () => 5_000_000)
+    expect(await lastOk(dir)).toBe('5000000')
+  })
   test('off never saves', async () => {
     const dir = await mkdtemp('/tmp/sync-every-')
     await autosyncIfDue(await ctxIn(dir, { gitSync: 'off' }), async () => {}, () => 5_000_000)

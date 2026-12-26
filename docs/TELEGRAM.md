@@ -164,9 +164,29 @@ seeyourai agent access <agent> policy allowlist   # pairing | allowlist | disabl
 
 The harness has its own line to the person running the agents. It calls the Telegram
 HTTP API itself, with no agent or plugin involved, so it works when the agent is the
-broken part. It carries the "back online" message a `SessionStart` hook sends on
-every launch (the hook lives in a gitignored `.claude/settings.local.json`), and the
-alerts: crash loops, failing pushes, an agent stuck on a prompt, undelivered mail.
+broken part. It carries the "back online" message a `SessionStart` hook may send at a
+launch (the hook lives in a gitignored `.claude/settings.local.json`), and the
+alerts: crash loops, an agent stuck on a prompt, undelivered mail, and, when the
+[Steward](STEWARD.md#housekeeping-it-is-told-of) cannot settle it, memory that is not being backed up.
+
+### When "back online" is sent
+
+It is sent when an agent is back after trouble you may have noticed:
+
+- it kept ending right after it started, or its program stopped on its own;
+- seeyourai restarted it because something was wrong (a channel that had stopped working);
+- the computer restarted. You get **one** message for the computer, naming the agents that are up, a few minutes after the first.
+
+It is **not** sent after a start somebody asked for or planned: an update, a restart or start by
+command, from the dashboard or by the Steward, or a wake from sleep. Each message not sent is a line in
+the agent's log. When it cannot be told whether a start was planned, it is sent.
+
+Which start of the computer it is comes from the system's own boot id, not from the clock. Without one, each agent sends its own
+message. The computer's message is sent only while that same start lasts, and tried again every ten minutes when nobody could be reached.
+
+The message says which agent, that it is back, why when that is known, and one dashboard link: the
+dashboard's own public address (`REGISTRY_DASHBOARD_URL`, or the tailnet's https name), else its
+Tailscale address, else its address on the local network.
 
 It goes to one Telegram **user id**, `TELEGRAM_ADMIN_CHAT_ID` in
 `~/.seeyourai/config`, which every agent inherits. `seeyourai admin enroll` sets it

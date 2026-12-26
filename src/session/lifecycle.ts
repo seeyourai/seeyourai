@@ -11,6 +11,7 @@
 
 import { DISABLED_KEY, assertNotDisabled, isDisabled, withBotLock, resolveBotContext, watchdogEnv, type BotContext, configSet, configUnset, removeBot, retireBotId, removeShortcut, addService, defaultServiceDir, retireService, type DeclaredBot, declaredBot, managedElsewhere } from '../agents/index.ts'
 import { SleepRefusedError, sleepNote, sleepRefusal } from './sleep-rules.ts'
+import { forgetPlannedStart, notePlannedStart } from './planned-start.ts'
 import { clearWakeRequest, requestWake, sleepStateOf, sleepWatcherAlive, writeSleepState } from './sleep-state.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
 import { existsSync, rmSync } from 'node:fs'
@@ -240,6 +241,8 @@ async function start(name: string, deps: StartDeps, viaDaemon: boolean, onlyStop
   if (missing) throw new Error(missingProgramSays(missing))
 
   const did: string[] = []
+  // Asked for, so the owner is not told that it is back (back-online.ts).
+  await notePlannedStart(ctx.stateDir)
   if (service) {
     const cmd = loadCommand(service, d)
     const r = await d.exec(cmd)
@@ -273,6 +276,7 @@ async function start(name: string, deps: StartDeps, viaDaemon: boolean, onlyStop
     }
     if (await d.hasSession(bot.session)) return onlyStopped ? { ...alreadyRunning, did } : { ok: true, did }
   }
+  await forgetPlannedStart(ctx.stateDir)
   throw new Error(`tmux could not start a session called '${bot.session}'`)
 }
 

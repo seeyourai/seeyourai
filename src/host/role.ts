@@ -90,6 +90,7 @@ export const MAINTAINER_ALLOW: readonly string[] = [
   'Bash(seeyourai agent info:*)',
   'Bash(seeyourai agent brain-check:*)',
   'Bash(seeyourai agent restart:*)',
+  'Bash(seeyourai agent sync:*)',
   'Bash(seeyourai update --check)',
   'Bash(seeyourai update)',
   'Bash(seeyourai worker status)',
