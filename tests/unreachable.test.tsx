@@ -1,6 +1,7 @@
 // What a page shows when the computer cannot be reached (src/ui/components/Unreachable.tsx).
 
 import { describe, expect, test } from 'bun:test'
+import { Fragment, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { ReachFrame } from '../src/ui/components/Unreachable.tsx'
 
@@ -25,5 +26,15 @@ describe('unreachable', () => {
     expect(html).toContain('the page')
     expect(html).toContain('This is from earlier (last answered ')
     expect(html).not.toContain('data-testid="cant-reach"')
+  })
+
+  // React keeps what a page holds (its chat, a half-written message, the reading place) only while the page is the same child of the same parent.
+  test('the page keeps its place in the tree when the connection goes and comes back', () => {
+    const at = (down: boolean) => ReachFrame({ reach: { down, seen: true, lastAt: 1, trying: false }, children: page }) as ReactElement<{ children: unknown[] }>
+    for (const down of [false, true]) {
+      expect(at(down).type).toBe(Fragment)
+      expect(at(down).props.children).toHaveLength(2)
+      expect(at(down).props.children[1]).toBe(page)
+    }
   })
 })
