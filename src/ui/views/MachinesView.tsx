@@ -22,7 +22,7 @@ import { AiSetupSection, PeerAiSetup } from '../components/AiSetupSection.tsx'
 import type { AiSetup } from '../../ai-setup/view.ts'
 import { usePoll, type Async } from '../hooks.ts'
 import { useMayReadClones } from '../useClones.ts'
-import { factsOfInfo, heldInUse, inUseWords, limitsInUse, metNeeds, type Unreachable, unreachableWords } from '../../workers/view.ts'
+import { factsOfInfo, heldInUse, inUseWords, limitsInUse, metNeeds, type Unreachable, unreachableWords, usageWords } from '../../workers/view.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -625,11 +625,8 @@ export function LocalJobsPanel() {
 /** "2 of up to 10 running · memory 41% · CPU 12%": what a worker that takes several jobs at once is doing; empty for one that takes one. */
 export function workerSlotsBusy(w: Pick<WorkerInstance, 'slots' | 'busy' | 'capacity' | 'info'>): string {
   const cap = w.slots ?? 1
-  const i = w.info
-  const free = i ? (i.memoryAvailableBytes ?? i.memory.freeBytes) : null
-  const mem = i && free !== null && i.memory.totalBytes > 0 ? ` · memory ${Math.round(Math.max(0, 1 - free / i.memory.totalBytes) * 100)}%` : ''
-  const cpu = i && typeof i.load1 === 'number' && i.cpuCores > 0 ? ` · CPU ${Math.round(i.load1 / i.cpuCores * 100)}%` : ''
-  return `${Math.min(w.busy ?? 0, cap)} of ${w.capacity?.auto ? 'up to ' : ''}${cap} running${mem}${cpu}`
+  const usage = usageWords(w.info)
+  return `${Math.min(w.busy ?? 0, cap)} of ${w.capacity?.auto ? 'up to ' : ''}${cap} running${usage ? ` · ${usage}` : ''}`
 }
 
 const timeOf = (t: number): string => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })

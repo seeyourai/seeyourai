@@ -2227,6 +2227,8 @@ export interface WorkerInstanceInfo {
   collectedAt: number
   memoryAvailableBytes?: number
   load1?: number
+  /** Its CPU in use as measured, 0 to 1; absent from an older worker. */
+  cpuBusy?: number
   /** Someone is using that computer, since then (null: nobody, or it cannot tell; absent: an older worker, which knows no such limit). */
   inUse?: { since: number } | null
 }

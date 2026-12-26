@@ -20,5 +20,6 @@ export { DAY_FROM, DEFAULT_MAX_JOBS, DEFAULT_MAX_USD, DEFAULT_SLOTS, DEFAULT_STO
 export { COMMAND_TIMEOUT_MS, commandErrorWords, commandWaitWords } from './worker-command-words.ts'
 export type { QueueAccess } from './work-queue-defaults.ts'
 export { factsOfInfo, metNeeds } from './needs.ts'
+export { usageWords } from './usage-words.ts'
 export { isTerminalReply, TERMINAL_LEFT, TERMINAL_LIMITS, type TerminalKind } from './terminal-rules.ts'
 export { TAKE_OVER, takeOverLine, takeOverOffer, type TakeOverView } from './take-over-view.ts'
