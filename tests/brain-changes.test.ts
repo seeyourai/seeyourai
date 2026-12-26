@@ -8,6 +8,7 @@ import { lstat, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } fro
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 // Git aborts every command when $HOME/.gitconfig cannot be read. These tests pass the committer with -c, so they do not need that file.
+const realHome = process.env.HOME
 process.env.HOME = mkdtempSync(join(tmpdir(), 'syai-githome-'))
 import { authDir } from '../src/access/auth-store.ts'
 import { acceptChange, CHANGE_LIMITS, ChangeError, fileText, inTurn, listChanges, makeChange, readChange, realGit, saveChange, targetOf, TEACH_TTL_MS, type ChangeRecord } from '../src/brain/brain-changes.ts'
@@ -23,6 +24,8 @@ import { runBrainCli } from '../src/brain-care/changes-cli.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
+// The files after this one run in the same process.
+afterAll(() => { process.env.HOME = realHome })
 
 const git = (cwd: string, ...a: string[]) => realGit(cwd, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...a])
 
