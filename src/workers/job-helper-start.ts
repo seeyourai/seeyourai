@@ -11,7 +11,7 @@ import { keysThere, placementCandidates } from './job-placement.ts'
 import { ruledOut, type PlacementCandidate } from './placement.ts'
 import { allowsApiKeyPlacement, createJob, jobAgentDecl, stillRunsHere } from './job-start.ts'
 import { planHolds, type Job } from './job-store.ts'
-import { cannotReach } from './repo-access.ts'
+import { cannotReach, cannotRead } from './repo-access.ts'
 import { computerTrustedFor } from './trusted-computers.ts'
 import { loadWorkers } from './worker-tokens.ts'
 import { NO_MEMORY } from '../link/agent-package.ts'
@@ -30,8 +30,9 @@ export async function placeReviewer(o: JobRouteOpts, parent: Job, not: readonly 
   const now = (o.now ?? Date.now)()
   const refuses = await plansRefusing(o, parent, now)
   const keys = await payerOpen(o, parent) ? await keysThere(o, 'agents') : null
+  const blind = parent.repo ? await cannotRead(homeOf(o), parent.repo, now) : null
   const cut = parent.repo ? await cannotReach(homeOf(o), parent.repo, now) : null
-  const able: { c: PlacementCandidate; room: boolean; beside: boolean; cut: boolean; plan: boolean }[] = []
+  const able: { c: PlacementCandidate; room: boolean; beside: boolean; blind: boolean; cut: boolean; plan: boolean }[] = []
   for (const c of await placementCandidates(o)) {
     if (not.includes(c.computer) || ruledOut(parent.notOn, c.computer) || !reviewsThere(c, keys?.get(c.computer) === 'can')) continue
     const refused = await refuses(c.computer)
@@ -42,11 +43,11 @@ export async function placeReviewer(o: JobRouteOpts, parent: Job, not: readonly 
     if (home && (c.local ? local?.maxAtOnce ?? Infinity : c.slots ?? 1) <= 1) continue
     // One with a job already waiting has no room to give away, unless that one waits for its plan.
     const queue = open.some(j => j.worker === c.computer && j.status === 'queued' && !j.clone && !j.instance && !planHolds(j, j.worker, now))
-    able.push({ c, room: !queue && (c.local ? c.available : !!await hasRoomNow(o, c, open)), beside: home && (c.local ? !!local?.reviewerRoom : !!await hasRoomNow(o, c, open, true)), cut: !!cut?.has(c.computer), plan: !refused && reviewsThere(c) })
+    able.push({ c, room: !queue && (c.local ? c.available : !!await hasRoomNow(o, c, open)), beside: home && (c.local ? !!local?.reviewerRoom : !!await hasRoomNow(o, c, open, true)), blind: !!blind?.has(c.computer), cut: !!cut?.has(c.computer), plan: !refused && reviewsThere(c) })
   }
-  // One that could not reach the repo's host a moment ago comes last, but sooner there than nowhere.
+  // One that was refused the repo in the last 24 hours comes last, then one that could not reach its host a moment ago, but sooner there than nowhere.
   // Then one with an account to pay for it, as for any job: a key costs money.
-  able.sort((a, b) => Number(a.cut) - Number(b.cut) || Number(b.plan) - Number(a.plan) || Number(b.room) - Number(a.room) || (a.room ? 0 : Number(b.beside) - Number(a.beside))
+  able.sort((a, b) => Number(a.blind) - Number(b.blind) || Number(a.cut) - Number(b.cut) || Number(b.plan) - Number(a.plan) || Number(b.room) - Number(a.room) || (a.room ? 0 : Number(b.beside) - Number(a.beside))
     || Number(!!a.c.local) - Number(!!b.c.local) || a.c.busy / (a.c.slots ?? 1) - b.c.busy / (b.c.slots ?? 1) || a.c.computer.localeCompare(b.c.computer))
   const best = able[0]
   return best ? { computer: best.c.computer, why: `${computerLabel(best.c.computer)}, ${best.room ? 'which has room' : best.beside ? 'beside the job that waits for it' : 'until a trusted computer has room'}` } : null

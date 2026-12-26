@@ -11,13 +11,14 @@ import { A, B, LOOP, MIN, rig } from './helpers/job-rig.ts'
 import { mkdtemp } from './tmp.ts'
 import { authDir } from '../src/access/auth-store.ts'
 import { forgetBots, setBoardsRoot } from '../src/board/spaces.ts'
+import { placeReviewer } from '../src/workers/job-helper-start.ts'
 import { moveWaitingJobs } from '../src/workers/job-queue-move.ts'
 import { moveOnUnreachable } from '../src/workers/job-reach-move.ts'
 import { cleanEvent, moveUnreached, newJob, queuedUntil, reachMovable, waitingMovable, type Job } from '../src/workers/job-store.ts'
 import { createLocalJobRunner } from '../src/workers/local-jobs-service.ts'
 import { LOCAL_WORKER, saveLocalJobs } from '../src/workers/local-jobs.ts'
 import { unreachableWords } from '../src/workers/lost-words.ts'
-import { cannotReach, noteHostReach, UNREACHABLE_MS, unreachableFrom } from '../src/workers/repo-access.ts'
+import { cannotReach, noteHostReach, noteRepoAccess, UNREACHABLE_MS, UNREADABLE_MS, unreachableFrom } from '../src/workers/repo-access.ts'
 import { HostUnreachable, isNoConnection, prepareJobWorktree, type GitExec } from '../src/workers/repo.ts'
 import { saveTrustedComputers } from '../src/workers/trusted-computers.ts'
 import { repoHost } from '../src/workers/trusted-repos.ts'
@@ -413,6 +414,25 @@ describe('a reviewer', () => {
     const next = await t.tool(t.parent, { tool: 'helper', task: 'look again' })
     expect(next).toMatchObject({ ok: true })
     expect((await t.job((next as unknown as { job: string }).job)).worker).toBe('demo-a')
+  })
+  test('a computer that was refused the repo gets no reviewer for it while another is trusted, for as long as that is remembered', async () => {
+    const t = await world(['demo-a', 'demo-c'])
+    const p = await t.job(t.parent.id)
+    const at = async () => (await placeReviewer(t.opts, p))?.computer
+    // The first one is out of the way: nothing waits on any computer.
+    await t.jobs.finish(t.h.id, 'demo-a', (await t.take('demo-a')).jobKey, { status: 'done', result: 'VERDICT: SHIP', exitCode: 0 })
+    expect(await at()).toBe('demo-a')
+    await noteRepoAccess(t.home, 'demo-a', p.repo!, false, t.clock.t)
+    expect(await at()).toBe('demo-c')
+    // A computer whose network was gone a moment ago is still the better one: that passes sooner.
+    await noteHostReach(t.home, 'demo-c', p.repo!, false, t.clock.t)
+    expect(await at()).toBe('demo-c')
+    // The only one the owner trusts: tried there again, as access may have been given since.
+    await t.trust(['demo-a'])
+    expect(await at()).toBe('demo-a')
+    await t.trust(['demo-a', 'demo-c'])
+    t.clock.t += UNREADABLE_MS
+    expect(await at()).toBe('demo-a')
   })
   test('the trust is taken away between the choice and the move: not moved', async () => {
     const t = await world(['demo-a', 'demo-c'])
