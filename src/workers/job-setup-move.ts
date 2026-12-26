@@ -4,6 +4,8 @@
 // Nobody named the computer (`--on`) or it stays as it is. Never a loop: `job.moved`.
 
 import { OLD_SETUP_REFUSAL, SETUP_REFUSAL, SETUP_SKIP_WORDS } from './setup-platform.ts'
+import { mayHaveKey } from './job-limit.ts'
+import { startedOnKey } from './job-payer.ts'
 import { movable, type Job } from './job-store.ts'
 import { placedNote } from './placement.ts'
 import { computerLabel, LOCAL_WORKER } from '../lib/core/local-worker.ts'
@@ -24,7 +26,7 @@ export const refusedSetup = (b: { status?: unknown; reason?: unknown; result?: u
 /** What the job's first placement asked of a computer, to ask again. */
 export const asBefore = (job: Job) => ({
   ...(job.harness ? { harness: job.harness } : {}), ...(job.needs?.length ? { needs: job.needs } : {}), ...(job.repo ? { repo: job.repo } : {}),
-  ...(job.notOn?.length ? { not: job.notOn } : {}), ...(job.runner === 'agent-sdk' ? { onKey: true as const } : {}),
+  ...(job.notOn?.length ? { not: job.notOn } : {}), ...(startedOnKey(job) ? { onKey: true as const } : {}), ...(mayHaveKey(job) ? { mayKey: mayHaveKey(job)! } : {}),
 })
 
 /** The computer that could not reach its repo's host (job-reach-move.ts): never chosen for this job again. */

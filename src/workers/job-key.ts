@@ -1,6 +1,6 @@
-// The API key an Agent SDK job is billed to, found ON THE COMPUTER THAT RUNS THE JOB. A key stays where it was
-// put: it is never in an agent package, a job, an event, a log or the record, and it is never sent to another
-// computer. A worker with no key for the job refuses it, in words.
+// The API key an Agent SDK job is billed to, found ON THE COMPUTER THAT RUNS THE JOB, when none came with the job from the
+// owner's list (src/api-keys). A key found here stays where it was put: it is never in an agent package, a job, an event, a log
+// or the record, and it is never sent to another computer. A worker with no key for the job refuses it, in words.
 //
 // Where it looks, in order, for the job's agent:
 //   1. the agent's own Agent SDK key file (`seeyourai agent config <agent> sdk-key`),
@@ -10,7 +10,7 @@
 // allows (`BOT_JOBS_FROM` in its declaration: a list of main-computer ids); otherwise only the jobs key (3).
 // A key file that is refused (others can read it) fails the job with the reason: it never falls through to another key.
 
-import { chmod, readFile, stat } from 'node:fs/promises'
+import { chmod, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { botEnvPath, botsDirOf } from '../lib/core/declared.ts'
 import { API_KEY_KEY, keyProblem } from '../agent-settings/launch.ts'
@@ -88,6 +88,15 @@ export async function findJobApiKey(o: { home: string; agent?: string; /** the j
   if (!own) return null
   return { key: own, from: 'this computer', ...wsOf(await readWorkspaceIdFile(computerWorkspaceFile(o.home))) }
 }
+
+/** This computer's own jobs key, for the owner who takes it into the list of keys (src/api-keys): reading it, and taking the files away after. */
+export const oldJobsKey = (home: string) => ({
+  read: async (): Promise<{ key: string; workspaceId?: string } | null> => {
+    const key = await readKeyFile(computerKeyFile(home))
+    return key ? { key, ...wsOf(await readWorkspaceIdFile(computerWorkspaceFile(home))) } : null
+  },
+  remove: async (): Promise<void> => { for (const f of [computerKeyFile(home), computerWorkspaceFile(home)]) await rm(f, { force: true }) },
+})
 
 /** Why a job cannot run for want of a key: no key on this computer, said without naming one. */
 export const noKeyMessage = (agent: string | undefined): string =>

@@ -49,7 +49,7 @@ import { GROK_GIT_DENY, GROK_JOB_PROFILE, grokClosedGlobs, grokGlobOk, grokDenyE
 import { saveInboxFiles } from './inbox-files.ts'
 import { findUnsavedWork, unsavedWorkWords } from './unsaved-work.ts'
 import { WORKER_LEFT, WORKER_STOPPED } from './job-lost.ts'
-import { watchPlanLimit } from './plan-limit.ts'
+import { watchKey, watchPlanLimit } from './plan-limit.ts'
 import { BEFORE_DIR_NAME } from './job-restart.ts'
 import { keepJobDir, keptRoot, makeJobDir, makeJobTmpDir, pruneKept, putBackBefore, refuseRemoval, removeJobDir, takeBefore, workerJobsRoot } from './workspace.ts'
 import { closedCommandTmp, commandTmpRoot, fallbackTmpRoot, keepCommandTmp, listCommandTmps, makeCommandTmp, removeCommandTmp } from './job-tmp.ts'
@@ -231,8 +231,9 @@ export async function sweepLeftovers(d: RunDeps, log: (l: string) => void, group
   }
   // The copies of checks that were running (check-phase.ts): nothing in them is anybody's work.
   await sweepChecks(join(root, CHECKS_ROOT_NAME), log)
+  // An API key goes in any case: a program that a killed worker left behind may still run, but nobody takes its answer, so it is not to spend.
   for (const name of await readdir(runDir(d.home)).catch(() => [] as string[])) {
-    if (/^j-[a-z0-9]+\.(settings\.json|key|claude|bridge|bundle|pack\.bundle|start|account)$/.test(name) && !mayRun.has(name.slice(0, name.indexOf('.')))) await rm(join(runDir(d.home), name), { recursive: true, force: true }).catch(() => {})
+    if (/^j-[a-z0-9]+\.(settings\.json|key|claude|bridge|bundle|pack\.bundle|start|account)$/.test(name) && (name.endsWith('.key') || !mayRun.has(name.slice(0, name.indexOf('.'))))) await rm(join(runDir(d.home), name), { recursive: true, force: true }).catch(() => {})
   }
 }
 
@@ -462,15 +463,18 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   const harness: JobHarness = job.harness ?? 'claude'
   const needsBrowser = job.needs?.includes('browser') === true
   const sdk = job.runner === 'agent-sdk'
+  // The key that came with the job is for this run alone: from here it is in this function and in its private file, and no longer in the job.
+  const sent = job.apiKey
+  delete job.apiKey
   const keyFile = join(runDir(d.home), `${job.id}.key`)
-  let secret = ''
+  let secret = sent && sent !== 'unreadable' ? sent.key : ''
   let workspaceId: string | undefined
 
   log(`job ${job.id}: started — ${oneLine(job.prompt, 120)}`)
   /** Whatever leaves this job loses its secrets while it is still whole, and is cut only after. */
   const mask = (text: string, max = MAX_RESULT_BYTES) => maskTerminal(text, { head: max, secrets: [secret, job.jobKey] }).text
 
-  const failEarly = async (rawMsg: string, rawReason?: string, more: { unreachable?: true } = {}) => {
+  const failEarly = async (rawMsg: string, rawReason?: string, more: { unreachable?: true; keyError?: 'job' } = {}) => {
     const msg = mask(rawMsg)
     const reason = rawReason === undefined ? undefined : mask(rawReason)
     log(`job ${job.id}: failed — ${oneLine(msg, 160)}`)
@@ -550,9 +554,13 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     await failEarly(resolved.error)
     return 'ok'
   }
+  if (sent === 'unreadable' || (sent && !sdk)) {
+    await failEarly('this job came with an API key that cannot be used, so it was not started (nothing falls back to another key)', undefined, { keyError: 'job' })
+    return 'ok'
+  }
   if (sdk) {
-    let found: { key: string; from: string; workspaceId?: string } | null = null
-    try { found = await (d.apiKey ?? (a => findJobApiKey({ home: d.home, agent: a, ...(d.localJobs ? { local: true } : {}), ...(d.primaryNodeId ? { primaryNodeId: d.primaryNodeId } : {}) })))(job.agent) }
+    let found: { key: string; from: string; workspaceId?: string } | null = sent ? { ...sent, from: 'the main computer, for this job' } : null
+    try { found ??= await (d.apiKey ?? (a => findJobApiKey({ home: d.home, agent: a, ...(d.localJobs ? { local: true } : {}), ...(d.primaryNodeId ? { primaryNodeId: d.primaryNodeId } : {}) })))(job.agent) }
     catch (e) {
       // A key file that is refused is said as that, never as "no key" and never replaced by another key.
       await failEarly(e instanceof KeyRuleError ? e.message : e instanceof WorkspaceIdError ? `the workspace id was refused: ${e.message}` : e instanceof KeyFileError ? `the API key file was refused: ${e.message}` : noKeyMessage(job.agent))
@@ -1204,6 +1212,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     let limitHit: 'budget' | 'turns' | undefined
     /** Its plan hit a limit, or its sign-in was refused (plan-limit.ts): only a one-shot Claude Code job on the plan of this computer's sign-in. */
     let planWatch = watchPlanLimit(now)
+    const keyWatch = watchKey()
     let modelUsed = resolved.ollama?.model
     const plainOut: string[] = []
     let initSeen = false
@@ -1272,6 +1281,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       const claude = harness === 'claude' || harness === 'ollama'
       if (claude) feed.line(line)
       if (harness === 'claude' && !sdk && !persistent) planWatch.line(line)
+      if (sent) keyWatch.line(line)
       if (written.length) {
         const kind = /^\s*\{\s*"type"\s*:\s*"(user|assistant)"/.exec(line)?.[1]
         if (kind === 'user') for (const w of written) w.seen = true
@@ -1650,7 +1660,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       // Known here before anybody hears of the end, so the next job goes on to the next account when the owner allows that.
       // Not for the week of one model: the account still has room for the others.
       if (stopped && on.name && !planWatch.oneModel()) noteAccountRefused(d.home, on.account!.id, { at: now(), ...(stopped.signIn ? { signIn: true as const } : stopped.resetsAt !== undefined ? { until: stopped.resetsAt } : {}) })
-      const endBody = { status, result, ...(resultCut ? { resultCut: true as const } : {}), ...(rawVerdict ? { rawVerdict } : {}), ...(jobBilling ? { billing: jobBilling } : {}), ...(on.name ? { claudeAccount: on.name, claudeAccountId: on.account!.id } : {}), ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}), ...(stopped?.signIn ? { signInRefused: true as const } : stopped ? { planLimit: stopped } : {}) }
+      // One that ended before any answer, for another reason, is nothing of the key's; it does not count against it, but the job goes on without it.
+      const keyError = sent && status === 'failed' && (!killedFor || killedFor === 'guard') && resultOk !== true && !limitHit ? keyWatch.ended() ?? (keyWatch.answered() ? null : 'job' as const) : null
+      const endBody = { status, result, ...(keyError ? { keyError } : {}), ...(sent && keyWatch.answered() ? { keyAnswered: true as const } : {}), ...(resultCut ? { resultCut: true as const } : {}), ...(rawVerdict ? { rawVerdict } : {}), ...(jobBilling ? { billing: jobBilling } : {}), ...(on.name ? { claudeAccount: on.name, claudeAccountId: on.account!.id } : {}), ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}), ...(stopped?.signIn ? { signInRefused: true as const } : stopped ? { planLimit: stopped } : {}) }
       // A primary that takes ends late: an end that does not get through (or whose commits wait) is kept and sent again, never lost.
       const keepLate = async (why: string) => {
         try {

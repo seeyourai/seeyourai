@@ -186,6 +186,8 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/instances\/i-[a-f0-9]{8}\/end$/, label: 'end an instance' },
 
   // ---- Owner-only trust / device routes: 'owner' only. MCP and the agent browser stay at 'full'. ----
+  // The owner's API keys (the route asks for the owner's own session as well, for reading too).
+  { minScope: 'owner', methods: ['GET', 'POST'], match: /^\/api\/api-keys$/, label: 'API keys' },
   { minScope: 'owner', methods: ['GET', 'POST', 'DELETE'], match: /^\/api\/access\/hosts(?:\/[^/]+)?$/, label: 'computers let in' },
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/access\/(?:profile|terminal|remote-signin|https-only|require-signin|pin|logout-all|recovery-code)$/, label: 'access trust settings' },
   { minScope: 'owner', methods: ['GET', 'POST'], match: /^\/api\/people(?:\/per_[a-z2-7]{26}(?:\/remove)?)?$/, label: 'people the owner lets in' },

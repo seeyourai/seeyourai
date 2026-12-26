@@ -1,5 +1,7 @@
 // What the worker's pieces share: its files and pause switch, its timings, and the retry loop.
 
+import { isWorkspaceId, keyProblem } from '../harness/index.ts'
+import type { SentKey } from './worker-types.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
 import { appendFile, mkdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -63,6 +65,13 @@ export const POLL_GRACE_MS = 30_000
 
 /** The hosts a job may reach, as the primary sent them; anything not a plain host name is dropped (less network, never more). */
 export const allowHostsOf = (raw: unknown): string[] => { const v = validateAllowHosts(raw); return v.ok ? v.hosts : [] }
+
+/** The API key that came with a job. One that is not whole is said to be so: the job is then not run on another key. */
+export function sentKeyOf(raw: unknown): SentKey | 'unreadable' {
+  const { key, workspaceId } = (raw && typeof raw === 'object' ? raw : {}) as { key?: unknown; workspaceId?: unknown }
+  if (typeof key !== 'string' || keyProblem(key) || (workspaceId !== undefined && (typeof workspaceId !== 'string' || !isWorkspaceId(workspaceId)))) return 'unreadable'
+  return { key: key.trim(), ...(workspaceId ? { workspaceId } : {}) }
+}
 
 export const pollDeadlineMs = (waitS: number): number => waitS * 1000 + POLL_GRACE_MS
 

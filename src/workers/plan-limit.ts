@@ -5,13 +5,60 @@
 // The reset time comes from a tool on another computer: it is read strictly, and what leaves here is a number or nothing. The
 // primary checks that number again (cleanReset), and no words of the tool go any further than the job's result, as before.
 
+import type { KeyError } from '../api-keys/view.ts'
+
 /** A reset further away than this is refused: no plan window is longer than a week. */
 export const RESET_MAX_MS = 7 * 24 * 3600_000
 /** A time of day with no date that has only just passed is not tomorrow's. */
 const JUST_PASSED_MS = 10 * 60_000
 
 /** What the end report of a job says of it. */
-export interface PlanLimit { /** When the plan is back (ms), when the tool said so. */ resetsAt?: number; /** No limit: the sign-in it ran on was refused (expired, signed out). */ signIn?: true }
+export interface PlanLimit { /** When the plan is back (ms), when the tool said so. */ resetsAt?: number; /** No limit: the sign-in it ran on was refused (expired, signed out). */ signIn?: true; /** No plan at all: its run on an API key was stopped. */ key?: KeyStop }
+
+/** What the API ended a run on a key with. */
+export type { KeyError } from '../api-keys/view.ts'
+/** Why a run on a key ended before its job was done: an error of the API, or the cap of one job (the key itself is good). */
+export type KeyStop = 'credit' | 'wrong' | 'error' | 'cap'
+
+/** Read only on an error of the API itself, never in the model's words. The credit, or the month's limit of the workspace, is used up. */
+const NO_CREDIT = /credit balance is too low|reached your specified (?:workspace )?API usage limits/i
+/** What the job itself asked for was too much, or not allowed: any key would say the same. */
+const JOBS_OWN = /prompt is too long|exceeds? (?:the )?(?:context|maximum)|exceed context limit|(?:image|pdf|file|request|document)\b.{0,60}(?:exceeds?|too large|too many)|content filtering|usage policy/i
+/** The API was not reached. */
+const NOT_REACHED = /connection error|connection was|timed out|timeout|fetch failed|socket hang up|network error|\bE(?:NOTFOUND|AI_AGAIN|CONN[A-Z]+|TIMEDOUT|HOSTUNREACH|NETUNREACH|PIPE)\b/i
+
+const keyError = (kind: unknown, said: string): KeyError => {
+  if (kind === 'billing_error' || NO_CREDIT.test(said)) return 'credit'
+  if (kind === 'authentication_failed') return 'wrong'
+  if (kind === 'max_output_tokens' || (kind === 'invalid_request' && JOBS_OWN.test(said))) return 'job'
+  if (kind === 'rate_limit' || kind === 'overloaded' || kind === 'server_error' || (kind === 'unknown' && NOT_REACHED.test(said))) return 'busy'
+  return 'error'
+}
+const statusError = (n: number): KeyError => (n === 401 ? 'wrong' : n === 402 ? 'credit' : n === 408 || n === 429 || n >= 500 ? 'busy' : 'error')
+
+/**
+ * The same for a job on an API key: give it every line the Agent SDK prints. `ended()`: the error of the API that its last turn ended on, or
+ * null; a kind not known here is an error too. `answered()`: did the key get it one real answer? A later turn that worked clears an error.
+ */
+export function watchKey(): { line(line: string): void; ended(): KeyError | null; answered(): boolean } {
+  let hit: KeyError | null = null
+  let answered = false
+  return {
+    line(line) {
+      if (!line.includes('"assistant"') && !line.includes('"result"')) return
+      let o: Record<string, unknown>
+      try { o = JSON.parse(line) as Record<string, unknown> } catch { return }
+      if (!o || typeof o !== 'object') return
+      if (o.type === 'result' && o.is_error === true && typeof o.api_error_status === 'number') hit ??= statusError(o.api_error_status)
+      if (o.type !== 'assistant' || o.parent_tool_use_id) return
+      if (o.error === undefined || o.error === null) { hit = null; answered = true; return }
+      const content = (o.message as { content?: unknown } | undefined)?.content
+      hit = keyError(o.error, (Array.isArray(content) ? content : []).map(c => (c && typeof c === 'object' && typeof (c as { text?: unknown }).text === 'string' ? (c as { text: string }).text : '')).join('\n').slice(0, 2000))
+    },
+    ended: () => hit,
+    answered: () => answered,
+  }
+}
 
 /** A reset time worth believing: a whole number of ms, still to come, at most a week away. */
 export const cleanReset = (v: unknown, now: number): number | undefined =>

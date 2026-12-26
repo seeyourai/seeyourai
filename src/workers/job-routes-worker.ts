@@ -101,7 +101,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
   if (p === `${WORKER_API}next`) {
     if (req.method !== 'GET') return no('GET only', 405)
     const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())
-    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight'), late: said.includes('late-delivery'), start: said.includes('helper-start'), pickUp: said.includes('pick-up'), terminal: said.includes('terminal'), takeOver: said.includes('take-over'), withMain: said.includes('with-main'), secondStart: said.includes('second-start'), nothingLate: said.includes('nothing-late'), reviewerOnly: url.searchParams.get('only') === 'reviewer' }
+    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight'), late: said.includes('late-delivery'), start: said.includes('helper-start'), apiKey: said.includes('api-key'), pickUp: said.includes('pick-up'), terminal: said.includes('terminal'), takeOver: said.includes('take-over'), withMain: said.includes('with-main'), secondStart: said.includes('second-start'), nothingLate: said.includes('nothing-late'), reviewerOnly: url.searchParams.get('only') === 'reviewer' }
     // The owner's job-slot setting for this worker: how many jobs it may have open at once (default: Auto, up to 10). It is also told to the worker.
     const capacity = workerCapacity((await loadWorkers(aDir)).workers.find(w => w.tokenHash === enrollment))
     const slots = capacity.cap
@@ -132,6 +132,8 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
         ...(got.job.harness ? { harness: got.job.harness } : {}),
         ...(got.job.model ? { model: got.job.model } : {}),
         ...(got.job.runner === 'agent-sdk' ? { runner: 'agent-sdk', ...(got.job.maxBudgetUsd ? { maxBudgetUsd: got.job.maxBudgetUsd } : {}), ...(got.job.maxTurns ? { maxTurns: got.job.maxTurns } : {}) } : {}),
+        // The owner's key for this one run (src/api-keys): only in this answer, only to a worker that said it takes one and that the owner chose for it.
+        ...(got.key ? { apiKey: got.key } : {}),
         ...(got.job.agent ? { agent: got.job.agent } : {}),
         ...(got.job.package ? { package: { sha256: got.job.package.sha256, files: got.job.package.files, bytes: got.job.package.bytes } } : {}),
         ...(got.job.instance ? { instance: got.job.instance, lifetime: 'open' } : {}),
@@ -291,6 +293,6 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
   // The worker's sandbox cannot run this repo's setup step (read from its job.json there, after placement): once, the job goes to a computer that can.
   const mv = await moveOnSetupRefusal(o, m[1]!, worker, key, b)
   if (mv.moved) return Response.json({ ok: true, status: mv.job.status }, nostore)
-  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, resultCut: b.resultCut, rawVerdict: b.rawVerdict, exitCode: b.exitCode, costUsd: b.costUsd, billing: b.billing, claudeAccount: b.claudeAccount, claudeAccountId: b.claudeAccountId, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, planLimit: b.planLimit, signInRefused: b.signInRefused, reason: cut.reason ?? mv.reason ?? b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat, filesLeft: b.filesLeft, mainNote: b.mainNote }, enrollment)
+  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, resultCut: b.resultCut, rawVerdict: b.rawVerdict, exitCode: b.exitCode, costUsd: b.costUsd, billing: b.billing, claudeAccount: b.claudeAccount, claudeAccountId: b.claudeAccountId, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, planLimit: b.planLimit, signInRefused: b.signInRefused, keyError: b.keyError, keyAnswered: b.keyAnswered, reason: cut.reason ?? mv.reason ?? b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat, filesLeft: b.filesLeft, mainNote: b.mainNote }, enrollment)
   return r.ok ? Response.json({ ok: true, status: r.job.status }, nostore) : no(r.error, r.status)
 }

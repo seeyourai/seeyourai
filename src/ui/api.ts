@@ -6,6 +6,7 @@ import type { ExposureReport } from '../exposure/view.ts'
 export type { ExposureReport }
 import type { PackageView } from '../link/package-view-types.ts'
 import type { KeepTailscale, KeepTailscaleStatus } from '../keep-tailscale/view.ts'
+import type { ApiKeyChange, ApiKeysAnswer } from '../api-keys/view.ts'
 import type { AiSetup, ClaudeAccountChange, ClaudeAccountsAnswer, ClaudeAccountView, LoginView, SignInAnswer, AuthInfo } from '../ai-setup/view.ts'
 import type { HarnessSwitchStatus, PreflightResult } from '../harness/view.ts'
 import { reportAnswer, reportNoAnswer } from './reach-page.ts'
@@ -170,7 +171,7 @@ export interface BotModelInfo {
 }
 
 /** The terms of an Agent SDK job before it starts: the caps and where its key comes from. */
-export interface JobTerms { builds?: { repo?: string; ref?: string; model?: string }; billed: boolean; maxBudgetUsd?: number; maxTurns?: number; keyFrom?: 'agent' | 'jobs' | 'none' | 'worker'; worker?: string; problem?: string }
+export interface JobTerms { builds?: { repo?: string; ref?: string; model?: string }; billed: boolean; maxBudgetUsd?: number; maxTurns?: number; keyFrom?: 'agent' | 'jobs' | 'none' | 'worker' | 'list'; worker?: string; problem?: string }
 
 /** Which tool a bot runs on, and which this computer can run (GET /api/bot/<name>/harness; agent-settings/runs-on.ts). */
 export type RunsOnId = 'claude-code' | 'claude-agent-sdk' | 'antigravity' | 'grok' | 'codex' | 'ollama' | 'pi'
@@ -1818,6 +1819,8 @@ export const api = {
   startHarnessUpdate: (to: { expect: string } | { version: string }) => postJSON<{ ok: true; id: string }>('/api/harness/update', to),
   setup: () => getJSON<SetupNow>('/api/setup'),
   setupOllama: () => getJSON<SetupOllama>('/api/setup/ollama'),
+  apiKeys: () => getJSON<ApiKeysAnswer>('/api/api-keys'),
+  changeApiKeys: (change: ApiKeyChange) => postJSON<ApiKeysAnswer>('/api/api-keys', change),
   claudeAccounts: () => getJSON<ClaudeAccountsAnswer>('/api/claude-accounts'),
   /** No name: it gets one. */
   addClaudeAccount: (name?: string) => postJSON<ClaudeAccountsAnswer>('/api/claude-accounts', { ...(name ? { name } : {}) }),

@@ -17,8 +17,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { BUNDLE_MAX_BYTES, bundleLostWhy, commitsWords, dropJobBranch, dropLooks, earlierBundlePath, fetchJobBundle, fetchMissing, firstBundlePath, inspectBundle, isAncestor, type KeptCheckout, mainTouched, remoteDefaultTip, type RemoteFetch, type RemoteTip, jobBundlePath, packBundlePath, startBundlePath } from './job-bundle.ts'
 import { goOnRefusal, queueAgain, RESTARTED } from './job-restart.ts'
 import { againMail, asFirstRun, firstTakes, lookForWorker, lostRefusal, maySendFirst, NOT_LOOKING_MS, queueLost, reachedEnd, stoppedWithWorker, tooSoonFor, withoutFirst } from './job-lost.ts'
-import { earlierCommand, limitMail, limitNote, limitRefusal, limitReport, queueLimited, roomAgain, setAside } from './job-limit.ts'
-import type { PlanLimit } from './plan-limit.ts'
+import { earlierCommand, limitMail, limitNote, limitRefusal, limitReport, mayHaveKey, queueLimited, roomAgain, setAside } from './job-limit.ts'
+import type { KeyStop, PlanLimit } from './plan-limit.ts'
 import { renewPackage } from '../link/agent-package.ts'
 import { localTime } from '../lib/core/dates.ts'
 import { switchedOffNow } from './switched-off.ts'
@@ -57,6 +57,11 @@ import { createJobRecords, isShort, jobRecords, withLongParts } from './job-reco
 import { claim, dialsOf, finish, finishLate, heldOffAt, isFinal, movable, moveJob, moveUnreached, reachMovable, requeueJob, waitingMovable, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, planHolds, requestCancel, type SessionMessage, startsOver, sweep, takeEvents, takesSlot, withRunRecord, type GoesOnFrom, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type LocalOk, type Step, queueWaitMs, MAX_QUEUE_TTL_MS } from './job-store.ts'
 import { checkLandingFile, endLandProcess, LAND_LIMITS, landDir, type LandingEntry, landingFor, landRefusal, landRunnerAlive, landText, loadLandings, runLanding, writeLandInputs, type LandResult, type StartOf } from './job-landing.ts'
 import { hasNews, lateAnswers, NEWS_LIMITS, newComments, newsLine, newsText, type LandNews, type LandSeen } from './land-news.ts'
+import { type AccountStanding, chooseAccount, type KeyStanding } from '../ai-setup/view.ts'
+import { apiKeysAt, KEY_FAILS, type KeyDesk, type StartedBy, type TakenKey } from '../api-keys/index.ts'
+import { findJobApiKey } from './job-key.ts'
+import { type JobKey, type MayKey, onKey, wasOnKey } from './job-payer.ts'
+import { jobLimits } from './job-runner.ts'
 import { processStart } from '../service/index.ts'
 import { noteHostReach, noteRepoAccess, repoRefused } from './repo-access.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
@@ -95,6 +100,8 @@ export interface JobServiceOpts {
   /** The brain's git HEAD for an agent folder, recorded on each job as the base of what it proposes (default: git rev-parse). */
   brainHead?: (dir: string) => Promise<string | undefined>
   now?: () => number
+  /** The owner's API keys (src/api-keys); default: those of this home. */
+  keys?: KeyDesk
   log?: (line: string) => void
   /** Who is told, once, when a card's job ends. Absent = nobody is. */
   notifier?: JobNotifier
@@ -111,6 +118,12 @@ export interface JobServiceOpts {
    * computer stalled (it slept, or ran out of memory), and every open job then gets a fresh heartbeat window before it is judged lost.
    */
   loopMs?: number
+}
+
+/** What the job service asks about the owner's API keys (bindKeys). `accounts` must not call it back. */
+export interface KeyHooks {
+  accounts(computer: string): Promise<{ list: readonly AccountStanding[]; next: boolean } | null>
+  tell(message: string): Promise<unknown>
 }
 
 export type TakeOverAct = { do: 'start'; by: string } | { do: 'say'; text: string } | { do: 'stop-turn' } | { do: 'hand-back' }
@@ -156,6 +169,8 @@ export interface JobService {
     billing?: JobBilling
     maxBudgetUsd?: number
     maxTurns?: number
+    /** It may run on one of the owner's API keys (job-payer.ts; job-start.ts decides). */
+    mayKey?: MayKey
     /** The queue run starting it (workers/work-queue.ts): the owner gets no notice of its own. */
     queue?: string
     /** The job works on input from outside the owner (a label such as 'mail'): what it proposes is quarantined. */
@@ -184,7 +199,7 @@ export interface JobService {
    */
   runNext(id: string, by: string, agent?: string): Promise<{ ok: true; job: Job; place: number; of: number; moved: boolean } | { ok: false; error: string; status: number }>
   /** The worker asks for work, waiting up to `waitMs`. `instance`: it runs live copies of an agent (an older worker does not say so, and is never given one). */
-  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean; pickUp?: boolean; terminal?: boolean; takeOver?: boolean; withMain?: boolean; /** Its CPU share is used up: it takes nothing but the reviewer of a job that waits for it there. */ reviewerOnly?: boolean; /** It has no kept end to send: a job it lost may be given to it at once. */ nothingLate?: boolean; /** It ends a first run of a job that still goes on there before it starts the second (job-lost.ts). */ secondStart?: boolean; /** Of its queued jobs, only those this says yes to (workers/cloud: its start limits). */ eligible?: (job: Job) => boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string, /** Asked right before a job is given: is whoever asked still there? A job given to a process that is gone would only be lost. */ there?: () => Promise<boolean>): Promise<{ job: Job; jobKey: string } | null>
+  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; apiKey?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean; pickUp?: boolean; terminal?: boolean; takeOver?: boolean; withMain?: boolean; /** Its CPU share is used up: it takes nothing but the reviewer of a job that waits for it there. */ reviewerOnly?: boolean; /** It has no kept end to send: a job it lost may be given to it at once. */ nothingLate?: boolean; /** It ends a first run of a job that still goes on there before it starts the second (job-lost.ts). */ secondStart?: boolean; /** Of its queued jobs, only those this says yes to (workers/cloud: its start limits). */ eligible?: (job: Job) => boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string, /** Asked right before a job is given: is whoever asked still there? A job given to a process that is gone would only be lost. */ there?: () => Promise<boolean>): Promise<{ job: Job; jobKey: string; /** The key that pays for this run: for the worker that runs it, and nobody else. */ key?: { key: string; workspaceId?: string } } | null>
   /** The worker asked for something to do on its other poll (its commands): it is there, also while it has no slot free to ask for a job. */
   polled(worker: string): void
   /**
@@ -213,6 +228,15 @@ export interface JobService {
   bindUpdates(ask: (worker: string) => Promise<WorkerUpdate | null>): void
   /** Why a computer has not taken a job that waits for it (job-wait-words.ts), given how many hold a place there. It must not call this service. Until it is given: not known. */
   bindWaits(ask: (computer: string, busy: number, repo?: string) => Promise<WaitState | null>): void
+  /**
+   * What the owner's API keys need to know: the Claude accounts of a computer (null: nothing is known, so no key goes before or after
+   * them there), and how the owner is told of a key that is no good. Until it is given, no job of the accounts runs on a key.
+   */
+  bindKeys(hooks: KeyHooks): void
+  /** Has this worker said that it takes a key with a job? Not known since this program started: no. */
+  takesKeys(worker: string): boolean
+  /** Why a queued job waits when no account and no key can pay for it where it is, and when one of them is back; null for any other job. */
+  payerWait(id: string): Promise<{ why: string; until: number | null } | null>
   /** How `job list` words why a queued job waits (job-route-kit.ts listWaitWords). It may call this service. */
   bindListWords(ask: (job: Job) => Promise<string | null>): void
   /** Why a queued job has not started, in those words; null when it is not queued. */
@@ -237,7 +261,7 @@ export interface JobService {
    * The worker's end. A job ended only by a lost connection (`job.lost`) takes it once more, late, from the same enrollment with the
    * same key within LATE_DELIVERY_MS (`enrollment`: the caller's token hash; without it nothing late is taken). So do putBundle and putFile.
    */
-  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; resultCut?: unknown; rawVerdict?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; claudeAccount?: unknown; claudeAccountId?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; planLimit?: unknown; signInRefused?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown; mainNote?: unknown }, enrollment?: string): Promise<Step>
+  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; resultCut?: unknown; rawVerdict?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; claudeAccount?: unknown; claudeAccountId?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; planLimit?: unknown; signInRefused?: unknown; keyError?: unknown; keyAnswered?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown; mainNote?: unknown }, enrollment?: string): Promise<Step>
   /**
    * The worker refused the job's setup step and the router found it another computer: the job is queued there, once (job-store.ts movable).
    * Only with the job's own key. Returns the moved job, or the reason it was not moved (the caller then ends it as the worker said).
@@ -320,7 +344,7 @@ export function createJobService(o: JobServiceOpts): JobService {
   const pkgFile = (id: string) => join(dir, `${id}.package.tar.gz`)
   const inboxFile = (id: string) => join(dir, `${id}.inbox.jsonl`)
   /** What each worker said it can do on its last poll: an instance is refused up front for one that said it cannot. */
-  const lastFeatures = new Map<string, { instance: boolean }>()
+  const lastFeatures = new Map<string, { instance: boolean; apiKey: boolean }>()
   /** When each worker last asked for work (in memory): what a queued job that no worker took says it last saw. */
   const lastPoll = new Map<string, number>()
   /** The same, its polls for commands counted in: a lost job is not given away while its worker is there (job-lost.ts). */
@@ -455,8 +479,80 @@ export function createJobService(o: JobServiceOpts): JobService {
     await mkdir(dir, { recursive: true, mode: 0o700 })
     await records.write(job.id, () => writeFileAtomic(file(job.id), `${JSON.stringify(job, null, 2)}\n`, { mode: 0o600 }))
     written?.add(job.id)
+    // Every end of a job comes through here, however it ended. Said again with the cost (a late end), the count is put right.
+    if (isFinal(job.status) && job.apiKey) await settleRun(job, job.costUsd)
     // The package lives as long as the job is open; the record keeps only its hash.
     if (isFinal(job.status)) { await rm(pkgFile(job.id), { force: true }).catch(() => {}); await rm(inboxFile(job.id), { force: true }).catch(() => {}); for (const f of [packBundlePath, startBundlePath]) await rm(f(o.home, job.id), { force: true }).catch(() => {}) }
+  }
+  const desk = o.keys ?? apiKeysAt(o.home)
+  let keyHooks: KeyHooks | null = null
+  /** The run of a job on a key is over, and cost this. */
+  const settleRun = async (job: Job, cost: number | undefined): Promise<void> => {
+    if (job.apiKey) await desk.settle(job.apiKey.run, cost).catch(e => log(`job ${job.id}: what its API key used could not be counted (${e instanceof Error ? e.message : String(e)}): no key is used until the count can be read`))
+  }
+  /** What a run on a key may spend: the job's own caps, or those it was made with for this. */
+  const capsOf = (job: Job): { maxBudgetUsd: number; maxTurns: number } => {
+    const least = jobLimits({})
+    return { maxBudgetUsd: job.maxBudgetUsd ?? job.mayKey?.maxBudgetUsd ?? least.maxBudgetUsd, maxTurns: job.maxTurns ?? job.mayKey?.maxTurns ?? least.maxTurns }
+  }
+  const byOf = (job: Job): StartedBy | null => job.runner === 'agent-sdk' ? 'owner' : mayHaveKey(job)
+  /**
+   * Who pays for each of these jobs on that computer now: a key, an account, or nothing yet. Null for a job the list has nothing to do with:
+   * it starts as ever. A worker that does not say it takes keys is never given one. `enrollment` is what the owner chose it by.
+   */
+  const payersOn = async (worker: string, enrollment: string | undefined, jobs: readonly Job[]): Promise<(job: Job) => { key: KeyStanding } | { waits: { why: string; until: number | null } } | { account: true } | null> => {
+    const at = worker === LOCAL_WORKER ? LOCAL_WORKER : enrollment
+    // One that had its run on a key, or was sent a message, is for the accounts alone from there on, and waits for them, whatever keys there are.
+    const noKey = (j: Job): boolean => wasOnKey(j) || (!!j.mayKey && !!j.said)
+    const asking = jobs.filter(j => j.status === 'queued' && (byOf(j) || noKey(j)) && !isCloneJob(j))
+    if (!at || !asking.length || (worker !== LOCAL_WORKER && !lastFeatures.get(worker)?.apiKey)) return () => null
+    const keys = { owner: asking.some(j => byOf(j) === 'owner') ? await desk.offered(at, 'owner') : [], agents: asking.some(j => byOf(j) === 'agents') ? await desk.offered(at, 'agents') : [] }
+    if (!keys.owner.length && !keys.agents.length && !asking.some(noKey)) return () => null
+    const accounts = await keyHooks?.accounts(worker).catch(() => null) ?? null
+    // A job the owner started on the Agent SDK: a key the agent has of its own goes first, as ever.
+    const own = new Set<string>()
+    for (const j of asking) if (j.runner === 'agent-sdk' && await findJobApiKey({ home: o.home, agent: j.agent, local: true }).then(k => !!k && k.from !== 'this computer', () => true)) own.add(j.id)
+    return job => {
+      const by = byOf(job)
+      const mine = by ? keys[by] : []
+      if (job.apiKey || own.has(job.id) || (!mine.length && !noKey(job))) return null
+      if (job.runner === 'agent-sdk') {
+        const { key } = chooseAccount([], { next: false, now: now(), keys: mine })
+        return key ? { key } : null
+      }
+      if (!accounts) return null
+      const hold = planHolds(job, worker, now()) ? job.interrupted?.limit?.holds.find(h => h.worker === worker) : undefined
+      const c = chooseAccount(accounts.list, { next: accounts.next, now: now(), keys: mine, ...(hold ? { held: hold.until === undefined ? {} : { until: hold.until } } : {}) })
+      return c.key ? { key: c.key } : c.waits ? { waits: c.waits } : { account: true }
+    }
+  }
+  /** Set the run's money aside and get the key; null when it may not be used any more. */
+  const takeKey = async (job: Job, key: JobKey, worker: string, enrollment: string | undefined): Promise<TakenKey | null> => {
+    const at = worker === LOCAL_WORKER ? LOCAL_WORKER : enrollment
+    if (!at) return null
+    // A run this computer stopped in the middle of is not left counted as one that goes on.
+    await desk.settleStrays(new Set((await unfinished()).flatMap(j => j.apiKey ? [j.apiKey.run] : []))).catch(() => {})
+    return desk.take(key.id, { computer: at, by: byOf({ ...job, ...(key.spare ? { runner: 'claude-code' as const } : {}) }) ?? 'agents', run: key.run, usd: job.maxBudgetUsd ?? 0 })
+  }
+  const payerWait = async (job: Job): Promise<{ why: string; until: number | null } | null> => {
+    if (job.status !== 'queued' || !job.mayKey) return null
+    const p = (await payersOn(job.worker, job.worker === LOCAL_WORKER ? undefined : (await loadWorkers(o.authDirPath)).workers.find(w => w.name === job.worker)?.tokenHash, [job]))(job)
+    return p && 'waits' in p ? p.waits : null
+  }
+  /**
+   * What the end of a run says of its key, before the run is settled: refused, resting, or good. The owner hears of one that is out until
+   * they do something, once. Returns why the run ended, when it was an error of the API; a kind not known here is one too.
+   */
+  const keyEnded = async (job: Job, body: { status?: unknown; keyError?: unknown; keyAnswered?: unknown }): Promise<Exclude<KeyStop, 'cap'> | null> => {
+    if (!job.apiKey) return null
+    const is = body.status !== 'failed' || body.keyError === undefined || body.keyError === null ? null
+      : (['credit', 'wrong', 'busy', 'job'] as const).find(k => k === body.keyError) ?? 'error'
+    const news = await desk.ended(job.apiKey.run, { error: is, answered: body.keyAnswered === true || body.status === 'done' }).catch(() => null)
+    if (news) {
+      log(`the API key called ${news.name} ${news.is === 'credit' ? 'has no credit left: it is not used until its month begins again' : news.is === 'wrong' ? 'was refused as a wrong key: it is not used any more' : `failed ${KEY_FAILS} jobs in a row: it is not used any more`}`)
+      if (news.is !== 'credit') void keyHooks?.tell(`${news.is === 'wrong' ? `Anthropic refused the API key called ${news.name} as a wrong key` : `The last ${KEY_FAILS} jobs on the API key called ${news.name} all ended on an error from Anthropic`}, so no job uses it any more. ${news.is === 'wrong' ? 'Paste a new one, or say that it is good' : 'Look at it in the Claude Console, then say that it is good'}, on the Usage page (API keys).`).catch(() => log('the owner could not be told of an API key that is out'))
+    }
+    return is === 'credit' || is === 'wrong' ? is : is && 'error'
   }
   const eventReader = new JobEventReader(o.eventFs)
   /** For the cards: a job's events from the first one its card does not have yet. */
@@ -607,7 +703,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     if (job.helper && !isFinal(job.status) && !job.cancelRequested) {
       const parent = job.parent ? await read(job.parent) : null
       // One that lost its worker starts from the beginning: nobody waits for the review of its first commits.
-      const why = !parent || jobEnding(parent) ? 'the job that started it ended' : !ofThisRun(parent, job) ? `the job that started it ${parent.interrupted?.lost ? 'lost its worker' : 'reached the limit of its AI plan'} and starts again` : null
+      const why = !parent || jobEnding(parent) ? 'the job that started it ended' : !ofThisRun(parent, job) ? `the job that started it ${parent.interrupted?.lost ? 'lost its worker' : parent.interrupted?.limit?.key ? 'had its run on an API key stopped' : 'reached the limit of its AI plan'} and starts again` : null
       if (why) { job = requestCancel(job, now(), why); await save(job); wake() }
     }
     // Nothing ends a queued one for its time while nothing could take it for this reason; a cancel still does. Its wait counts anew after
@@ -624,6 +720,11 @@ export function createJobService(o: JobServiceOpts): JobService {
     // Nor, for up to a day in all, one that waits for the plan of its cloud account.
     if (job.status === 'queued' && !job.cancelRequested && enrolled.spent(job.worker) && now() - job.createdAt < MAX_QUEUE_TTL_MS) {
       if (now() - (job.waitFrom ?? 0) >= Math.min(60_000, queueWaitMs(job) / 2)) { job = { ...job, waitFrom: now() }; await save(job) }
+      return planNotice(await toCard(job))
+    }
+    // Nor, for as long, one that nothing can pay for yet: no account and none of the owner's API keys.
+    if (job.status === 'queued' && !job.cancelRequested && !job.helper && now() - job.createdAt < MAX_QUEUE_TTL_MS && await payerWait(job)) {
+      if (!job.heldOff || now() - (job.waitFrom ?? 0) >= Math.min(60_000, queueWaitMs(job) / 2)) { job = heldOffAt(job, now()); await save(job) }
       return planNotice(await toCard(job))
     }
     const late = job.status === 'queued' && now() - job.createdAt > queueWaitMs(job)
@@ -646,18 +747,20 @@ export function createJobService(o: JobServiceOpts): JobService {
     return planNotice(await toCard(swept))
   }
   /** Its worker did not come back (or said that it stopped): the job is queued again, once ever, and its first key opens nothing from here on. Inside serial. */
-  const queueLostJob = async (job: Job, stopped = false): Promise<Job> => {
+  const queueLostJob = async (job: Job, stopped = false, cost?: number): Promise<Job> => {
     const at = stopped ? now() : job.away?.at ?? now()
     // The record first: once it is written the step is done, and nothing after it may undo or repeat it.
     const by = job.claimedBy
     const trusted = by?.trusted && await computerTrustedFor(o.home, job.worker, by.enrollment).catch(() => false) ? by.enrollment : undefined
     const again = queueLost(job, now(), { at, unread: (await readInbox(job.id)).length, stopped, ...(trusted ? { trusted } : {}) })
     await save(again)
+    // What its run on a key cost may still come, late (firstEnd): until then all of it counts.
+    await settleRun(job, cost)
     log(`job ${job.id}: ${job.worker} ${stopped ? 'stopped while it ran' : 'did not come back'}; queued again`)
     return startsAgain(again, `Lost its worker ${job.worker} (${stopped ? 'it was stopped' : 'last heard from'} at ${localTime(at)}). It is queued again, once, and starts from the beginning.`, 'lost its worker and starts again', againMail)
   }
   /** Its AI plan hit its limit, or its sign-in was refused (job-limit.ts): queued again under the rule of the caller, its commits set aside first. Null: that could not be written, and nothing changed. Inside serial. */
-  const queueLimitedJob = async (job: Job, limit: PlanLimit, body: { claudeAccount?: unknown; claudeAccountId?: unknown; commitsLost?: unknown }): Promise<Job | null> => {
+  const queueLimitedJob = async (job: Job, limit: PlanLimit, body: { claudeAccount?: unknown; claudeAccountId?: unknown; commitsLost?: unknown; costUsd?: unknown }): Promise<Job | null> => {
     const by = job.claimedBy
     const trusted = by?.trusted && await computerTrustedFor(o.home, job.worker, by.enrollment).catch(() => false) ? by.enrollment : undefined
     const commitsLost = !job.bundle && typeof body.commitsLost === 'string' && body.commitsLost.trim() ? oneLine(body.commitsLost.slice(0, 4000), 500) : undefined
@@ -672,9 +775,11 @@ export function createJobService(o: JobServiceOpts): JobService {
       log(`job ${job.id}: could not be queued again: ${e instanceof Error ? e.message : String(e)}`)
       return null
     }
+    await settleRun(job, typeof body.costUsd === 'number' ? body.costUsd : undefined)
     if (aside) await rm(jobBundlePath(o.home, job.id), { force: true }).catch(() => {})
-    log(`job ${job.id}: ${limit.signIn ? `the sign-in on ${job.worker} had expired` : `the AI plan of ${job.worker} hit its limit`}; queued again`)
-    return startsAgain(again, limitNote(again), limit.signIn ? `waits: the sign-in on ${computerLabel(job.worker)} had expired` : 'waits: its AI plan hit its limit', j => limitMail(j, commitsLost))
+    if (job.files?.length) await rm(jobOutputsDir(o.home, job.id), { recursive: true, force: true }).catch(() => {})
+    log(`job ${job.id}: ${limit.key === 'cap' ? 'its run on an API key reached its cap' : limit.key ? 'its run on an API key ended on an error of the API' : limit.signIn ? `the sign-in on ${job.worker} had expired` : `the AI plan of ${job.worker} hit its limit`}; queued again`)
+    return startsAgain(again, limitNote(again), limit.key === 'cap' ? 'it reached the cap of an API key, and starts again on an account' : limit.key ? 'its API key failed, and it starts again on an account' : limit.signIn ? `waits: the sign-in on ${computerLabel(job.worker)} had expired` : 'waits: its AI plan hit its limit', j => limitMail(j, commitsLost, job.files?.length))
   }
   /** What follows once the record of a job that starts from the beginning again is saved: what is left of its run goes, and its card and its agent are told. Inside serial. */
   const startsAgain = async (job: Job, note: string, subject: string, mail: (j: Job) => string[]): Promise<Job> => {
@@ -789,7 +894,9 @@ export function createJobService(o: JobServiceOpts): JobService {
       await dropFirstFiles(job.id)
       return { ok: true, job: taken }
     }
-    const { bundle: had, files } = job.interrupted!.lost!.first!
+    const { bundle: had, files, was } = job.interrupted!.lost!.first!
+    // The job is another run's now, but what this one used of a key is known at last.
+    if (was.apiKey && typeof body.costUsd === 'number') await settleRun({ ...job, apiKey: was.apiKey }, body.costUsd)
     const said = reachedEnd(body) ? 'had finished' : body.status === 'cancelled' ? 'was stopped' : 'had failed'
     if (files?.length) log(`job ${job.id}: files its first run had sent are not kept, the job is another run's now: ${files.map(x => x.name).join(', ')}. They are in the checkout its worker keeps, when it still has one`)
     const next = await closeFirst(job, true, takes === 'end' ? `${said} there` : `${said} there, after the job had started again`)
@@ -1618,10 +1725,10 @@ export function createJobService(o: JobServiceOpts): JobService {
       const line = [...(await unfinished()).filter(j => j.id !== id && j.worker === worker && j.status === 'queued' && !isCloneJob(j) && !planHolds(j, worker, at)), job].sort(byLine)
       return { ok: true as const, job, place: line.findIndex(j => j.id === id) + 1, of: line.length, moved }
     }),
-    claimNext: (worker, waitMs = 0, cap = 1, features = {}, enrollment, there) => waitUntil<{ job: Job; jobKey: string } | 'gone'>(waitMs, () => { const asked = performance.now(); return serial(async () => {
+    claimNext: (worker, waitMs = 0, cap = 1, features = {}, enrollment, there) => waitUntil<{ job: Job; jobKey: string; key?: { key: string; workspaceId?: string } } | 'gone'>(waitMs, () => { const asked = performance.now(); return serial(async () => {
       const enrolled = await enrolledNow()
       if (!enrolled.has(worker) || enrolled.held(worker)) return null
-      lastFeatures.set(worker, { instance: features.instance === true })
+      lastFeatures.set(worker, { instance: features.instance === true, apiKey: features.apiKey === true })
       lastPoll.set(worker, now())
       isThere(worker)
       // A clone on this computer is never handed to a runner and takes none of its slots: it runs in its own tmux session.
@@ -1645,11 +1752,15 @@ export function createJobService(o: JobServiceOpts): JobService {
       const noReviewer = still.some(j => j.status === 'queued' && j.helper) && !(await computerTrustedFor(o.home, worker, enrollment).catch(() => false))
       const mayTake = (j: Job) => features.eligible && !features.eligible(j) ? false : j.helper ? !noReviewer && (!features.reviewerOnly || still.some(p => p.id === j.parent && takesSlot(p))) : !features.reviewerOnly
       const held = !jobsFull && still.some(j => j.status === 'queued' && waitsForUpdate(j)) && !!await updateOf(worker).catch(() => null)
+      // Who pays, by what is known now: a key of the owner's list may take a job that its plan holds, and one that nothing can pay for waits.
+      const payer = await payersOn(worker, enrollment, still)
+      const startsNow = (j: Job): boolean => { const p = payer(j); return p ? 'key' in p || (!('waits' in p) && !planHolds(j, worker, now())) : !planHolds(j, worker, now()) }
       // Switched off: nothing new is handed out, whatever the worker's release asks.
-      const next = enrolled.off(worker) ? [] : still.filter(j => j.status === 'queued' && mayTake(j) && (j.instance ? !instancesFull : !jobsFull) && !(held && waitsForUpdate(j)) && !tooSoon.has(j.id) && !planHolds(j, worker, now()))
+      const next = enrolled.off(worker) ? [] : still.filter(j => j.status === 'queued' && mayTake(j) && (j.instance ? !instancesFull : !jobsFull) && !(held && waitsForUpdate(j)) && !tooSoon.has(j.id) && startsNow(j))
       // In the order of the line (job-lines.ts): a reviewer first, as the job it is for holds a place until it answers.
       let job = next.sort(byLine)[0]
       if (!job) return null
+      const pay = payer(job)
       if (job.helper) {
         // It may have waited long: never longer than its parent has left now.
         const parent = job.parent ? await read(job.parent) : null
@@ -1666,6 +1777,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       const jobKey = randomToken(24)
       const step = claim(job, worker, await digest(jobKey), now())
       if (!step.ok) return null
+      if (pay && 'key' in pay) step.job = onKey(step.job, { id: pay.key.id, name: pay.key.name, run: `${job.id}.${randomToken(6)}`, ...(job.runner === 'agent-sdk' ? {} : { spare: true as const }) }, capsOf(job))
       // A worker that does not say it reads agent packages would drop one without a word: end the job with the reason instead.
       if (step.job.package && features.packageV2 === false) {
         const ended = finish(step.job, worker, { status: 'failed', result: 'this job carries the full agent package (CLAUDE.md, live skills, the shared index, the MCP list, also for a job with a repo), and this worker is too old to read it: update it (seeyourai update) and run the job again', exitCode: null }, now())
@@ -1745,10 +1857,21 @@ export function createJobService(o: JobServiceOpts): JobService {
           return null
         }
       }
-      const given = startsOver(claimed) ? urgent(await addEvent(claimed, { type: 'note', text: `Started again on ${worker === LOCAL_WORKER ? 'this computer' : worker}, from the beginning.` })) : claimed
-      await save(given)
-      wake()
-      return { job: await toCard(given), jobKey }
+      // The key last, when nothing else can stop the job: from here its money is set aside, and it is asked again whether it may be used.
+      const paid = claimed.apiKey && await takeKey(claimed, claimed.apiKey, worker, enrollment)
+      if (claimed.apiKey && !paid) return null
+      if (paid) claimed.maxBudgetUsd = paid.usd
+      try {
+        const noted = claimed.apiKey?.spare ? await addEvent(claimed, { type: 'note', text: `Runs on the Agent SDK, billed to the API key called ${claimed.apiKey.name}.` }) : claimed
+        const given = startsOver(claimed) ? urgent(await addEvent(noted, { type: 'note', text: `Started again on ${worker === LOCAL_WORKER ? 'this computer' : worker}, from the beginning.` })) : noted
+        await save(given)
+        wake()
+        return { job: await toCard(given), jobKey, ...(paid ? { key: { key: paid.key, ...(paid.workspaceId ? { workspaceId: paid.workspaceId } : {}) } } : {}) }
+      } catch (e) {
+        // Not handed out: nothing was used of it.
+        if (paid) await settleRun(claimed, 0)
+        throw e
+      }
     }) }).then(got => got === 'gone' ? null : got),
     polled: isThere,
     message: (id, text, files, how) => serial(async () => {
@@ -1840,6 +1963,9 @@ export function createJobService(o: JobServiceOpts): JobService {
     bindCopies: hooks => { copies = hooks },
     bindUpdates: ask => { updateOf = ask },
     bindWaits: ask => { waitOf = ask },
+    bindKeys: hooks => { keyHooks = hooks },
+    takesKeys: worker => worker === LOCAL_WORKER || lastFeatures.get(worker)?.apiKey === true,
+    payerWait: async id => { const job = await read(id); return job ? payerWait(job) : null },
     bindListWords: ask => { listWordsOf = ask },
     whyWaiting: async id => {
       const job = await read(id)
@@ -2037,6 +2163,7 @@ export function createJobService(o: JobServiceOpts): JobService {
             log(`job ${id}: a late end report REFUSED: ${why}`)
             return { ok: false, error: why === 'wrong job key' ? why : `the job already ended (${job.status}): this report was refused (${why})`, status: why === 'wrong job key' ? 403 : 409 }
           }
+          await keyEnded(job, body)
           const step = finishLate(job, worker, body, now())
           if (!step.ok) { log(`job ${id}: a late end report REFUSED: ${step.error}`); return step }
           return { ok: true, job: await tookLate(step.job, 'the earlier "the worker disconnected" is replaced') }
@@ -2062,10 +2189,15 @@ export function createJobService(o: JobServiceOpts): JobService {
         if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
         // Its worker was stopped, nobody ended the job: it starts again by the same rule as after a lost connection, but at once.
         const stays = stoppedWithWorker(job, body) ? lostRefusal(job, now()) : undefined
-        if (stays === null) return { ok: true, job: await queueLostJob(job, true) }
+        if (stays === null) return { ok: true, job: await queueLostJob(job, true, typeof body.costUsd === 'number' ? body.costUsd : undefined) }
         // Its AI plan hit a limit, or its sign-in was refused: it waits for room and starts again, by the same rule, at most twice (job-limit.ts).
-        const limit = stays === undefined ? limitReport(job, body, now()) : null
-        let noMore = limit ? limitRefusal(job, now()) : null
+        // Or its run on an API key ended on an error of the API, or at the cap of one job. One that was to run on the accounts goes on, once, on
+        // the accounts alone: nobody asked for a key, so nobody's job fails for one.
+        const refused = stays === undefined ? await keyEnded(job, body) : null
+        const capped = body.status === 'failed' && (body.limitHit === 'budget' || body.limitHit === 'turns')
+        const stop = refused ?? (capped ? 'cap' as const : null)
+        const limit = stays !== undefined ? null : job.apiKey ? (stop && job.apiKey.spare ? { key: stop } : null) : limitReport(job, body, now())
+        let noMore = limit ? limitRefusal(job, now(), limit) : null
         if (limit && !noMore) {
           const again = await queueLimitedJob(job, limit, body)
           if (again) return { ok: true, job: again }
@@ -2092,6 +2224,7 @@ export function createJobService(o: JobServiceOpts): JobService {
         // The record first: when it cannot be written nothing has happened, and this is asked again. After it, nothing may fail the step.
         const again = queueAgain(job, now())
         await save(again)
+        await settleRun(job, undefined)
         const next = await addEvent(again, { type: 'note', text: `Interrupted: ${RESTARTED}. It is queued again, once, and starts from the work it had${r.kept ? ` (kept at ${r.kept.dir} until then)` : ' (none was found)'}.` }).then(async noted => { await save(noted); return noted }).catch(() => again)
         await terminals.reset(id).catch(() => {})
         log(`job ${id}: ${RESTARTED}; queued again`)
@@ -2137,6 +2270,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (why) return { ok: false, error: why, status: 409 }
       const moved = moveUnreached(await addEvent(job, { type: 'note', text: note }), to.computer, to.placed, host, now())
       await save(moved)
+      // No agent had started there, so nothing was used.
+      await settleRun(job, 0)
       await terminals.reset(id).catch(() => {})
       log(`job ${id}: moved from ${worker} to ${to.computer}: ${note}`)
       wake()
@@ -2151,6 +2286,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       const noted = await addEvent(job, { type: 'progress', text: note })
       const moved = moveJob(noted, to.computer, to.placed, now())
       await save(moved)
+      // No agent had started there, so nothing was used.
+      await settleRun(job, 0)
       await terminals.reset(id).catch(() => {})
       log(`job ${id}: moved from ${worker} to ${to.computer}: ${note}`)
       wake()

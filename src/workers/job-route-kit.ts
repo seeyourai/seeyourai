@@ -1,5 +1,11 @@
 // What the job routes share: their options, the owner and caller checks, and the reads each side uses (job-routes.ts picks the side).
 
+import type { KeyComputer } from '../api-keys/index.ts'
+import { accountStandings, usesNextAccount, withoutAccounts } from '../ai-setup/index.ts'
+import { type AccountStanding, backWords } from '../ai-setup/view.ts'
+import { readFile } from 'node:fs/promises'
+import { computerKeyFile } from './job-key.ts'
+import { accountsKnown } from './job-payer.ts'
 import { starterOf } from './job-lines.ts'
 import { authDir, fromThisComputer, type NodeIdentifier, ownerSessionRefusal, requireFullScope, requireOwner, type RouteCtx, type Tailnet, terminalRefusalResponse, accessAt } from '../access/index.ts'
 import type { GhRunner } from '../board/index.ts'
@@ -135,14 +141,14 @@ export const MAX_WAIT_S = 25
 export const waitOf = (url: URL) => Math.max(0, Math.min(MAX_WAIT_S, Number(url.searchParams.get('wait')) || 0)) * 1000
 
 /** A job as this computer's own callers see it (no key hash). */
-export function jobView(j: Job): Omit<Job, 'jobKeyHash' | 'setupRun' | 'setupAllowed' | 'lost' | 'claimedBy' | 'tailKeyHash' | 'takeOver'> & { takeOver?: TakeOverView; setup?: 'owner command'; lost?: { at: number } } {
+export function jobView(j: Job): Omit<Job, 'jobKeyHash' | 'setupRun' | 'setupAllowed' | 'lost' | 'claimedBy' | 'tailKeyHash' | 'takeOver' | 'apiKey' | 'mayKey'> & { /** The API key that paid for it: its name only. */ apiKey?: { name: string }; /** Nobody chose how it is paid, so it may wait for an account or one of the owner's API keys. */ mayKey?: true; takeOver?: TakeOverView; setup?: 'owner command'; lost?: { at: number } } {
   // The owner's setup command goes to the worker only: whoever reads the job (agents too) sees that there is one, not its text.
   // A lost job's kept key hash and enrollment stay here too: readers see only when it was lost.
   // Nor the owner's words to a job they have taken over: readers see how it stands.
-  const { jobKeyHash: _k, setupRun, setupAllowed: _s, lost, claimedBy: _c, tailKeyHash: _t, takeOver, interrupted, ...rest } = withRunRecord(j)
+  const { jobKeyHash: _k, setupRun, setupAllowed: _s, lost, claimedBy: _c, tailKeyHash: _t, takeOver, interrupted, apiKey, mayKey, ...rest } = withRunRecord(j)
   const { enrollment: _e, by: _b, first: _f, ...lostRun } = interrupted?.lost ?? {}
   const { enrollment: _n, ...limitRun } = interrupted?.limit ?? {}
-  return { ...rest, ...(interrupted ? { interrupted: { ...interrupted, ...(interrupted.lost ? { lost: lostRun as typeof interrupted.lost } : {}), ...(interrupted.limit ? { limit: limitRun as typeof interrupted.limit } : {}) } } : {}), ...(takeOver ? { takeOver: viewOf(takeOver) } : {}), ...(setupRun ? { setup: 'owner command' as const } : {}), ...(lost ? { lost: { at: lost.at } } : {}) }
+  return { ...rest, ...(apiKey ? { apiKey: { name: apiKey.name } } : {}), ...(mayKey ? { mayKey: true as const } : {}), ...(interrupted ? { interrupted: { ...interrupted, ...(interrupted.lost ? { lost: lostRun as typeof interrupted.lost } : {}), ...(interrupted.limit ? { limit: limitRun as typeof interrupted.limit } : {}) } } : {}), ...(takeOver ? { takeOver: viewOf(takeOver) } : {}), ...(setupRun ? { setup: 'owner command' as const } : {}), ...(lost ? { lost: { at: lost.at } } : {}) }
 }
 
 /**
@@ -161,6 +167,13 @@ export async function withWorkerAway<T extends ReturnType<typeof jobView>>(jobs:
   if (off.size) jobs = jobs.map(j => (j.status === 'queued' && off.has(j.worker)
     ? { ...j, switchedOff: true as const, waitsFor: !j.instance && !j.helper && waitingMovable(j as unknown as Job, j.worker) === null ? switchedOffMovableWords(j.worker) : switchedOffWords(j.worker) }
     : j))
+  // One that no account and no API key can pay for yet: why, and when the first of them is back.
+  if (jobs.some(j => j.status === 'queued' && j.mayKey && !off.has(j.worker))) {
+    jobs = await Promise.all(jobs.map(async j => {
+      const w = j.status === 'queued' && j.mayKey && !off.has(j.worker) ? await o.jobs.payerWait?.(j.id).catch(() => null) : null
+      return w ? { ...j, waitsFor: `${w.why}. ${w.until === null ? 'It starts when one of them has something left' : `It starts when the first is back, ${backWords(w.until)}`}` } : j
+    }))
+  }
   const elsewise = (j: T) => waits(j) && !off.has(j.worker)
   // A job waiting on this computer says why it has not started (Auto: no room yet).
   if (o.localJobs && jobs.some(j => elsewise(j) && j.worker === LOCAL_WORKER)) {
@@ -196,6 +209,31 @@ export async function withWorkerAway<T extends ReturnType<typeof jobView>>(jobs:
 export async function listWaitWords(o: Parameters<typeof withWorkerAway>[1], job: Job): Promise<string | null> {
   const [v] = await withWorkerAway([jobView(job)], o)
   return v?.waiting ?? v?.updating ?? v?.waitsFor ?? null
+}
+
+/** The Claude accounts of a computer as far as this one knows (job-files.ts bindKeys). It never calls the job service, which asks this. */
+export async function accountsOn(o: Pick<JobRouteOpts, 'seeyouraiHome' | 'workerCommands' | 'readAiSetup' | 'now'>, computer: string): Promise<{ list: readonly AccountStanding[]; next: boolean } | null> {
+  const now = (o.now ?? Date.now)()
+  if (computer === LOCAL_WORKER) {
+    const setup = await o.readAiSetup?.().catch(() => null)
+    return accountsKnown({ list: accountStandings(homeOf(o), now), next: usesNextAccount(homeOf(o)), setup: setup ? withoutAccounts(setup) : null }, now)
+  }
+  const w = (await loadWorkers(authDir(homeOf(o)))).workers.find(x => x.name === computer)
+  const info = w && (await o.workerCommands?.cachedInfo(w.name, w.tokenHash))?.info
+  return info ? accountsKnown({ ...(info.claudeAccounts && info.claudeNext !== undefined ? { list: info.claudeAccounts, next: info.claudeNext } : {}), setup: info.aiSetup ?? null }, now) : null
+}
+
+/** The computers the owner may give an API key to, for their page (src/api-keys). */
+export async function keyComputers(o: Pick<JobRouteOpts, 'seeyouraiHome' | 'workerCommands' | 'jobs' | 'hidden'>): Promise<KeyComputer[]> {
+  const home = homeOf(o)
+  const here = await readFile(computerKeyFile(home)).then(() => true, () => false)
+  const out: KeyComputer[] = [{ id: LOCAL_WORKER, name: LOCAL_WORKER, here: true, ...(here ? { ownKey: true as const } : {}) }]
+  for (const w of (await loadWorkers(authDir(home))).workers) {
+    if (o.hidden?.({ name: w.name })) continue
+    const seen = await o.workerCommands?.cachedInfo(w.name, w.tokenHash)
+    out.push({ id: w.tokenHash, name: w.name, ...(seen?.info?.jobsApiKey ? { ownKey: true as const } : {}), ...(seen?.connected && !o.jobs.takesKeys?.(w.name) ? { old: true as const } : {}) })
+  }
+  return out
 }
 
 /** Why a queued job has not started on that computer, for its words (job-wait-words.ts). `busy`: the jobs that hold a place on it now, as the job service counts them. It never calls that service, which asks this. */

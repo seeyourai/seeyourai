@@ -9,7 +9,7 @@ export interface LostParts {
   placed?: string
   asked?: readonly string[]
   away?: { at: number }
-  interrupted?: { at: number; lost?: { worker: string; at: number }; limit?: { worker: string; at: number; times: number; most: number; signIn?: true; holds: readonly { worker: string; until?: number; signIn?: true }[] } }
+  interrupted?: { at: number; lost?: { worker: string; at: number }; limit?: { worker: string; at: number; times: number; most: number; signIn?: true; key?: 'credit' | 'wrong' | 'error' | 'cap'; keys?: number; holds: readonly { worker: string; until?: number; signIn?: true }[] } }
 }
 
 /** Did whoever started it name its computer (`--on`, a card's label)? Then it runs there or nowhere. */
@@ -42,8 +42,8 @@ function dayClock(ms: number, day: number, tz?: string): string {
 /** "its plan hit its limit at 14:05, goes on at 20:00", or "starts again on demo-linux" once a computer with room has it; while it runs again, which run it is. For a refused sign-in: "the sign-in on demo-linux has expired; goes on when it is signed in there, or on another computer". */
 function limitLine(j: LostParts, limit: NonNullable<NonNullable<LostParts['interrupted']>['limit']>, now: number, tz?: string): string {
   const day = (ms: number) => dayClock(ms, now, tz)
-  if (j.status !== 'queued') return `run ${limit.times + 1}: the ${limit.signIn ? `sign-in on ${computerLabel(limit.worker)} had expired` : `plan of ${computerLabel(limit.worker)} hit its limit`} at ${day(limit.at)}`
-  const what = limit.signIn ? `the sign-in on ${computerLabel(limit.worker)} had expired at ${day(limit.at)}` : `its plan hit its limit at ${day(limit.at)}`
+  if (j.status !== 'queued') return `run ${limit.times + (limit.keys ?? 0) + 1}: the ${limit.key === 'cap' ? 'cap of one job on an API key was reached' : limit.key ? 'run on an API key failed' : limit.signIn ? `sign-in on ${computerLabel(limit.worker)} had expired` : `plan of ${computerLabel(limit.worker)} hit its limit`} at ${day(limit.at)}`
+  const what = limit.key === 'cap' ? `its run on an API key reached the cap of one job at ${day(limit.at)}` : limit.key ? `${limit.key === 'credit' ? 'the API key it ran on had no credit left' : limit.key === 'wrong' ? 'the API key it ran on was refused' : 'its run on an API key failed'} at ${day(limit.at)}` : limit.signIn ? `the sign-in on ${computerLabel(limit.worker)} had expired at ${day(limit.at)}` : `its plan hit its limit at ${day(limit.at)}`
   const hold = limit.holds.find(h => h.worker === j.worker)
   if (!hold || (hold.until !== undefined && hold.until <= now)) return `${what}, starts again on ${computerLabel(j.worker)}`
   if (hold.signIn) return `the sign-in on ${computerLabel(hold.worker)} has expired; goes on when it is signed in there${namedComputer(j) ? '' : ', or on another computer'} (it waits until ${day(limit.most)} at most)`

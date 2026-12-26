@@ -127,6 +127,21 @@ Setup adds three things full access can do, under the same gates:
 - **Download models and make copies of them** through the Ollama at its default address: disk and network of this machine, except models that run on Ollama's own servers, which are refused. Existing models are not changed or removed, and none is loaded.
 - **Read and answer the questions Claude Code asks at startup**, in one agent's terminal: only while it is at one of Claude Code's own (theme, security notes, folder trust, bypass permissions, channels, `.mcp.json` servers), only an answer that is on the list, one person at a time, and only if the question is still the one that was shown. What an agent at work asks (a permission for a tool, control of the computer) is never shown or answered there. Typing into the terminal could do all of that already.
 
+### API keys for jobs
+
+The owner's [list of Anthropic API keys](WORKERS.md#your-api-keys-in-one-list) is on the main computer only. Reading or changing it takes the owner's own
+signed-in session with sign-in required: never an agent, a person you added, another computer or a worker. No answer holds a key, only its last 4 characters.
+
+- **At rest** the keys are in `job-credentials/api-keys.json` in the seeyourai home, readable by you only, not encrypted. A job's sandbox closes that folder and no
+  backup takes it. A program that runs as you outside a sandbox can read it, as it can your sign-ins.
+- **On a worker** a key arrives only with a job that uses it, over the worker's pinned connection, and only if you chose that computer for that key. It is in one private
+  file while the job runs, closed to the job's own commands and not in their environment, and deleted at the end, or when the worker starts again after a crash.
+  Whoever controls that computer could still read it: choose only computers you trust, and set a limit for the key in the Claude Console too.
+- **An agent** cannot start a job on a key by asking. Its jobs may end up on one only on a computer where you switched on "Jobs may use API keys", within your amounts. Such a job is
+  still an ordinary one: on a trusted computer it may have its commits reviewed and land them. Its reviewer, and a job that goes on from it, are asked about anew by the same switch and amounts; they never inherit a key. A job started on a key by you may do neither.
+- **The amounts are estimates** from what the jobs reported, not a limit that Anthropic enforces. A list or count that cannot be read means that no key is used.
+  No change of a key's date or amount makes what it used count less before that date has passed. A key that fails three jobs in a row is not used until you say that it is good.
+
 ## Tightening it
 
 **`/healthz`** answers every caller with only that a seeyourai dashboard is here, and its version. Asked over loopback with a one-time value, it also returns a proof made with this home's key, so this account's own `seeyourai` commands can tell the dashboard is theirs. It names no person and no agent.

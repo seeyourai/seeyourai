@@ -87,7 +87,7 @@ A Claude Code job uses the Claude plan of the computer it runs on. When that pla
 - **At most twice.** The third limit ends the job, with the reason; an expired sign-in (below) counts in the same two. A computer whose plan refused the job does not get it back before that plan has room.
 - **The commits it had made are kept** on the primary, apart from those of the next run, for two weeks after the job ends: `seeyourai job fetch <id> --run 1`. The next run does not have them, and is told so. What was not committed is gone.
 - **The agent that asked gets one mail** each time the job goes back to the queue, and the usual one when it really ends.
-- **What is not started again** ends failed as before, by the same rule as after [a lost connection](#a-lost-connection): a job that was already started again for a lost worker, that acts outside its folder in a way that may not happen twice, that had sent files back, a reviewer another job waits for, and so on. So do jobs of other AI tools, jobs on an API key, and jobs on a worker with an older release, which does not report the limit.
+- **What is not started again** ends failed as before, by the same rule as after [a lost connection](#a-lost-connection): a job that was already started again for a lost worker, that acts outside its folder in a way that may not happen twice, that had sent files back, a reviewer another job waits for, and so on. So do jobs of other AI tools, jobs you started on the Agent SDK yourself, and jobs on a worker with an older release, which does not report the limit.
 
 **The sign-in has expired.** A Claude Code job whose computer is no longer signed in to Claude goes back in the queue in the same way, with everything above (the day at most, the two times, the commits, the one mail, what is not started again), and these differences:
 
@@ -425,7 +425,7 @@ has not taken the job for a minute) and another one has, the job goes there. The
 and why. One job goes to each computer at a time, the oldest first, and a job moves at most 3 times.
 
 - **Only before it starts.** A job can move from when it is made until a worker takes it. Moving and handing out are steps of the same one-at-a-time queue, so a job is moved or taken, never both. A job a worker has had, even one it gave back, does not move this way.
-- **Never** a job that named its computer (`--on`, or its card's `on:` label), a copy of an agent, or a job billed to an API key.
+- **Never** a job that named its computer (`--on`, or its card's `on:` label), a copy of an agent, or a job you started on an API key yourself.
 - **A job's reviewer goes first**, before older waiting jobs, because the job it is for holds a place until it answers. It has more rules: [A reviewer when the computers are busy](#a-reviewer-when-the-computers-are-busy).
 - **The new computer is chosen as at the start,** with the same tier or model, tool, needs, repo and setup, and never one you keep out. A job waiting on a trusted computer goes only to a trusted one.
 
@@ -636,7 +636,7 @@ A job there runs as the same user as the dashboard service, so its only walls ar
 - **Stopping** ends the jobs' programs and waits 3 seconds at most. Their folders and records stay as they are, so a stop and a crash leave the same for the next start. A job that was only waiting keeps waiting.
 - **The next start** moves each interrupted job's folder, with its commits and the files it had not committed, to `<home>/local-jobs/run-N/.kept/<id>` (3 days, at most 5 per `run-N`, as for commits that could not be sent).
 - **The job goes on by itself, once.** It is queued again with a new checkout and its full time limit, and finds its earlier folder in `.seeyourai-before/checkout`. Its task begins with a note that it was interrupted and should look there first. If it does not end done, or says it is blocked, that folder goes back to `.kept`.
-- **It does not go on** if it was interrupted before, was asked to stop, had called `done`, had started to land its change, was already sending its work back, was given `--allow-host` hosts, is billed to an API key, had been taken over by you, or if the dashboard cannot tell whether its earlier program still runs. It then ends with the reason "the dashboard on this computer restarted while it ran", and its result (and mail to its agent) says where the folder is.
+- **It does not go on** if it was interrupted before, was asked to stop, had called `done`, had started to land its change, was already sending its work back, was given `--allow-host` hosts, was started on an API key by you, had been taken over by you, or if the dashboard cannot tell whether its earlier program still runs. It then ends with the reason "the dashboard on this computer restarted while it ran", and its result (and mail to its agent) says where the folder is.
 - **On a trusted computer it does go on**, although it could reach any public host over HTTPS. This is on purpose; its note tells it not to repeat what it did outside its folder.
 - **A folder that cannot be moved** to `.kept` (a full disk, permissions) stays where it is, and no later start removes it. The job does not go on, and its result says where the folder is and why. If its record cannot be written either, that is tried again every 15 seconds; other jobs run meanwhile, and the dashboard says so beside the setting for jobs on this computer.
 - **A second dashboard** on the same home runs no jobs until the first one has stopped.
@@ -976,13 +976,13 @@ The harness/runner is chosen in this order: `--runner` on `seeyourai job run` (o
 
 An Agent SDK job has exactly the limits of a Claude Code job: the same tools, only the job's own tool server, no user, project or local settings, plugins, hooks, MCP servers or memory (a `CLAUDE.md`, `.mcp.json` or `.claude/settings.json` planted in the job's folder does not load), the same deny rules, Bash sandbox, environment allowlist and time limit. The worker checks Claude Code's real start-up report and stops the job if more was loaded than asked for, or if the key did not come from the job's key file. If a limit cannot be held, the job is refused with the reason, never run looser.
 
-**Only the owner starts a job billed to a key.** The Run now button and the owner's signed-in dashboard can; an agent cannot start one by asking, not even for its own key (who an agent says it is is not proof). The card box says it before you press: "Billed to an API key (Agent SDK), not your plan: up to $5, 100 turns, from the agent's key" (or "from this computer's jobs key"). An agent whose Runs on is the Agent SDK must send `runner: claude-code` to start its own jobs, or it gets a 403.
+**Only the owner starts a job billed to a key.** The Run now button and the owner's signed-in dashboard can; an agent cannot start one by asking, not even for its own key (who an agent says it is is not proof). An agent's job can only end up on a key of [your list](#your-api-keys-in-one-list), on a computer where you switched that on. The card box says it before you press: "Billed to an API key (Agent SDK), not your plan: up to $5, 100 turns, from the agent's key" (or "from your list of API keys", or "from this computer's jobs key"). An agent whose Runs on is the Agent SDK must send `runner: claude-code` to start its own jobs, or it gets a 403.
 
 **Caps.** An Agent SDK job stops at a spending cap (default $5) and a turn cap (default 100), and the record says when one stopped it. A card (labels `budget:2.50`, `turns:40`) or an agent (`BOT_JOB_MAX_BUDGET_USD`, `BOT_JOB_MAX_TURNS`) can only lower them. Raising them is the owner's, in a file on the main computer: `job-limits.json` in the seeyourai home, `{"maxBudgetUsd": 20, "maxTurns": 300}` (the job's sandbox cannot read it); never above $100 and 1000 turns.
 
 **A Linux computer needs `bubblewrap` and `socat` installed** for any job: the job runs only inside Claude Code's Bash sandbox and fails with that reason when it cannot start, never without it.
 
-**Keys stay on the computer they were given to.** An Agent SDK job needs a key on the computer that runs it, and a computer with none refuses the job; a key file that cannot be used (others can read it, or it is not a file) fails the job with that reason and never falls through to another key. The worker looks, in order, for the job's agent's own key on that computer (`seeyourai agent config <agent> sdk-key`, then its bill-to-key key), but only if the agent allows jobs from this main computer (`BOT_JOBS_FROM` in its declaration: the main computer's node ids, comma separated; `*` is refused; this computer's own agents are always allowed here), then this computer's key for jobs: a file `job-credentials/anthropic-api-key` in the seeyourai home, one line, readable by you only (`chmod 600`). The key is never in an agent package, a job, an event, a log or the record; while the job runs it is a private file in the worker's run folder (which the job's sandbox cannot read), and it is deleted when the job ends.
+**Where the key comes from.** A key of [your list](#your-api-keys-in-one-list) is sent with the job. Any other key stays on the computer it was given to: without one from the list, the job needs a key on the computer that runs it, and a computer with none refuses the job; a key file that cannot be used (others can read it, or it is not a file) fails the job with that reason and never falls through to another key. The worker looks, in order, for the job's agent's own key on that computer (`seeyourai agent config <agent> sdk-key`, then its bill-to-key key), but only if the agent allows jobs from this main computer (`BOT_JOBS_FROM` in its declaration: the main computer's node ids, comma separated; `*` is refused; this computer's own agents are always allowed here), then this computer's key for jobs: a file `job-credentials/anthropic-api-key` in the seeyourai home, one line, readable by you only (`chmod 600`). No key is ever in an agent package, a job's record, an event or a log; while the job runs it is a private file in the worker's run folder (which the job's sandbox cannot read), and it is deleted when the job ends, or when the worker starts again after a crash.
 
 **An organization-scoped key needs a workspace id.** Anthropic refuses an organization key unless the request carries `anthropic-workspace-id: <id>` (like `wrkspc_example123`). For this computer's jobs key, set it with `seeyourai job key workspace wrkspc_example123` (`--clear` removes it): a one-line file `job-credentials/anthropic-workspace-id`, readable by you only. For an agent's own key, the job uses `seeyourai agent config <agent> sdk-workspace <id>`; the jobs key's file is never used with an agent's key. The id goes to Claude Code as a header in the job's private settings file, not in the job's environment, an event, a log or the record. A workspace id file that others can read, or that is not a valid id, fails the job.
 
@@ -998,6 +998,53 @@ API-key credit (`API_KEY_BUDGET`: an amount, its start and its expiry) waits unt
 used up, unless it is close to expiring; it is offered only to jobs you start yourself, signed in. A job that names a
 tool or a model still gets it. The job's placement line says why it went where it did, and you are told when a plan
 runs out.
+
+## Your API keys in one list
+
+On the main computer, the **Usage** page has a list of Anthropic API keys. When a computer's Claude accounts are out, jobs go
+on with the first key in the list that can pay. A job gets at most one run on a key: whatever stops that run, the job is not lost, and goes on with the accounts alone. Only you, signed in with sign-in required, can see or change the list.
+
+- **Each key** has a name, about how much of it to use in a month (0 leaves it alone), the computers that may use it, and an on/off
+  switch. Optional: the day its credit runs out, once or every month, and the workspace ID that a key of a whole organization needs
+  (sent as `anthropic-workspace-id`). You paste a key once; after that the page shows only its last 4 characters.
+- **Which key pays.** The first in your order that is on, allowed on that computer, not past its date, under its amount and not
+  refused by Anthropic. **Use it up** puts a key before the Claude accounts until its amount is used, in even shares over the days left.
+- **Which jobs.** New Claude jobs for which nobody chose the harness or how they are paid. They then run on the Claude Agent SDK, with
+  the model they asked for and the spending cap above (but up to 1000 turns, unless you, the card or the agent set fewer). A job that
+  went to a key by itself does all that it would on the plan: a reviewer for its commits, landing its change, being picked up again.
+  The reviewer and the job that goes on from it get a key or an account by these same rules, never because the first job had a key.
+  A job you started on the Agent SDK yourself has no reviewer and lands nothing, and only you can pick it up, as before. Never on a key by itself: always-on agents, clones, a job with web search, one working on
+  input from outside (mail, for example), one for a Claude cloud account, and one that could not start again: a job with `--allow-host`, or
+  one that was started again after its computer was lost. Nor one that you sent a message while it waited (`job say`): only a run on an
+  account reads those. Those run on an account, as before.
+- **When a run on a key stops** at the cap of one job, on any error of Anthropic's API, or because its computer went away, the job goes back to
+  the queue once and starts again from the beginning on a Claude account, never on a key again. It waits for an account when all are
+  out, for a day at most. Files it had already sent back are dropped: the next run sends its own. As on the plan, a job that had begun to land its change ends there, and so
+  does one whose computer went away while it sent its work back. A job you started on the Agent SDK yourself ends too.
+- **Jobs that agents start** may use a key only on a computer whose page has **Jobs may use API keys** on. It is off until you do that.
+  Jobs started by a clone or another job count as an agent's. A card of the overnight queue never goes on to a key by itself: only one
+  labelled `runner:agent-sdk` uses a key there, within the run's own `--max-usd`.
+- **The amounts are estimates**, added up from what each job reported. All that a job may spend is set aside while it runs, so jobs that
+  start together cannot share the last of an amount; the last one may go over it by its own cap. A job that never said what it cost
+  counts as its whole cap. Days and months are UTC. With a date that repeats, the key's month begins the day after it.
+  With one date that does not, the amount is for all the days until then, and does not begin again.
+- **Changing the date** never gives a key new money. What it used goes on counting to the end of the month or the date it was counted for,
+  whatever you change and in whatever order, also when you take the date off and put it on again. With another single date still to come, it counts until that one.
+  Only when a single date has really passed does a new date begin at $0.
+- **No credit left** takes a key out until its month begins again (never by itself with one end date), or until you press **It has credit again**. A key that Anthropic does not know is out until you
+  change it or say that it is good, and you are told once.
+- **Any other error** (the account is on hold, it must be verified, it may not use that model) counts against the key when the run got no answer
+  before it. After the third such job in a row the key is out until you press **The key is good**; jobs go on with the next key or account, and you are told once. A job that got a real
+  answer begins that count again. Too many requests, an overload and a lost connection only let the key rest for 15 minutes. An error about the job itself, such as a prompt that is too long, is not held against the key.
+- **What the page says of a key** is what a job would find: "ready" only when jobs can use it now. Else it says why not, for example that jobs from agents are
+  switched off on all of its computers.
+- **Everything is out:** the job waits, for a day at most, and its page says why and until when.
+- **A worker with an older release** is never sent a key. A worker that is removed and joined again must be chosen again.
+- **If the list or the count is damaged,** no key is used, and the Usage page says so.
+- **The older jobs key file** (above) still works, last and only for an Agent SDK job you start yourself. The Usage page offers to move
+  this computer's into the list.
+
+Any computer you allow could read a key while it runs a job on it. [What protects a key](SECURITY.md#api-keys-for-jobs).
 
 ## Several Claude accounts on one computer
 
@@ -1021,7 +1068,7 @@ first one that is on. Turn on **Use the next one when one is out** and they go o
   With the switch on, an account that is signed out, or whose sign-in was refused, is passed over too. An account nothing is
   known about counts as usable, in its place. One model's own weekly limit does not take the account out: jobs with that model
   wait or fail there, also when the next account has room for it. When an earlier account has room again, new work goes back to it.
-- **When every one is out,** the computer is out, and says which account is back first. **When every one is off,** it takes no
+- **When every one is out,** new jobs go on with [your API keys](#your-api-keys-in-one-list), if you have any for this computer. Else the computer is out, and says which account is back first. **When every one is off,** it takes no
   Claude jobs and starts no new clones, and says so. Always-on agents go on, on the first account.
 - **A worker's accounts** show on its page on the main computer, and you can order, switch, rename, add and sign them in there.
   Only the worker's own dashboard shows the emails in full: the main computer gets a masked one (`se•••nd@example.com`).

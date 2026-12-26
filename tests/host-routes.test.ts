@@ -73,6 +73,7 @@ const HARMLESS: Record<string, string[]> = {
   'this computer\'s Claude accounts: names and plan use, never an email; every change, and what runs on one, is for the owner\'s signed-in session only': [
     '/api/claude-accounts', '/api/claude-accounts/change', ...['first', 'a-*'].flatMap(id => ['use', 'remove', 'login', 'login/code', 'login/cancel', 'login/clear'].map(v => `/api/claude-accounts/${id}/${v}`)),
   ],
+  'the owner\'s API keys: names, sums and computers, never a key or an agent; reading too is for the owner\'s signed-in session only (tests/api-keys.test.ts)': ['/api/api-keys'],
   'the health checks: a fault on an agent names that agent, and nothing more': ['/api/machine'],
   'a default for every agent, the model and effort of the Steward too: never what it may do': ['/api/install-defaults'],
   'a terminal of its own, and may this caller open one (docs/STEWARD.md says what that means)': ['/api/terminal', '/api/terminal-access', '/api/terminal/spawn'],

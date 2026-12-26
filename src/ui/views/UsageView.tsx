@@ -17,6 +17,7 @@ import { allTimeLabel, runningWords, type Spend, SPEND_COVERS, spendSplit } from
 import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { CapacityView } from './CapacityView.tsx'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ApiKeys } from '../components/ApiKeys.tsx'
 import { Panel, Stat } from '../components/basics.tsx'
 import { CostTimeline } from '../components/CostTimeline.tsx'
 import { Card, CardContent } from '@/components/ui/card'
@@ -223,6 +224,8 @@ function SpendTab() {
           <Section title="Plans" className="mt-6">
             <Plans state={plans} />
           </Section>
+
+          <div className="mt-6 empty:hidden"><ApiKeys /></div>
 
           <UsageDetails u={u} plans={plans} />
         </>

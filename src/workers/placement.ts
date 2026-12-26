@@ -72,6 +72,14 @@ export interface PlacementCandidate {
   claudeOff?: true
   /** Every Claude account there that is on is out, and which is back first: it counts whatever the meter of a shared plan says. */
   claudeOut?: string
+  /**
+   * The owner's API keys there, for whoever starts this job (src/api-keys): one can pay now, or none can at the moment, so that the job
+   * waits. Absent: none is meant for it.
+   */
+  key?: 'can' | 'waits'
+  /** Worked out here: its Claude accounts can take nothing, and a key pays (or the job waits for either). */
+  keyed?: true
+  keyWaits?: boolean
   /** Tools with under 10% of their plan left ("7% left"): still usable, but a tier route that names one goes to the back unless it was named. */
   lowCredit?: Partial<Record<JobHarness, string>>
   /** Tools installed there that are not signed in: a tier route never picks one (a tool named outright is still asked for). */
@@ -109,6 +117,10 @@ export interface PlacementRequest {
   allowApiKey?: boolean
   /** Set by the server for a job an API key pays for: whether a computer's Claude accounts are on or out is nothing to it. */
   onKey?: true
+  /** Set by the server for a job that may run on one of the owner's API keys when the accounts are out, and who started it. */
+  mayKey?: 'owner' | 'agents'
+  /** It is only now started: with every account and key out it waits for the first that is back, instead of being refused. */
+  mayWait?: true
   /** Set by the server when the caller may not start a job on this computer (words that follow "this computer": "is only for the owner's own session"): it is never picked, and a refusal says so. */
   localRefused?: string
   /** It must start now (a copy of an agent, which someone waits for): never placed to wait for an update. */
@@ -197,6 +209,11 @@ function pickOpen(req: PlacementRequest, all: readonly PlacementCandidate[], rou
     const later = pickNeeding(req, all.map(c => c.updating ? { ...c, queueable: true, unfit: undefined, unavailable: updatingWords(c.updating) } : c), routes, auto)
     if (later.ok) return later
   }
+  // Every account that could take it is out, and so is every API key: it waits there for the first that is back (job-files.ts claimNext).
+  if (!req.startNow && req.mayKey && req.mayWait && all.some(c => c.key === 'waits')) {
+    const later = pickNeeding(req, all.map(c => c.key === 'waits' ? { ...c, key: 'can' as const, keyWaits: true } : c), routes, auto)
+    if (later.ok) return later
+  }
   if (!req.localRefused && !ruledOut(req.not, LOCAL_WORKER)) return p
   // Nothing up to date fits and this computer is closed (to the caller, or by the job): a worker one step behind is better than a refusal. It is the
   // last resort only, so a worker waiting for its update is not kept busy by work another computer can do.
@@ -220,6 +237,17 @@ function needsRefusal(needs: readonly JobNeed[], pool: readonly PlacementCandida
     ? `. Closest: ${nameOf(closest)}, which lacks ${missingNeeds(closest, needs).join(', ')}` : ''
   if (!nobody.length) return `No one computer has all of ${needs.join(', ')}, and the job needs them, so it was not started${near}`
   return `No computer has ${nobody.map(n => NEED_WORDS[n]).join(' or ')}, and the job needs it, so it was not started: ${nobody.map(n => NEED_FIX[n]).join('; ')}${near}`
+}
+
+/** A computer whose Claude accounts can take nothing now, where a key of the owner's can pay: Claude Code jobs count as able to run there, after every plan with room. */
+function onKeys(c: PlacementCandidate, auto?: AutoPlacement): PlacementCandidate {
+  if (c.key !== 'can') return c
+  const plan = c.planIds?.claude ? auto?.plans.get(c.planIds.claude) : undefined
+  const out = c.claudeOff || c.claudeOut || c.outOfCredit?.claude || c.signedOut?.claude || (plan && auto && outOfCreditReason(plan.windows, auto.now, plan.readAt))
+  if (!out) return c
+  const without = <T extends { claude?: unknown }>(o: T | undefined): Omit<T, 'claude'> => { const { claude: _c, ...rest } = o ?? {} as T; return rest }
+  const { claudeOff: _off, claudeOut: _out, ...rest } = c
+  return { ...rest, keyed: true, outOfCredit: without(c.outOfCredit), signedOut: without(c.signedOut), lowCredit: without(c.lowCredit), planIds: without(c.planIds) }
 }
 
 function pickNeeding(req: PlacementRequest, all: readonly PlacementCandidate[], routes: Readonly<TierRoutes>, auto?: AutoPlacement): Placement {
@@ -250,6 +278,7 @@ function pickNeeding(req: PlacementRequest, all: readonly PlacementCandidate[], 
     if (!candidates.length) return { ok: false, error: `No computer can run this repo's setup step, so the job was not started (${[...autoSkipped, ...setupSkipped].join('; ')}). Run it on a macOS or Linux worker, or without --setup` }
   }
   if (req.onKey) candidates = candidates.map(({ claudeOff: _off, claudeOut: _out, outOfCredit: { claude: _plan, ...outOfCredit } = {}, ...c }) => ({ ...c, outOfCredit }))
+  if (req.mayKey) candidates = candidates.map(c => onKeys(c, auto))
   // Auto mode only weighs the plans, and the key uses none of them.
   const p = pickAmong(req, candidates, routes, req.onKey ? undefined : auto)
   // Only the computers that have what it needs were looked at: a refusal says so.
@@ -378,7 +407,8 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
         rated = { plan, standing: planStanding(plan, t.model, openJobs, auto.settings, auto.now) }
       }
       const standing = rated?.standing
-      const unmetered = auto && tier && !rated ? `${named(h)} on ${computerLabel(c.computer)} has no meter` : undefined
+      const keyed = h === 'claude' && c.keyed === true && !t.runner
+      const unmetered = auto && tier && !rated && !keyed ? `${named(h)} on ${computerLabel(c.computer)} has no meter` : undefined
       const unmeteredHeld = !!unmetered && (auto?.openJobs.get(unmeteredPlanKey(c.computer, h)) ?? 0) > 0
       // Use the same meter on every computer in a pool, including for the spent check.
       const spent = t.runner === 'agent-sdk' ? null
@@ -394,7 +424,7 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
         ? `${rated.plan.name} kept at its cap of ${standing.cap}%`
         : `${rated.plan.name} has an unknown meter and a job already open`
       else if (unmeteredHeld) reason = `${unmetered} and a job already open`
-      return [{ t, c, h, routeIndex, rated, unmetered, reason, capacityBlocked, skip, held: capacityBlocked || !!standing?.held || unmeteredHeld }]
+      return [{ t, c, h, keyed, routeIndex, rated, unmetered, reason, capacityBlocked, skip, held: capacityBlocked || !!standing?.held || unmeteredHeld }]
     }))
     const tierOrder = tier ? ladder(tier) : [null]
     for (const level of tierOrder) {
@@ -413,6 +443,8 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
       const rank = (p: (typeof group)[number]) => p.rated?.standing.rank ?? unlistedRank
       const priority = (p: (typeof group)[number]) => level ? planPriority(p.rated, level, known) : 0
       group.sort((a, b) => Number(a.held) - Number(b.held)
+        // A key only when no plan has room.
+        || Number(a.keyed) - Number(b.keyed)
         || (useApiKeyNow ? Number(!!b.t.runner) - Number(!!a.t.runner) : 0)
         || (auto && level && (
           (known ? Number(!!a.unmetered) - Number(!!b.unmetered) : 0)
@@ -447,6 +479,7 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
       // A route before this one in the owner's order was passed over: say why this one runs instead.
       const before = origin.slice(0, origin.indexOf(t)).filter(x => x.tier === t.tier && passed.has(x))
       if (t.route && before.length) reason = `${passed.get(before[0]!)}, using ${shortName(h)}; ${reason}`
+      if (chosen.keyed) reason = `${c.keyWaits ? 'every Claude account there is out, and so is every API key, so the job waits for the first that is back' : 'the Claude accounts there are out, so an API key pays for it'}; ${reason}`
       if (level && (rated || chosen.unmetered)) {
         const deadlinePick = useApiKeyNow && t.runner === 'agent-sdk'
         const details = [rated ? planReason(rated, deadlinePick) : chosen.unmetered!]

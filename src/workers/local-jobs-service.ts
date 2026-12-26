@@ -11,7 +11,8 @@ import type { JobLink } from './worker-types.ts'
 import { unlockForRemoval } from '../link/agent-package.ts'
 import { sweepChecks } from './check-cleanup.ts'
 import { CHECKS_ROOT_NAME } from './check-phase.ts'
-import { lstat, readdir, realpath } from 'node:fs/promises'
+import { runDir } from './worker-kit.ts'
+import { lstat, readdir, realpath, rm } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 import { localTailnet } from '../access/index.ts'
@@ -233,6 +234,11 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
     // What a job that had not ended was working on is kept, before anything is removed.
     const botDirs = await (o.botDirs ?? (() => defaultBotDirs(o.home)))().catch(() => [] as string[])
     const unsure = await recover(roots, botDirs, mayRun)
+    // The API key a job here had, when this program was stopped hard: also when its program may still run, as nobody takes its answer. One of a worker's own job on this computer is not ours.
+    for (const f of await readdir(runDir(o.home)).catch(() => [] as string[])) {
+      const id = f.endsWith('.key') ? f.slice(0, -4) : ''
+      if (JOB_ID_RE.test(id) && (await o.jobs.get(id).catch(() => null))?.worker === LOCAL_WORKER) await rm(join(runDir(o.home), f), { force: true }).catch(() => {})
+    }
     // Their folders go through the same checked removal as a finished job's: never a symlinked root or folder.
     for (const root of roots) {
       // A kept checkout (its commits could not be sent) past its time goes: one log line each.
@@ -339,7 +345,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
 
   /** One claimed job, run in its own folder slot. */
   const runOne = async (signal: AbortSignal, index: number, got: NonNullable<Awaited<ReturnType<JobService['claimNext']>>>) => {
-    const { job, jobKey } = got
+    const { job, jobKey, key } = got
     const link = linkFor(job.id, jobKey)
     running.add(job.id)
     try {
@@ -359,6 +365,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
         ...(harness ? { harness } : {}),
         ...(job.model ? { model: job.model } : {}),
         ...(job.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...(job.maxBudgetUsd ? { maxBudgetUsd: job.maxBudgetUsd } : {}), ...(job.maxTurns ? { maxTurns: job.maxTurns } : {}) } : {}),
+        ...(key ? { apiKey: key } : {}),
         ...(job.agent ? { agent: job.agent } : {}),
         ...(job.package ? { package: { sha256: job.package.sha256, files: job.package.files, bytes: job.package.bytes } } : {}),
         ...startOfJob(job),

@@ -21,6 +21,7 @@ import { useComputerNames } from '../useBotList.ts'
 import { RenameComputer } from '../components/RenameComputer.tsx'
 import { THIS_COMPUTER, withThisComputer } from '../computer-overview.ts'
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
+import { ComputerApiKeys } from '../components/ApiKeys.tsx'
 import { ClaudeAccounts, WorkerClaudeAccounts } from '../components/ClaudeAccounts.tsx'
 import { WorkerKeepTailscale } from '../components/KeepTailscale.tsx'
 import { jobHref } from '../job-detail.ts'
@@ -145,6 +146,7 @@ function OneComputer({ name }: { name: string }) {
           ) : null)}
           {ref.self && section === 'computer' && <ClaudeAccounts />}
           {!ref.self && ref.worker && <WorkerClaudeAccounts worker={ref.worker} isOwner={isOwner} onChanged={workers.reload} />}
+          {section === 'computer' && (ref.self || ref.worker) && <ComputerApiKeys computer={ref.self ? LOCAL_WORKER : ref.worker!.name} />}
           {!ref.self && ref.worker && <WorkerKeepTailscale worker={ref.worker} isOwner={isOwner} onChanged={workers.reload} />}
           {section === 'computer' && <DashboardLine offer={dashboardOffer(ref, peerList)} />}
           {ref.self && section === 'jobs' && <LocalJobsPanel />}
