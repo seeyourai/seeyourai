@@ -1,10 +1,14 @@
 // What this computer last heard of each of its Claude accounts, kept in <home>/cache so that every process here (the dashboard,
 // the worker, a tick) makes the same choice: is it signed in, what is left of its plan and when that was read, and whether Claude
 // itself refused a job on it. Never an email or anything of a sign-in: an agent can read these files.
+//
+// Who an added or first account is, only as the masked name the plan meter's samples carry (accounts.ts maskAccount), is kept
+// apart, beside those samples in <home>/usage, so that an account can be matched to its plan.
 
 import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
+import { maskAccount } from './accounts.ts'
 import type { ProviderLimitWindow } from '../plan/view.ts'
 import { type AccountChoice, type AccountRefusal, type AccountStanding, chooseAccount } from './account-choice.ts'
 import { checkAccountFolder, type ClaudeAccount, claudeAccounts, usesNextAccount } from './claude-accounts.ts'
@@ -52,6 +56,31 @@ function refusalOf(home: string, id: string, now: number): AccountRefusal | null
   return r.until === undefined ? r : { ...r, until: Math.min(r.until, r.at + REFUSAL_MAX_MS) }
 }
 
+const nameFile = (home: string, id: string): string => join(home, 'usage', `claude-account-${id}.name.json`)
+
+/** A name nobody confirmed for this long is not known any more: somebody else may have signed in there. */
+const NAME_MAX_MS = 2 * 3600_000
+
+/** Who an account is signed in as, masked, and when that was last asked (0 = never). `account` absent = not known. */
+export function accountName(home: string, id: string, now: number): { account?: string; at: number; known: number } {
+  const k = readJson(nameFile(home, id))
+  const time = (v: unknown): number => typeof v === 'number' && v <= now + EARLY_MS ? v : 0
+  const known = time(k?.known)
+  // Only a masked name is taken: whatever else is in the file is not passed on.
+  const account = typeof k?.account === 'string' && k.account.includes('•••') && k.account.length <= 128 && now - known <= NAME_MAX_MS ? k.account : undefined
+  return { ...(account ? { account } : {}), at: time(k?.at), known }
+}
+
+/** Keep who was just said to be signed in (an email, masked here). Signed out, or signed in with no email, takes the name away; no answer leaves it with the time it was last confirmed. */
+export function keepAccountName(home: string, id: string, r: { signedIn: boolean | null; email: string | null | undefined }, at: number): void {
+  const was = accountName(home, id, at)
+  const name = r.signedIn === null ? { account: was.account, known: was.known } : r.signedIn && r.email ? { account: maskAccount(r.email), known: at } : {}
+  try {
+    mkdirSync(join(home, 'usage'), { recursive: true })
+    writeFileAtomicSync(nameFile(home, id), JSON.stringify({ ...name, at }), { mode: 0o600 })
+  } catch { /* not kept: not known, and asked again next time */ }
+}
+
 /** Keep a reading just made. What it could not tell stays as it was read before, with the time of that. */
 export function keepAccountReading(home: string, id: string, r: { signedIn: boolean | null; usage: ProviderLimitWindow[] | null }, at: number): void {
   if (r.signedIn === null && !r.usage) return
@@ -72,6 +101,7 @@ export const forgetRefusal = (home: string, id: string): void => rmSync(refusalF
 export function forgetStanding(home: string, id: string): void {
   forgetRefusal(home, id)
   rmSync(readingFile(home, id), { force: true })
+  rmSync(nameFile(home, id), { force: true })
 }
 
 /** Was this account read since `at`? */

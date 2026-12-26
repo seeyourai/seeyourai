@@ -33,7 +33,7 @@ import { schedulesOf, schedulesOnComputer } from '../schedules/index.ts'
 import { parseLocalDate, computerZone } from '../lib/core/dates.ts'
 import { observedModel } from '../lib/claude/observed-model.ts'
 import { readEffort, modelOf } from '../agent-settings/launch.ts'
-import { gatherPlanMeter, gatherSpend, gatherWindow, usageSources } from '../plan/app.ts'
+import { gatherPlanMeter, refreshAccountsHere, gatherSpend, gatherWindow, usageSources } from '../plan/app.ts'
 import { planLeft, type ProviderLimitsOpts, providerPlans, planUsage } from '../plan/index.ts'
 import { scopeAllows } from '../access/view.ts'
 import { join } from 'node:path'
@@ -330,7 +330,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     try {
       const home = homeOf(o)
       const [report, others] = await Promise.all([
-        gatherPlanMeter({ home, bots }),
+        gatherPlanMeter({ home, bots }).finally(() => { if (mayRefreshPlan(ctx)) void refreshAccountsHere(home) }),
         providerPlans.cached({ ...o.providerLimits, home }, mayRefreshPlan(ctx)),
       ])
       const providers = others.filter(p => p.shown).map(({ id, name, meter }) => ({ id, name, meter }))

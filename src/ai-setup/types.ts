@@ -26,7 +26,7 @@ export interface AiSetup {
   tools: ToolSetup[]
 }
 
-/** One Claude account of a computer (claude-accounts.ts), as the dashboard and a worker's report show it, in the owner's order. No email, no folder. */
+/** One Claude account of a computer (claude-accounts.ts), as the dashboard and a worker's report show it, in the owner's order. No email (a masked name only), no folder. */
 export interface ClaudeAccountView {
   id: string
   name: string
@@ -38,6 +38,8 @@ export interface ClaudeAccountView {
   on?: boolean
   /** null = Claude Code did not say. */
   signedIn: boolean | null
+  /** The masked name of who it is signed in as, as the plan meter's samples carry it. null = not known; absent from an older release. */
+  account?: string | null
   plan: string | null
   /** null = not known. */
   usage: ProviderLimitWindow[] | null

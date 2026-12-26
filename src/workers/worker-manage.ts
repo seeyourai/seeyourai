@@ -24,7 +24,7 @@ import { boundInspect, INSPECT_LOG_LINES, INSPECT_LOG_READ_BYTES, lastLines, typ
 import { semverOrder } from '../lib/core/semver-order.ts'
 import { execCapture } from '../lib/core/proc.ts'
 import { hasSession } from '../lib/system/tmux.ts'
-import { type AccountStatusOpts, AI_TOOL_BINS, changeClaudeAccounts, claudeAccountViews, localAiSetupReader, usesNextAccount, withoutAccounts } from '../ai-setup/index.ts'
+import { type AccountStatusOpts, AI_TOOL_BINS, changeClaudeAccounts, claudeAccountViews, localAiSetupReader, usesNextAccount, withAccountNames, withoutAccounts } from '../ai-setup/index.ts'
 import type { AiSetup, AiToolId } from '../ai-setup/view.ts'
 import { listBots } from '../agents/index.ts'
 import { jobEnv, startUpdateJob } from '../update/index.ts'
@@ -178,7 +178,7 @@ async function computerInfo(d: RunDeps): Promise<WorkerInfo> {
       ollama: Boolean(aiSetup.tools.find(t => t.id === 'ollama')?.installed || workerToolBin(d, 'ollama')),
     },
     aiSetup,
-    ...(claudeAccounts ? { claudeAccounts, claudeNext: usesNextAccount(d.home) } : {}),
+    ...(claudeAccounts ? { claudeAccounts: withAccountNames(d.home, claudeAccounts, now()), claudeNext: usesNextAccount(d.home) } : {}),
     agents: bots.map(b => ({ name: b.name, status: b.status })),
     uptimeSec: Math.floor(uptime()),
     collectedAt: now(),

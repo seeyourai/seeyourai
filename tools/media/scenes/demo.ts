@@ -52,7 +52,7 @@ const planMeter = {
   computer: 'demo-mac', generatedAt: new Date(NOW).toISOString(),
   accounts: [
     {
-      account: 's***@example.com', computers: ['demo-mac'], agents: ['helperbot', 'homebot'],
+      account: 'a***@example.com', computers: ['demo-mac'], also: ['demo-host', 'demo-linux', 'demo-studio'], agents: ['helperbot', 'homebot'],
       nowPct: 64, resetsAt: '2026-12-05T12:00:00Z', burnPerDay: 12, projectedAtReset: 96,
       pace: { usedPct: 64, weekGonePct: 61.9, ratio: 1.03, perDay: pacePerDay(64, Date.parse('2026-12-05T12:00:00Z'), NOW, 12) },
       switches: [{ at: '2026-11-30T12:00:00Z', computer: 'demo-mac' }],
@@ -61,7 +61,7 @@ const planMeter = {
       spark: Array.from({ length: 27 }, (_, i) => sample(i)), hourly, samples: 1560,
     },
     {
-      account: 'k***@example.com', computers: ['demo-linux'], agents: ['homebot'],
+      account: 'b***@example.com', computers: ['demo-host', 'demo-linux', 'demo-studio'], also: ['demo-mac'], agents: ['homebot'],
       nowPct: 22, resetsAt: '2026-12-06T09:00:00Z', burnPerDay: null, projectedAtReset: null,
       pace: { usedPct: 22, weekGonePct: 46.4, ratio: 0.47, perDay: pacePerDay(22, Date.parse('2026-12-06T09:00:00Z'), NOW, null) },
       calibration: null, calibrationNote: 'not enough samples yet',

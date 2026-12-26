@@ -50,7 +50,7 @@ async function cmdLimits(args: string[]): Promise<void> {
     const { gatherPlanMeter } = await import('./meter-run.ts')
     const { formatHistory } = await import('./meter.ts')
     const report = await gatherPlanMeter({ home: SEEYOURAI_HOME, bots: { botsDir: values['bots-dir'], seeyouraiHome: SEEYOURAI_HOME, includeDeclared: true }, account: values.account })
-    process.stdout.write((bools.json ? JSON.stringify(report, null, 2) : formatHistory(report.accounts)) + '\n')
+    process.stdout.write((bools.json ? JSON.stringify(report, null, 2) : formatHistory(report.accounts, report.unmetered)) + '\n')
     return
   }
   const [r, agy, grok, codex] = await Promise.all([
