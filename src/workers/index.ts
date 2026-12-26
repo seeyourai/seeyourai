@@ -19,6 +19,8 @@ import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { allJobsReader, cloneJobReader, jobNumbers } from './clone-jobs.ts'
 import { jobsDir } from './job-files.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
+import { readCachedWorkerInfo } from './worker-commands.ts'
+import { cloudWorkerName, loadCloudAccounts, planEmail } from './cloud/accounts.ts'
 import { workerLines } from './worker-list.ts'
 
 /** This computer's job records. */
@@ -43,6 +45,15 @@ export function workersAt(home: string = defaultHarnessHome(), authFolder: strin
     file,
     /** The enrolled computers, [] when the file cannot be read. */
     list,
+    /** Each computer's Claude accounts as it last reported them, and when; one that reported none (an older release, or never) is left out. */
+    claudeAccounts: async () => (await Promise.all((await list()).map(async w => {
+      const { info, savedAt } = await readCachedWorkerInfo(home, w.name, w.tokenHash) ?? {}
+      return info?.claudeAccounts ? [{ computer: w.name, next: info.claudeNext ?? false, accounts: info.claudeAccounts, at: savedAt ?? 0 }] : []
+    }))).flat(),
+    /** The Claude cloud accounts that take new jobs (on, with a repo switched on), each with the email of its plan when its label is one. The email is for a comparison: never pass it on. */
+    cloudPlans: async (): Promise<{ computer: string; email: string | null }[]> => (await loadCloudAccounts(authFolder) ?? [])
+      .filter(a => !a.off && a.routines.some(r => !r.off))
+      .map(a => ({ computer: cloudWorkerName(a.name), email: planEmail(a) })),
     /** Why a job cannot go to this computer now (not enrolled, not connected), or null when it can. This computer's own runner is always there. */
     away: async (worker: string, now: number): Promise<string | null> => {
       if (worker === LOCAL_WORKER) return null

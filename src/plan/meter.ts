@@ -348,8 +348,13 @@ export interface Calibration {
 
 export interface AccountReport {
   account: string
-  /** Computers signed in to this account NOW: each one's newest sample is under it. */
+  /** reportAccounts: the computers signed in to this account NOW (each one's newest sample is under it). In the Usage page's
+   *  report (meter-run.ts): those whose new jobs and clones use it (plan-computers.ts). */
   computers: string[]
+  /** Signed in to it, and new work there uses another account. */
+  also?: string[]
+  /** Signed in to it; which plan new work uses there is not known. */
+  unsure?: string[]
   /** When a computer switched to this account (its first sample here after another account), last 7 days. */
   switches: { at: string; computer: string }[]
   /** The newest sample. */
@@ -375,6 +380,9 @@ export interface AccountReport {
   hourlyMissing?: string[]
   samples: number
 }
+
+/** A plan new work uses with no meter history here: no computer's first sign-in was on it this week. */
+export interface UnmeteredPlan { account: string; computers: string[]; also: string[]; unsure: string[] }
 
 function bucketsCost(b: CostBuckets, from: number, to: number): number {
   let t = 0
@@ -513,14 +521,19 @@ function switchesTo(account: string, samples: readonly MeterSample[], now: numbe
   return out
 }
 
+/** Each computer's newest sample: who its first sign-in is. A computer whose newest one was dropped as foreign is in none until a sound one arrives. */
+export function newestSamples(all: readonly MeterSample[], dropped: ReadonlySet<MeterSample>): Map<string, MeterSample> {
+  const newest = new Map<string, MeterSample>()
+  for (const s of [...all].sort((a, b) => ms(a.at) - ms(b.at))) newest.set(s.computer, s)
+  for (const [c, s] of newest) if (dropped.has(s)) newest.delete(c)
+  return newest
+}
+
 /** One report per account that has a sample in the last 7 days; most recently seen first. */
 export function reportAccounts(all: readonly MeterSample[], costs: Readonly<Record<string, CostBuckets>>, now: number): AccountReport[] {
   const { kept: samples, dropped } = dropForeignSamples(pruneSamples(all, now))
-  // Who is signed in where NOW: each computer's newest sample says which account (a computer whose newest
-  // sample was dropped as foreign is in none until a sound one arrives).
-  const newestOf = new Map<string, MeterSample>()
-  for (const s of [...all].sort((a, b) => ms(a.at) - ms(b.at))) newestOf.set(s.computer, s)
-  const signedInNow = (account: string): string[] => [...newestOf].filter(([, s]) => s.account === account && !dropped.has(s)).map(([c]) => c)
+  const newestOf = newestSamples(all, dropped)
+  const signedInNow = (account: string): string[] => [...newestOf].filter(([, s]) => s.account === account).map(([c]) => c)
   const accounts = [...new Set(samples.map(s => s.account))]
   const out: AccountReport[] = []
   for (const account of accounts) {
@@ -563,13 +576,19 @@ export function shareText(pct: number | null): string {
 
 // ---- the printed form (`seeyourai limits --history`) ----
 
+const planComputersWords = (r: { computers: string[]; also?: string[]; unsure?: string[] }): string => [
+  r.computers.length ? `new work: ${r.computers.join(', ')}` : '',
+  r.also?.length ? `also signed in on ${r.also.join(', ')}` : '',
+  r.unsure?.length ? `plan for new work not known on ${r.unsure.join(', ')}` : '',
+].filter(Boolean).join('; ')
+
 const pct1 = (n: number): string => `${Math.round(n * 10) / 10}%`
 
-export function formatHistory(reports: readonly AccountReport[]): string {
-  if (!reports.length) return 'No plan meter history yet. The tick records a sample about once a minute while Claude is signed in.'
+export function formatHistory(reports: readonly AccountReport[], unmetered: readonly UnmeteredPlan[] = []): string {
+  if (!reports.length && !unmetered.length) return 'No plan meter history yet. The tick records a sample about once a minute while Claude is signed in.'
   const lines: string[] = []
   for (const r of reports) {
-    lines.push(`${r.account}  (${r.computers.length ? r.computers.join(', ') : 'no computer signed in now'})`)
+    lines.push(`${r.account}  (${planComputersWords(r) || 'no computer signed in now'})`)
     lines.push(`  7-day meter   ${pct1(r.nowPct)}${r.resetsAt ? ` (resets ${r.resetsAt})` : ''}`)
     lines.push(`  burn rate     ${r.burnPerDay === null ? 'not enough samples yet' : `≈ ${pct1(r.burnPerDay)} per day over the last 24 h (estimate)`}`)
     if (r.projectedAtReset !== null) lines.push(`  at the reset  ≈ ${pct1(r.projectedAtReset)} if it keeps this pace (estimate)${r.projectedAtReset > 100 ? ' — over the cap' : ''}`)
@@ -585,5 +604,6 @@ export function formatHistory(reports: readonly AccountReport[]): string {
     } else lines.push(`  $ per 1%      ${r.calibrationNote ?? 'unknown'}`)
     lines.push('')
   }
+  for (const u of unmetered) lines.push(`${u.account}  (${planComputersWords(u)})`, '  no meter history this week (it is recorded for first sign-ins only)', '')
   return lines.join('\n').trimEnd()
 }

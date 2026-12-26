@@ -117,6 +117,8 @@ export function parseClaudeAccounts(value: unknown): ClaudeAccountView[] | null 
     if (usage === undefined || refused === null || (a.readAt !== undefined && a.readAt !== null && !timestamp(a.readAt))) return null
     out.push({
       id: a.id, name: a.name, first: a.first, primary: a.primary, ...(a.on !== undefined ? { on: a.on } : {}), signedIn: a.signedIn, plan: a.plan, usage,
+      // Absent = an older release. Only a masked name is kept: anything else is as if not known.
+      ...(a.account !== undefined ? { account: typeof a.account === 'string' && a.account.includes('•••') && a.account.length <= 128 ? a.account : null } : {}),
       ...(a.readAt !== undefined ? { readAt: a.readAt } : {}), ...(refused ? { refused } : {}),
     })
   }

@@ -14,13 +14,13 @@ const account = (name: string, computers: string[]): PlanMeterAccount => ({
 } as unknown as PlanMeterAccount)
 
 test('an account no computer is signed in to any more has no card and no bars', () => {
-  const accounts = [account('s***@example.com', ['demo-mac', 'demo-linux']), account('unknown account', [])]
+  const accounts = [account('a***@example.com', ['demo-mac', 'demo-linux']), account('unknown account', [])]
   const cards = renderToStaticMarkup(<PlansSection accounts={accounts} />)
-  expect(cards).toContain('s***@example.com')
+  expect(cards).toContain('a***@example.com')
   expect(cards).toContain('demo-mac, demo-linux')
   expect(cards).not.toContain('unknown account')
   const bars = renderToStaticMarkup(<PlansHourly accounts={accounts} />)
-  expect(bars).toContain('s***@example.com')
+  expect(bars).toContain('a***@example.com')
   expect(bars).not.toContain('unknown account')
 })
 
@@ -29,6 +29,22 @@ test('an account in use whose name could not be read keeps its card', () => {
 })
 
 test('nobody signed in is said, not an empty space', () => {
-  expect(renderToStaticMarkup(<PlansSection accounts={[account('s***@example.com', [])]} />)).toContain('No computer is signed in to a Claude plan right now.')
-  expect(renderToStaticMarkup(<PlansHourly accounts={[account('s***@example.com', [])]} />)).toBe('')
+  expect(renderToStaticMarkup(<PlansSection accounts={[account('a***@example.com', [])]} />)).toContain('No computer is signed in to a Claude plan right now.')
+  expect(renderToStaticMarkup(<PlansHourly accounts={[account('a***@example.com', [])]} />)).toBe('')
+})
+
+test('a card says whose new work uses the plan, and apart who else is signed in to it', () => {
+  const cards = renderToStaticMarkup(<PlansSection accounts={[{ ...account('a***@example.com', ['demo-mac']), also: ['demo-linux'], unsure: ['demo-host'] }]} />)
+  expect(cards).toContain('new work: demo-mac')
+  expect(cards).toContain('also signed in on demo-linux')
+  expect(cards).toContain('plan for new work not known on demo-host')
+})
+
+test('a plan new work uses is not hidden: without one first sign-in, and without a meter', () => {
+  const also = renderToStaticMarkup(<PlansSection accounts={[{ ...account('a***@example.com', []), also: ['demo-linux'] }]} />)
+  expect(also).toContain('also signed in on demo-linux')
+  const unmetered = renderToStaticMarkup(<PlansSection accounts={[]} unmetered={[{ account: 'b***@example.com', computers: ['demo-mac'] }]} />)
+  expect(unmetered).toContain('new work: demo-mac')
+  expect(unmetered).toContain('No meter history this week')
+  expect(unmetered).not.toContain('Nothing measured yet')
 })

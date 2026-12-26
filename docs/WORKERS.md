@@ -1028,6 +1028,12 @@ first one that is on. Turn on **Use the next one when one is out** and they go o
   signed in, with which plan and how much is left. When Claude Code does not say, the card says it is not known.
 - **Whose plan counts.** Choosing a computer for a job and the overnight queue's weekly stop read the account used now. A clone
   is told, and paused by, its own account's plan; an always-on agent the first one's. The Usage page's meter is the first one's.
+- **The computers on a plan's card** (Usage page, and `seeyourai limits --history`). **New work** lists the computers, Claude
+  cloud accounts too, whose new jobs and clones use that plan now. **Also signed in on** lists those that have it signed in and
+  send new work elsewhere; their always-on agents may still use it. An account is matched to a plan by its masked name only
+  (never by its numbers). Where the account new work uses cannot be named, the card says **plan for new work not known on** that
+  computer: also on one of an older release that uses an added account. A cloud account whose label is not the email of
+  its plan is not listed. A plan no computer's first sign-in was on this week has a card with no meter.
 - **A word before it is full.** When a reading shows an account's 5-hour or 7-day window at 80%, and again at 95%, the agents
   on this computer that use the account get one mail, once per window until it resets. It uses only readings already taken,
   so an added account that nothing has read in the last 15 minutes sends nothing.

@@ -190,6 +190,20 @@ import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 export const commandsDir = (home: string): string => join(home, 'worker-commands')
 const infoDir = (home: string): string => join(commandsDir(home), 'info')
 const seenPath = (home: string): string => join(commandsDir(home), 'seen.json')
+/** What a worker last reported of itself, from disk; null when there is no report of this enrollment. */
+export async function readCachedWorkerInfo(home: string, worker: string, enrollment: string): Promise<{ info: WorkerInfo; savedAt: number } | null> {
+  if (!WORKER_NAME_RE.test(worker)) return null
+  const text = await readFile(join(infoDir(home), `${worker}.json`), 'utf8').catch(() => null)
+  if (!text) return null
+  try {
+    const parsed = JSON.parse(text) as { info?: unknown; enrollment?: string; savedAt?: number }
+    if (parsed.enrollment !== enrollment) return null
+    const info = parseWorkerInfo(parsed.info)
+    return info ? { info, savedAt: typeof parsed.savedAt === 'number' && Number.isFinite(parsed.savedAt) ? parsed.savedAt : 0 } : null
+  } catch {
+    return null
+  }
+}
 /** Writes of a worker's "last seen" to disk are at most this often per worker (memory is always fresh). */
 export const SEEN_WRITE_MS = 30_000
 
@@ -417,20 +431,6 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
     await mkdir(iDir, { recursive: true, mode: 0o700 })
     await writeFileAtomic(infoFile(worker), `${JSON.stringify({ info, enrollment, savedAt: now() }, null, 2)}\n`, { mode: 0o600 })
   }
-  const loadCachedInfo = async (worker: string, enrollment: string): Promise<{ info: WorkerInfo; savedAt: number } | null> => {
-    if (!WORKER_NAME_RE.test(worker)) return null
-    const text = await readFile(infoFile(worker), 'utf8').catch(() => null)
-    if (!text) return null
-    try {
-      const parsed = JSON.parse(text) as { info?: unknown; enrollment?: string; savedAt?: number }
-      if (parsed.enrollment !== enrollment) return null
-      const info = parseWorkerInfo(parsed.info)
-      return info ? { info, savedAt: typeof parsed.savedAt === 'number' && Number.isFinite(parsed.savedAt) ? parsed.savedAt : 0 } : null
-    } catch {
-      return null
-    }
-  }
-
   const enrolledNow = async () => new Set((await loadWorkers(o.authDirPath)).workers.map(w => w.tokenHash))
 
   const auditCommand = async (cmd: WorkerCommand) => {
@@ -463,7 +463,7 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
       const enrolled = (await loadWorkers(o.authDirPath)).workers.find(w => w.name === worker)
       if (!enrolled) return { ok: false, error: `no worker called '${worker}' (seeyourai worker list)`, status: 404 }
       if (spec.kind === 'inspect' || spec.kind === 'claude-account' || spec.kind === 'claude-accounts' || spec.kind === 'keep-tailscale' || spec.kind === 'terminal') {
-        const info = (await loadCachedInfo(worker, enrolled.tokenHash))?.info ?? null
+        const info = (await readCachedWorkerInfo(o.home, worker, enrolled.tokenHash))?.info ?? null
         const refused = spec.kind === 'inspect' ? inspectRefusal(worker, info) : 'order' in spec ? terminalRefusal(worker, info, spec.order) : spec.kind === 'keep-tailscale' ? keepRefusal(worker, info) : accountRefusal(worker, info, spec.kind)
         if (refused) return { ok: false, error: refused, status: 409 }
       }
@@ -559,7 +559,7 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
     }),
     cachedInfo: async (worker, enrollment) => {
       await seenChain // a read sees the queued last-seen writes, not the file from before them
-      const cached = await loadCachedInfo(worker, enrollment)
+      const cached = await readCachedWorkerInfo(o.home, worker, enrollment)
       const onDisk = (await readSeen(o.home))[enrollment]
       const seen = lastSeen.get(enrollment) ?? (onDisk !== undefined || cached ? Math.max(onDisk ?? 0, cached?.savedAt ?? 0) : null)
       const connected = (pollers.get(enrollment) ?? 0) > 0 || (seen !== null && now() - seen < 60_000)

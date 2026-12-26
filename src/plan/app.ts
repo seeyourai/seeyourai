@@ -2,7 +2,7 @@
 // the board.
 
 export { runLimitsContext } from './cli.ts'
-export { gatherPlanMeter } from './meter-run.ts'
+export { gatherPlanMeter, refreshAccountsHere } from './meter-run.ts'
 export { recordPlanMeter } from './meter-record.ts'
 export { sendPlanNotices } from './notice-send.ts'
 export { sendUsageNotices } from './usage-notice.ts'

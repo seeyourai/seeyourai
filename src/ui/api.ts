@@ -1113,8 +1113,12 @@ export interface JobUsageReport {
 /** One Claude account's plan meter history (GET /api/plan-meter, plan/meter.ts). Every derived number is an estimate. */
 export interface PlanMeterAccount {
   account: string
-  /** Computers signed in to this account now. */
+  /** Computers whose new jobs and clones use this plan now. */
   computers: string[]
+  /** Signed in to it, and new work there uses another account. */
+  also?: string[]
+  /** Signed in to it; which plan new work uses there is not known. */
+  unsure?: string[]
   /** When a computer switched to this account; absent from an older computer. */
   switches?: { at: string; computer: string }[]
   agents: string[]
@@ -1134,7 +1138,8 @@ export interface PlanMeterAccount {
   hourlyMissing?: string[]
   samples: number
 }
-export interface PlanMeterReport { computer: string; generatedAt: string; accounts: PlanMeterAccount[]; /** This computer's other plans that are installed, signed in and read at least once. */ providers?: OtherPlan[] }
+export interface PlanMeterReport { computer: string; generatedAt: string; accounts: PlanMeterAccount[]; /** Plans new work uses that have no meter history. */ unmetered?: UnmeteredPlan[]; /** This computer's other plans that are installed, signed in and read at least once. */ providers?: OtherPlan[] }
+export interface UnmeteredPlan { account: string; computers: string[]; also?: string[]; unsure?: string[] }
 export interface OtherPlan { id: string; name: string; meter: ProviderPlanMeter }
 
 /** A bot's board (GET /api/bot/<name>/board), and the tasks waiting on the person (GET /api/board/waiting). */
