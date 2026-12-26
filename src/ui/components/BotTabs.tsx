@@ -24,6 +24,7 @@ import { Button } from './ui/button.tsx'
 import { useChatThread } from '../useChatThread.ts'
 import { useJumpTo } from '../useJumpTo.ts'
 import { useBotLabel } from '../useBotLabel.ts'
+import { useReach } from '../reach-page.ts'
 
 /** The agent's chat reads the bot list's busy word for its turn blocks. */
 const TURNS_FROM_LIST = {}
@@ -132,6 +133,7 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
     if (!found || found.thread !== THREAD || !ready) return
     void goTo(found.id).then(ok => { if (!ok) setReachNote('That message could not be loaded.') })
   }, [found?.id, found?.thread, ready])
+  const unreachable = useReach().down
   const chat = (
     <CanvasSplit bot={bot} thread={THREAD} full={fill}>
       {/* The search button is in the tab row (BotTabBar `end`); only an open search takes a row. In the canvas frame there is no tab row: it sits here with the filter. */}
@@ -152,7 +154,7 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
       )}
       {elsewhere && <ThreadPeek bot={bot} thread={elsewhere.thread} hitId={elsewhere.id} nudge={search.nudge} />}
       {threadError && <ErrorBox error={`voice thread: ${threadError}`} />}
-      {channels.error && <div className="note tiny faint" aria-live="polite">Couldn't read Telegram, mail and schedules: {channels.error}</div>}
+      {channels.error && !unreachable && <div className="note tiny faint" aria-live="polite">Couldn't read Telegram, mail and schedules: {channels.error}</div>}
       {channels.note && <div className="note tiny faint" data-testid="channels-note">{channels.note}</div>}
       <div className={elsewhere ? 'hidden' : 'contents'}>
       <ChatThread

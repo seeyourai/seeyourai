@@ -9,6 +9,7 @@ import { BotStatus, Command, Link, type useBotState } from './bot-parts.tsx'
 import { BotHelp } from './BotHelp.tsx'
 import { OLD_VERSION_TEXT, UpdateReadyTag } from './bot-badges.tsx'
 import { usePoll } from '../hooks.ts'
+import { useReach } from '../reach-page.ts'
 import { usePeers } from '../useBotList.ts'
 import { oldVersionFor } from '../../session/view.ts'
 import { shortenHomePath } from '../../lib/core/home-path.ts'
@@ -36,10 +37,12 @@ export function BotBanner({ live, settings }: {
   settings?: string
 }) {
   const s = live.state
+  // That the computer cannot be reached is said once, over the page (Unreachable.tsx).
+  const error = useReach().down ? null : live.error
   if (s?.trouble) {
     return (
       <div className="bot-banner mb-3.5" data-testid="bot-banner">
-        {live.error && <ErrorBox error={live.error} />}
+        {error && <ErrorBox error={error} />}
         <BotHelp s={s} trouble={s.trouble} reload={live.reload} />
       </div>
     )
@@ -49,18 +52,18 @@ export function BotBanner({ live, settings }: {
   if (s?.disabled) {
     return (
       <Card className="bot-banner mb-3.5 gap-0 p-4" data-testid="bot-banner">
-        {live.error && <ErrorBox error={live.error} />}
+        {error && <ErrorBox error={error} />}
         <div className="flex flex-wrap items-center gap-2"><Badge variant="outline" className="bot-tag" data-testid="bot-disabled">Disabled</Badge><span>Nothing starts {s.bot}: not a message, mail or a schedule.</span></div>
         <div className="mt-2"><EnableButton bot={s.bot} reload={live.reload} /></div>
       </Card>
     )
   }
   // Running and nothing wrong (or still looking): nothing to say, on any screen. The picture's status dot in the header says it.
-  const quiet = !live.error && (!s || s.state === 'ready')
+  const quiet = !error && (!s || s.state === 'ready')
   if (quiet) return null
   const body = (
     <>
-      {live.error && <ErrorBox error={live.error} />}
+      {error && <ErrorBox error={error} />}
       {s ? <BotStatus s={s} /> : !live.gone && <div className="small muted">Looking…</div>}
       {s?.state === 'asleep' && <div className="mt-2"><WakeButton bot={s.bot} reload={live.reload} size="sm" /></div>}
       {s?.sleepWhy && <div className="small muted wrap mt-1.5" data-testid="sleep-why">Not asleep: {s.sleepWhy}.</div>}

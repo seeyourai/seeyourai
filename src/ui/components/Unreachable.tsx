@@ -42,9 +42,9 @@ export function UnreachableLine({ lastAt, trying, now = Date.now() }: { lastAt: 
 
 /** A page's content as the reach allows: itself; under one line when it is from earlier; or the card when nothing was ever read. */
 export function ReachFrame({ reach, children }: { reach: ReachState; children: ReactNode }) {
-  if (!reach.down) return <>{children}</>
-  if (!reach.seen) return <UnreachableCard lastAt={reach.lastAt} trying={reach.trying} />
-  return <><UnreachableLine lastAt={reach.lastAt} trying={reach.trying} />{children}</>
+  if (reach.down && !reach.seen) return <UnreachableCard lastAt={reach.lastAt} trying={reach.trying} />
+  // One shape with and without the line: with the page in another place React would begin it anew, empty, and with the computer away it stays empty.
+  return <>{reach.down ? <UnreachableLine lastAt={reach.lastAt} trying={reach.trying} /> : null}{children}</>
 }
 
 export function ReachGate({ children }: { children: ReactNode }) {
