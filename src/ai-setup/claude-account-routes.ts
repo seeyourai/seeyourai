@@ -31,7 +31,7 @@ export function claudeAccountRoutes(o: {
   const logins = new Map<string, ClaudeLogin>()
   const loginOf = (id: string, dir: string): ClaudeLogin => {
     let l = logins.get(id)
-    if (!l) logins.set(id, l = (o.login ?? (configDir => new ClaudeLogin({ configDir })))(dir))
+    if (!l) logins.set(id, l = (o.login ?? (configDir => new ClaudeLogin({ configDir, takesOver: true })))(dir))
     return l
   }
   // A sign-in that just finished: what was read before it is out of date.

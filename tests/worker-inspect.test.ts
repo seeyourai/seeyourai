@@ -158,16 +158,20 @@ describe('what a worker is offered', () => {
       { change: { do: 'use', id: 'a-0123abcd' } }, { change: { do: 'off', id: 'a-0123abcd' } }, { change: { do: 'order', ids: ['a-0123abcd', 'first'] } },
       { change: { do: 'name', id: 'a-0123abcd', name: 'second plan' } }, { change: { do: 'next', on: true } },
     ],
+    'claude-login': [
+      { signIn: { do: 'start', login: `s-${'0'.repeat(32)}`, account: 'a-0123abcd' } }, { signIn: { do: 'start', login: `s-${'0'.repeat(32)}`, add: 'second plan' } },
+      { signIn: { do: 'code', login: `s-${'0'.repeat(32)}`, code: 'made-up#code' } }, { signIn: { do: 'look', login: `s-${'0'.repeat(32)}` } }, { signIn: { do: 'cancel', login: `s-${'0'.repeat(32)}` } },
+    ],
     'keep-tailscale': [{ keep: 'always' }, { keep: 'after-restart' }, { keep: 'off' }],
     terminal: [{ session: 't-0123456789abcdef', secret: 's'.repeat(43), cols: 80, rows: 24, trusted: true, by: 'owner' }],
   }
   for (const [kind, specs] of Object.entries(SPECS)) {
-    for (const spec of specs) test(`${kind}${Object.keys(spec).length ? ` with ${kind === 'claude-accounts' ? JSON.stringify(spec.change) : Object.keys(spec).join(', ')}` : ''}${'keep' in spec ? ` ${spec.keep}` : ''}: every field arrives, and the worker can read it`, async () => {
+    for (const spec of specs) test(`${kind}${Object.keys(spec).length ? ` with ${kind === 'claude-accounts' ? JSON.stringify(spec.change) : Object.keys(spec).join(', ')}` : ''}${'keep' in spec ? ` ${spec.keep}` : ''}${'signIn' in spec ? ` ${JSON.stringify(spec.signIn)}` : ''}: every field arrives, and the worker can read it`, async () => {
       const r = await rig()
       try {
         const asked = parseCommandSpec({ kind, ...spec })
         if (!asked) throw new Error('the example is not a valid command')
-        await r.workerCommands.reportInfo('demo-linux', info({ commands: ['inspect', 'claude-account', 'claude-accounts', 'keep-tailscale', 'terminal', 'terminal-steward'] }), r.worker.tokenHash)
+        await r.workerCommands.reportInfo('demo-linux', info({ commands: ['inspect', 'claude-account', 'claude-accounts', 'claude-login', 'keep-tailscale', 'terminal', 'terminal-steward'] }), r.worker.tokenHash)
         const sent = await r.workerCommands.enqueue({ worker: 'demo-linux', ...asked })
         if (!sent.ok) throw new Error(sent.error)
         const offer = await r.fakeWorker('ignore')

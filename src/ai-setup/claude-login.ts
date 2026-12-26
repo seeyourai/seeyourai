@@ -10,6 +10,9 @@ import { execCapture, type ExecResult } from '../lib/core/proc.ts'
 import { serverEnv, serverPath } from '../lib/system/tmux.ts'
 import type { LoginState, LoginView } from './types.ts'
 import { overSsh } from '../commands/ask-daemon.ts'
+import { checkCode, planName, SIGN_IN_LIMIT_MS, signInUrl } from './validate.ts'
+
+export { checkCode, planName, signInUrl }
 
 export interface LoginPty {
   write(text: string): void
@@ -45,6 +48,10 @@ export interface LoginDeps {
   /** An added account's configuration folder (claude-accounts.ts): the sign-in and the question are about that folder alone. Absent = this machine's own sign-in. */
   configDir?: string
   platform?: NodeJS.Platform
+  /** The page it is shown on is another computer's (account-sign-in.ts): its words say "that computer". */
+  elsewhere?: boolean
+  /** Asked for by the owner's own signed-in session: it ends another sign-in that is going on here. Without it, this one is refused. */
+  takesOver?: boolean
   /** The whole sign-in. */
   limitMs?: number
   /** Until its address is there. */
@@ -70,23 +77,8 @@ export interface AuthStatus {
   plan?: string
 }
 
-/** Where Claude's own sign-in pages are. Nothing else is ever shown as a link. */
-const HOSTS = new Set(['claude.ai', 'claude.com', 'platform.claude.com', 'console.anthropic.com'])
 const KEEP = 64 * 1024
 const ESC = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;:?<=>]*[ -/]*[@-~]|\x1b[()#][0-9A-Za-z]|\x1b[=>78DEHMNOZc]/g
-
-/** Claude's sign-in address, or null. */
-export function signInUrl(candidate: string): string | null {
-  let u: URL
-  try {
-    u = new URL(candidate)
-  } catch {
-    return null
-  }
-  if (u.protocol !== 'https:' || u.username || u.password || u.port || !HOSTS.has(u.hostname)) return null
-  if (!/(^|\/)oauth\/authorize$/.test(u.pathname) || u.href.length > 4096) return null
-  return u.href
-}
 
 /** The first whole https address in raw output: Claude's, or null; `other` = there was one, but not Claude's. */
 export function findUrl(raw: string): { url: string | null; other: boolean } {
@@ -98,14 +90,6 @@ export function findUrl(raw: string): { url: string | null; other: boolean } {
     other = true
   }
   return { url: null, other }
-}
-
-/** A pasted code as it may be typed into the command, or why not. */
-export function checkCode(v: unknown): { code: string } | { error: string } {
-  const code = typeof v === 'string' ? v.trim() : ''
-  if (!code) return { error: 'Paste the code first.' }
-  if (code.length > 2048 || !/^[\x21-\x7e]+$/.test(code)) return { error: 'That is not the code: it is one line without spaces.' }
-  return { code }
 }
 
 // What it says about a code it does not even try.
@@ -127,6 +111,12 @@ const FAILED: [RegExp, string][] = [
   [/invalid|expired|status code 40[01]|Bad Request|Unauthorized/i, 'Claude did not accept the code. A code works once, and only for the link it came from.'],
 ]
 
+/** A Mac whose keychain is shut, told to an owner who is not at it. */
+const KEYCHAIN_THERE = 'That Mac could not save the sign-in: its keychain is closed. macOS opens it when somebody logs in at its screen, and keeps it closed to a dashboard that was started over SSH. Log in at that Mac\'s screen, then start again here.'
+
+/** The sign-in going on in this process, whoever started it: one at a time on a computer. */
+let going: ClaudeLogin | null = null
+
 const first = (list: [RegExp, string][], text: string) => list.find(([re]) => re.test(text))?.[1]
 
 function realPty(cmd: string[], o: { env: Record<string, string>; cwd: string; onData: (text: string) => void }): LoginPty {
@@ -141,11 +131,6 @@ function realPty(cmd: string[], o: { env: Record<string, string>; cwd: string; o
     kill: hard => { p.kill(hard ? 'SIGKILL' : 'SIGTERM') },
     exited: p.exited.finally(() => { try { p.terminal?.close() } catch { /* closed */ } }),
   }
-}
-
-/** A plan's name as Claude Code gives it ("max"), ready to show ("Max"), or null. */
-export function planName(v: unknown): string | null {
-  return typeof v === 'string' && /^[A-Za-z][A-Za-z0-9 _-]{0,39}$/.test(v) ? v[0]!.toUpperCase() + v.slice(1).replace(/_/g, ' ') : null
 }
 
 /** An environment without what would make Claude Code sign in some other way. */
@@ -169,7 +154,8 @@ export function loginEnv(env: Record<string, string | undefined>, path: string):
 }
 
 export class ClaudeLogin {
-  private view: LoginView = { state: 'idle' }
+  private shown: LoginView = { state: 'idle' }
+  private waiters = new Set<() => void>()
   private pty: LoginPty | null = null
   private raw = ''
   private run = 0
@@ -182,9 +168,24 @@ export class ClaudeLogin {
     this.clock = d.timers ?? realTimers
   }
 
+  private get view(): LoginView { return this.shown }
+  private set view(v: LoginView) {
+    this.shown = v
+    for (const told of [...this.waiters]) told()
+  }
+
+  /** Until it stands otherwise than now, or `ms` are over. */
+  changed(ms: number): Promise<void> {
+    return new Promise(resolve => {
+      const done = () => { clearTimeout(timer); this.waiters.delete(done); resolve() }
+      const timer = setTimeout(done, ms)
+      this.waiters.add(done)
+    })
+  }
+
   /** What is signed in, in words. */
-  private get who(): string { return this.d.configDir ? 'this account' : 'this machine' }
-  private get Who(): string { return this.d.configDir ? 'This account' : 'This machine' }
+  private get who(): string { return this.d.configDir || this.d.elsewhere ? 'this account' : 'this machine' }
+  private get Who(): string { return this.d.configDir || this.d.elsewhere ? 'This account' : 'This machine' }
 
   state(): LoginView {
     return { ...this.view }
@@ -228,8 +229,13 @@ export class ClaudeLogin {
     if (this.busy) return { refused: 'A sign-in is already going on.' }
     // A test that forgot its stand-in would open Claude's real sign-in on the computer it runs on.
     if (process.env.SEEYOURAI_TEST_SANDBOX && !this.d.which && !this.d.spawn) return { refused: 'No real sign-in from a test.' }
+    if (going && going !== this && going.busy) {
+      if (!this.d.takesOver) return { refused: 'Another Claude sign-in is going on on this computer. Finish or cancel it first; it ends by itself within 10 minutes.' }
+      going.cancel()
+    }
+    going = this
     const run = ++this.run
-    const limit = this.d.limitMs ?? 10 * 60_000
+    const limit = this.d.limitMs ?? SIGN_IN_LIMIT_MS
     const now = this.d.now ?? Date.now
     this.raw = ''
     this.view = { state: 'starting', endsAt: now() + limit }
@@ -327,11 +333,12 @@ export class ClaudeLogin {
     if (code === 0) {
       if (status.loggedIn === true) return this.end(run, 'done', `Signed in. Claude Code says ${this.who} is logged in.`)
       const mac = (this.d.platform ?? process.platform) === 'darwin'
+      if (mac && this.d.elsewhere && status.loggedIn === false) return this.end(run, 'failed', KEYCHAIN_THERE)
       return this.end(run, 'failed', `Claude Code finished the sign-in, but ${status.loggedIn === false ? 'says it is not logged in' : 'does not say whether it is logged in'}.${mac ? ` ${this.keychainNote() ?? 'The macOS keychain may have refused to store it; sign in at the machine, in a terminal.'}` : ''}`)
     }
     // Logged in all the same = by something else.
     const also = status.loggedIn === true ? ` Claude Code says ${this.who} is logged in, though not by this sign-in.` : ''
-    this.end(run, 'failed', `${first(FAILED, said) ?? (coded ? 'Claude Code could not sign in with that code.' : 'Claude Code stopped before the sign-in was finished.')}${also}`)
+    this.end(run, 'failed', `${this.d.elsewhere && /keychain/i.test(said) ? KEYCHAIN_THERE : first(FAILED, said) ?? (coded ? 'Claude Code could not sign in with that code.' : 'Claude Code stopped before the sign-in was finished.')}${also}`)
   }
 
   private after(ms: number, fn: () => void): unknown {
@@ -346,7 +353,8 @@ export class ClaudeLogin {
     for (const t of this.timers) this.clock.clearTimeout(t)
     this.timers.clear()
     this.raw = ''
-    this.view = { state, detail }
+    if (going === this) going = null
+    this.view = { state, detail: this.d.elsewhere ? detail.replaceAll('this machine', 'that computer').replaceAll('This machine', 'That computer') : detail }
     const pty = this.pty
     const onExit = this.onExit
     this.pty = null

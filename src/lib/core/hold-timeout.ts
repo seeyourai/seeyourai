@@ -71,6 +71,8 @@ export function holdSeconds(method: string, url: URL): number | null {
   }
   // Opening a terminal on a worker waits for the worker's answer (workers/terminal-door.ts).
   if (m === 'POST' && /^\/api\/workers\/[^/]+\/terminal$/.test(p)) return cap(30 + HOLD_MARGIN_S)
+  // So does a step of a Claude sign-in there (workers/claude-sign-in-door.ts).
+  if (m === 'POST' && /^\/api\/workers\/[^/]+\/claude-login$/.test(p)) return cap(45 + HOLD_MARGIN_S)
   // Local speech: whisper and the text-to-speech engines run for tens of seconds.
   if (m === 'POST' && (p === '/api/voice/transcribe' || p === '/api/voice/speak')) return p === '/api/voice/speak' ? SPEAK_HOLD_S : SPEECH_HOLD_S
   if (jobStorePath(p)) return JOB_STORE_HOLD_S

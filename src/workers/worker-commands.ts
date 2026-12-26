@@ -11,16 +11,16 @@ import { type InUse, parseInUse } from './in-use.ts'
 import { inspectRefusal, parseWorkerInspect } from './worker-inspect.ts'
 import { failureReason } from './worker-update-failure.ts'
 
-export type WorkerCommandKind = 'info' | 'update' | 'restart' | 'agent' | 'resume' | 'inspect' | 'claude-account' | 'claude-accounts' | 'keep-tailscale' | 'terminal'
+export type WorkerCommandKind = 'info' | 'update' | 'restart' | 'agent' | 'resume' | 'inspect' | 'claude-account' | 'claude-accounts' | 'claude-login' | 'keep-tailscale' | 'terminal'
 
 /**
  * The commands a worker says it knows beyond the first set (info, update, restart, agent, resume), in its info
  * report. The primary sends one of these only to a worker that listed it: an older worker would not
  * read the offer at all, so it is told to update instead of left waiting. `terminal-steward` is no command of its own: it says that
  * a `terminal` order may name the Steward here. `claude-accounts` changes the list of accounts (order, on or off, names); `claude-account`,
- * from before there was an order, uses one first.
+ * from before there was an order, uses one first. `claude-login` adds and signs in an account there (claude-sign-in-door.ts).
  */
-export const WORKER_EXTRA_COMMANDS = ['inspect', 'claude-account', 'claude-accounts', 'keep-tailscale', 'terminal', 'terminal-steward'] as const
+export const WORKER_EXTRA_COMMANDS = ['inspect', 'claude-account', 'claude-accounts', 'claude-login', 'keep-tailscale', 'terminal', 'terminal-steward'] as const
 export type WorkerCommandStatus = 'queued' | 'running' | 'done' | 'failed'
 
 export interface WorkerAgentInfo {
@@ -134,6 +134,8 @@ export type WorkerCommandSpec =
   | { kind: 'keep-tailscale'; keep: KeepTailscale }
   /** Any change to that list. */
   | { kind: 'claude-accounts'; change: ClaudeAccountChange }
+  /** Sign in or add one of its Claude accounts, one step of it. */
+  | { kind: 'claude-login'; signIn: SignInOrder }
   /** The owner's terminal (terminal-relay.ts): connect back for this one session, with this one-time secret, and give it a shell, or this computer's own Steward. */
   | ({ kind: 'terminal' } & TerminalOrder)
 
@@ -150,6 +152,8 @@ export interface WorkerCommand {
   keep?: KeepTailscale
   /** The change to its Claude accounts. */
   change?: ClaudeAccountChange
+  /** One step of a Claude sign-in there. It can hold the code, so publicWorkerCommand leaves it out, and the code is dropped once the worker has taken it. */
+  signIn?: SignInOrder
   /** A terminal's order. It holds the secret, so publicWorkerCommand leaves it out. */
   order?: TerminalOrder
   /** An update to this exact release (worker auto-update), from this release source. */
@@ -177,8 +181,8 @@ export const WORKER_CMD_ID_RE = /^c-[a-f0-9]{10}$/
 export const COMMAND_NONCE_RE = /^[a-f0-9]{32}$/
 export { COMMAND_TIMEOUT_MS, commandErrorWords } from './worker-command-words.ts'
 import { COMMAND_TIMEOUT_MS } from './worker-command-words.ts'
-import { parseAccountChange, parseAiSetup, parseClaudeAccounts } from '../ai-setup/validate.ts'
-import type { AiSetup, ClaudeAccountChange, ClaudeAccountView, WorkerHarnessInfo } from '../ai-setup/view.ts'
+import { parseAccountChange, parseAiSetup, parseClaudeAccounts, parseSignInOrder, parseSignInReport } from '../ai-setup/validate.ts'
+import type { AiSetup, ClaudeAccountChange, ClaudeAccountView, SignInOrder, SignInReport, WorkerHarnessInfo } from '../ai-setup/view.ts'
 import { BOT_NAME_RE } from '../agents/view.ts'
 import { isKeepTailscale, type KeepTailscale } from '../keep-tailscale/view.ts'
 import { STEWARD_REFUSALS } from '../host/view.ts'
@@ -219,7 +223,9 @@ export async function readSeen(home: string): Promise<Record<string, number>> {
 export const commandAuditPath = (home: string): string => join(commandsDir(home), 'audit.log')
 export const newCommandId = (): string => `c-${randomBytes(5).toString('hex')}`
 
-export function describeCommand(c: Pick<WorkerCommand, 'kind' | 'agent' | 'action' | 'version' | 'account' | 'keep' | 'change'>): string {
+export function describeCommand(c: Pick<WorkerCommand, 'kind' | 'agent' | 'action' | 'version' | 'account' | 'keep' | 'change' | 'signIn'>): string {
+  // Which step and which account: never the link, the code or a name typed.
+  if (c.kind === 'claude-login') return `claude-login ${c.signIn?.do ?? ''}${c.signIn?.do === 'start' ? ` ${'account' in c.signIn ? c.signIn.account : 'new'}` : ''}`.trim()
   if (c.kind === 'agent') return `agent ${c.action ?? ''} ${c.agent ?? ''}`.trim()
   if (c.kind === 'claude-account') return `claude-account ${c.account ?? ''}`.trim()
   if (c.kind === 'claude-accounts') return `claude-accounts ${c.change?.do ?? ''} ${c.change && 'id' in c.change ? c.change.id : ''}`.trim()
@@ -241,6 +247,13 @@ function accountRefusal(worker: string, info: Pick<WorkerInfo, 'version' | 'comm
   if (info.commands?.includes(kind)) return null
   return info.commands?.includes('claude-account') ? `${worker} is on an older release (v${info.version}): from here you can only choose the account it uses first. Update it first: seeyourai worker update ${worker}`
     : `${worker} is on an older release (v${info.version}) that holds one Claude account. Update it first: seeyourai worker update ${worker}`
+}
+
+/** The same for `claude-login`. */
+function signInRefusal(worker: string, info: Pick<WorkerInfo, 'version' | 'commands'> | null): string | null {
+  if (!info) return `${worker} has not reported to this computer yet, so no Claude account can be signed in there from here`
+  return info.commands?.includes('claude-login') ? null
+    : `${worker} is on an older release (v${info.version}) where a Claude account cannot be signed in from here. Update it first: seeyourai worker update ${worker}`
 }
 
 /** The same for `keep-tailscale`. */
@@ -265,7 +278,7 @@ export function isCommandFinal(s: WorkerCommandStatus): boolean {
 
 export type WorkerCommandClaim = { id: string } & WorkerCommandSpec
 export const WORKER_BUSY = 'busy, a job is running'
-const commandErrors = ['command_failed', 'invalid_info', 'worker_revoked', 'command_timed_out', 'worker_not_connected', 'authorization_failed', 'worker_paused', WORKER_BUSY, 'downgrade_refused', 'foreign_release_source', 'command_cancelled', 'claude_account_unknown', 'claude_account_signed_out', 'claude_account_changed', 'claude_account_name', 'tailscale_missing', 'terminal_off', 'terminal_untrusted', 'terminal_busy', 'terminal_failed', ...STEWARD_REFUSALS] as const
+const commandErrors = ['command_failed', 'invalid_info', 'worker_revoked', 'command_timed_out', 'worker_not_connected', 'authorization_failed', 'worker_paused', WORKER_BUSY, 'downgrade_refused', 'foreign_release_source', 'command_cancelled', 'claude_account_unknown', 'claude_account_signed_out', 'claude_account_changed', 'claude_account_name', 'claude_account_full', 'claude_login_ended', 'tailscale_missing', 'terminal_off', 'terminal_untrusted', 'terminal_busy', 'terminal_failed', ...STEWARD_REFUSALS] as const
 export type WorkerCommandError = typeof commandErrors[number]
 
 export function workerCommandError(value: unknown): WorkerCommandError {
@@ -291,6 +304,10 @@ export function parseCommandSpec(value: unknown): WorkerCommandSpec | null {
   if (kind === 'claude-accounts') {
     const change = parseAccountChange((value as { change?: unknown }).change)
     return change && { kind, change }
+  }
+  if (kind === 'claude-login') {
+    const signIn = parseSignInOrder((value as { signIn?: unknown }).signIn)
+    return signIn && { kind, signIn }
   }
   if (kind === 'terminal') {
     const { session, secret, cols, rows, trusted, by, open } = value as Record<string, unknown>
@@ -325,10 +342,10 @@ const orderParts = (o: TerminalOrder) => [o.session, o.secret, o.cols, o.rows, o
 
 export function commandProof(enrollment: string, nonce: string, claim: WorkerCommandClaim, deliveryNonce: string): string {
   return createHmac('sha256', enrollment).update(JSON.stringify(['worker-command-v2', nonce, deliveryNonce, claim.id, claim.kind,
-    claim.kind === 'agent' ? [claim.agent, claim.action] : claim.kind === 'claude-account' ? [claim.account] : claim.kind === 'claude-accounts' ? [claim.change] : claim.kind === 'keep-tailscale' ? [claim.keep] : claim.kind === 'terminal' ? orderParts(claim) : claim.kind === 'update' && claim.version ? [claim.version, claim.source ?? ''] : []])).digest('base64url')
+    claim.kind === 'agent' ? [claim.agent, claim.action] : claim.kind === 'claude-account' ? [claim.account] : claim.kind === 'claude-accounts' ? [claim.change] : claim.kind === 'claude-login' ? [claim.signIn] : claim.kind === 'keep-tailscale' ? [claim.keep] : claim.kind === 'terminal' ? orderParts(claim) : claim.kind === 'update' && claim.version ? [claim.version, claim.source ?? ''] : []])).digest('base64url')
 }
 
-export function publicWorkerCommand({ enrollment: _, deliveryNonce: _nonce, order: _order, ...command }: WorkerCommand): Omit<WorkerCommand, 'enrollment' | 'deliveryNonce' | 'order'> {
+export function publicWorkerCommand({ enrollment: _, deliveryNonce: _nonce, order: _order, signIn: _signIn, ...command }: WorkerCommand): Omit<WorkerCommand, 'enrollment' | 'deliveryNonce' | 'order' | 'signIn'> {
   return command
 }
 
@@ -345,6 +362,8 @@ export interface WorkerCommandService {
   pollerLeave: (enrollment: string) => void
   /** Withdraw a command its worker has not taken yet (no authorization). False once it runs or is final. */
   cancel: (id: string) => Promise<boolean>
+  /** What the worker answered to a `claude-login`, once: it holds the link, so it is in no command and is gone when it was asked for. After this the answer of that command is not kept at all. */
+  takeSignIn: (id: string) => SignInReport | null
   sweep: () => Promise<void>
   close: () => void
 }
@@ -366,7 +385,7 @@ export async function terminalAudit(home: string, line: string, at = Date.now())
 }
 
 /** How long a command may wait to be taken. */
-const lifeOf = (c: Pick<WorkerCommand, 'kind'>): number => c.kind === 'terminal' ? TERMINAL_LIMITS.orderMs : COMMAND_TIMEOUT_MS
+const lifeOf = (c: Pick<WorkerCommand, 'kind'>): number => c.kind === 'terminal' || c.kind === 'claude-login' ? TERMINAL_LIMITS.orderMs : COMMAND_TIMEOUT_MS
 
 export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerCommandService {
   const dir = commandsDir(o.home)
@@ -375,6 +394,10 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
   const log = o.log ?? ((l: string) => process.stderr.write(`daemon: worker-manage: ${l}\n`))
   const infoFile = (worker: string) => join(iDir, `${worker}.json`)
   const commands = new Map<string, WorkerCommand>()
+  /** The answers to `claude-login` somebody is waiting for (takeSignIn). In memory only. */
+  const signIns = new Map<string, SignInReport | null>()
+  /** Without the code. */
+  const codeless = (c: WorkerCommand): WorkerCommand => c.signIn?.do === 'code' ? { ...c, signIn: { ...c.signIn, code: '' } } : c
 
   let chain: Promise<unknown> = Promise.resolve()
   const serial = <T>(fn: () => Promise<T>): Promise<T> => {
@@ -448,7 +471,7 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
 
   const recordResult = async (cmd: WorkerCommand) => {
     await auditCommand(cmd)
-    commands.set(cmd.id, cmd)
+    commands.set(cmd.id, codeless(cmd))
     wake()
   }
 
@@ -462,15 +485,16 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
       const spec = parsed.kind === 'terminal' ? { kind, order: rest as TerminalOrder } : parsed
       const enrolled = (await loadWorkers(o.authDirPath)).workers.find(w => w.name === worker)
       if (!enrolled) return { ok: false, error: `no worker called '${worker}' (seeyourai worker list)`, status: 404 }
-      if (spec.kind === 'inspect' || spec.kind === 'claude-account' || spec.kind === 'claude-accounts' || spec.kind === 'keep-tailscale' || spec.kind === 'terminal') {
+      if (spec.kind === 'inspect' || spec.kind === 'claude-account' || spec.kind === 'claude-accounts' || spec.kind === 'claude-login' || spec.kind === 'keep-tailscale' || spec.kind === 'terminal') {
         const info = (await readCachedWorkerInfo(o.home, worker, enrolled.tokenHash))?.info ?? null
-        const refused = spec.kind === 'inspect' ? inspectRefusal(worker, info) : 'order' in spec ? terminalRefusal(worker, info, spec.order) : spec.kind === 'keep-tailscale' ? keepRefusal(worker, info) : accountRefusal(worker, info, spec.kind)
+        const refused = spec.kind === 'inspect' ? inspectRefusal(worker, info) : 'order' in spec ? terminalRefusal(worker, info, spec.order) : spec.kind === 'keep-tailscale' ? keepRefusal(worker, info) : spec.kind === 'claude-login' ? signInRefusal(worker, info) : accountRefusal(worker, info, spec.kind)
         if (refused) return { ok: false, error: refused, status: 409 }
       }
       let id = newCommandId()
       while (commands.has(id)) id = newCommandId()
       const command: WorkerCommand = { id, worker, enrollment: enrolled.tokenHash, ...spec, status: 'queued', createdAt: now() }
       await auditCommand(command)
+      if (kind === 'claude-login') signIns.set(id, null)
       commands.set(id, command)
       wake()
       return { ok: true, command }
@@ -509,6 +533,8 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
           (claim.kind === 'claude-account' && c.account !== claim.account) ||
           (claim.kind === 'keep-tailscale' && c.keep !== claim.keep) ||
           (claim.kind === 'claude-accounts' && JSON.stringify(c.change) !== JSON.stringify(claim.change)) ||
+          // As it was sent, and once: from here on the code is not here any more. One that nobody took in time is not begun.
+          (c.kind === 'claude-login' && (claim.kind !== 'claude-login' || c.status !== 'queued' || now() - c.createdAt >= lifeOf(c) || JSON.stringify(c.signIn) !== JSON.stringify(claim.signIn))) ||
           // A pinned update must come back as sent. An older worker reads no version and takes the newest official release.
           (claim.kind === 'update' && claim.version !== undefined && (c.version !== claim.version || c.source !== claim.source)) ||
           isCommandFinal(c.status) || now() - (c.startedAt ?? c.createdAt) >= COMMAND_TIMEOUT_MS ||
@@ -516,7 +542,7 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
           (c.kind === 'terminal' && (claim.kind !== 'terminal' || !c.order || now() - c.createdAt >= lifeOf(c) || JSON.stringify(orderParts(c.order)) !== JSON.stringify(orderParts(claim)))) ||
           !(await enrolledNow()).has(enrollment)) return false
       if (c.status === 'queued') {
-        commands.set(c.id, { ...c, status: 'running', startedAt: now() })
+        commands.set(c.id, codeless({ ...c, status: 'running', startedAt: now() }))
         wake()
       }
       return true
@@ -536,13 +562,16 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
       const info = c.kind === 'info' && body.ok === true ? parseWorkerInfo(body.result) : null
       // Checked, redacted and capped again here: what is kept and shown is never more than the cap.
       const inspected = c.kind === 'inspect' && body.ok === true ? parseWorkerInspect(body.result) : null
-      const ok = body.ok === true && (c.kind !== 'info' || info !== null) && (c.kind !== 'inspect' || inspected !== null)
+      const signedIn = c.kind === 'claude-login' && body.ok === true ? parseSignInReport(body.result) : null
+      const ok = body.ok === true && (c.kind !== 'info' || info !== null) && (c.kind !== 'inspect' || inspected !== null) && (c.kind !== 'claude-login' || signedIn !== null)
+      // Handed to whoever waits for it, never put in the command: it can hold the link.
+      if (signedIn && signIns.has(id)) signIns.set(id, signedIn)
       const err = ok ? undefined : body.ok === true ? 'invalid_info' : workerCommandError(body.error)
       const reason = c.kind === 'update' && err === 'command_failed' ? failureReason(body.reason) : undefined
       const ts = now()
       const next: WorkerCommand = {
         ...c, status: ok ? 'done' : 'failed', finishedAt: ts,
-        ...(ok && body.result !== undefined ? { result: info ?? inspected ?? body.result } : {}),
+        ...(ok && body.result !== undefined && c.kind !== 'claude-login' ? { result: info ?? inspected ?? body.result } : {}),
         ...(err ? { error: err } : {}),
         ...(reason ? { reason } : {}),
         ...(body.auditWriteFailed === true ? { auditWriteFailed: true } : {}),
@@ -574,12 +603,17 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
       await recordResult({ ...c, status: 'failed', finishedAt: now(), error: 'command_cancelled' })
       return true
     }),
+    takeSignIn: id => {
+      const answer = signIns.get(id) ?? null
+      signIns.delete(id)
+      return answer
+    },
     sweep: () => serial(async () => {
       const enrolled = await enrolledNow()
       const ts = now()
       for (const c of commands.values()) {
         if (isCommandFinal(c.status)) {
-          if (ts - (c.finishedAt ?? ts) >= COMMAND_TIMEOUT_MS) commands.delete(c.id)
+          if (ts - (c.finishedAt ?? ts) >= COMMAND_TIMEOUT_MS) { commands.delete(c.id); signIns.delete(c.id) }
           continue
         }
         // Queued and never taken: the worker did not connect in time (it is told on the card, not run later).
@@ -590,6 +624,7 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
     }),
     close: () => {
       closed = true
+      signIns.clear()
       wake()
     },
   }

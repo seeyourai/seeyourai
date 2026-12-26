@@ -170,6 +170,8 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'full', methods: '*', match: /^\/ws\/terminal\/.+$/, label: 'terminal websocket' },
   // A terminal on another computer: the owner's alone. Ending one (.../terminal/end) only stops something, so it stays with the other worker routes.
   { minScope: 'owner', methods: '*', match: /^\/api\/workers\/[^/]+\/terminal$/, label: 'open a terminal on a worker' },
+  // A Claude sign-in on another computer: the owner's alone; the route also asks that sign-in is required here.
+  { minScope: 'owner', methods: '*', match: /^\/api\/workers\/[^/]+\/claude-login$/, label: 'sign in a Claude account on a worker' },
   // As the computer's own figures (GET /api/workers sends them to an Owner session only); the route asks for that too.
   { minScope: 'owner', methods: '*', match: /^\/api\/workers\/[^/]+\/busy$/, label: 'how busy a computer is' },
   { minScope: 'owner', methods: '*', match: /^\/ws\/worker-terminal\/.+$/, label: 'worker terminal websocket' },

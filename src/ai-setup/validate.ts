@@ -1,6 +1,6 @@
 import { maskAccount } from './accounts.ts'
 import type { AccountRefusal } from './account-choice.ts'
-import { AI_TOOLS, type AiSetup, type ClaudeAccountChange, type ClaudeAccountView } from './types.ts'
+import { AI_TOOLS, type AiSetup, type ClaudeAccountChange, type ClaudeAccountView, type LoginState, type SignInOrder, type SignInReport } from './types.ts'
 
 /**
  * The same setup as anyone below an Owner session sees it, and as it leaves this computer for a
@@ -139,5 +139,78 @@ export function parseAccountChange(value: unknown): ClaudeAccountChange | null {
     case 'name': return accountId(c.id) && text(c.name, 0, 64) ? { do: 'name', id: c.id, name: c.name.trim() } : null
     case 'next': return typeof c.on === 'boolean' ? { do: 'next', on: c.on } : null
     default: return null
+  }
+}
+
+/** Where Claude's own sign-in pages are. Nothing else is ever shown as a link. */
+const HOSTS = new Set(['claude.ai', 'claude.com', 'platform.claude.com', 'console.anthropic.com'])
+
+/** Claude's sign-in address, or null. */
+export function signInUrl(candidate: string): string | null {
+  let u: URL
+  try {
+    u = new URL(candidate)
+  } catch {
+    return null
+  }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port || !HOSTS.has(u.hostname)) return null
+  if (!/(^|\/)oauth\/authorize$/.test(u.pathname) || u.href.length > 4096) return null
+  return u.href
+}
+
+/** A pasted code as it may be typed into the command, or why not. */
+export function checkCode(v: unknown): { code: string } | { error: string } {
+  const code = typeof v === 'string' ? v.trim() : ''
+  if (!code) return { error: 'Paste the code first.' }
+  if (code.length > 2048 || !/^[\x21-\x7e]+$/.test(code)) return { error: 'That is not the code: it is one line without spaces.' }
+  return { code }
+}
+
+/** A plan's name as Claude Code gives it ("max"), ready to show ("Max"), or null. */
+export function planName(v: unknown): string | null {
+  return typeof v === 'string' && /^[A-Za-z][A-Za-z0-9 _-]{0,39}$/.test(v) ? v[0]!.toUpperCase() + v.slice(1).replace(/_/g, ' ') : null
+}
+
+/** Which sign-in: made up for each start. */
+export const SIGN_IN_ID_RE = /^s-[0-9a-f]{32}$/
+/** The whole of a sign-in, start to end. */
+export const SIGN_IN_LIMIT_MS = 10 * 60_000
+
+/** What the owner asks of a sign-in on a worker, or null when it is not that. Always the same fields in the same order: it is compared and signed by them. */
+export function parseSignInOrder(value: unknown): SignInOrder | null {
+  const o = obj(value)
+  if (!o || typeof o.login !== 'string' || !SIGN_IN_ID_RE.test(o.login)) return null
+  const { login } = o
+  switch (o.do) {
+    case 'start':
+      if (o.add !== undefined) return o.account === undefined && text(o.add, 0, 64) ? { do: 'start', login, add: o.add.trim() } : null
+      return accountId(o.account) ? { do: 'start', login, account: o.account } : null
+    case 'code': { const c = checkCode(o.code); return 'code' in c ? { do: 'code', login, code: c.code } : null }
+    case 'look': case 'cancel': return { do: o.do, login }
+    default: return null
+  }
+}
+
+const LOGIN_STATES: readonly LoginState[] = ['idle', 'starting', 'waiting', 'checking', 'done', 'failed', 'cancelled', 'timeout']
+/** Words of another computer about a sign-in: one line, and never an address in them (the link has a field of its own, which is checked). */
+const signInWords = (v: unknown): string | undefined => text(v, 1, 600) && !/[\x00-\x1f\x7f]|:\/\//.test(v) ? v : undefined
+
+/**
+ * How a sign-in on another computer stands, or null when that is not what this is. Only the known fields are kept, and a link only
+ * when it is Claude's own sign-in page: a computer that sends another address has failed, and the address is dropped here.
+ */
+export function parseSignInReport(value: unknown): SignInReport | null {
+  const r = obj(value), a = obj(r?.account)
+  if (!r || !a || typeof r.login !== 'string' || !SIGN_IN_ID_RE.test(r.login) || !accountId(a.id) || !text(a.name, 1, 24) || !LOGIN_STATES.includes(r.state as LoginState)) return null
+  const base = { login: r.login, account: { id: a.id, name: a.name } }
+  const state = r.state as LoginState
+  const url = state === 'waiting' && typeof r.url === 'string' ? signInUrl(r.url) : null
+  if (state === 'waiting' && !url) return { ...base, state: 'failed', detail: 'That computer sent an address that is not Claude\'s own sign-in page, so it is not shown.' }
+  const [problem, detail, who] = [signInWords(r.problem), signInWords(r.detail), obj(r.who)]
+  return {
+    ...base, state, ...(url ? { url } : {}), ...(problem ? { problem } : {}), ...(detail ? { detail } : {}),
+    ...(typeof r.leftMs === 'number' && r.leftMs >= 0 ? { leftMs: Math.min(r.leftMs, SIGN_IN_LIMIT_MS) } : {}),
+    // Masked again here: a whole email is never taken from another computer.
+    ...(state === 'done' && who ? { who: { account: text(who.account, 1) ? maskAccount(who.account) : null, plan: planName(who.plan) } } : {}),
   }
 }
